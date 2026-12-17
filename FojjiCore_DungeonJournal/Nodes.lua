@@ -1,5 +1,5 @@
 local Addon = FojjiCoreNS
-if not (Addon and Addon.IsForever) then return end
+if not (Addon and Addon.IsForever and Addon.ForeverModules ~= false) then return end
 local FDJ = Addon.DJ
 local Guard = Addon.Guard or function(fn) return fn end
 
@@ -10,8 +10,12 @@ local Nodes = {}
 FDJ.Nodes = Nodes
 
 local STEP = 10
-local PER_FRAME = 20
-local MOVING_WAIT, STILL_WAIT = 1.5, 6
+local PER_FRAME = 10
+local MOVING_WAIT, STILL_WAIT = 3, 20
+-- the game is busy loading for a moment after a zone change, so we stay out of its way
+local ZONE_SETTLE = 4
+-- most probe time per frame, so a scan never costs a whole frame
+local SCAN_MS = 1
 local ICON = 13
 local MAX_ICONS = 40
 local MERGE = 15
@@ -97,10 +101,10 @@ local function finderOn()
     if not (C_Minimap and C_Minimap.GetNumTrackingTypes and C_Minimap.GetTrackingInfo) then return true end
     for i = 1, C_Minimap.GetNumTrackingTypes() do
         local info = C_Minimap.GetTrackingInfo(i)
-        if info and not secret(info) and not secret(info.active) and info.active then
+        if not secret(info) and info and not secret(info.active) and info.active then
             local id, name = info.spellID, info.name
-            if id and not secret(id) and FINDERS[id] then return true end
-            if name and not secret(name) and isFinderName(name) then return true end
+            if not secret(id) and id and FINDERS[id] then return true end
+            if not secret(name) and name and isFinderName(name) then return true end
         end
     end
     return false
@@ -108,7 +112,7 @@ end
 
 local function playerSpot()
     local m = C_Map.GetBestMapForUnit("player")
-    if not m or secret(m) then return nil end
+    if secret(m) or not m then return nil end
     local pos = C_Map.GetPlayerMapPosition(m, "player")
     local x, y = FDJ.XY(pos)
     if not x then return nil end
@@ -125,7 +129,7 @@ end
 
 local function viewRadius()
     local r = C_Minimap and C_Minimap.GetViewRadius and C_Minimap.GetViewRadius()
-    if not r or secret(r) or r <= 0 then return nil end
+    if secret(r) or not r or r <= 0 then return nil end
     return r
 end
 
@@ -323,7 +327,7 @@ end
 local function probe(left, bottom, scale, x, y, hits, point)
     Minimap:UpdateMouseoverAtPoint((left + x) * scale, (bottom + y) * scale)
     local data = C_TooltipInfo.GetMinimapMouseover()
-    if not data or secret(data) or not data.lines or secret(data.lines) then return end
+    if secret(data) or not data or secret(data.lines) or not data.lines then return end
     for _, line in ipairs(data.lines) do
         local text = line.leftText
         if type(text) == "string" and not secret(text) then
@@ -342,8 +346,18 @@ local function probe(left, bottom, scale, x, y, hits, point)
     end
 end
 
+local FINISH_MS = 1.5
+local fin, sliceStart, softOn
+local function pause()
+    if debugprofilestop() - sliceStart < FINISH_MS then return end
+    if softOn then Minimap:SetUsingSoftCursor(false) end
+    coroutine.yield()
+    if softOn then Minimap:SetUsingSoftCursor(true) end
+end
+
 local scratch = {}
 local function under(left, bottom, scale, name, x, y)
+    pause()
     wipe(scratch)
     probe(left, bottom, scale, x, y, scratch, 1)
     return scratch[name] ~= nil
@@ -566,20 +580,22 @@ local function finish(hits, width)
             several(name, file, pts, p1, p2, depth)
         end
     end
-    if ctx then Minimap:SetUsingSoftCursor(true) end
-    pcall(function()
-        for name, set in pairs(hits) do
-            local file = iconFor(name)
-            if file then
-                for _, keys in ipairs(blobs(set)) do
-                    local pts = {}
-                    for i, p in ipairs(keys) do pts[i] = { math.floor(p / 1000) * STEP, (p % 1000) * STEP } end
-                    handle(name, file, pts)
-                end
+    softOn = ctx and true or false
+    if softOn then Minimap:SetUsingSoftCursor(true) end
+    for name, set in pairs(hits) do
+        local file = iconFor(name)
+        if file then
+            for _, keys in ipairs(blobs(set)) do
+                local pts = {}
+                for i, p in ipairs(keys) do pts[i] = { math.floor(p / 1000) * STEP, (p % 1000) * STEP } end
+                handle(name, file, pts)
+                pause()
             end
         end
-    end)
-    if ctx then Minimap:SetUsingSoftCursor(false) end
+        pause()
+    end
+    if softOn then Minimap:SetUsingSoftCursor(false) end
+    softOn = false
     local function movedSince(o)
         if o.map ~= m then return 0 end
         local ex, ny = (px - o.px) * w, (py - o.py) * h
@@ -591,6 +607,7 @@ local function finish(hits, width)
     end
     local unique = {}
     for _, mk in ipairs(found) do
+        pause()
         local x, y = toPx(mk)
         local twin
         for _, u in ipairs(unique) do
@@ -619,6 +636,7 @@ local function finish(hits, width)
     end
     local kept, seen = {}, {}
     for _, mk in ipairs(found) do
+        pause()
         local x, y = toPx(mk)
         local dx, dy = x - half, y - half
         local ex, ny = (mk.mx - px) * w / r * half, (py - mk.my) * h / r * half
@@ -674,10 +692,14 @@ local function scanSome()
     if Minimap:IsMouseOver() then return end
     local scale = Minimap:GetEffectiveScale()
     Minimap:SetUsingSoftCursor(true)
+    local t0 = debugprofilestop()
     local ok = pcall(function()
-        for i = scan.next, math.min(scan.next + PER_FRAME - 1, #grid) do
-            local p = grid[i]
+        local last = math.min(scan.next + PER_FRAME - 1, #grid)
+        while scan.next <= last do
+            local p = grid[scan.next]
+            scan.next = scan.next + 1
             probe(left, bottom, scale, math.floor(p / 1000) * STEP, (p % 1000) * STEP, scan.hits, p)
+            if debugprofilestop() - t0 > SCAN_MS then break end
         end
     end)
     Minimap:SetUsingSoftCursor(false)
@@ -685,12 +707,29 @@ local function scanSome()
         scan = nil
         return
     end
-    scan.next = scan.next + PER_FRAME
     if scan.next > #grid then
         local s = scan
         scan = nil
-        finish(s.hits, s.width)
+        fin = coroutine.create(function() finish(s.hits, s.width) end)
     end
+end
+
+local function stopFinish()
+    fin = nil
+    if softOn then pcall(Minimap.SetUsingSoftCursor, Minimap, false) end
+    softOn = false
+end
+
+local function stepFinish()
+    if InCombatLockdown() or not Minimap:IsVisible() then stopFinish() return end
+    sliceStart = debugprofilestop()
+    local ok, err = coroutine.resume(fin)
+    if not ok then
+        stopFinish()
+        if Addon.Report then Addon.Report(err) end
+        return
+    end
+    if coroutine.status(fin) == "dead" then fin = nil end
 end
 
 local driver
@@ -715,6 +754,10 @@ local function onUpdate(_, dt)
     if tick >= 0.05 then
         tick = 0
         follow()
+    end
+    if fin then
+        stepFinish()
+        return
     end
     if scan then
         scanSome()
@@ -746,26 +789,33 @@ function Nodes.Update()
     else
         driver:SetScript("OnUpdate", nil)
         scan = nil
+        stopFinish()
         if not FDJ:Option("minimapNodes") or not openWorld() or not finderOn() then clear() end
         if InCombatLockdown() then hideFrom(1) end
     end
 end
 
-local function soon() FDJ.Debounce("minimapnodes", 0.2, Nodes.Update) end
+local function soon()
+    if FDJ:Option("minimapNodes") then FDJ.Debounce("minimapnodes", 0.2, Nodes.Update) end
+end
 FDJ:On("PLAYER_ENTERING_WORLD", function()
     clear()
     soon()
 end)
 FDJ:On("PLAYER_REGEN_DISABLED", function()
-    if driver then driver:SetScript("OnUpdate", nil) end
+    if not driver then return end
+    driver:SetScript("OnUpdate", nil)
     scan = nil
+    stopFinish()
     hideFrom(1)
 end)
 FDJ:On("PLAYER_REGEN_ENABLED", function()
+    if not FDJ:Option("minimapNodes") or not openWorld() then return end
     lastKey = nil
-    soon()
+    FDJ.Debounce("minimapnodes", 3.6, Nodes.Update)
 end)
 FDJ:On("LOOT_OPENED", function()
+    if not driver or not FDJ:Option("minimapNodes") or not openWorld() then return end
     if not GetLootSourceInfo then
         gatheredAt = GetTime()
         return
@@ -779,7 +829,15 @@ FDJ:On("LOOT_OPENED", function()
     end
 end)
 FDJ:On("MINIMAP_UPDATE_TRACKING", soon)
-FDJ:On("ZONE_CHANGED_NEW_AREA", soon)
+FDJ:On("ZONE_CHANGED_NEW_AREA", function()
+    if not FDJ:Option("minimapNodes") then return end
+    -- drop any scan in progress and wait for the new zone to settle before looking again
+    scan = nil
+    stopFinish()
+    wait = ZONE_SETTLE
+    FDJ.Debounce("minimapnodes", ZONE_SETTLE, Nodes.Update)
+end)
 FDJ:On("FDJ_OPTION", function(key)
-    if key == "minimapNodes" then soon() end
+    if key ~= "minimapNodes" then return end
+    if FDJ:Option(key) then soon() else Nodes.Update() end
 end)

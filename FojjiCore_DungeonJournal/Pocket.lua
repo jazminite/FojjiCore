@@ -1,5 +1,5 @@
 local Addon = FojjiCoreNS
-if not (Addon and Addon.IsForever) then return end
+if not (Addon and Addon.IsForever and Addon.ForeverModules ~= false) then return end
 local FDJ = Addon.DJ
 
 local Kit = FDJ.Kit
@@ -95,7 +95,8 @@ local function available(d)
     return n
 end
 
-local function compactWidth()
+-- width the bar needs for its current text
+local function neededWidth()
     local text = head.name.GetUnboundedStringWidth and head.name:GetUnboundedStringWidth()
     if not text then
         head.measure = head.measure or head:CreateFontString(nil, "BACKGROUND")
@@ -105,19 +106,34 @@ local function compactWidth()
         text = head.measure:GetStringWidth()
     end
     local counted = countIcon:IsShown() and math.ceil(count:GetStringWidth() or 0) or 0
-    local w = 1 + 6 + 20 + 7 + math.ceil(text or 0) + 6 + 13 + 2 + counted + 4 + 22 + 1 + 22 + 1 + 24 + 2 + 1 + 10
-    return timerWidth() or math.max(150, w)
+    return 1 + 6 + 20 + 7 + math.ceil(text or 0) + 6 + 13 + 2 + counted + 4 + 22 + 1 + 22 + 1 + 24 + 2 + 1 + 10
+end
+
+local function compactWidth()
+    return timerWidth() or math.max(150, neededWidth())
+end
+
+-- the name with its level range; under the speedrun timer the bar can't grow, so a long name gets "55+"
+-- instead of "55-60" (and no range at all if even that doesn't fit)
+local function setName()
+    local title = FDJ.ShortTitle(dungeon)
+    local color = FDJ.RangeColor(dungeon)
+    head.name:SetText(title .. "  " .. FDJ.Paint(color, dungeon.range[1] .. "-" .. dungeon.range[2]))
+    local tw = timerWidth()
+    if not tw or neededWidth() <= tw then return end
+    head.name:SetText(title .. "  " .. FDJ.Paint(color, dungeon.range[1] .. "+"))
+    if neededWidth() > tw then head.name:SetText(title) end
 end
 
 local function paint()
     if not frame or not dungeon then return end
-    head.name:SetText(FDJ.DungeonTitle(dungeon) .. "  " .. FDJ.Paint(FDJ.RangeColor(dungeon), dungeon.range[1] .. "-" .. dungeon.range[2]))
     local n = available(dungeon)
     count:SetText(n > 0 and n or "")
     countIcon:SetShown(n > 0)
+    setName()
     if not state().open then
         frame:SetWidth(compactWidth())
-        C_Timer.After(0, function() if not state().open then frame:SetWidth(compactWidth()) end end)
+        C_Timer.After(0, function() if frame and dungeon then setName() end if not state().open then frame:SetWidth(compactWidth()) end end)
     end
 end
 
@@ -126,7 +142,8 @@ local function layout()
     local open = s.open and true or false
     local up = upwards()
     placeFrame()
-    frame:SetWidth(open and (s.w or timerWidth() or WIDTH) or compactWidth())
+    -- anchored to the speedrun timer: always the timer's width
+    frame:SetWidth(open and (timerWidth() or s.w or WIDTH) or compactWidth())
     frame:SetHeight(open and (s.h or HEIGHT) or HEAD + 2)
     head:ClearAllPoints()
     body:ClearAllPoints()
@@ -138,7 +155,10 @@ local function layout()
         body:SetPoint("BOTTOMRIGHT", head, "TOPRIGHT", -7, 7)
         grip:SetPoint("TOPRIGHT", -2, -2)
         grip.corner = "TOPRIGHT"
-        grip.tex:SetTexCoord(0, 1, 1, 0)
+        -- flip the corner glyph upside down within its own atlas cell (plain 0-1 coords show the whole sheet)
+        grip.tc = grip.tc or { grip.tex:GetTexCoord() }
+        local t = grip.tc
+        grip.tex:SetTexCoord(t[3], t[4], t[1], t[2], t[7], t[8], t[5], t[6])
     else
         head:SetPoint("TOPLEFT", 1, -1)
         head:SetPoint("TOPRIGHT", -1, -1)
@@ -146,7 +166,8 @@ local function layout()
         body:SetPoint("BOTTOMRIGHT", -7, 8)
         grip:SetPoint("BOTTOMRIGHT", -2, 2)
         grip.corner = nil
-        grip.tex:SetTexCoord(0, 1, 0, 1)
+        grip.tc = grip.tc or { grip.tex:GetTexCoord() }
+        grip.tex:SetTexCoord(unpack(grip.tc))
     end
     if seg then seg:SetPoint("TOPRIGHT", up and -14 or 0, 0) end
     body:SetShown(open)
@@ -162,11 +183,12 @@ function Pocket.SetDungeon(d, byHand)
     if not d then return end
     if byHand then manual = true end
     dungeon = d
-    FDJ.Prefetch(d)
     if not frame then return end
-    paint()
+    if body:IsVisible() then FDJ.Prefetch(d) end
+    if frame:IsVisible() then paint() end
     views.quests.list:SetDungeon(d)
     views.bosses.list:SetDungeon(d)
+    if views.party then views.party.grid:SetDungeon(d) end
 end
 
 local function chooseMenu(anchor)
@@ -179,7 +201,8 @@ local function chooseMenu(anchor)
         if d.family ~= family and d.family then items[#items + 1] = { text = d.family, title = true } end
         family = d.family
         items[#items + 1] = {
-            text = (d.family and "  " or "") .. FDJ.FactionIcon(d, 13) .. (FDJ.IsEnemyDungeon(d) and FDJ.Paint("dim", d.name) or d.name) .. "  " .. FDJ.Paint(FDJ.RangeColor(d), d.range[1] .. "-" .. d.range[2]),
+            text = (d.family and "   " or "") .. FDJ.FactionIcon(d, 13, true) .. d.name,
+            right = FDJ.Paint(FDJ.RangeColor(d), d.range[1] .. "-" .. d.range[2]),
             checked = d == dungeon,
             onClick = function() Pocket.SetDungeon(d, true) end,
         }
@@ -206,13 +229,21 @@ local function buildViews()
     b.list.frame:SetAllPoints(b)
     views.bosses = b
 
+    if FDJ.PartyGrid then
+        local p = view()
+        p.grid = FDJ.PartyGrid.New(p, true)
+        p.grid.frame:SetAllPoints(p)
+        views.party = p
+    end
+
 end
 
 local function build()
     FDJ.SyncTheme()
     frame = CreateFrame("Frame", "FojjiCoreDungeonPocket", UIParent)
+    frame:Hide()
     frame:SetFrameStrata("MEDIUM")
-    frame:SetClampedToScreen(true)
+    Addon.FreeWindow(frame)
     frame:SetMovable(true)
     frame:SetResizable(true)
     frame:EnableMouse(true)
@@ -316,12 +347,14 @@ local function build()
     end
 
     body = CreateFrame("Frame", nil, frame)
+    body:SetScript("OnShow", function() FDJ.Prefetch(dungeon) end)
     body:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 7, -7)
     body:SetPoint("BOTTOMRIGHT", -7, 8)
 
     seg = Kit.Segmented(body, {
         { "bosses", L.TAB_BOSSES },
         { "quests", L.TAB_QUESTS },
+        FDJ.PartyGrid and { "party", L.TAB_PARTY } or nil,
     }, function(key)
         for k, v in pairs(views) do v:SetShown(k == key) end
         state().tab = key
@@ -336,7 +369,7 @@ local function build()
         local s = state()
         s.w, s.h = self:GetWidth(), self:GetHeight()
         savePosition()
-        placeFrame()
+        if anchored() then layout() else placeFrame() end
     end)
     Pocket.Placed()
 
@@ -345,7 +378,7 @@ local function build()
     seg:Select(views[saved or ""] and saved or "bosses")
 
     local function refresh()
-        if frame:IsShown() then paint() end
+        if frame:IsShown() then FDJ.Stagger("pocket", function() if frame:IsShown() then paint() end end) end
     end
     FDJ:On("FDJ_QUESTS", refresh)
     FDJ:On("FDJ_SPOTS", refresh)
@@ -435,6 +468,8 @@ end)
 FDJ:On("ZONE_CHANGED_NEW_AREA", function()
     if FDJ:Option("pocketWhen") == "dungeon" then Pocket.Apply() end
 end)
+
+function Pocket.IsShown() return frame and frame:IsShown() and true or false end
 
 function Pocket.ToggleShown()
     FDJ:SetOption("pocketWhen", wanted() and "never" or "always")

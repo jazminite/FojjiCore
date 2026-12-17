@@ -1,5 +1,5 @@
 local Addon = FojjiCoreNS
-if not (Addon and Addon.IsForever) then return end
+if not (Addon and Addon.IsForever and Addon.ForeverModules ~= false) then return end
 local FDJ = Addon.DJ
 
 local Kit = FDJ.Kit
@@ -13,7 +13,9 @@ RouteList.__index = RouteList
 FDJ.RouteList = RouteList
 
 function RouteList.Export(route)
-    Kit.TextWindow(L.EXPORT_TITLE:format(route.name), Routes.Encode(route), nil, L.EXPORT_HINT)
+    local text = Routes.Encode(route)
+    if not text then FDJ.Print(L.EXPORT_LARGE) return end
+    Kit.TextWindow(L.EXPORT_TITLE:format(route.name), text, nil, L.EXPORT_HINT)
 end
 
 function RouteList.ImportDialog(onDone)
@@ -81,6 +83,10 @@ function RouteList.New(parent, compact, scopes)
     scroll:SetPoint("TOPLEFT", bar, "BOTTOMLEFT", 0, self.single and 0 or -6)
     scroll:SetPoint("BOTTOMRIGHT")
     self.scroll = scroll
+    -- rows wrap to the width, so a new width lays them out again
+    scroll:HookScript("OnSizeChanged", function()
+        if frame:IsVisible() then FDJ.Debounce("routelist-size" .. tostring(self), 0.05, function() self:Refresh() end) end
+    end)
     self.rows = Kit.Pool(function() return self:MakeRow() end)
     self.sections = {}
     for _, scope in ipairs(self.scopes) do
@@ -111,7 +117,7 @@ function RouteList:MakeSection(scope)
     head.title:SetText((isChart and L.ROUTES_DUNGEON or L.ROUTES_WORLD):upper())
     head.add = Kit.Button(head, isChart and L.NEW_DUNGEON_ROUTE or L.NEW_WORLD_ROUTE, nil, 24, function()
         if self.onCreate then self.onCreate(scope) end
-    end, nil, isChart and "ui-layers" or "ui-waypoint")
+    end, self.single and "primary" or nil, isChart and "ui-layers" or "ui-waypoint")
     head.add:SetPoint("RIGHT", 0, 2)
     head.add.tip = isChart and L.NEW_DUNGEON_TIP or L.NEW_WORLD_TIP
     if self.single then
@@ -124,7 +130,7 @@ function RouteList:MakeSection(scope)
     head.rule = head:CreateTexture(nil, "ARTWORK")
     head.rule:SetPoint("BOTTOMLEFT", 0, 0)
     head.rule:SetPoint("BOTTOMRIGHT", 0, 0)
-    head.rule:SetHeight(1)
+    Addon.UIKit.PixelLine(head.rule)
     head.rule:SetColorTexture(RGB(C.borderDim))
     head.none = Kit.Text(head, "small", C.muted)
     head.none:SetText(isChart and L.ROUTES_DUNGEON_NONE or L.ROUTES_WORLD_NONE)
@@ -136,8 +142,9 @@ local ROW_H = 88
 function RouteList:MakeRow()
     local row = Kit.Row(self.scroll.content, ROW_H)
     row.swatch = CreateFrame("Button", nil, row)
-    row.swatch:SetSize(4, ROW_H - 18)
-    row.swatch:SetPoint("LEFT", 8, 0)
+    row.swatch:SetWidth(4)
+    row.swatch:SetPoint("TOPLEFT", 8, -9)
+    row.swatch:SetPoint("BOTTOMLEFT", 8, 9)
     row.swatch.tex = Kit.Fill(row.swatch, C.accent, 1, "ARTWORK")
     row.swatch:SetScript("OnClick", function() Routes.CycleColor(row.route) end)
     row.swatch:SetScript("OnEnter", function(b) Kit.Tip(b, L.RECOLOR) end)
@@ -145,7 +152,10 @@ function RouteList:MakeRow()
     row.name = Kit.Text(row, "normal", C.white)
     row.name:SetPoint("TOPLEFT", 24, -9)
     row.name:SetPoint("RIGHT", -8, 0)
-    row.name:SetWordWrap(false)
+    -- a long name or line of details wraps and the row grows; nothing is cut off
+    row.name:SetWordWrap(true)
+    row.name:SetText("Xg")
+    row.nameLine = row.name:GetStringHeight() or 14
     row.sub = Kit.Text(row, "small", C.muted)
     row.sub:SetPoint("TOPLEFT", row.name, "BOTTOMLEFT", 0, -7)
 
@@ -154,16 +164,18 @@ function RouteList:MakeRow()
         return b
     end
     row.sub:SetPoint("RIGHT", -8, 0)
-    row.sub:SetWordWrap(false)
-    row.bRename = icon("fc:icon-font", L.RENAME, RouteList.Rename)
+    row.sub:SetWordWrap(true)
+    row.sub:SetText("Xg")
+    row.subLine = row.sub:GetStringHeight() or 13
+    row.bRename = icon("ri-text", L.RENAME, RouteList.Rename)
     row.bRename:SetPoint("BOTTOMLEFT", 18, 6)
-    row.bEdit = icon("ui-brush", L.EDIT, function(r) if self.onOpen then self.onOpen(r, true) end end)
+    row.bEdit = icon("ri-edit", L.EDIT, function(r) if self.onOpen then self.onOpen(r, true) end end)
     row.bEdit:SetPoint("LEFT", row.bRename, "RIGHT", 4, 0)
-    row.bExport = icon("fc:icon-export", L.EXPORT, RouteList.Export)
+    row.bExport = icon("ri-export", L.EXPORT, RouteList.Export)
     row.bExport:SetPoint("LEFT", row.bEdit, "RIGHT", 4, 0)
-    row.bShare = icon("ui-party", L.SHARE_PARTY, function(r) Routes.Share(r) end)
+    row.bShare = icon("ri-party", L.SHARE_PARTY, function(r) Routes.Share(r) end)
     row.bShare:SetPoint("LEFT", row.bExport, "RIGHT", 4, 0)
-    row.bFollow = icon("ui-waypoint", L.FOLLOW_ROUTE_TIP, function(r)
+    row.bFollow = icon("ri-follow", L.FOLLOW_ROUTE_TIP, function(r)
         local current = Routes.Following()
         if current == r then Routes.Unfollow() else Routes.Follow(r, 1) end
     end)
@@ -235,10 +247,38 @@ function RouteList:Refresh()
             local yards = Routes.Yards(route)
             if yards and yards > 0 then bits[#bits + 1] = L.YARDS_N:format(math.floor(yards + 0.5)) end
             if route.author and route.author ~= FDJ.PlayerName() then bits[#bits + 1] = L.BY_AUTHOR:format(route.author) end
-            row.sub:SetText(table.concat(bits, FDJ.Paint("dim", "   ·   ")))
+            -- the details flow onto as many lines as they need, breaking only between them
+            local room = (self.scroll.content:GetWidth() or 0) - 24 - 8
+            -- not laid out yet: one line for now, the width change lays it out again
+            if room < 120 then room = math.huge end
+            local ruler = self.ruler
+            if not ruler then
+                ruler = Kit.Text(self.scroll.content, "small", C.muted)
+                ruler:Hide()
+                self.ruler = ruler
+            end
+            local lines, cur, used = {}, {}, 0
+            local SEP = "   ·   "
+            for _, bit in ipairs(bits) do
+                ruler:SetText((#cur > 0 and SEP or "") .. bit)
+                local w = ruler:GetStringWidth() or 0
+                if #cur > 0 and used + w > room then
+                    lines[#lines + 1] = table.concat(cur, FDJ.Paint("dim", SEP))
+                    cur, used = {}, 0
+                    ruler:SetText(bit)
+                    w = ruler:GetStringWidth() or 0
+                end
+                cur[#cur + 1] = bit
+                used = used + w
+            end
+            if #cur > 0 then lines[#lines + 1] = table.concat(cur, FDJ.Paint("dim", SEP)) end
+            row.sub:SetText(table.concat(lines, "\n"))
             row.bFollow:SetShown(route.scope ~= "chart" and #route.points > 0)
             if row.bFollow.SetActive then row.bFollow:SetActive(Routes.Following() == route) end
-            y = y + ROW_H
+            local extra = math.max(0, math.ceil((row.name:GetStringHeight() or 0) - row.nameLine))
+                + math.ceil((#lines - 1) * (row.subLine + 2))
+            row:SetHeight(ROW_H + extra)
+            y = y + ROW_H + extra
         end
         y = y + 8
     end
@@ -273,65 +313,34 @@ local function firstMap(route)
     return info and info.mapID or first.m
 end
 
-local function buildPinPanel(parent)
-    local p = CreateFrame("Frame", nil, parent)
-    p:SetHeight(204)
-    local checks = {}
-    local head = CreateFrame("Frame", nil, p)
-    head:SetPoint("TOPLEFT")
-    head:SetPoint("TOPRIGHT")
-    head:SetHeight(36)
-    local title = Kit.Text(head, "tiny", C.accent)
-    title:SetPoint("LEFT", 4, 2)
-    title:SetText(L.PAGE_PINS:upper())
-    local info = Kit.IconButton(head, "fc:icon-info", 24, L.WAY_HELP .. "\n\n" .. L.PINS_FOLLOW_HELP)
-    info:SetPoint("RIGHT", 0, 2)
-    local rule = head:CreateTexture(nil, "ARTWORK")
-    rule:SetPoint("BOTTOMLEFT")
-    rule:SetPoint("BOTTOMRIGHT")
-    rule:SetHeight(1)
-    rule:SetColorTexture(RGB(C.borderDim))
-
-    local grid = {
-        { "wpArrow", L.PINS_WP, L.PINS_WP_TIP },
-        { "pinArrow", L.PINS_TRACKER, L.PINS_TRACKER_TIP },
-        { "minimapPin", L.PINS_MINIMAP, L.PINS_MINIMAP_TIP },
-        { "worldPin", L.PINS_WORLD, L.PINS_WORLD_TIP },
-        { "worldBeam", L.PINS_BEAM, L.PINS_BEAM_TIP },
-        { "mapClick", L.PINS_MAPCLICK_SHORT, L.PINS_MAPCLICK_TIP },
-        { "minimapNodes", L.PINS_NODES, L.PINS_NODES_TIP },
-    }
-    for i, def in ipairs(grid) do
-        local key = def[1]
-        local c = Kit.Check(p, def[2], function() return FDJ.opt and FDJ.opt[key] end, function(v) FDJ:SetOption(key, v) end, def[3])
-        c.col, c.row = (i - 1) % 2, math.floor((i - 1) / 2)
-        checks[#checks + 1] = c
+function Addon.CreateExplorationSettings(page, UI)
+    FDJ.SyncTheme()
+    local g = Addon.UIKit.Grid(page, -50, UI)
+    local function toggle(key, label, tip)
+        g:Toggle(label, function() return FDJ.opt and FDJ.opt[key] end, function(v) FDJ:SetOption(key, v) end, tip)
     end
-    local defs = {
-        { L.PINS_PREVIEW_SHORT, function() FDJ.Pins.PreviewArrow() end },
-        { L.WP_CLEAR_SHORT, function() if FDJ.WP then FDJ.WP.Clear() end end },
-        { L.WAY_PASTE_SHORT, function() if FDJ.Way then FDJ.Way.Paste() end end },
-    }
-    local btns = {}
-    for i, def in ipairs(defs) do btns[i] = Kit.Button(p, def[1], 90, 24, def[2]) end
-    local function lay(w)
-        local half = math.floor((w - 8) / 2)
-        for _, c in ipairs(checks) do
-            c:ClearAllPoints()
-            c:SetPoint("TOPLEFT", 4 + c.col * half, -(48 + c.row * 28))
-        end
-        local bw = math.floor((w - 12) / 3)
-        for i, b in ipairs(btns) do
-            b:ClearAllPoints()
-            b:SetWidth(bw)
-            b:SetPoint("TOPLEFT", (i - 1) * (bw + 6), -168)
-        end
-    end
-    p:SetScript("OnSizeChanged", function(_, w) lay(w) end)
-    lay(300)
-    p:SetScript("OnShow", function() for _, c in ipairs(checks) do c:Sync() end end)
-    for _, c in ipairs(checks) do c:Sync() end
-    return p
+    g:Section(L.PAGE_PINS)
+    toggle("wpArrow", L.PINS_WP)
+    toggle("pinArrow", L.PINS_TRACKER)
+    toggle("mapClick", "Set a waypoint with Ctrl + right-click")
+    g:Column()
+    toggle("worldPin", L.PINS_WORLD)
+    toggle("worldBeam", L.PINS_BEAM)
+    g:Button("Waypoint arrow", L.PINS_PREVIEW_SHORT, function() FDJ.Pins.PreviewArrow() end, 108, nil, "icon-eye")
+    g:Section("World map")
+    toggle("skyborne", "Leylines and convergences", L.PINS_SKY_TIP)
+    toggle("skyOlder", "Include older reports", "Includes locations marked as unreliable on the world map and in Exploration. Your own pins always stay visible.")
+    g:Column()
+    toggle("bloodHeroes", L.PINS_BLOOD)
+    g:Section("Minimap")
+    toggle("minimapPin", "Map pin icon")
+    toggle("skyMinimap", "Known leylines and convergences", "For Skyborne characters, rings mark possible locations and your saved spots outside combat. The game marks active nodes.")
+    g:Column()
+    toggle("minimapNodes", "Herb and ore icons")
+    local function refresh() g:Refresh() end
+    page:HookScript("OnShow", refresh)
+    FDJ:On("FDJ_OPTION", function() if page:IsVisible() then refresh() end end)
+    refresh()
 end
 
 function Addon.CreateWorldRoutesPage(page)
@@ -344,12 +353,25 @@ function Addon.CreateWorldRoutesPage(page)
     side:SetPoint("TOPLEFT")
     side:SetPoint("BOTTOMLEFT")
     side:SetWidth(300)
-    local pinPanel = buildPinPanel(side)
-    pinPanel:SetPoint("TOPLEFT")
-    pinPanel:SetPoint("TOPRIGHT")
     local list = RouteList.New(side, true, { "world" })
-    list.frame:SetPoint("TOPLEFT", pinPanel, "BOTTOMLEFT", 0, -4)
-    list.frame:SetPoint("BOTTOMRIGHT", side, "BOTTOMRIGHT")
+    list.frame:SetPoint("TOPLEFT")
+    list.frame:SetPoint("BOTTOMRIGHT", side, "BOTTOMRIGHT", 0, 78)
+    local actions = CreateFrame("Frame", nil, side)
+    actions:SetPoint("BOTTOMLEFT")
+    actions:SetPoint("BOTTOMRIGHT")
+    actions:SetHeight(66)
+    local label = Kit.Text(actions, "tiny", C.accent)
+    label:SetPoint("TOPLEFT", 4, -4)
+    local paste = Kit.Button(actions, L.WAY_PASTE_SHORT, 146, 28, function() if FDJ.Way then FDJ.Way.Paste() end end)
+    paste:SetPoint("BOTTOMLEFT")
+    local clear = Kit.Button(actions, L.WP_CLEAR_SHORT, 146, 28, function() if FDJ.WP then FDJ.WP.Clear() end end)
+    clear:SetPoint("BOTTOMRIGHT")
+    local function waypoints()
+        local count = FDJ.WP and #FDJ.WP.List() or 0
+        label:SetText(("WAYPOINTS  ·  %d"):format(count))
+        clear:SetEnabled(count > 0)
+    end
+    FDJ:On("FDJ_WAYPOINTS", function() if view:IsVisible() then waypoints() end end)
 
     local right = CreateFrame("Frame", nil, view)
     right:SetPoint("TOPLEFT", side, "TOPRIGHT", 14, 0)
@@ -365,7 +387,6 @@ function Addon.CreateWorldRoutesPage(page)
     local chart = FDJ.Chart.New(holder, 700)
     chart.view:SetPoint("TOP", holder, "TOP", 0, 0)
     chart.brush = FDJ.opt.brush or 2
-    chart.viewHint = L.ROUTES_MAP_HINT
     holder:SetScript("OnSizeChanged", function(_, w, h) chart:Resize(w, h) end)
 
     local zone = Kit.Button(bar, L.WORLD_MAP, 170, 28)
@@ -405,24 +426,29 @@ function Addon.CreateWorldRoutesPage(page)
         tools[key] = b
         return b
     end
-    tool("view", "ui-cursor", L.TOOL_VIEW):SetPoint("LEFT", zone, "RIGHT", 10, 0)
-    tool("draw", "ui-brush", L.TOOL_DRAW):SetPoint("LEFT", tools.view, "RIGHT", 3, 0)
+    -- looking | making (draw, stops, marks, text) and its colour | fixing (erase, undo)
+    tool("view", "ui-cursor", L.TOOL_VIEW):SetPoint("LEFT", zone, "RIGHT", 12, 0)
+    tool("draw", "ui-brush", L.TOOL_DRAW):SetPoint("LEFT", tools.view, "RIGHT", 12, 0)
     tool("stops", "ui-route", L.TOOL_STOPS):SetPoint("LEFT", tools.draw, "RIGHT", 3, 0)
     tool("mark", "ui-stamp", L.TOOL_MARK):SetPoint("LEFT", tools.stops, "RIGHT", 3, 0)
     tool("text", "fc:icon-font", L.TOOL_TEXT):SetPoint("LEFT", tools.mark, "RIGHT", 3, 0)
-    tool("erase", "ui-eraser", L.TOOL_ERASE):SetPoint("LEFT", tools.text, "RIGHT", 3, 0)
-    local undo = Kit.IconButton(bar, "ui-undo", 28, L.UNDO_TIP, function() if chart.route then Routes.Undo(chart.route) end end)
-    undo:SetPoint("LEFT", tools.erase, "RIGHT", 10, 0)
     local ink = CreateFrame("Button", nil, bar)
     ink:SetSize(28, 28)
-    ink:SetPoint("LEFT", undo, "RIGHT", 3, 0)
-    Kit.Fill(ink, C.raised)
-    Kit.Edge(ink, C.edge)
-    ink.swatch = ink:CreateTexture(nil, "ARTWORK")
-    ink.swatch:SetPoint("TOPLEFT", 6, -6)
-    ink.swatch:SetPoint("BOTTOMRIGHT", -6, 6)
-    ink:SetScript("OnEnter", function(self) Kit.Tip(self, L.INK_COLOR, L.INK_COLOR_TIP) end)
-    ink:SetScript("OnLeave", Kit.HideTip)
+    ink:SetPoint("LEFT", tools.text, "RIGHT", 3, 0)
+    -- flat like the tools beside it: a small colour chip, lit only on hover
+    ink.hl = Kit.Fill(ink, C.raised, 0)
+    ink.edge = ink:CreateTexture(nil, "ARTWORK", nil, 1)
+    ink.edge:SetSize(16, 16)
+    ink.edge:SetPoint("CENTER")
+    ink.edge:SetColorTexture(0, 0, 0, 0.85)
+    ink.swatch = ink:CreateTexture(nil, "ARTWORK", nil, 2)
+    ink.swatch:SetSize(14, 14)
+    ink.swatch:SetPoint("CENTER")
+    ink:SetScript("OnEnter", function(self) Kit.Paint(self.hl, C.raised, 1) Kit.Tip(self, L.INK_COLOR, L.INK_COLOR_TIP) end)
+    ink:SetScript("OnLeave", function(self) Kit.Paint(self.hl, C.raised, 0) Kit.HideTip() end)
+    tool("erase", "ui-eraser", L.TOOL_ERASE):SetPoint("LEFT", ink, "RIGHT", 12, 0)
+    local undo = Kit.IconButton(bar, "ui-undo", 28, L.UNDO_TIP, function() if chart.route then Routes.Undo(chart.route) end end)
+    undo:SetPoint("LEFT", tools.erase, "RIGHT", 3, 0)
     ink:SetScript("OnClick", function(self)
         local items = { { text = L.INK_ROUTE, checked = chart.brushColor == nil, onClick = function()
             chart.brushColor, chart.markColor = nil, nil
@@ -442,18 +468,44 @@ function Addon.CreateWorldRoutesPage(page)
         if core and core:IsShown() then core:Hide() end
         FDJ.Dock.ShowWorldRoute(chart.route, false, chart:ChartID())
     end, nil, "ui-waypoint")
-    onMap:SetPoint("RIGHT")
     onMap.tip = L.SHOW_ON_MAP_TIP
 
+    local lastWidth, lastZone, lastRoute, lastButton
+    local function layoutTools()
+        local active = chart.route ~= nil
+        local width = right:GetWidth() or 0
+        local buttonWidth = onMap:GetWidth()
+        local name = zone.label:GetText()
+        if width == lastWidth and name == lastZone and active == lastRoute and buttonWidth == lastButton then return end
+        lastWidth, lastZone, lastRoute, lastButton = width, name, active, buttonWidth
+        local needed = math.ceil(zone.label.GetUnboundedStringWidth and zone.label:GetUnboundedStringWidth() or zone.label:GetStringWidth() or 0) + 40
+        local wrap = active and width < math.max(180, needed) + 286 + onMap:GetWidth()
+        bar:SetHeight(wrap and 68 or 32)
+        zone:ClearAllPoints()
+        zone:SetPoint("TOPLEFT", 0, -2)
+        zone:SetWidth(math.max(80, width - (active and (onMap:GetWidth() + (wrap and 12 or 286)) or 0)))
+        onMap:ClearAllPoints()
+        onMap:SetPoint("TOPRIGHT", 0, -2)
+        tools.view:ClearAllPoints()
+        if wrap then tools.view:SetPoint("TOPLEFT", 0, -40)
+        else tools.view:SetPoint("LEFT", zone, "RIGHT", 12, 0) end
+    end
+    right:SetScript("OnSizeChanged", layoutTools)
     sync = function()
         local route = chart.route
+        if not route and palette then palette:Hide() end
+        ink:SetShown(route ~= nil)
+        undo:SetShown(route ~= nil)
+        onMap:SetShown(route ~= nil)
         for key, b in pairs(tools) do
+            b:SetShown(route ~= nil)
             b:SetActive(chart.tool == key or (key == "view" and not chart:Editing()))
             b:SetEnabled(route ~= nil)
         end
         undo:SetEnabled(Routes.CanUndo(route))
         onMap:SetEnabled(route ~= nil)
         zone:SetLabel(FDJ.MapName(chart:ChartID()))
+        layoutTools()
         ink.swatch:SetColorTexture(RGB(chart.brushColor and FDJ.RouteColors[chart.brushColor] or (route and Routes.Color(route)) or C.accent))
     end
     chart.onTool = sync
@@ -539,11 +591,13 @@ function Addon.CreateWorldRoutesPage(page)
     coords.text = Kit.Text(coords, "small", C.white, "CENTER")
     coords.text:SetPoint("CENTER")
     coords:Hide()
-    local lastHover = 0
+    local lastHover, prevX, prevY, prevMap, prevEdit = 0
     holder:SetScript("OnUpdate", function()
         if GetTime() - lastHover < 0.05 then return end
         lastHover = GetTime()
         if not chart.view:IsMouseOver() then
+            if not prevX then return end
+            prevX = nil
             where:Hide()
             coords:Hide()
             return
@@ -552,15 +606,19 @@ function Addon.CreateWorldRoutesPage(page)
         local c = chart.canvas
         local sc = c:GetEffectiveScale()
         local l, t = c:GetLeft(), c:GetTop()
-        if not l then return end
-        local fx, fy = (x / sc - l) / c:GetWidth(), (t - y / sc) / c:GetHeight()
+        local w, h = c:GetWidth(), c:GetHeight()
+        if not l or not t or w <= 0 or h <= 0 then return end
+        local fx, fy = (x / sc - l) / w, (t - y / sc) / h
+        local id, edit = chart:ChartID(), chart:Editing()
+        if prevX == fx and prevY == fy and prevMap == id and prevEdit == edit then return end
+        prevX, prevY, prevMap, prevEdit = fx, fy, id, edit
         if fx >= 0 and fx <= 1 and fy >= 0 and fy <= 1 then
             coords.text:SetText(("%.1f, %.1f"):format(fx * 100, fy * 100))
             coords:Show()
         else
             coords:Hide()
         end
-        local child = not chart:Editing() and childAt(fx, fy)
+        local child = not edit and childAt(fx, fy)
         if child then
             where.text:SetText(child.name .. FDJ.Paint("dim", "   " .. L.CLICK_TO_OPEN))
             where:SetWidth(where.text:GetStringWidth() + 16)
@@ -572,18 +630,15 @@ function Addon.CreateWorldRoutesPage(page)
 
     local function select(route, edit)
         if route and route == chart.route and not edit then route = nil end
+        if palette then palette:Hide() end
+        chart:PressCancel()
+        chart.tool = edit and route and "draw" or "view"
         list.selected = route
         list:Refresh()
         chart:SetRoute(route)
-        if not route then
-            chart:SetTool("view")
-            sync()
-            return
-        end
+        if not route then sync() return end
         local m = firstMap(route)
-        if m and m ~= chart:ChartID() then showZone(m) end
-        if edit then chart:SetTool("draw") end
-        sync()
+        if m and m ~= chart:ChartID() then showZone(m) else sync() end
     end
     list.onOpen = select
     list.onCreate = function()
@@ -596,7 +651,7 @@ function Addon.CreateWorldRoutesPage(page)
     list:SetSource(Routes.World)
 
     view:SetScript("OnShow", function()
-        list:Refresh()
+        waypoints()
         if not chart:ChartID() then
             local start = FDJ.db.worldRoutesZone
             if not (start and C_Map.GetMapInfo(start)) then
@@ -612,7 +667,19 @@ function Addon.CreateWorldRoutesPage(page)
             sync()
         end
     end)
-    view:SetScript("OnHide", function() if palette then palette:Hide() end end)
-    FDJ:On("FDJ_ROUTES", function() if view:IsVisible() then sync() end end)
+    view:SetScript("OnHide", function()
+        prevX = nil
+        where:Hide()
+        coords:Hide()
+        if palette then palette:Hide() end
+    end)
+    FDJ:On("FDJ_ROUTES", function()
+        if list.selected and Routes.Get(list.selected.id) ~= list.selected then
+            list.selected = nil
+            chart:PressCancel()
+            if chart.route then chart:SetRoute(nil) end
+        end
+        if view:IsVisible() then sync() end
+    end)
     return view
 end

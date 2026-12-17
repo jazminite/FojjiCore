@@ -1,7 +1,8 @@
 local _, Addon = ...
 FojjiCoreNS = Addon
 Addon.IsForever = false
-Addon.AuraAPI = WeakAuras
+if type(WeakAuras) == "table" and type(WeakAuras.GetData) == "function" then Addon.AuraAPI = WeakAuras end
+Addon.NoAuras = { GetData = function() return nil end, ScanEvents = function() end }
 
 Addon.Tr = Addon.Tr or function(text) return text end
 
@@ -23,6 +24,14 @@ end
 Addon.Localize = Addon.Localize or function(fs) return fs end
 Addon.LocalFont = Addon.LocalFont or function(path) return path end
 
+function Addon.ChatPrefix()
+    local key = FojjiCoreDB and FojjiCoreDB.theme
+    local rgb = Addon.ThemeRGB and Addon.ThemeRGB(key)
+    if not rgb then key, rgb = "sunset", { 1.00, 0.56, 0.22 } end
+    local hex = ("%02x%02x%02x"):format(math.floor(rgb[1] * 255 + 0.5), math.floor(rgb[2] * 255 + 0.5), math.floor(rgb[3] * 255 + 0.5))
+    return ("|TInterface\\AddOns\\FojjiCore\\textures\\UI\\chat\\chat-%s:14:14:0:0|t |cff66b3ffFojji|r|cff%sCore|r: "):format(key, hex)
+end
+
 function Addon.Print(message)
-    print("|cff66b3ffFojji|r|cffff4444Core|r: " .. tostring(Addon.Tr and Addon.Tr(message) or message))
+    print(Addon.ChatPrefix() .. tostring(Addon.Tr and Addon.Tr(message) or message))
 end

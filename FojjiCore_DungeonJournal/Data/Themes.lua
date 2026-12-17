@@ -1,5 +1,5 @@
 local Addon = FojjiCoreNS
-if not (Addon and Addon.IsForever) then return end
+if not (Addon and Addon.IsForever and Addon.ForeverModules ~= false) then return end
 local FDJ = Addon.DJ
 
 FDJ.LoadScreens = {

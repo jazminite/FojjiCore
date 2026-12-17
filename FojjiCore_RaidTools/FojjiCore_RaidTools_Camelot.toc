@@ -1,9 +1,10 @@
 ## Interface: 16001
 ## AllowLoadGameType: camelot
 ## Title: |cff66b3ffFojji|r|cffff4444Core|r: Raid Tools
-## Notes: Raid Packs, Timeline Recorder, Raid Data assignments and Raid Management.
+## Notes: Raid Packs, Raid Data assignments and Raid Management.
 ## Author: Fojji
-## Version: 3.5.4
+## Version: 4.1.25
+## X-Curse-Project-ID: 899951
 ## Dependencies: FojjiCore
 ## Group: FojjiCore
 ## IconTexture: Interface\AddOns\FojjiCore\textures\FojjiIcons\F_icon_lightblue.png
@@ -11,6 +12,7 @@
 RaidPacks.lua
 RaidData.lua
 RaidPacksUI.lua
+RaidPacksLayout.lua
 GroupSetups.lua
 RaidLead.lua
 Assignments.lua

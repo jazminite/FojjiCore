@@ -1,5 +1,5 @@
 local Addon = FojjiCoreNS
-if not (Addon and Addon.IsForever) then return end
+if not (Addon and Addon.IsForever and Addon.ForeverModules ~= false) then return end
 local FDJ = Addon.DJ
 
 -- Credit: dungeon maps drawn by Santiago Reyes (@SR433_20 on X), first shared in the ForeverDungeonJournal addon.
@@ -8,6 +8,20 @@ FDJ.Charts = {
     [910001] = { image = DM .. "Excavation1", bottom = 683 / 1024 },
     [910011] = { image = DM .. "Dalaran1", bottom = 683 / 1024 },
     [910012] = { image = DM .. "Dalaran2", bottom = 683 / 1024 },
+    [910021] = { image = DM .. "Drowned1", bottom = 683 / 1024 },
+    [910022] = { image = DM .. "Drowned2", bottom = 683 / 1024 },
+    [910031] = { image = DM .. "Kroldok1", bottom = 683 / 1024 },
+    [910041] = { image = DM .. "Shaper1", bottom = 683 / 1024 },
+    [910051] = { image = DM .. "Alcaz1", bottom = 683 / 1024 },
+    [910052] = { image = DM .. "Alcaz2", bottom = 683 / 1024 },
+    [910061] = { image = DM .. "Blackmaw1", bottom = 683 / 1024 },
+    [910062] = { image = DM .. "Blackmaw2", bottom = 683 / 1024 },
+    [910063] = { image = DM .. "Blackmaw3", bottom = 683 / 1024 },
+    [910064] = { image = DM .. "Blackmaw4", bottom = 683 / 1024 },
+    [910065] = { image = DM .. "Blackmaw5", bottom = 683 / 1024 },
+    [910066] = { image = DM .. "Blackmaw6", bottom = 683 / 1024 },
+    [2999] = { image = DM .. "Lordaeron1", bottom = 683 / 1024 },
+    [3065] = { image = DM .. "Thanes1", bottom = 683 / 1024 },
     [213] = { seq = 449736 },
     [219] = { seq = 449820 },
     [220] = { seq = 452514 },
@@ -60,6 +74,4 @@ FDJ.Charts = {
     [316] = { seq = 448298 },
     [317] = { seq = 448322 },
     [318] = { seq = 448334 },
-    [2999] = { wide = 3, zoom = 2.33, shiftX = 0.69, shiftY = 0.42, tiles = {7255730,7255736,7255742,7255748,7255754,7255760} },
-    [3065] = { wide = 4, zoom = 1.67, shiftX = 0.83, shiftY = 0.74, tiles = {7726080,7726086,7726092,7726098,7726134,7726140,7726146,7726152,7726188,7726194,7726200,7726206} },
 }

@@ -1,5 +1,5 @@
 local Addon = FojjiCoreNS
-if not (Addon and Addon.IsForever) then return end
+if not (Addon and Addon.IsForever and Addon.ForeverModules ~= false) then return end
 local FDJ = Addon.DJ
 
 local Kit = FDJ.Kit
@@ -60,6 +60,7 @@ function FDJ:Shutdown()
         self.Pocket and self.Pocket.Apply,
         self.SpellRanks and self.SpellRanks.HideAll,
         self.Journal and self.Journal.HideWindow,
+        self.GoldRate and self.GoldRate.Stop,
     }) do
         pcall(fn)
     end
@@ -99,13 +100,18 @@ function FDJ:MapAnyOn()
     return false
 end
 
+if Addon.Tooltips then
+    Addon.Tooltips.Register({ key = "djSources", group = "Items", order = 30, label = "Item drop location",
+        get = function() return FDJ.db and FDJ:Option("tooltips") end, set = function(on) FDJ:SetOption("tooltips", on) end })
+end
+
 local function hookTooltips()
     if not (TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and Enum.TooltipDataType) then return end
     TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tooltip, data)
         if not FDJ:Option("tooltips") or tooltip ~= GameTooltip and tooltip ~= ItemRefTooltip then return end
         local itemID = data and data.id
         if type(itemID) ~= "number" or FDJ.Secret(itemID) then return end
-        addSources(tooltip, itemID)
+        pcall(addSources, tooltip, itemID)
     end)
 end
 
@@ -175,7 +181,7 @@ local function findMaps(query)
             local info = C_Map.GetMapInfo(mapID)
             local name = info and info.name
             local hit
-            if name and not FDJ.Secret(name) then
+            if not FDJ.Secret(name) and name then
                 if instances then
                     hit = mapID >= 2400 and (info.mapType == 4 or info.mapType == 5 or info.mapType == 6)
                 else
@@ -196,6 +202,90 @@ local function findMaps(query)
     step()
 end
 
+local function raidNotes()
+    FDJ.db.raidNotes = FDJ.db.raidNotes or {}
+    return FDJ.db.raidNotes
+end
+local function keepNote(line)
+    local list = raidNotes()
+    for _, old in ipairs(list) do if old == line then FDJ.Print(line) return end end
+    list[#list + 1] = line
+    FDJ.Print(line)
+end
+local faceModel
+local function noteFace()
+    if not (UnitExists and UnitExists("target")) then
+        FDJ.Print("Target the boss, then type |cffffffff/fc dj face|r.")
+        return
+    end
+    local name, level, guid = UnitName("target"), UnitLevel("target"), UnitGUID("target")
+    if FDJ.Secret(name) or FDJ.Secret(guid) or FDJ.Secret(level) or type(name) ~= "string" or type(guid) ~= "string" then
+        FDJ.Print("The game is hiding this target's details right now. Try again out of combat.")
+        return
+    end
+    local _, _, _, _, _, npc = strsplit("-", guid)
+    npc = tonumber(npc)
+    if not faceModel then
+        local ok, model = pcall(CreateFrame, "PlayerModel", nil, UIParent)
+        if ok and model then
+            model:SetSize(4, 4)
+            model:SetPoint("BOTTOMRIGHT", UIParent, "TOPLEFT", -40, 40)
+            faceModel = model
+        end
+    end
+    local function finish(display)
+        if type(display) ~= "number" or FDJ.Secret(display) or display <= 0 then display = nil end
+        keepNote(("boss; %s; level %s; npc %s; display %s"):format(name, (type(level) == "number" and level > 0) and tostring(level) or "??",
+            npc and tostring(npc) or "?", display and tostring(display) or "?"))
+    end
+    if not (faceModel and faceModel.SetUnit and faceModel.GetDisplayInfo) then finish(nil) return end
+    faceModel:Show()
+    local set = pcall(faceModel.SetUnit, faceModel, "target")
+    if not set then faceModel:Hide() finish(nil) return end
+    C_Timer.After(0.4, function()
+        local ok, display = pcall(faceModel.GetDisplayInfo, faceModel)
+        if faceModel.ClearModel then pcall(faceModel.ClearModel, faceModel) end
+        faceModel:Hide()
+        finish(ok and display or nil)
+    end)
+end
+local function noteLoot()
+    local n = GetNumLootItems and GetNumLootItems() or 0
+    if n == 0 or not GetLootSlotLink then
+        FDJ.Print("Open the boss's loot window, then type |cffffffff/fc dj loot|r.")
+        return
+    end
+    local from = UnitExists and UnitExists("target") and UnitName("target") or nil
+    if type(from) ~= "string" or FDJ.Secret(from) then from = "?" end
+    local found = 0
+    for i = 1, n do
+        local link = GetLootSlotLink(i)
+        if type(link) == "string" and not FDJ.Secret(link) then
+            local id = tonumber(link:match("item:(%d+)"))
+            local item = link:match("%[(.-)%]")
+            if id then
+                found = found + 1
+                keepNote(("loot; %s; item %d; %s"):format(from, id, item or "?"))
+            end
+        end
+    end
+    if found == 0 then FDJ.Print("No items in the loot window.") end
+end
+local function showNotes(arg)
+    if arg == "clear" then
+        FDJ.db.raidNotes = {}
+        FDJ.Print("Raid notes cleared.")
+        return
+    end
+    local list = raidNotes()
+    if #list == 0 then
+        FDJ.Print("No raid notes yet.")
+        return
+    end
+    local K = Addon.UIKit
+    if K and K.CopyBox then K.CopyBox("Raid notes", table.concat(list, "\n"), nil, true) else for _, line in ipairs(list) do FDJ.Print(line) end end
+end
+
 local function slash(msg)
     local cmd = (msg or ""):lower():match("^%s*(%S*)")
     if cmd == "" then
@@ -205,12 +295,18 @@ local function slash(msg)
         local d = FDJ.SuggestedDungeon()
         FDJ:Emit("FDJ_DOCK_DUNGEON", d)
         FDJ.Pins.OpenMap(FDJ.ZoneMap(d.zone))
+    elseif cmd == "gold" then
+        local G, Lev = FDJ.GoldRate, Addon.Levelling
+        if G and Lev then
+            if not G.Enabled() then G.SetMode("always") end
+            if Lev.ShowGold then Lev.ShowGold() else Lev.Show("XP") end
+        end
     elseif cmd == "quests" then
         FDJ.Journal.Open(FDJ.SuggestedDungeon(), "quests")
     elseif cmd == "import" then
         FDJ.RouteList.ImportDialog(function(route) FDJ.Journal.ShowRoute(route, false) end)
     elseif cmd == "backup" then
-        Kit.TextWindow(L.BACKUP, FDJ:BuildBackup(), nil, L.BACKUP_HINT)
+        FDJ.ShowBackup()
     elseif cmd == "restore" then
         restore()
     elseif cmd == "sync" then
@@ -220,22 +316,47 @@ local function slash(msg)
     elseif cmd == "bars" and FDJ.SpellRanks then
         local spell = (msg or ""):match("^%s*%S+%s+(.+)$")
         if spell then FDJ.SpellRanks.Explain(spell) else FDJ.SpellRanks.CheckBars() end
+    elseif cmd == "spellcheck" and FDJ.SpellRanks and FDJ.SpellRanks.CheckData then
+        FDJ.SpellRanks.CheckData((msg or ""):match("^%s*%S+%s+(.+)$"))
     elseif cmd == "findspell" and FDJ.SpellRanks and FDJ.SpellRanks.FindSpells then
         FDJ.SpellRanks.FindSpells((msg or ""):match("^%s*%S+%s+(.+)$"))
+    elseif cmd == "xpcheck" and FDJ.Levelling and FDJ.Levelling.Check then
+        FDJ.Levelling.Check()
+    elseif cmd == "xp" and FDJ.Levelling then
+        FDJ.Levelling.Toggle("XP")
+    elseif (cmd == "camp" or cmd == "campfire" or cmd == "campfires") and FDJ.Levelling then
+        FDJ.Levelling.Toggle("Camp")
     elseif cmd == "bar" then
         FDJ.Pocket.ToggleShown()
     elseif cmd == "findmap" then
         findMaps((msg or ""):match("^%s*%S+%s+(.+)$"))
+    elseif cmd == "face" then
+        noteFace()
+    elseif cmd == "loot" then
+        noteLoot()
+    elseif cmd == "notes" then
+        showNotes((msg or ""):lower():match("^%s*%S+%s+(%S+)"))
+    elseif cmd == "findscreen" then
+        local name = (msg or ""):match("^%s*%S+%s+(%S+)%s*$")
+        local J = FDJ.Journal
+        if not (J and J.ScreenFile) then return end
+        if name then
+            local id = J.ScreenFile(name) or J.ScreenFile("camelot160/main/" .. name)
+            FDJ.Print(name .. ": " .. (id and ("found, file " .. id) or "not found"))
+        else
+            for _, d in ipairs(FDJ.Raids or {}) do
+                local hit = J.RaidScreen(d)
+                FDJ.Print(d.name .. ": " .. (hit and (hit.name .. ", file " .. hit.id) or "no loading screen found"))
+            end
+        end
     elseif cmd == "sharepin" or cmd == "pin" then
         FDJ.Pins.Share()
     elseif cmd == "reset" then
         FDJ.Runs.Reset()
     elseif cmd == "settings" or cmd == "options" or cmd == "config" then
         FDJ.Journal.Settings()
-    elseif cmd == "off" or cmd == "disable" then
-        FDJ:SetEnabled(false)
-    elseif cmd == "on" or cmd == "enable" then
-        FDJ.Print("The Dungeon Journal is already on.")
+    elseif cmd == "off" or cmd == "disable" or cmd == "on" or cmd == "enable" then
+        FDJ.Print("Turn the Dungeon Journal on or off under /fc -> Modules.")
     else
         FDJ.Print(L.COMMANDS)
         for _, line in ipairs(L.HELP_LINES) do
@@ -244,9 +365,9 @@ local function slash(msg)
     end
 end
 
-function Addon.EmbedDungeonJournal(page)
+function Addon.EmbedDungeonJournal(page, top)
     local frame = CreateFrame("Frame", nil, page)
-    frame:SetPoint("TOPLEFT", 0, -54)
+    frame:SetPoint("TOPLEFT", 0, top or -54)
     frame:SetPoint("BOTTOMRIGHT", 0, 0)
     FDJ.Journal.Embed(frame)
     return frame
@@ -254,195 +375,84 @@ end
 
 function Addon.CreateDungeonJournalPage(page, UI)
     FDJ.SyncTheme()
-    local COLW = 300
-    local scroll = UI.Scroll(page)
-    scroll:SetPoint("TOPLEFT", 0, -50)
-    scroll:SetPoint("BOTTOMRIGHT", -18, 0)
-    local body = CreateFrame("Frame", nil, scroll)
-    body:SetSize(640, 900)
-    scroll:SetScrollChild(body)
-    scroll:SetScript("OnSizeChanged", function(_, width) body:SetWidth(width) end)
+    local K = Addon.UIKit
+    local g = K.Grid(page, -50, UI)
+    local function opt(key) return function() return FDJ.opt and FDJ.opt[key] end end
+    local function setOpt(key) return function(v) FDJ:SetOption(key, v) end end
 
-    local refreshers = {}
-    local y, cy = 0, { 0, 0 }
-    local function Section(title)
-        y = y + 12
-        local label = UI.Text(body, title, 12, "accent")
-        label:SetPoint("TOPLEFT", 0, -y)
-        local line = UI.Texture(body, "ARTWORK", "borderDim")
-        line:SetPoint("TOPLEFT", 0, -(y + 17))
-        line:SetPoint("TOPRIGHT", 0, -(y + 17))
-        line:SetHeight(1)
-        y = y + 26
-        cy[1], cy[2] = y, y
-    end
-    local function Put(col, widget, height, gap)
-        widget:SetPoint("TOPLEFT", body, "TOPLEFT", (col - 1) * (COLW + 24), -cy[col])
-        cy[col] = cy[col] + height + (gap or 6)
-    end
-    local function Done()
-        y = math.max(cy[1], cy[2]) + 6
-    end
-    local function Note(col, text)
-        local t = UI.Text(body, text, 10, "dim")
-        t:SetWidth(COLW)
-        t:SetJustifyH("LEFT")
-        t:SetWordWrap(true)
-        t:SetHeight(28)
-        Put(col, t, 28, 10)
-    end
-    local function Toggle(col, text, note, get, set)
-        local box = UI.Checkbox(body, text, function(value) set(value) end)
-        box:SetWidth(COLW)
-        refreshers[#refreshers + 1] = function() box:SetChecked(get() and true or false) end
-        Put(col, box, 22, note and 2 or 8)
-        if note then Note(col, note) end
-    end
-    local function Option(col, text, note, key)
-        Toggle(col, text, note, function() return FDJ.opt and FDJ.opt[key] end, function(value) FDJ:SetOption(key, value) end)
-    end
-    local function Action(col, text, note, fn)
-        local b = UI.Button(body, text, 200)
-        b:SetScript("OnClick", fn)
-        Put(col, b, 26, note and 2 or 8)
-        if note then Note(col, note) end
-    end
+    g:Section("Journal")
+    g:Toggle("Open the journal at a dungeon for my level", opt("autoDungeon"), setOpt("autoDungeon"),
+        "Instead of where you left it. Inside a dungeon it always opens at that dungeon.")
+    g:Column()
+    local keyRow = g:Button("Key to open it", "", function()
+        if FojjiCore and FojjiCore.ToggleOptions then FojjiCore:ToggleOptions("keybinds") end
+    end, 120, "Click to change it on the Keybindings page.", "icon-key")
 
-    local rest = {}
-    Section("Dungeon Journal")
-    Toggle(1, "Disable Dungeon Journal and all features.", nil,
-        function() return FDJ.db and FDJ.db.options.enabled == false end,
-        function(value) FDJ:SetEnabled(not value) end)
-    local reloadBtn = UI.Button(body, "Reload UI", 140)
-    reloadBtn:SetScript("OnClick", function() ReloadUI() end)
-    Put(2, reloadBtn, 26, 2)
-    Done()
-    local function collectRest()
-        local all = { body:GetChildren() }
-        for _, r in ipairs({ body:GetRegions() }) do all[#all + 1] = r end
-        return all
-    end
-    local before = {}
-    for _, w in ipairs(collectRest()) do before[w] = true end
+    g:Section("World map")
+    g:Toggle("Show dungeon entrances", opt("entrances"), setOpt("entrances"))
+    g:Toggle("Show the dock on the world map", opt("dock"), setOpt("dock"))
+    g:Toggle("Dock follows the zone I'm viewing", opt("dockFollow"), setOpt("dockFollow"))
+    g:Button("Hide everything FojjiCore adds to the map", "Hide all", function() FDJ:MapOff() end, 120, nil, "icon-eye")
+    g:Column()
+    g:Toggle("Show the dungeon map inside dungeons", opt("instanceMap"), setOpt("instanceMap"))
+    g:Toggle("Show the dungeon map button", opt("mapButton"), setOpt("mapButton"))
+    g:Toggle("Show the routes button", opt("routesButton"), setOpt("routesButton"))
 
-    Section("World map")
-    Option(1, "Dungeon entrances", nil, "entrances")
-    Option(1, "Dungeon map inside dungeons", nil, "instanceMap")
-    Option(1, "Dungeon map button", nil, "mapButton")
-    Option(2, "World map dock", nil, "dock")
-    Option(2, "Dock follows the map zone", nil, "dockFollow")
-    Option(2, "Routes button", nil, "routesButton")
-    Done()
-    cy[1], cy[2] = y, y
-    local mapOff = UI.Button(body, "Hide all on the map", 200)
-    mapOff:SetScript("OnClick", function() FDJ:MapOff() end)
-    Put(1, mapOff, 26, 2)
-    Done()
-
-    Section("Popout bar")
-    do
-        local seg = Kit.Segmented(body, { { "always", L.POCKET_ALWAYS }, { "group", L.POCKET_GROUP }, { "dungeon", L.POCKET_DUNGEON }, { "never", L.POCKET_NEVER } }, function(key)
-            FDJ:SetOption("pocketWhen", key)
-        end)
-        seg:SetSize(COLW + 80, 24)
-        Put(1, seg, 24, 4)
-        refreshers[#refreshers + 1] = function() seg:Select(FDJ.opt and FDJ.opt.pocketWhen or "dungeon", true) end
-    end
-    Done()
-    cy[1], cy[2] = y, y
-    do
-        local row = CreateFrame("Frame", nil, body)
-        row:SetSize(COLW * 2, 24)
-        local label = UI.Text(row, L.POCKET_DIR, 12, "text")
-        label:SetPoint("LEFT")
-        local dir = Kit.Segmented(row, { { "up", L.POCKET_UP }, { "down", L.POCKET_DOWN } }, function(key)
-            FDJ:SetOption("pocketDir", key)
-        end)
-        dir:SetSize(200, 24)
-        dir:SetPoint("LEFT", label, "RIGHT", 12, 0)
-        Put(1, row, 24, 4)
-        refreshers[#refreshers + 1] = function() dir:Select(FDJ.opt and FDJ.opt.pocketDir or "up", true) end
-    end
-    Option(1, L.POCKET_ANCHOR, nil, "pocketAnchor")
-    Done()
-
-    Section("Shortcut")
-    do
-        local row = CreateFrame("Frame", nil, body)
-        row:SetSize(COLW * 2, 26)
-        local label = UI.Text(row, "Open the journal", 12, "text")
-        label:SetPoint("LEFT")
-        local b = UI.Button(row, "", 150)
-        b:SetPoint("LEFT", label, "RIGHT", 12, 0)
-        local hint = UI.Text(row, "", 10, "dim")
-        hint:SetPoint("LEFT", b, "RIGHT", 10, 0)
-        local function show()
-            local key = FDJ.db and FDJ.db.options.journalKey or ""
-            b.label:SetText(key ~= "" and (GetBindingText and GetBindingText(key) or key) or "Not set")
-            hint:SetText(b.waiting and "Press a key (Esc cancels, Backspace clears)" or "Click to change")
+    g:Section("Popout bar")
+    -- the same as the Group XP window's setting: when it shows, plus an eye to show or hide it right now
+    local WHEN = { "always", "group", "dungeon", "never" }
+    local barRow = g:Segment("Show the bar", { L.POCKET_ALWAYS, L.POCKET_GROUP, L.POCKET_DUNGEON, L.POCKET_NEVER },
+        function()
+            local w = FDJ.opt and FDJ.opt.pocketWhen or "dungeon"
+            for i, k in ipairs(WHEN) do if k == w then return i end end
+            return 3
+        end,
+        function(i) FDJ:SetOption("pocketWhen", WHEN[i]) end, 320)
+    if FDJ.Pocket and FDJ.Pocket.ToggleShown then
+        local eye = K.Button(barRow, "", 28, 28, nil, "icon-eye")
+        eye:SetPoint("RIGHT", barRow.control, "LEFT", -6, 0)
+        barRow.label:SetPoint("RIGHT", eye, "LEFT", -8, 0)
+        local function paintEye()
+            local shown = FDJ.Pocket.IsShown and FDJ.Pocket.IsShown()
+            eye:SetKind(shown and "primary" or "ghost")
         end
-        b:SetScript("OnClick", function(self)
-            self.waiting = true
-            self.label:SetText("...")
-            show()
-            self.label:SetText("Press a key")
-            self:EnableKeyboard(true)
+        eye:SetScript("OnClick", function()
+            FDJ.Pocket.ToggleShown()
+            C_Timer.After(0.05, function() paintEye() g:Refresh() end)
         end)
-        b:SetScript("OnKeyDown", function(self, key)
-            if not self.waiting then return end
-            if key == "LSHIFT" or key == "RSHIFT" or key == "LCTRL" or key == "RCTRL" or key == "LALT" or key == "RALT" then return end
-            self.waiting = nil
-            self:EnableKeyboard(false)
-            if key ~= "ESCAPE" then
-                if key == "BACKSPACE" or key == "DELETE" then
-                    key = ""
-                else
-                    key = (IsAltKeyDown() and "ALT-" or "") .. (IsControlKeyDown() and "CTRL-" or "") .. (IsShiftKeyDown() and "SHIFT-" or "") .. key
-                end
-                FDJ:SetOption("journalKey", key)
-                FDJ.ApplyJournalKey()
-            end
-            show()
-        end)
-        b:EnableKeyboard(false)
-        refreshers[#refreshers + 1] = show
-        Put(1, row, 26, 8)
+        K.Tip(eye, "Show it now", "Shows or hides the bar right now.")
+        g.refresh[#g.refresh + 1] = paintEye
     end
-    Done()
+    g:Toggle(L.POCKET_ANCHOR, opt("pocketAnchor"), setOpt("pocketAnchor"))
+    g:Column()
+    local DIR = { "up", "down" }
+    g:Segment("Popout grow direction", { L.POCKET_UP, L.POCKET_DOWN },
+        function() return (FDJ.opt and FDJ.opt.pocketDir) == "down" and 2 or 1 end,
+        function(i) FDJ:SetOption("pocketDir", DIR[i]) end, 160)
 
-    Section("Loot")
-    Option(1, "Item tooltip sources", nil, "tooltips")
-    Option(2, "Wishlist drop alerts", nil, "alerts")
-    Done()
+    g:Section("Loot and party")
+    g:Toggle("Alert me when a wishlist item drops", opt("alerts"), setOpt("alerts"))
+    g:Column()
+    g:Toggle("Share my quest progress with my party", opt("partySync"), setOpt("partySync"))
+    g:Toggle("Share my clear times with my guild", opt("clearShare"), setOpt("clearShare"))
 
-    Section("Party")
-    Option(1, "Share quest progress with party", nil, "partySync")
-    Done()
-
-    Section(L.OPT_CARD_DATA)
-    Action(1, L.BACKUP, nil, function() Kit.TextWindow(L.BACKUP, FDJ:BuildBackup(), nil, L.BACKUP_HINT) end)
-    Action(1, L.RESTORE, nil, restore)
-    Action(2, L.FORGET_ALL_SPOTS, nil, function()
+    g:Section(L.OPT_CARD_DATA)
+    g:Button("Back up the journal", L.BACKUP, function() FDJ.ShowBackup() end, 120, nil, "icon-export")
+    g:Button("Restore from a backup", L.RESTORE, restore, 120, nil, "icon-import")
+    g:Column()
+    g:Button("Forget learnt quest locations", "Forget", function()
         Kit.Confirm(L.FORGET_ALL_SPOTS_Q, function()
             wipe(FDJ.db.spots)
             FDJ:Emit("FDJ_SPOTS")
         end)
-    end)
-    Done()
-    local fullHeight = y + 20
-    for _, w in ipairs(collectRest()) do
-        if not before[w] then rest[#rest + 1] = w end
-    end
-    body:SetHeight(fullHeight)
+    end, 120, nil, "icon-trash")
 
-    local function refresh()
-        for _, fn in ipairs(refreshers) do fn() end
-        local on = FDJ.db and FDJ.db.options.enabled ~= false
-        local live = not FDJ.off
-        for _, w in ipairs(rest) do w:SetAlpha((on and live) and 1 or 0.4) end
-        local pending = (on and FDJ.off) or (not on and not FDJ.off) or FDJ.reloadPending
-        reloadBtn:SetShown(pending and true or false)
+    g.refresh[#g.refresh + 1] = function()
+        local k = FDJ.db and FDJ.db.options.journalKey or ""
+        keyRow.control.label:SetText(k ~= "" and ("|cffffffff" .. (GetBindingText and GetBindingText(k) or k) .. "|r") or "|cff8a8f98Not set|r")
     end
+
+    local function refresh() g:Refresh() end
     FDJ.settingsRefresh = function() if page:IsVisible() then refresh() end end
     page:HookScript("OnShow", refresh)
     FDJ:On("FDJ_OPTION", function() if page:IsVisible() then refresh() end end)
@@ -491,4 +501,9 @@ function FDJ.ApplyJournalKey()
     if key and key ~= "" then SetOverrideBindingClick(keyButton, false, key, "FojjiCoreJournalKey") end
 end
 FDJ:On("PLAYER_LOGIN", function() FDJ.ApplyJournalKey() end)
+if Addon.Keybinds then
+    Addon.Keybinds.Register({ id = "journal", label = "Dungeon Journal", group = "Windows", groupOrder = 1, order = 20,
+        get = function() return FDJ.db and FDJ.db.options.journalKey or "SHIFT-J" end,
+        set = function(key) FDJ:SetOption("journalKey", key) FDJ.ApplyJournalKey() end })
+end
 FDJ:On("PLAYER_REGEN_ENABLED", function() if keyPending then FDJ.ApplyJournalKey() end end)

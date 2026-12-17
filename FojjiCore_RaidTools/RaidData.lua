@@ -11,7 +11,7 @@ local NOTE = "NOTE"
 
 local function say(msg) if Addon.Print then Addon.Print(msg) else print("FojjiCore: " .. msg) end end
 local function trim(s) return ((s or ""):gsub("^%s+", ""):gsub("%s+$", "")) end
-local function readable(v) if v == nil or (issecretvalue and issecretvalue(v)) then return nil end return v end
+local function readable(v) if issecretvalue and issecretvalue(v) then return nil end return v end
 local function me() return (UnitName("player")) end
 local function shortName(n) return ((strsplit("-", n or ""))) end
 
@@ -271,11 +271,19 @@ end
 
 local outbox, pumping = {}, false
 local function pump()
-    local msg = table.remove(outbox, 1)
+    local msg = outbox[1]
     if not msg then pumping = false return end
     local send = (C_ChatInfo and C_ChatInfo.SendAddonMessage) or SendAddonMessage
-    if send then pcall(send, PREFIX, msg[1], msg[2]) end
-    C_Timer.After(0.12, pump)
+    local throttled = false
+    if send then
+        local ok, r = pcall(send, PREFIX, msg[1], msg[2], msg[3])
+        local E = Enum and Enum.SendAddonMessageResult
+        -- the game holds back bursts: send the same chunk again a moment later instead of losing it
+        throttled = ok and (r == false or (E and (r == E.AddonMessageThrottle or r == E.ChannelThrottle))) and true or false
+    end
+    msg.tries = (msg.tries or 0) + 1
+    if not throttled or msg.tries > 20 then table.remove(outbox, 1) end
+    C_Timer.After(throttled and 1 or 0.12, pump)
 end
 local function queue(text, ch)
     outbox[#outbox + 1] = { text, ch }
@@ -296,6 +304,10 @@ function RD:Send(pack, quiet)
     local id = tostring(math.random(1000, 9999))
     local size = 220
     local n = math.max(1, math.ceil(#body / size))
+    if n > 200 then
+        if not quiet then say("Too much raid data to send.") end
+        return false
+    end
     for i = 1, n do
         queue(("D%s:%d:%d:%s"):format(id, i, n, body:sub((i - 1) * size + 1, i * size)), ch)
     end
@@ -315,20 +327,38 @@ function RD:Request()
     if ch then queue("R", ch) end
 end
 
-local function senderAllowed(sender)
+-- Forever may omit the space in an addon sender. Compare the whole name,
+-- never a first name that several members of the group could share.
+local function memberKey(name)
+    if type(name) ~= "string" then return end
+    return (shortName(name):gsub("%s", "")):lower()
+end
+
+function RD.IsOfficer(sender, leaderOnly)
+    local key = memberKey(sender)
+    if not key or key == "" then return false end
     if not IsInRaid() then
-        return UnitIsGroupLeader and UnitIsGroupLeader(sender) or false
+        if not UnitIsGroupLeader then return false end
+        if not Addon.IsForever then
+            return readable(UnitIsGroupLeader(sender)) or readable(UnitIsGroupLeader(shortName(sender))) or false
+        end
+        for i = 1, GetNumSubgroupMembers() do
+            local unit = "party" .. i
+            if memberKey(Addon.FullName(unit)) == key then return readable(UnitIsGroupLeader(unit)) or false end
+        end
+        return false
     end
-    local short = shortName(sender)
     for i = 1, GetNumGroupMembers() do
         local name, rank = GetRaidRosterInfo(i)
-        name = readable(name)
-        if name and shortName(name) == short then return (rank or 0) >= 1 end
+        if memberKey(readable(name)) == key then
+            rank = readable(rank)
+            return type(rank) == "number" and rank >= (leaderOnly and 2 or 1)
+        end
     end
     return false
 end
 
-local inbox = {}
+local receivePart = Addon.NewMessageInbox(20, 60)
 local function receive(sender, body)
     local pack, values = deserialize(body)
     if not pack then return end
@@ -346,16 +376,18 @@ local lastAnswer = 0
 local comm = CreateFrame("Frame")
 comm:RegisterEvent("CHAT_MSG_ADDON")
 comm:RegisterEvent("GROUP_JOINED")
-comm:SetScript("OnEvent", function(_, event, prefix, msg, _, sender)
+comm:SetScript("OnEvent", function(_, event, prefix, msg, channel, sender)
+    if Addon.Hidden and Addon.Hidden.raiddata then return end
     if event == "GROUP_JOINED" then
         C_Timer.After(6, function() if IsInRaid() then RD:Request() end end)
         return
     end
     if (issecretvalue and issecretvalue(prefix)) or prefix ~= PREFIX then return end
-    msg, sender = readable(msg), readable(sender)
-    if not (msg and sender) then return end
+    msg, sender, channel = readable(msg), readable(sender), readable(channel)
+    if type(msg) ~= "string" or type(sender) ~= "string" then return end
+    if not (channel == "RAID" or channel == "PARTY" or channel == "INSTANCE_CHAT") then return end
     local short = shortName(sender)
-    if short == me() then return end
+    if memberKey(short) == memberKey(Addon.FullName("player")) then return end
     if msg == "R" then
         if not (UnitIsGroupLeader and UnitIsGroupLeader("player")) or GetTime() - lastAnswer < 10 then return end
         lastAnswer = GetTime()
@@ -365,15 +397,12 @@ comm:SetScript("OnEvent", function(_, event, prefix, msg, _, sender)
         return
     end
     local id, i, n, rest = msg:match("^D(%d+):(%d+):(%d+):(.*)$")
-    if not id or not senderAllowed(sender) then return end
+    if not id or not RD.IsOfficer(sender) then return end
     i, n = tonumber(i), tonumber(n)
-    local box = inbox[sender .. id]
-    if not box then box = { parts = {}, got = 0 }; inbox[sender .. id] = box end
-    if not box.parts[i] then box.parts[i] = rest; box.got = box.got + 1 end
-    if box.got >= n then
-        inbox[sender .. id] = nil
-        receive(short, table.concat(box.parts))
-    end
+    if not (i and n) or n < 1 or n > 200 or i < 1 or i > n then return end
+    local key = channel .. ":" .. sender .. ":" .. id
+    local body = receivePart(key, i, n, rest)
+    if body then receive(short, body) end
 end)
 
 local RP = FojjiCore.RaidPacks

@@ -7,7 +7,7 @@ local UI = {}
 Addon.SRUI = UI
 
 local TEX = "Interface\\AddOns\\FojjiCore\\textures\\Speedrun\\"
-local BASE_FONT = "Interface\\AddOns\\FojjiCore\\font\\Numen.ttf"
+local BASE_FONT = "Interface\\AddOns\\FojjiCore\\font\\Expressway.ttf"
 local WIDE = Addon.WideFont
 local STATUS_H, FOOT_H = 14, 14
 
@@ -49,7 +49,7 @@ local function FontPath(name)
 end
 
 local function SetFont(fontString, path, size, flags)
-    if fontString:SetFont(path, size, flags or "") == false then fontString:SetFont(STANDARD_TEXT_FONT, size, flags or "") end
+    Addon.UIKit.Type(fontString, size, nil, path, flags)
 end
 
 local Tip = {}
@@ -69,9 +69,9 @@ local function BuildTip()
     for _, spec in ipairs({ { "TOPLEFT", "TOPRIGHT", true }, { "BOTTOMLEFT", "BOTTOMRIGHT", true }, { "TOPLEFT", "BOTTOMLEFT" }, { "TOPRIGHT", "BOTTOMRIGHT" } }) do
         local edge = Tex(t, "BORDER", 1, 1, 1, 0.5)
         edge:SetPoint(spec[1]); edge:SetPoint(spec[2])
-        if spec[3] then edge:SetHeight(1) else edge:SetWidth(1) end
         t.edges[#t.edges + 1] = edge
     end
+    Addon.UIKit.Edges(unpack(t.edges))
     t.title = Addon.Localize(t:CreateFontString(nil, "OVERLAY"))
     t.title:SetPoint("TOPLEFT", 10, -8)
     t.lines = {}
@@ -281,7 +281,7 @@ local function GetRow(index)
     row.stripe:SetPoint("TOPLEFT"); row.stripe:SetPoint("BOTTOMLEFT"); row.stripe:SetWidth(2)
     row.icon = row:CreateTexture(nil, "ARTWORK")
     row.icon:SetPoint("LEFT", 5, 0)
-    row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    Addon.UIKit.Crop(row.icon)
     row.delta = row:CreateFontString(nil, "OVERLAY")
     row.delta:SetPoint("RIGHT", -5, 0)
     row.delta:SetJustifyH("RIGHT")
@@ -300,24 +300,35 @@ local function StyleRow(row, db, rowHeight)
     local path = FontPath(db.font)
     local size = db.textSize
     SetFont(row.name, path, size); SetFont(row.time, path, size); SetFont(row.delta, path, size); SetFont(row.att, path, size - 1)
+    row.nameKey = nil
     local icon = math.max(8, rowHeight - 4)
     row.icon:SetSize(icon, icon)
     row.icon:SetShown(db.icons)
     local charW = size * 0.62
     row.delta:SetWidth(db.deltas and math.floor(charW * 5.4) or 1)
     row.delta:SetShown(db.deltas)
-    row.time:SetWidth(math.floor(charW * 5.2))
+    row.timeBase = math.floor(charW * 5.2)
+    row.time:SetWidth(row.timeBase)
     row.time:ClearAllPoints()
     if db.deltas then row.time:SetPoint("RIGHT", row.delta, "LEFT", -3, 0) else row.time:SetPoint("RIGHT", -5, 0) end
     row.att:ClearAllPoints()
     row.att:SetPoint("RIGHT", row.time, "LEFT", -3, 0)
-    row.att:SetWidth(math.floor(charW * 2.6))
+    row.att:SetWidth(math.floor(charW * 3.4))
     row.name:ClearAllPoints()
     if db.icons then row.name:SetPoint("LEFT", row.icon, "RIGHT", 4, 0) else row.name:SetPoint("LEFT", 8, 0) end
     row.name:SetPoint("RIGHT", row.att, "LEFT", -2, 0)
 end
 
 local function Set(fontString, color, text)
+    fontString:SetTextColor(color[1], color[2], color[3])
+    fontString:SetText(text)
+end
+
+-- the live timer ticks 20 times a second but its text only changes once a second (or tenth);
+-- skip the font work when nothing visible changed
+local function SetLive(fontString, color, text)
+    if fontString.liveText == text and fontString.liveColor == color then return end
+    fontString.liveText, fontString.liveColor = text, color
     fontString:SetTextColor(color[1], color[2], color[3])
     fontString:SetText(text)
 end
@@ -337,8 +348,7 @@ end
 local function LastDelta()
     local run = SR.run
     if not run then return end
-    local last
-    for _, id in ipairs(run.order) do last = id end
+    local last = run.order[#run.order]
     return last and SR:GetDelta(last)
 end
 
@@ -358,20 +368,61 @@ function UI.UpdateLive()
         local d = LastDelta()
         if d then color = d <= 0 and pal.good or pal.bad end
     end
-    Set(frame.timer, color, SR.FormatTime(SR:GetElapsed(), db.decimals))
+    SetLive(frame.timer, color, SR.FormatTime(SR:GetElapsed(), db.decimals))
 
     local engaged = SR.engaged
     if engagedRow and engaged then
-        engagedRow.time:SetText(SR.FormatTime(GetTime() - engaged.startTime, 0))
+        local text = SR.FormatTime(GetTime() - engaged.startTime, 0)
+        if engagedRow.liveTime ~= text then
+            engagedRow.liveTime = text
+            engagedRow.time:SetText(text)
+        end
+    end
+end
+
+-- several changes in a row (a pull, a split, a roster update) used to each rebuild the whole tracker;
+-- now they're gathered and the tracker is redrawn once on the next frame
+local updateQueued
+function UI.RequestUpdate()
+    if updateQueued then return end
+    updateQueued = true
+    C_Timer.After(0, function()
+        updateQueued = nil
+        UI.Update()
+    end)
+end
+
+local function tick(self, dt)
+    self.liveElapsed = (self.liveElapsed or 0) + dt
+    if self.liveElapsed < 0.05 then return end
+    self.liveElapsed = 0
+    UI.UpdateLive()
+end
+
+-- Zone, roster and setting changes already request a layout. The only timed
+-- visibility change is a stopped or finished run reaching its hide delay.
+local expiry
+local function watchRun(show, db)
+    if expiry then expiry:Cancel(); expiry = nil end
+    frame:SetScript("OnUpdate", show and (SR.state == "running" or SR.engaged) and tick or nil)
+    local run = SR.run
+    if show and not SR.preview and run and run.endedAt and db.hideAfterFinish > 0 then
+        local remaining = run.endedAt + db.hideAfterFinish - GetTime()
+        expiry = C_Timer.NewTimer(math.max(0, remaining) + 0.05, function()
+            expiry = nil
+            UI.Update()
+        end)
     end
 end
 
 function UI.Update()
     if not frame then return end
     frame.drawnStill = nil
+    frame.timer.liveText = nil
     local db = SR:GetStore()
     local show = SR:ShouldShow()
     frame:SetShown(show)
+    watchRun(show, db)
     if not show then return end
     local ar, ag, ab = UI.Accent(db)
     local pal = Palette(db)
@@ -386,12 +437,18 @@ function UI.Update()
         end
         appliedScale, appliedGrow = db.scale, db.growUp
         frame:SetScale(db.scale)
+        for i, edge in ipairs(frame.edges or {}) do Addon.UIKit.PixelLine(edge, i > 2) end
+        if frame.fcRule then Addon.UIKit.PixelLine(frame.fcRule) end
         ApplyPosition()
     end
     frame:SetAlpha(db.alpha)
     frame:SetWidth(db.width)
-    frame.bg:SetColorTexture(C.bg[1], C.bg[2], C.bg[3], db.bgAlpha)
+    local bgc = type(db.bgColor) == "table" and db.bgColor or C.bg
+    local hc = type(db.headerColor) == "table" and db.headerColor or C.header
+    frame.bg:SetColorTexture(bgc[1], bgc[2], bgc[3], db.bgAlpha)
+    frame.barBG:SetColorTexture(hc[1], hc[2], hc[3], db.headerAlpha or 1)
     for _, edge in ipairs(frame.edges) do edge:SetShown(db.border and not frame.nativeChrome) end
+    if frame.nativeChrome then frame.nativeChrome:SetShown(db.border and true or false) end
     for _, entry in ipairs(accentTextures) do entry.tex:SetColorTexture(ar, ag, ab, entry.alpha) end
 
     local textPath = FontPath(db.font)
@@ -403,7 +460,7 @@ function UI.Update()
     SetFont(frame.foot, textPath, db.textSize - 1, "")
     SetFont(frame.footRight, textPath, db.textSize - 1, "")
 
-    local snap = SR:GetSnapshot()
+    local snap = SR:GetSnapshot(db.order, db.showUnkilled)
     local state = SR.state
     local engaged = SR.engaged
 
@@ -440,22 +497,34 @@ function UI.Update()
             else Set(frame.statusRight, C.dim, "") end
         elseif state == "idle" then
             local hints = { manual = "press play", instance = "starts on entry", combat = "starts on combat", pull = "starts on pull", boss = "starts on boss" }
-            Set(frame.status, C.dim, snap.name and ("Ready - " .. (hints[db.startMode] or "")) or "No raid detected")
+            Set(frame.status, C.dim, snap.name and ("Ready - " .. (hints[db.startMode] or "")) or "No dungeon or raid")
             Set(frame.statusRight, C.dim, snap.refFinal and SR.FormatTime(snap.refFinal, 0) or "")
         elseif state == "running" then
             Set(frame.status, C.dim, snap.name or "")
             local d = LastDelta()
             if d then Set(frame.statusRight, d <= 0 and pal.good or pal.bad, SR.FormatDelta(d, db.decimals)) else Set(frame.statusRight, C.dim, "") end
         elseif state == "finished" then
-            Set(frame.status, snap.isPB and C.gold or pal.good, (snap.isPB and "Finished - new best!" or "Finished") .. (db.buttons and "  |cff8a8f98(tick to close)|r" or ""))
+            Set(frame.status, snap.isPB and C.gold or pal.good, (snap.isPB and "Finished - new best!" or "Finished") .. (db.buttons and "  |cff8a8f98(click the tick to close)|r" or ""))
             local d = snap.refFinal and (SR:GetElapsed() - snap.refFinal)
             if d and not snap.isPB then Set(frame.statusRight, d <= 0 and pal.good or pal.bad, SR.FormatDelta(d, db.decimals)) else Set(frame.statusRight, C.dim, "") end
         else
             Set(frame.status, C.dim, "Stopped"); Set(frame.statusRight, C.dim, "")
         end
+        local right = frame.statusRight:GetText()
+        local wide = not (right and right ~= "")
+        if frame.statusWide ~= wide then
+            frame.statusWide = wide
+            frame.status:ClearAllPoints()
+            frame.status:SetPoint("LEFT", 8, 0)
+            if wide then
+                frame.status:SetPoint("RIGHT", frame.statusFrame, "RIGHT", -8, 0)
+            else
+                frame.status:SetPoint("RIGHT", frame.statusFrame, "CENTER", 40, 0)
+            end
+        end
     end
 
-    local list = SR:GetRows(db.order, db.showUnkilled)
+    local list = snap.rows
     local total = #list
     local maxRows = db.maxRows > 0 and db.maxRows or total
     local visible = math.min(total, maxRows)
@@ -490,15 +559,22 @@ function UI.Update()
             row:SetPoint("TOPLEFT", frame.body, "TOPLEFT", 0, -(slot - 1) * rowHeight)
             row:SetPoint("TOPRIGHT", frame.body, "TOPRIGHT", db.growUp and 0 or 0, -(slot - 1) * rowHeight)
             row:SetHeight(rowHeight - 1)
-            local face = db.icons and Addon.BossPortrait and Addon.BossPortrait(info.id, info.name)
-            if face and SetPortraitTextureFromCreatureDisplayID and pcall(SetPortraitTextureFromCreatureDisplayID, row.icon, face) then
-                row.icon:SetTexCoord(0.15, 0.85, 0.15, 0.85)
-            else
-                row.icon:SetTexture(info.icon)
-                row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+            -- rendering a boss portrait is costly, so only redo it when the row shows a different boss
+            local face = db.icons and Addon.SRData and Addon.SRData.FaceFor(info.id, info.name)
+            local look = face and ("f" .. face) or ("i" .. tostring(info.icon))
+            if row.look ~= look then
+                row.look = look
+                if face and SetPortraitTextureFromCreatureDisplayID and pcall(SetPortraitTextureFromCreatureDisplayID, row.icon, face) then
+                    row.icon:SetTexCoord(0.15, 0.85, 0.15, 0.85)
+                else
+                    row.look = "i" .. tostring(info.icon)
+                    row.icon:SetTexture(info.icon)
+                    Addon.UIKit.Crop(row.icon)
+                end
             end
-            row.name:SetText(info.name .. (info.optional and " (opt)" or ""))
-            Set(row.att, C.dim, (db.attempts and (info.attempts or 0) > 1) and ("x" .. info.attempts) or "")
+            row.liveTime = nil
+            row.name:SetText(info.name .. (info.optional and " (optional)" or ""))
+            Set(row.att, C.dim, (db.attempts and (info.attempts or 0) > 1) and ("(" .. info.attempts .. ")") or "")
             local minimal = db.rowStyle == "minimal"
             if info.killed then
                 local behind = info.delta and info.delta > 0
@@ -536,6 +612,36 @@ function UI.Update()
         end
     end
 
+    do
+        local need = 0
+        for _, row in ipairs(rows) do
+            if row:IsShown() and row.time:GetText() and row.time:GetText() ~= "" then
+                local w = row.time.GetUnboundedStringWidth and row.time:GetUnboundedStringWidth() or row.time:GetStringWidth()
+                need = math.max(need, math.ceil(w or 0) + 2)
+            end
+        end
+        local fit = db.width
+        if math.abs(frame:GetWidth() - fit) > 0.5 then frame:SetWidth(fit) end
+        local path = FontPath(db.font)
+        for _, row in ipairs(rows) do
+            if row:IsShown() and row.timeBase then
+                row.time:SetWidth(math.max(row.timeBase, need))
+                local left = db.icons and (5 + row.icon:GetWidth() + 4) or 8
+                local right = row.att:GetWidth() + 5 + row.time:GetWidth() + (db.deltas and (3 + row.delta:GetWidth() + 5) or 5)
+                local room = math.max(10, fit - left - right - 2)
+                local key = (row.name:GetText() or "") .. "|" .. room .. "|" .. db.textSize .. "|" .. tostring(path)
+                if row.nameKey ~= key then
+                    row.nameKey = key
+                    SetFont(row.name, path, db.textSize)
+                    local nameW = row.name.GetUnboundedStringWidth and row.name:GetUnboundedStringWidth() or row.name:GetStringWidth()
+                    if (nameW or 0) > room then
+                        SetFont(row.name, path, math.max(6, math.floor(db.textSize * room / nameW)))
+                    end
+                end
+            end
+        end
+    end
+
     local scrolling = showList and total > visible
     frame.scrollTrack:SetShown(scrolling)
     frame.scrollThumb:SetShown(scrolling)
@@ -562,7 +668,7 @@ function UI.Update()
     end
 
     local pct = snap.bossCount > 0 and snap.killed / snap.bossCount or 0
-    frame.progress:SetWidth(math.max(0.001, (db.width - 2) * pct))
+    frame.progress:SetWidth(math.max(0.001, (frame:GetWidth() - 2) * pct))
     frame.progress:SetShown(pct > 0)
 
     local offset = 1
@@ -613,11 +719,9 @@ local function ContextEntries()
 end
 
 function UI.SetEnabled(enabled)
-    if UI.driver then UI.driver:Cancel() UI.driver = nil end
-    if enabled and frame then UI.StartDriver() end
     if not enabled then
         Tip.Hide()
-        if frame then frame:Hide() end
+        if frame then watchRun(false); frame:Hide() end
     else UI.Update() end
 end
 
@@ -628,7 +732,7 @@ function UI.Create()
     frame = CreateFrame("Frame", "FojjiSpeedrunFrame", UIParent)
     UI.frame = frame
     frame:SetFrameStrata("MEDIUM")
-    frame:SetClampedToScreen(true)
+    Addon.FreeWindow(frame)
     frame:SetMovable(true)
     frame:SetSize(db.width, 40)
     frame:Hide()
@@ -641,15 +745,16 @@ function UI.Create()
     for _, spec in ipairs({ { "TOPLEFT", "TOPRIGHT", true }, { "BOTTOMLEFT", "BOTTOMRIGHT", true }, { "TOPLEFT", "BOTTOMLEFT" }, { "TOPRIGHT", "BOTTOMRIGHT" } }) do
         local edge = AccentTex(frame, "BORDER", 0.5)
         edge:SetPoint(spec[1]); edge:SetPoint(spec[2])
-        if spec[3] then edge:SetHeight(1) else edge:SetWidth(1) end
         frame.edges[#frame.edges + 1] = edge
     end
+    Addon.UIKit.Edges(unpack(frame.edges))
 
     frame.bar = CreateFrame("Frame", nil, frame)
     frame.barBG = Tex(frame.bar, "BACKGROUND", C.header[1], C.header[2], C.header[3], 1)
     frame.barBG:SetAllPoints()
     local line = AccentTex(frame.bar, "ARTWORK", 0.8)
-    line:SetPoint("BOTTOMLEFT"); line:SetPoint("BOTTOMRIGHT"); line:SetHeight(1)
+    frame.fcRule = line
+    line:SetPoint("BOTTOMLEFT"); line:SetPoint("BOTTOMRIGHT"); Addon.UIKit.PixelLine(line)
     frame.progress = AccentTex(frame.bar, "OVERLAY", 1)
     frame.progress:SetPoint("BOTTOMLEFT"); frame.progress:SetHeight(2)
 
@@ -788,27 +893,11 @@ function UI.Create()
     frame.footRight = frame.footer:CreateFontString(nil, "OVERLAY")
     frame.footRight:SetPoint("RIGHT", -8, 0)
 
-    local acc = 0
-    frame:SetScript("OnUpdate", function(_, dt)
-        acc = acc + dt
-        if acc < 0.05 then return end
-        acc = 0
-        UI.UpdateLive()
-    end)
-
-    function UI.StartDriver()
-        if UI.driver then return end
-        UI.driver = C_Timer.NewTicker(1, function()
-            if frame:IsShown() ~= SR:ShouldShow() then UI.Update() end
-        end)
-    end
-    UI.StartDriver()
-
     SR:Subscribe(function(event, id)
         if event == "FOJJI_CORE_SPEEDRUN_SPLIT" then UI.followBoss = id end
         if event == "FOJJI_CORE_SPEEDRUN_RESET" or event == "FOJJI_CORE_SPEEDRUN_START" then scrollOffset = 0; UI.followBoss = nil end
     end)
-    SR.OnChanged = UI.Update
+    SR.OnChanged = UI.RequestUpdate
     UI.Update()
 end
 

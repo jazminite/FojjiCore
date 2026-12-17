@@ -3,24 +3,37 @@ local MESSAGE_PREFIX = "FojjiTimerAddon"
 
 C_ChatInfo.RegisterAddonMessagePrefix(MESSAGE_PREFIX)
 
-local frame = CreateFrame("Frame")
-frame:RegisterEvent("CHAT_MSG_ADDON_LOGGED")
-frame:SetScript("OnEvent", function(_, _, prefix, message, channel, sender)
-    if hasanysecretvalues(prefix, message, channel, sender) then return end
-    if prefix ~= MESSAGE_PREFIX or channel ~= "RAID" then return end
-
+local function handle(prefix, message, channel, sender)
     local command, value = strsplit(":", message)
     if command == "BREAK_CANCEL" then
-        Addon.AuraAPI.ScanEvents("FOJJI_CORE_BREAK_TIMER", prefix, message, channel, sender)
+        if Addon.AuraAPI then Addon.AuraAPI.ScanEvents("FOJJI_CORE_BREAK_TIMER", prefix, message, channel, sender) end
         Addon.Print(sender .. " cancelled the break timer.")
     elseif command == "BREAK" then
         local duration = tonumber(value)
         if duration and duration >= 1 and duration <= 3600 and duration % 1 == 0 then
-            Addon.AuraAPI.ScanEvents("FOJJI_CORE_BREAK_TIMER", prefix, message, channel, sender)
+            if Addon.AuraAPI then Addon.AuraAPI.ScanEvents("FOJJI_CORE_BREAK_TIMER", prefix, message, channel, sender) end
             Addon.Print(("%s started a break timer for %d:%02d."):format(sender, math.floor(duration / 60), duration % 60))
         end
     end
+end
+
+local frame = CreateFrame("Frame")
+frame:RegisterEvent("CHAT_MSG_ADDON_LOGGED")
+frame:SetScript("OnEvent", function(_, _, prefix, message, channel, sender)
+    if hasanysecretvalues and hasanysecretvalues(prefix, message, channel, sender) then return end
+    if prefix ~= MESSAGE_PREFIX or (channel ~= "RAID" and channel ~= "PARTY") then return end
+    if type(sender) ~= "string" then return end
+    -- "Name-Realm" isn't always a unit; the plain name is
+    local unit = Ambiguate and Ambiguate(sender, "none") or sender
+    if not (UnitIsGroupLeader(unit) or UnitIsGroupAssistant(unit)) then return end
+    sender = Ambiguate and Ambiguate(sender, "short") or sender
+    handle(prefix, message, channel, sender)
 end)
+
+local function bossMod()
+    local loaded = C_AddOns and C_AddOns.IsAddOnLoaded or IsAddOnLoaded
+    return loaded and (loaded("DBM-Core") or loaded("BigWigs") or loaded("BigWigs_Core")) or false
+end
 
 SLASH_FOJJIPULL1 = "/pull"
 
@@ -47,8 +60,10 @@ end
 SLASH_FOJJIBREAK1 = "/break"
 
 SlashCmdList["FOJJIBREAK"] = function(msg)
-    if not IsInRaid() or not (UnitIsGroupLeader("player") or UnitIsGroupAssistant("player")) then
-        Addon.Print("Only the raid leader or assistants can send a break timer.")
+    -- works in a raid (leader or assistants), a party (leader) or on your own
+    if IsInGroup() and not (UnitIsGroupLeader("player") or UnitIsGroupAssistant("player")) then
+        Addon.Print(IsInRaid() and "Only the raid leader or assistants can send a break timer."
+            or "Only the party leader can send a break timer.")
         return
     end
 
@@ -67,14 +82,28 @@ SlashCmdList["FOJJIBREAK"] = function(msg)
         message = ("BREAK:%d:%s"):format(minutes * 60 + seconds, UnitName("player"))
     end
 
-    local ok, result = pcall(C_ChatInfo.SendAddonMessageLogged, MESSAGE_PREFIX, message, "RAID")
+    if not IsInGroup() then
+        handle(MESSAGE_PREFIX, message, "SOLO", UnitName("player"))
+        return
+    end
+    local channel = IsInRaid() and "RAID" or "PARTY"
+    local ok, result = pcall(C_ChatInfo.SendAddonMessageLogged, MESSAGE_PREFIX, message, channel)
     if not ok then
         Addon.Print("The client could not send the logged break timer message.")
-    elseif result ~= nil and result ~= true and result ~= Enum.SendAddonMessageResult.Success then
+    elseif result ~= nil and result ~= true and not (Enum and Enum.SendAddonMessageResult and result == Enum.SendAddonMessageResult.Success) then
         local reason = tostring(result)
-        for name, value in pairs(Enum.SendAddonMessageResult) do
+        for name, value in pairs(Enum and Enum.SendAddonMessageResult or {}) do
             if value == result then reason = name; break end
         end
         Addon.Print("Break timer message was not sent: " .. reason .. ".")
     end
 end
+
+-- DBM and BigWigs own /pull and /break when they're loaded
+local hand = CreateFrame("Frame")
+hand:RegisterEvent("PLAYER_LOGIN")
+hand:SetScript("OnEvent", function()
+    if not bossMod() then return end
+    SlashCmdList["FOJJIPULL"], SLASH_FOJJIPULL1 = nil, nil
+    SlashCmdList["FOJJIBREAK"], SLASH_FOJJIBREAK1 = nil, nil
+end)

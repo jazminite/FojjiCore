@@ -1,5 +1,5 @@
 local Addon = FojjiCoreNS
-if not (Addon and Addon.IsForever) then return end
+if not (Addon and Addon.IsForever and Addon.ForeverModules ~= false) then return end
 local FDJ = Addon.DJ
 
 FDJ.ByKey = {}
@@ -39,6 +39,19 @@ for index, d in ipairs(FDJ.Dungeons) do
             list[#list + 1] = { boss = boss, odds = boss.odds and boss.odds[i] or nil }
         end
     end
+    if d.trash and #d.trash > 0 then
+        -- items that drop from ordinary mobs in the dungeon, shown after the bosses
+        local t = { n = "Trash drops", trash = true, dungeon = d, f = 1, icon = "Interface\\Icons\\INV_Misc_Bag_10", loot = d.trash }
+        d.trashBoss = t
+        for _, item in ipairs(t.loot) do
+            local list = FDJ.LootSources[item]
+            if not list then
+                list = {}
+                FDJ.LootSources[item] = list
+            end
+            list[#list + 1] = { boss = t }
+        end
+    end
     for _, qid in ipairs(d.quests) do
         local home = FDJ.QuestHome[qid]
         if not home then
@@ -47,6 +60,33 @@ for index, d in ipairs(FDJ.Dungeons) do
         end
         home[#home + 1] = d
     end
+end
+
+local function buildLootRows(d)
+    if not d.trashBoss and not d.unknownBoss and not d.pendingLoot and not (d.raid and d.rewards) then return end
+    local rows = {}
+    if d.trashBoss then rows[#rows + 1] = d.trashBoss end
+    for _, reward in ipairs(d.raid and d.rewards or {}) do rows[#rows + 1] = reward.row end
+    if d.unknownBoss then rows[#rows + 1] = d.unknownBoss end
+    if d.pendingLoot then rows[#rows + 1] = d.pendingLoot end
+    for _, boss in ipairs(d.bosses) do rows[#rows + 1] = boss end
+    d.lootRows = rows
+end
+for _, d in ipairs(FDJ.Dungeons) do buildLootRows(d) end
+local function indexRaidLoot(boss)
+    for i, item in ipairs(boss.loot) do
+        local list = FDJ.LootSources[item] or {}
+        FDJ.LootSources[item] = list
+        list[#list + 1] = { boss = boss, odds = boss.odds and boss.odds[i] or nil }
+    end
+end
+for _, raid in ipairs(FDJ.Raids or {}) do
+    for _, boss in ipairs(raid.bosses) do indexRaidLoot(boss) end
+    if raid.trashBoss then indexRaidLoot(raid.trashBoss) end
+    if raid.unknownBoss then indexRaidLoot(raid.unknownBoss) end
+    if raid.pendingLoot then indexRaidLoot(raid.pendingLoot) end
+    for _, reward in ipairs(raid.rewards or {}) do indexRaidLoot(reward.row) end
+    buildLootRows(raid)
 end
 
 local faceByName = {}
@@ -80,6 +120,11 @@ for qid, q in pairs(FDJ.QuestBook) do
         end
         list[#list + 1] = qid
     end
+end
+
+-- the pocket and dock use the short name where a wing has one (LBRS, UBRS)
+function FDJ.ShortTitle(d)
+    return d.short or FDJ.DungeonTitle(d)
 end
 
 function FDJ.DungeonTitle(d)
@@ -142,6 +187,44 @@ function FDJ.ItemNameOf(itemID)
     return name, quality
 end
 
+-- an item's name for a list row: the game's name once it has it; while it loads "Loading...";
+-- an item the game doesn't have at all (another client, or a changed item) gets a name from the
+-- addon's own data, or its number, instead of "Loading..." forever
+local missing, asked, tries = {}, {}, {}
+function FDJ.ItemMissing(itemID) return missing[itemID] == true end
+function FDJ.ItemLabel(itemID)
+    local name, _, quality = C_Item.GetItemInfo(itemID)
+    if name then
+        if missing[itemID] or asked[itemID] then missing[itemID], asked[itemID], tries[itemID] = nil, nil, nil end
+        return name, quality
+    end
+    if not missing[itemID] and C_Item.DoesItemExistByID then
+        local ok, exists = pcall(C_Item.DoesItemExistByID, itemID)
+        if ok and exists == false then missing[itemID] = true end
+    end
+    if not missing[itemID] then
+        FDJ.RequestItem(itemID, true)
+        return FDJ.L.LOADING, nil, true
+    end
+    local PD = Addon.ProfessionData
+    local known = PD and PD.items and PD.items[itemID]
+    if known then return known[1], known[2] end
+    return "Item " .. itemID .. " (not in this game version)", 0
+end
+local function itemResult(itemID, ok)
+    if not itemID or not (asked[itemID] or missing[itemID]) then return end
+    if ok == false then
+        if asked[itemID] then missing[itemID] = true end
+    elseif ok then
+        missing[itemID] = nil
+    else
+        return
+    end
+    asked[itemID], tries[itemID] = nil, nil
+end
+FDJ:On("ITEM_DATA_LOAD_RESULT", itemResult)
+FDJ:On("GET_ITEM_INFO_RECEIVED", itemResult)
+
 function FDJ.RangeColor(d)
     local level = FDJ.Level()
     local lo, hi = d.range[1], d.range[2]
@@ -175,6 +258,7 @@ local ZONE_HINTS = {
     ["Un'Goro Crater"] = 1449, ["Moonglade"] = 1450, ["Silithus"] = 1451, ["Winterspring"] = 1452,
     ["Stormwind City"] = 1453, ["Orgrimmar"] = 1454, ["Ironforge"] = 1455, ["Thunder Bluff"] = 1456,
     ["Darnassus"] = 1457, ["Undercity"] = 1458, ["Blackrock Mountain"] = 1427,
+    ["Zephras Isle"] = 2521, ["Riverglades"] = 2548,
 }
 
 local ENTRANCES = {
@@ -183,6 +267,14 @@ local ENTRANCES = {
     { { "lordaeron" }, "Tirisfal Glades", 63.4, 67.4 },
     { { "excavation" }, "Wetlands", 47.7, 56.2 },
     { { "dalaran" }, "Alterac Mountains", 8.5, 59.3 },
+    -- Credit: Drowned City entrance from Warcraft Tavern (Sunken Hollow, past the Vile Reef)
+    { { "drowned" }, "Stranglethorn Vale", 21.4, 27.9 },
+    -- Credit: Krol'dok Stronghold entrance from Warcraft Tavern (cave west of the fortress gates)
+    { { "kroldok" }, "Riverglades", 37.5, 37.5 },
+    { { "alcaz" }, "Dustwallow Marsh", 75.5, 13.7 },
+    { { "shaper" }, "Un'Goro Crater", 48.1, 6.1 },
+    -- Blackmaw Hold entrance from Warcraft Tavern's dungeon guide (furbolg tunnel, 38.7, 33.4)
+    { { "blackmaw" }, "Azshara", 38.7, 33.4 },
     { { "wailing" }, "The Barrens", 46.0, 36.6 },
     { { "deadmines" }, "Westfall", 42.5, 71.7 },
     { { "shadowfang" }, "Silverpine Forest", 44.9, 67.6 },
@@ -200,7 +292,13 @@ local ENTRANCES = {
     { { "brd", "lbrs", "ubrs" }, "Burning Steppes", 29.4, 38.3 },
     { { "dm_east", "dm_north", "dm_west" }, "Feralas", 59.2, 43.6 },
     { { "scholomance" }, "Western Plaguelands", 69.8, 73.3 },
-    { { "stratholme" }, "Eastern Plaguelands", 31.3, 15.7 },
+    { { "strat_live", "strat_undead" }, "Eastern Plaguelands", 31.3, 15.7 },
+    { { "raid_onyxia" }, "Dustwallow Marsh", 56.0, 71.0 },
+    { { "raid_hyjal" }, "Mount Hyjal", 89.0, 32.0 },
+    { { "raid_hyjal" }, "Hyjal", 89.0, 32.0 },
+    { { "raid_barrow" }, "Mount Hyjal", 70.0, 62.0 },
+    { { "raid_barrow" }, "Hyjal", 70.0, 62.0 },
+    { { "raid_barrow" }, "Winterspring", 51.0, 47.0 },
 }
 
 function FDJ.ZoneList()
@@ -227,7 +325,12 @@ local function plain(text)
     return (text or ""):lower():gsub("^the ", ""):gsub("[^%a]", "")
 end
 
+-- a map's entrances don't change while you play: worked out once for each map, and again after a loading screen
+local entranceCache = {}
+FDJ:On("PLAYER_ENTERING_WORLD", function() wipe(entranceCache) end)
 function FDJ.Entrances(mapID)
+    local cached = mapID and entranceCache[mapID]
+    if cached then return cached end
     local out = {}
     local found = {}
     if mapID and C_EncounterJournal and C_EncounterJournal.GetDungeonEntrancesForMap then
@@ -238,6 +341,9 @@ function FDJ.Entrances(mapID)
                 local keys = {}
                 for _, d in ipairs(FDJ.Dungeons) do
                     if plain(d.name) == name or plain(d.family) == name or plain(FDJ.DungeonTitle(d)) == name then keys[#keys + 1] = d.key end
+                end
+                for _, d in ipairs(FDJ.Raids or {}) do
+                    if plain(d.name) == name or plain(d.aka) == name then keys[#keys + 1] = d.key end
                 end
                 local x, y
                 if e.position then x, y = FDJ.XY(e.position) end
@@ -254,6 +360,7 @@ function FDJ.Entrances(mapID)
             if m then out[#out + 1] = { keys = e[1], m = m, x = e[3] / 100, y = e[4] / 100 } end
         end
     end
+    if mapID then entranceCache[mapID] = out end
     return out
 end
 
@@ -284,10 +391,14 @@ local function scanZones()
     end
 end
 
+local hintOK = {}
 function FDJ.ZoneMap(name)
     if not name then return nil end
     local hint = ZONE_HINTS[name]
-    if hint and C_Map.GetMapInfo(hint) then return hint end
+    if hint then
+        if hintOK[hint] then return hint end
+        if C_Map.GetMapInfo(hint) then hintOK[hint] = true return hint end
+    end
     if not zoneNames then scanZones() end
     return zoneNames[name:lower()]
 end
@@ -300,6 +411,7 @@ function FDJ.GiverSpot(name)
     if cached ~= nil then return cached or nil end
     local seed = FDJ.Givers[name]
     local mapID = seed and FDJ.ZoneMap(seed[1])
+    if mapID == 1453 then mapID = nil end
     if mapID then
         cached = { m = mapID, x = seed[2] / 100, y = seed[3] / 100, how = "known" }
     end
@@ -307,15 +419,49 @@ function FDJ.GiverSpot(name)
     return cached
 end
 
+local mapNames = {}
 function FDJ.MapName(mapID)
-    local info = mapID and C_Map.GetMapInfo(mapID)
-    return info and info.name or "?"
+    if not mapID then return "?" end
+    local name = mapNames[mapID]
+    if name then return name end
+    local info = C_Map.GetMapInfo(mapID)
+    name = info and info.name
+    if type(name) == "string" and not FDJ.Secret(name) then mapNames[mapID] = name end
+    return name or "?"
+end
+
+local function adopt(name, instanceID)
+    if type(name) ~= "string" or FDJ.Secret(name) or type(instanceID) ~= "number" or FDJ.Secret(instanceID) then return nil end
+    local want = plain(name)
+    for _, d in ipairs(FDJ.Dungeons) do
+        if (d.instance or 0) < 0 and (plain(d.name) == want or plain(FDJ.DungeonTitle(d)) == want) then
+            local old = FDJ.ByInstance[d.instance]
+            if old then for i = #old, 1, -1 do if old[i] == d then table.remove(old, i) end end end
+            d.instance, d.soon = instanceID, nil
+            FDJ.ByInstance[instanceID] = FDJ.ByInstance[instanceID] or {}
+            table.insert(FDJ.ByInstance[instanceID], d)
+            if FDJ.db then FDJ.db.instanceIDs = FDJ.db.instanceIDs or {} FDJ.db.instanceIDs[d.key] = instanceID end
+            return FDJ.ByInstance[instanceID]
+        end
+    end
+end
+function FDJ.ApplyLearnedInstances()
+    for key, id in pairs(FDJ.db and FDJ.db.instanceIDs or {}) do
+        local d = FDJ.ByKey[key]
+        if d and (d.instance or 0) < 0 and type(id) == "number" then
+            local old = FDJ.ByInstance[d.instance]
+            if old then for i = #old, 1, -1 do if old[i] == d then table.remove(old, i) end end end
+            d.instance, d.soon = id, nil
+            FDJ.ByInstance[id] = FDJ.ByInstance[id] or {}
+            table.insert(FDJ.ByInstance[id], d)
+        end
+    end
 end
 
 function FDJ.CurrentDungeon()
-    local _, kind, _, _, _, _, _, instanceID = GetInstanceInfo()
+    local name, kind, _, _, _, _, _, instanceID = GetInstanceInfo()
     if kind ~= "party" and kind ~= "raid" then return nil end
-    local list = FDJ.ByInstance[instanceID]
+    local list = FDJ.ByInstance[instanceID] or adopt(name, instanceID)
     if not list then return nil end
     if #list == 1 then return list[1] end
     local key = FDJ.char and FDJ.char.lastDungeon
@@ -339,11 +485,12 @@ local FACTION_RGB = {
     Horde = { 230, 56, 48 },
 }
 
-function FDJ.FactionIcon(d, size)
+function FDJ.FactionIcon(d, size, keepGap)
     local side = FDJ.DungeonSide(d)
-    if not side then return "" end
-    local c = FACTION_RGB[side]
     local px = math.max(6, math.floor((size or 14) * 0.5))
+    -- keepGap leaves the same room for dungeons with no side, so names line up
+    if not side then return keepGap and ("|TInterface\\Common\\spacer:%d:%d|t  "):format(px, px) or "" end
+    local c = FACTION_RGB[side]
     return ("|T%sui-dot:%d:%d:0:0:64:64:0:64:0:64:%d:%d:%d|t  "):format(FDJ.media, px, px, c[1], c[2], c[3])
 end
 
@@ -366,7 +513,7 @@ function FDJ.SuggestedDungeon()
     local level, faction = FDJ.Level(), FDJ.Faction()
     local best, bestScore
     for _, d in ipairs(FDJ.Dungeons) do
-        if level >= d.range[1] - 1 and level <= d.range[2] and not FDJ.IsEnemyDungeon(d) then
+        if level >= d.range[1] - 1 and level <= d.range[2] and not FDJ.IsEnemyDungeon(d) and (d.instance or 0) > 0 then
             local mid = (d.range[1] + d.range[2]) / 2
             local score = math.abs(level - mid) - (FDJ.DungeonSide(d) == faction and 1.5 or 0)
             if not bestScore or score < bestScore then best, bestScore = d, score end
@@ -374,9 +521,60 @@ function FDJ.SuggestedDungeon()
     end
     if best then return best end
     for _, d in ipairs(FDJ.Dungeons) do
-        if not FDJ.IsEnemyDungeon(d) and level < d.range[1] then return d end
+        if not FDJ.IsEnemyDungeon(d) and (d.instance or 0) > 0 and level < d.range[1] then return d end
     end
     return FDJ.Dungeons[#FDJ.Dungeons]
+end
+
+local PRIORITY = {
+    hallofthanes = { 10, 1 },
+    ragefire = { 0, 10 },
+    lordaeron = { 2, 10 },
+    wailing = { 4, 10 },
+    deadmines = { 10, 3 },
+    shadowfang = { 6, 9 },
+    blackfathom = { 8, 7 },
+    excavation = { 9, 3 },
+    stockade = { 6, 0 },
+    dalaran = { 8, 8 },
+    gnomeregan = { 8, 4 },
+    kraul = { 5, 9 },
+    sm_graveyard = { 7, 8 },
+    sm_library = { 7, 8 },
+    sm_armory = { 7, 8 },
+    sm_cathedral = { 7, 8 },
+    downs = { 0, 8 },
+    uldaman = { 9, 6 },
+    drowned = { 0, 0 }, kroldok = { 0, 0 }, alcaz = { 0, 0 }, blackmaw = { 0, 0 }, shaper = { 0, 0 },
+    zulfarrak = { 8, 9 },
+    maraudon = { 8, 9 },
+    sunken = { 8, 8 },
+    brd = { 10, 10 },
+    dm_east = { 7, 7 },
+    dm_north = { 7, 7 },
+    dm_west = { 7, 7 },
+    lbrs = { 8, 8 },
+    scholomance = { 9, 9 },
+    strat_live = { 9, 9 },
+    strat_undead = { 9, 9 },
+    ubrs = { 8, 8 },
+}
+FDJ.DungeonPriority = PRIORITY
+
+function FDJ.BestDungeon()
+    local level, faction = FDJ.Level(), FDJ.Faction()
+    local col = faction == "Horde" and 2 or 1
+    local best, bestScore
+    for _, d in ipairs(FDJ.Dungeons) do
+        local pr = PRIORITY[d.key]
+        local weight = pr and pr[col] or 5
+        if weight > 0 and level >= d.range[1] and level <= d.range[2] then
+            local mid = (d.range[1] + d.range[2]) / 2
+            local score = weight - math.abs(level - mid) * 0.6
+            if not bestScore or score > bestScore then best, bestScore = d, score end
+        end
+    end
+    return best or FDJ.SuggestedDungeon()
 end
 
 function FDJ.DungeonsInZone(mapID)
@@ -400,51 +598,75 @@ function FDJ.ItemFromLink(link)
     return tonumber(link:match("item:(%d+)"))
 end
 
-local asked, queue, queued, pumping = {}, {}, {}, false
-
+local queue, queued = {}, {}
+local head, tail, pumping, paused = 1, 0, false, false
 local function hasInfo(itemID)
+    if C_Item.IsItemDataCachedByID and C_Item.IsItemDataCachedByID(itemID) == false then return false end
     local ok, name = pcall(C_Item.GetItemInfo, itemID)
     return ok and name ~= nil
 end
 
 local function pump()
-    local sent = 0
-    while sent < 8 and #queue > 0 do
-        local itemID = table.remove(queue, 1)
-        queued[itemID] = nil
-        if not hasInfo(itemID) then
-            asked[itemID] = GetTime()
-            pcall(C_Item.RequestLoadItemDataByID, itemID)
+    if InCombatLockdown() then paused = true return end
+    local sent, checked = 0, 0
+    while sent < 8 and checked < 32 and head <= tail do
+        local id = queue[head]
+        queue[head], queued[id] = nil, nil
+        head = head + 1
+        checked = checked + 1
+        if hasInfo(id) then
+            asked[id], tries[id], missing[id] = nil, nil, nil
+        elseif not missing[id] then
+            asked[id] = GetTime()
+            tries[id] = (tries[id] or 0) + 1
+            pcall(C_Item.RequestLoadItemDataByID or C_Item.GetItemInfo, id)
             sent = sent + 1
         end
     end
-    if #queue > 0 then
+    if head <= tail then
         C_Timer.After(0.25, pump)
     else
-        pumping = false
+        head, tail, pumping = 1, 0, false
     end
 end
 
 local function request(itemID, first)
-    if type(itemID) ~= "number" or queued[itemID] then return end
+    if not (C_Item and C_Item.GetItemInfo) then return end
+    if type(itemID) ~= "number" or queued[itemID] or missing[itemID] then return end
+    if (tries[itemID] or 0) >= 3 then return end
     local t = asked[itemID]
     if t and GetTime() - t < 2 then return end
-    if hasInfo(itemID) then return end
+    if hasInfo(itemID) then
+        if t then asked[itemID], tries[itemID] = nil, nil end
+        return
+    end
     queued[itemID] = true
-    if first then table.insert(queue, 1, itemID) else queue[#queue + 1] = itemID end
+    if first then
+        head = head - 1
+        queue[head] = itemID
+    else
+        tail = tail + 1
+        queue[tail] = itemID
+    end
     if not pumping then
         pumping = true
         C_Timer.After(0, pump)
     end
 end
 FDJ.RequestItem = request
+FDJ:On("PLAYER_REGEN_ENABLED", function()
+    if paused then
+        paused = false
+        C_Timer.After(0, pump)
+    end
+end)
 
 function FDJ.Prefetch(d, background)
     if not d then return end
-    for _, boss in ipairs(d.bosses) do
+    for _, boss in ipairs(d.lootRows or d.bosses) do
         for _, itemID in ipairs(boss.loot) do request(itemID, not background) end
     end
-    for _, qid in ipairs(d.quests) do
+    for _, qid in ipairs(d.quests or {}) do
         local q = FDJ.QuestBook[qid]
         for _, itemID in ipairs(q and q.need or {}) do request(itemID) end
         for _, itemID in ipairs(q and q.gives or {}) do request(itemID) end
@@ -452,15 +674,22 @@ function FDJ.Prefetch(d, background)
 end
 
 local warmed = {}
+local warmLater
+local function warmDungeons()
+    if not (C_Item and C_Item.GetItemInfo) then return end
+    if InCombatLockdown() then warmLater = true return end
+    warmLater = nil
+    local d = FDJ.SuggestedDungeon()
+    if d and not warmed[d] then
+        warmed[d] = true
+        FDJ.Prefetch(d, true)
+    end
+end
+FDJ:On("PLAYER_REGEN_ENABLED", function()
+    if warmLater then FDJ.Debounce("prefetch-dungeons", 1, warmDungeons) end
+end)
 FDJ:On("PLAYER_ENTERING_WORLD", function()
-    C_Timer.After(3, function()
-        for _, d in ipairs({ FDJ.CurrentDungeon(), FDJ.SuggestedDungeon() }) do
-            if d and not warmed[d] then
-                warmed[d] = true
-                FDJ.Prefetch(d, true)
-            end
-        end
-    end)
+    FDJ.Debounce("prefetch-dungeons", 3, warmDungeons)
 end)
 
 do
@@ -469,12 +698,12 @@ do
     local function learn(unit)
         if not unknown or not UnitExists(unit) or UnitIsPlayer(unit) then return end
         local guid = UnitGUID(unit)
-        if not guid or FDJ.Secret(guid) then return end
+        if FDJ.Secret(guid) or not guid then return end
         local npc = tonumber(guid:match("^%a+%-%d+%-%d+%-%d+%-%d+%-(%d+)"))
         local boss = npc and unknown[npc]
         if not boss then return end
         local level = UnitLevel(unit)
-        if not level or FDJ.Secret(level) or level <= 0 then return end
+        if FDJ.Secret(level) or not level or level <= 0 then return end
         boss.lv = level
         FDJ.db.bossLv = FDJ.db.bossLv or {}
         FDJ.db.bossLv[npc] = level

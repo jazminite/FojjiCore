@@ -8,7 +8,7 @@ FojjiCore.CDAssign = CD
 
 local function say(msg) if Addon.Print then Addon.Print(msg) else print("FojjiCore: " .. msg) end end
 local function trim(s) return ((s or ""):gsub("^%s+", ""):gsub("%s+$", "")) end
-local function readable(v) if v == nil or (issecretvalue and issecretvalue(v)) then return nil end return v end
+local function readable(v) if issecretvalue and issecretvalue(v) then return nil end return v end
 local PREFIX = "FJCD"
 
 local function db()
@@ -240,9 +240,19 @@ function CD:Use(i, noSend)
 end
 
 function CD:DeletePlan(i)
-    table.remove(db().plans, i)
-    if db().selected == i then db().selected = nil end
+    local d = db()
+    local p = d.plans[i]
+    if not p then return end
+    table.remove(d.plans, i)
+    local wasActive = d.selected == i or (self.active and self.active.own and self.active.title == p.title)
+    if d.selected == i then d.selected = nil elseif d.selected and d.selected > i then d.selected = d.selected - 1 end
+    if wasActive then self:Clear() return end
     rebuild()
+end
+
+function CD:Clear()
+    db().selected = nil
+    setActive(nil)
 end
 
 local function channel()
@@ -253,11 +263,19 @@ end
 
 local outbox, pumping = {}, false
 local function pump()
-    local m = table.remove(outbox, 1)
-    if not m then pumping = false return end
+    local msg = outbox[1]
+    if not msg then pumping = false return end
     local send = (C_ChatInfo and C_ChatInfo.SendAddonMessage) or SendAddonMessage
-    if send then pcall(send, PREFIX, m[1], m[2], m[3]) end
-    C_Timer.After(0.12, pump)
+    local throttled = false
+    if send then
+        local ok, r = pcall(send, PREFIX, msg[1], msg[2], msg[3])
+        local E = Enum and Enum.SendAddonMessageResult
+        -- the game holds back bursts: send the same chunk again a moment later instead of losing it
+        throttled = ok and (r == false or (E and (r == E.AddonMessageThrottle or r == E.ChannelThrottle))) and true or false
+    end
+    msg.tries = (msg.tries or 0) + 1
+    if not throttled or msg.tries > 20 then table.remove(outbox, 1) end
+    C_Timer.After(throttled and 1 or 0.12, pump)
 end
 local function queue(text, ch, target)
     outbox[#outbox + 1] = { text, ch, target }
@@ -265,19 +283,23 @@ local function queue(text, ch, target)
 end
 
 local function isLead() return UnitIsGroupLeader and UnitIsGroupLeader("player") end
-local function isAssist() return isLead() or (UnitIsGroupAssistant and UnitIsGroupAssistant("player")) end
 
 CD.lastSent = 0
-function CD:Send(target, quiet)
+function CD:Send(target, quiet, ifChanged)
     local plan = self.active
     if not (plan and plan.own) then if not quiet then say("Import or pick a plan first.") end return end
     local ch = channel()
     if not ch then if not quiet then say("Join a group to send assignments.") end return end
     if InCombatLockdown() then if not quiet then say("Can't send assignments in combat.") end return end
     local body = (plan.title or ""):gsub("[~]", "") .. "~" .. self:Serialize(plan.list)
+    if ifChanged and self.lastHash == body and GetTime() - self.lastSent <= 300 then return end
     local id = tostring(math.random(1000, 9999))
     local size = 220
     local n = math.ceil(#body / size)
+    if n > 200 then
+        if not quiet then say("Too many assignments to send. Split the plan and try again.") end
+        return
+    end
     for i = 1, n do
         local part = ("D%s:%d:%d:%s"):format(id, i, n, body:sub((i - 1) * size + 1, i * size))
         if target then queue(part, "WHISPER", target) else queue(part, ch) end
@@ -289,27 +311,17 @@ end
 
 local function autoSend()
     if not (db().autoSend and isLead() and CD.active and CD.active.own) then return end
-    local body = (CD.active.title or "") .. "~" .. CD:Serialize(CD.active.list)
-    if body ~= CD.lastHash or GetTime() - CD.lastSent > 300 then CD:Send(nil, true) end
+    CD:Send(nil, true, true)
 end
 
 local function senderAllowed(sender)
     local mode = db().accept
     if mode == "all" then return true end
-    local short = (strsplit("-", sender))
-    local first = short:match("^(%S+)") or short
-    if not IsInRaid() then return UnitIsGroupLeader and (UnitIsGroupLeader(short) or UnitIsGroupLeader(first)) end
-    for i = 1, GetNumGroupMembers() do
-        local name, rank = GetRaidRosterInfo(i)
-        if name and readable(name) then
-            local n = (strsplit("-", name))
-            if n == short or (n:match("^(%S+)") or n) == first then return (rank or 0) >= (mode == "leader" and 2 or 1) end
-        end
-    end
-    return false
+    if mode == "none" then return false end
+    return Addon.RaidData.IsOfficer(sender, mode == "leader")
 end
 
-local inbox, lastAsk = {}, 0
+local receivePart, lastAsk = Addon.NewMessageInbox(20, 60), 0
 local function ask()
     if isLead() or not IsInGroup() or GetTime() - lastAsk < 60 then return end
     lastAsk = GetTime()
@@ -329,7 +341,8 @@ comm:RegisterEvent("PLAYER_LOGIN")
 pcall(comm.RegisterEvent, comm, "START_PLAYER_COUNTDOWN")
 pcall(comm.RegisterEvent, comm, "PLAYER_SPECIALIZATION_CHANGED")
 pcall(comm.RegisterEvent, comm, "PLAYER_ROLES_ASSIGNED")
-comm:SetScript("OnEvent", function(_, event, prefix, msg, _, sender)
+comm:SetScript("OnEvent", function(_, event, prefix, msg, channel, sender)
+    if Addon.Hidden and Addon.Hidden.raiddata then return end
     if event == "PLAYER_LOGIN" then
         local d = db()
         if d.selected and d.plans[d.selected] then CD:Use(d.selected, true)
@@ -343,19 +356,36 @@ comm:SetScript("OnEvent", function(_, event, prefix, msg, _, sender)
         return
     end
     if event == "GROUP_ROSTER_UPDATE" or event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_SPECIALIZATION_CHANGED" or event == "PLAYER_ROLES_ASSIGNED" then
-        meCache = nil
-        if CD.active then rebuild() end
-        if event ~= "PLAYER_SPECIALIZATION_CHANGED" then C_Timer.After(3, ask) end
+        -- Other players changing spec cannot affect our cooldowns.
+        if event == "PLAYER_SPECIALIZATION_CHANGED" and readable(prefix) and prefix ~= "player"
+            and UnitIsUnit and readable(UnitIsUnit(prefix, "player")) == false then return end
+        -- Roster events come in bursts. No plan means there is no index to rebuild.
+        if not CD.active then
+            meCache = nil
+        elseif not CD.rosterPending then
+            CD.rosterPending = true
+            C_Timer.After(0.5, function()
+                CD.rosterPending = nil
+                meCache = nil
+                if CD.active then rebuild() end
+            end)
+        end
+        if event ~= "PLAYER_SPECIALIZATION_CHANGED" and not CD.askPending then
+            CD.askPending = true
+            C_Timer.After(3, function() CD.askPending = nil ask() end)
+        end
         return
     end
     if (issecretvalue and issecretvalue(prefix)) or prefix ~= PREFIX then return end
-    msg, sender = readable(msg), readable(sender)
-    if not (msg and sender) then return end
+    msg, sender, channel = readable(msg), readable(sender), readable(channel)
+    if type(msg) ~= "string" or type(sender) ~= "string" then return end
+    if not (channel == "RAID" or channel == "PARTY" or channel == "INSTANCE_CHAT"
+        or (channel == "WHISPER" and ((UnitInParty and UnitInParty(sender)) or (UnitInRaid and UnitInRaid(sender))))) then return end
     local short = (strsplit("-", sender))
-    local myName = UnitName("player")
-    if short == myName or short:match("^(%S+)") == myName then return end
+    local myName = Addon.IsForever and Addon.FullName("player") or readable(UnitName("player"))
+    if myName and short:gsub("%s", ""):lower() == myName:gsub("%s", ""):lower() then return end
     if msg == "Q" then
-        if isLead() and CD.active and CD.active.own then
+        if isLead() and CD.active and CD.active.own and not InCombatLockdown() then
             if GetTime() - (CD.lastAnswer or 0) > 10 then CD.lastAnswer = GetTime(); CD:Send(nil, true) end
         end
         return
@@ -363,16 +393,19 @@ comm:SetScript("OnEvent", function(_, event, prefix, msg, _, sender)
     local id, i, n, rest = msg:match("^D(%d+):(%d+):(%d+):(.*)$")
     if not id or not senderAllowed(sender) then return end
     i, n = tonumber(i), tonumber(n)
-    local box = inbox[sender .. id]
-    if not box then box = { parts = {}, got = 0 }; inbox[sender .. id] = box end
-    if not box.parts[i] then box.parts[i] = rest; box.got = box.got + 1 end
-    if box.got < n then return end
-    inbox[sender .. id] = nil
-    local body = table.concat(box.parts)
-    local title, text = body:match("^([^~]*)~(.*)$")
-    local list = CD:Parse(text or "")
+    if not (i and n) or n < 1 or n > 200 or i < 1 or i > n then return end
+    local key = channel .. ":" .. sender .. ":" .. id
+    local body = receivePart(key, i, n, rest)
+    if not body then return end
     if CD.active and CD.active.own and isLead() then return end
-    setActive({ title = title, by = short, t = time(), list = list })
+    -- A repeat from the same sender does not need another full parse.
+    if CD.active and CD.active.body == body and CD.active.by == short then return end
+    local title, text = body:match("^([^~]*)~(.*)$")
+    if not text then return end
+    local list = CD:Parse(text)
+    if #list == 0 then return end
+    title = title:gsub("[|\n\r]", ""):sub(1, 60)
+    setActive({ title = title, by = short, t = time(), list = list, body = body })
     say(("Assignments \"%s\" received from %s (%d entries)."):format(title or "?", short, #list))
 end)
 

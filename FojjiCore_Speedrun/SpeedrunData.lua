@@ -62,6 +62,29 @@ D.instanceIcons = {
     [585] = "585",
 }
 
+-- portraits for timer rows the Dungeon Journal has no face for: a journal boss to borrow from,
+-- or a creature display ID (from Wowhead's NPC pages)
+D.faceAs = {
+    ["the lost dwarves"] = "Baelog",
+    ["ring of law"] = "Gorosh the Dervish", ["the vault"] = "Watchman Doomgrip", ["the seven"] = "Chest of The Seven",
+    ["zul'lor"] = "Balcony Minibosses", ["gasher"] = "Balcony Minibosses", ["loro"] = "Balcony Minibosses",
+    ["zolo"] = "Balcony Minibosses", ["mijan"] = "Balcony Minibosses", ["hukku"] = "Balcony Minibosses",
+}
+D.faces = {
+    ["hurley blackbreath"] = 8658, ["ribbly screwspigot"] = 8667, ["plugger spazzring"] = 8652,
+    ["kormok"] = 16020, ["lord valthalak"] = 14308, ["lord hel'nurath"] = 14556,
+}
+
+function D.FaceFor(id, name)
+    if type(name) ~= "string" then return nil end
+    local portrait = Addon.BossPortrait
+    local face = portrait and portrait(id, name)
+    if face then return face end
+    local key = name:lower()
+    local as = D.faceAs[key]
+    return (as and portrait and portrait(nil, as)) or D.faces[key]
+end
+
 D.raids = {}
 D.order = {}
 
@@ -187,6 +210,8 @@ Dungeon(389, "Ragefire Chasm", "RFC", {
     { -38904, "Bazzalan", final = true },
 }, 4)
 D.wings = {}
+-- dungeons whose run ends on this boss, even if some bosses were skipped
+D.endBoss = { [289] = "Darkmaster Gandling", [-32901] = "Balnazzar", [-32902] = "Baron Rivendare", [109] = "Shade of Eranikus" }
 local function NamedDungeon(key, name, short, names, optional, parent)
     local bosses = {}
     for boss in names:gmatch("[^|]+") do
@@ -197,7 +222,14 @@ local function NamedDungeon(key, name, short, names, optional, parent)
         bosses[#bosses + 1] = { -(math.abs(key) * 100 + #bosses + 1), boss, optional = true }
     end
     Dungeon(key, name, short, bosses, expected)
-    D.raids[key].instanceID = parent or key
+    -- the run ends on the dungeon's last boss (the last main boss listed, or the one named in D.endBoss)
+    local raid = D.raids[key]
+    local endName = D.endBoss and D.endBoss[key]
+    for _, b in ipairs(raid.bosses) do
+        if (endName and b.name == endName) or (not endName and not b.optional) then raid.final = b.id end
+    end
+    raid.endEarly = endName ~= nil
+    raid.instanceID = parent or key
     if parent then
         D.wings[parent] = D.wings[parent] or {}
         table.insert(D.wings[parent], key)
@@ -227,14 +259,28 @@ NamedDungeon(70, "Uldaman", "Uldaman",
     "Revelosh|The Lost Dwarves|Ironaya|Obsidian Sentinel|Ancient Stone Keeper|Galgann Firehammer|Grimlok|Archaedas", "", nil)
 NamedDungeon(209, "Zul'Farrak", "ZF",
     "Hydromancer Velratha|Gahz'rilla|Antu'sul|Theka the Martyr|Witch Doctor Zum'rah|Nekrum Gutchewer|Shadowpriest Sezz'ziz|Chief Ukorz Sandscalp", "Sandarr Dunereaver|Zerillis|Dustwraith|Sergeant Bly|Sandfury Executioner|Ruuzlu", nil)
+local function Reorder(key, want)
+    local list, byName, out = D.raids[key].bosses, {}, {}
+    for _, b in ipairs(list) do byName[b.name] = b end
+    for _, name in ipairs(want) do
+        if byName[name] then out[#out + 1] = byName[name]; byName[name] = nil end
+    end
+    for _, b in ipairs(list) do
+        if byName[b.name] then out[#out + 1] = b end
+    end
+    D.raids[key].bosses = out
+end
+Reorder(209, { "Theka the Martyr", "Witch Doctor Zum'rah", "Nekrum Gutchewer", "Shadowpriest Sezz'ziz", "Antu'sul", "Hydromancer Velratha", "Gahz'rilla",
+    "Chief Ukorz Sandscalp" })
 NamedDungeon(109, "The Temple of Atal'Hakkar", "ST",
     "Avatar of Hakkar|Jammal'an the Prophet|Dreamscythe|Weaver|Morphaz|Hazzas|Shade of Eranikus|Atal'alarion", "Zul'Lor|Gasher|Loro|Zolo|Mijan|Hukku|Ogom the Wretched", nil)
 NamedDungeon(349, "Maraudon (full clear)", "Mara",
     "Noxxion|Razorlash|Tinkerer Gizlock|Lord Vyletongue|Celebras the Cursed|Landslide|Rotgrip|Princess Theradras", "Meshlok the Harvester", nil)
+Reorder(349, { "Noxxion", "Lord Vyletongue", "Tinkerer Gizlock", "Razorlash", "Celebras the Cursed", "Landslide", "Rotgrip", "Princess Theradras" })
 NamedDungeon(230, "Blackrock Depths (full clear)", "BRD",
     "High Interrogator Gerstahn|Lord Roccor|Houndmaster Grebmar|Ring of Law|Pyromancer Loregrain|Lord Incendius|Warder Stilgiss|Fineous Darkvire|Bael'Gar|General Angerforge|Golem Lord Argelmach|Hurley Blackbreath|Phalanx|Ribbly Screwspigot|Plugger Spazzring|The Vault|Ambassador Flamelash|The Seven|Magmus|Princess Moira Bronzebeard|Emperor Dagran Thaurissan", "Panzor the Invincible", nil)
 NamedDungeon(289, "Scholomance", "Scholo",
-    "Kirtonos|Jandice Barov|Rattlegore|Marduk Blackpool|Vectus|Ras Frostwhisperer|Instructor Malicia|Doctor Theolen Krastinov|Lorekeeper Polkelt|The Ravenian|Lord Alexei Barov|Lady Illucia Barov|Darkmaster Gandling", "Kormok|Death Knight Darkreaver", nil)
+    "Kirtonos the Herald|Jandice Barov|Rattlegore|Marduk Blackpool|Vectus|Ras Frostwhisper|Instructor Malicia|Doctor Theolen Krastinov|Lorekeeper Polkelt|The Ravenian|Lord Alexei Barov|Lady Illucia Barov|Darkmaster Gandling", "Kormok|Death Knight Darkreaver", nil)
 NamedDungeon(-18901, "Scarlet Monastery: Graveyard", "SM GY",
     "Interrogator Vishas|Bloodmage Thalnos", "Azshir the Sleepless|Fallen Champion|Ironspine", 189)
 NamedDungeon(-18902, "Scarlet Monastery: Library", "SM Lib",
@@ -248,7 +294,7 @@ NamedDungeon(-22901, "Lower Blackrock Spire", "LBRS",
 NamedDungeon(-22902, "Upper Blackrock Spire", "UBRS",
     "Pyroguard Emberseer|Warchief Rend Blackhand|The Beast|General Drakkisath", "Lord Valthalak|Jed Runewatcher|Solakar Flamewreath|Goraluk Anvilcrack", 229)
 NamedDungeon(-42901, "Dire Maul: East", "DM E",
-    "Zevrim Thornhoof|Hydrospawn|Lethtendris|Pusillin|Alzzin the Wildshaper", "", 429)
+    "Hydrospawn|Zevrim Thornhoof|Lethtendris|Pusillin|Alzzin the Wildshaper", "", 429)
 NamedDungeon(-42902, "Dire Maul: West", "DM W",
     "Tendris Warpwood|Illyanna Ravenoak|Magister Kalendris|Immol'thar|Prince Tortheldrin", "Lord Hel'nurath|Tsu'zee", 429)
 NamedDungeon(-42903, "Dire Maul: North", "DM N",
@@ -261,12 +307,43 @@ if Addon.ForeverClient then
 NamedDungeon(3065, "The Hall of Thanes", "HoT",
     "Faldrim Anvilmar|Magmatus|Plunder|Durgen Dirgehammer", "", nil)
 NamedDungeon(2999, "Ruins of Lordaeron", "RoL",
-    "Witherfang|The Abandoned|The Baron|Rath'mael|Viktor the Vile|Bjork", "Lordaeron Captain", nil)
+    "Witherfang|The Baron|Viktor the Vile|The Abandoned|Bjork|Rath'mael", "Lordaeron Captain", nil)
 NamedDungeon(2998, "Excavation Site: Wetlands", "Excavation",
     "Saltspine|Shadetooth|Highland Horror|Relic Guardian", "", nil)
 NamedDungeon(2959, "City of Dalaran", "Dalaran",
     "Atrexis the Grave Knight|Arcane Anomaly|Arcanic Enigma|Unstable Sentinel|Mana Devourer|Fel Ancient|Shade of the Archmage", "Lyn the Ignored", nil)
+NamedDungeon(2970, "The Drowned City", "Drowned",
+    "Zul'Alai|Var'Taka|Primeval Elemental|Deathless Marrow|Captain Dreadrise|Min'loth the Serpent", "Gill|Umbra|Zin'aka|\"Pyromancer\" Braxton", nil)
+do
+    local list = D.raids[2970].bosses
+    list[4], list[5] = list[5], list[4]
+end
+NamedDungeon(3039, "Krol'dok Stronghold", "Krol'dok",
+    "Slavecrusher Grox|Twilight Commander Zarmok|War Handler Ashka|Nar'gurk|Bossman Toof|Tunk|Overlord Mugg", "Kroog|Zalfan Moonshadow", nil)
+NamedDungeon(3001, "The Shaper's Terrace", "Shaper",
+    "Titanosaur|Izha'Rel and Tor'Rel|Thunderhoof|Venomridge|Direhorn Matriarch|Snowtalon|Bolt|Vitrix|Nanaya", "Cinder|King Op", nil)
+-- dungeons whose instance ID isn't known yet: picked up by the name the game shows inside
+D.byName = {}
+NamedDungeon(2994, "Alcaz Prison", "Alcaz",
+    "Overseer Wrex|The Questioner|Tidemistress Ca'zass|Katerina the Cleaner|Blazeroar", "", nil)
+NamedDungeon(2974, "Blackmaw Hold", "Blackmaw",
+    "Impaan the Imprisoner|Bonesnout the Unbroken|Withermaw|Elder Shaman Bloodmane|Blackmaw Behemoth|Unbound Spirit|Varrox Bleakhoof", "Moontouched Wanderer", nil)
+-- older clients reported Alcaz by name before its ID was known
+D.byName["alcaz prison"] = 2994
 
+end
+
+if Addon.IsForever then
+    -- Forever's Hyjal raid (instance 2981); bosses match by name, the run ends when all 13 are down
+    local hyjal = { "Bandalar", "Ancient of Decay", "Time-Lost Battalion", "Sylvestris Dusksong", "Old Gloomlurker",
+        "Gharalis the Abyssal", "Kathris the Haunted", "Anara Chillwind", "Elder Minderel", "Tracker Stillwind",
+        "Council of Thorns", "Nythus the Dreambound", "The Wild King" }
+    local bosses = {}
+    for i, name in ipairs(hyjal) do bosses[i] = { -(298100 + i), name } end
+    Raid(2981, "Mount Hyjal", "MH", "Forever", bosses, { expectedBosses = #hyjal })
+    -- list it with the raids, after Naxxramas
+    table.remove(D.order)
+    for i, key in ipairs(D.order) do if key == 533 then table.insert(D.order, i + 1, 2981) break end end
 end
 
 local function Alias(key, bossName, aliases)
@@ -275,13 +352,16 @@ local function Alias(key, bossName, aliases)
     end
 end
 Alias(48, "Gelihast", { "Geilhast" })
-Alias(289, "Kirtonos", { "Kirtonos the Herald" })
-Alias(289, "Ras Frostwhisperer", { "Ras Frostwhisper" })
+if D.raids[2970] then Alias(2970, "Deathless Marrow", { "Deathless Guardians" }) end
+Alias(289, "Kirtonos the Herald", { "Kirtonos" })
+Alias(289, "Ras Frostwhisper", { "Ras Frostwhisperer" })
 if Addon.ForeverClient then
 Alias(3065, "Magmatus", { "Infurnus" })
 Alias(3065, "Durgen Dirgehammer", { "Dirgen Dirgehammer" })
 Alias(2999, "The Baron", { "The Butcher" })
 Alias(2959, "Arcanic Enigma", { "Mana Elemental" })
+Alias(3039, "War Handler Ashka", { "Handler Ashka" })
+Alias(3039, "Overlord Mugg", { "Overseer Mugg" })
 end
 Alias(-18904, "High Inquisitor Whitemane", { "Scarlet Commander Mograine", "Mograine and Whitemane" })
 D.heroic = {}
@@ -331,6 +411,13 @@ function D.Difficulty(key)
     return route and route.difficulty
 end
 
+function D.InMode(key)
+    local raid = D.raids[key]
+    if not raid then return false end
+    if Addon.ForeverClient and raid.expansion == "TBC" then return false end
+    return true
+end
+
 function D.PhysicalKey(key)
     local src = D.raids[key]
     return src and src.instanceID or key
@@ -352,6 +439,7 @@ local excluded = {
     [429] = "Tsu'zee",
     [329] = "Hearthsinger Forresten|Skul|Stonespine",
     [2999] = "Lordaeron Captain",
+    [2998] = "Highland Horror",
 }
 for key, names in pairs(excluded) do
     D.excludedNames[key] = {}
@@ -360,6 +448,10 @@ end
 function D.IsExcluded(key, id, name)
     local names = D.excludedNames[D.PhysicalKey(key)]
     return (D.excludedIDs[key] and D.excludedIDs[key][id]) or (names and names[D.Norm(name)]) or false
+end
+-- a dungeon run ends when its last boss dies, however many of the others were skipped
+for _, src in pairs(D.raids) do
+    if src.expansion == "Dungeon" and not src.dynamic and src.final then src.endEarly = true end
 end
 for key, src in pairs(D.raids) do
     local kept = {}
@@ -373,16 +465,34 @@ for key, src in pairs(D.raids) do
     src.bosses = kept
 end
 
+-- Which wing a boss belongs to. The name decides; a boss met before under a
+-- wing (seen) is only the fallback, for bosses not in the lists.
 function D.WingForEncounter(instanceID, id, name, seen)
     local norm = D.Norm(name)
     for _, key in ipairs(D.wings[instanceID] or {}) do
-        for _, item in ipairs(seen and seen[key] or {}) do
-            if item.id == id then return key end
-        end
         for _, boss in ipairs(D.raids[key].bosses) do
             if not boss.optional and D.Norm(boss.name) == norm then return key end
             for _, alias in ipairs(boss.alias or {}) do
                 if D.Norm(alias) == norm then return key end
+            end
+        end
+    end
+    for _, key in ipairs(D.wings[instanceID] or {}) do
+        for _, item in ipairs(seen and seen[key] or {}) do
+            if item.id == id then return key end
+        end
+    end
+end
+
+-- Drops bosses remembered under the wrong wing (a North boss saved to East
+-- because the timer was still on East when it died).
+function D.CleanSeen(seen)
+    for parent, keys in pairs(D.wings) do
+        for _, key in ipairs(keys) do
+            local list = seen and seen[key]
+            for i = list and #list or 0, 1, -1 do
+                local home = D.WingForEncounter(parent, nil, list[i].name)
+                if home and home ~= key then table.remove(list, i) end
             end
         end
     end
@@ -427,6 +537,7 @@ function D.NewRoute(key, customName, seen, order)
         route.name, route.short, route.dynamic = src.name, src.short, src.dynamic
         route.expectedBosses = src.expectedBosses
         route.instanceID = src.instanceID
+        route.endEarly = src.endEarly
         if key == 70 and UnitFactionGroup and UnitFactionGroup("player") == "Alliance" then
             route.expectedBosses = 7
         end
@@ -438,7 +549,11 @@ function D.NewRoute(key, customName, seen, order)
             }
         end
 
-        route.final = (order and #order > 0) and route.bosses[#route.bosses].id or src.final
+        -- a custom boss order ends on its last main boss; a dungeon with a set end boss always ends on it
+        route.final = src.final
+        if order and #order > 0 and not src.endEarly then
+            for _, b in ipairs(route.bosses) do if not b.optional then route.final = b.id end end
+        end
     else
         route.name = customName or "Custom run"
         route.short = D.Initials(route.name)

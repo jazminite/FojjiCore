@@ -1,12 +1,82 @@
 local Addon = FojjiCoreNS
+
+local ART_ROOT = "Interface\\AddOns\\FojjiCore\\textures\\Speedrun\\boss\\"
+local BOSS_ART = {
+    ["Akil'zon"] = "akilzon",
+    ["Al'ar"] = "alar",
+    ["Anetheron"] = "anetheron",
+    ["Anub'Rekhan"] = "n1107",
+    ["Archimonde"] = "archimonde",
+    ["Azgalor"] = "azgalor",
+    ["Brutallus"] = "brutallus",
+    ["Entropius"] = "muru",
+    ["Fathom-Lord Karathress"] = "karathress",
+    ["Felmyst"] = "felmyst",
+    ["Gluth"] = "n1108",
+    ["Gothik the Harvester"] = "n1109",
+    ["Grand Warlock Alythess"] = "twins",
+    ["Grand Widow Faerlina"] = "n1110",
+    ["Grobbulus"] = "n1111",
+    ["Gruul"] = "gruul",
+    ["Gruul the Dragonkiller"] = "gruul",
+    ["Gurtogg Bloodboil"] = "gurtogg",
+    ["Heigan the Unclean"] = "n1112",
+    ["Hex Lord Malacrass"] = "malacrass",
+    ["High Astromancer Solarian"] = "solarian",
+    ["High Warlord Naj'entus"] = "najentus",
+    ["Hydross the Unstable"] = "hydross",
+    ["Illidan"] = "illidan",
+    ["Illidan Stormrage"] = "illidan",
+    ["Instructor Razuvious"] = "n1113",
+    ["Jan'alai"] = "janalai",
+    ["Kael'thas"] = "kaelthas",
+    ["Kael'thas Sunstrider"] = "kaelthas",
+    ["Kalecgos"] = "kalecgos",
+    ["Sathrovarr the Corruptor"] = "kalecgos",
+    ["Madrigosa"] = "brutallus",
+    ["Kaz'rogal"] = "kazrogal",
+    ["Kel'Thuzad"] = "n1114",
+    ["Kil'jaeden"] = "kiljaedan",
+    ["Lady Sacrolash"] = "twins",
+    ["Lady Vashj"] = "vashj",
+    ["Leotheras the Blind"] = "leotheras",
+    ["Loatheb"] = "n1115",
+    ["M'uru"] = "muru",
+    ["Maexxna"] = "n1116",
+    ["Magtheridon"] = "magtheridon",
+    ["Morogrim Tidewalker"] = "tidewalker",
+    ["Mother Shahraz"] = "shahraz",
+    ["Nalorakk"] = "nalorakk",
+    ["Noth the Plaguebringer"] = "n1117",
+    ["Opera Hall"] = "opera",
+    ["Patchwerk"] = "n1118",
+    ["Prince Malchezaar"] = "malchezar",
+    ["Rage Winterchill"] = "ragewinterchill",
+    ["Reliquary of Souls"] = "reliquary",
+    ["Sapphiron"] = "n1119",
+    ["Shade of Akama"] = "akama",
+    ["Supremus"] = "supremus",
+    ["Teron Gorefiend"] = "teron",
+    ["Thaddius"] = "n1120",
+    ["The Eredar Twins"] = "twins",
+    ["Eredar Twins"] = "twins",
+    ["The Four Horsemen"] = "n1121",
+    ["The Illidari Council"] = "council",
+    ["The Lurker Below"] = "lurker",
+    ["Void Reaver"] = "voidreaver",
+    ["Zul'jin"] = "zuljin",
+}
 if not (Addon and (Addon.IsForever or WOW_PROJECT_ID == WOW_PROJECT_MAINLINE)) then return end
-if not Addon.ForeverClient then return end
+if not Addon.AuraAPI then return end
 local K = Addon.UIKit
 local W = K
 local FONT, WHITE, QUESTION = K.FONT, K.WHITE, K.QUESTION
 local C, paint, repaint, solid, setFont, T, Border, Surface, Tip, Icon = K.C, K.paint, K.repaint, K.solid, K.setFont, K.T, K.Border, K.Surface, K.Tip, K.Icon
 local Caption, openMenu, Glyph, Sheen = K.Caption, K.openMenu, K.Glyph, K.Sheen
-local DEMO_LENGTHS = { 30, 60, 90, 120, 180 }
+do
+    local KT = T
+    T = function(parent, size, colorName, justify) return KT(parent, size, colorName, justify, true) end
+end
 local CHANNELS = { "Master", "SFX", "Dialog", "Music", "Ambience" }
 
 local Picker
@@ -58,6 +128,7 @@ local function buildPicker()
         r.play:SetScript("OnClick", function()
             local e = r.entry
             if not e or not e.value or e.value == "none" then return end
+            if e.path then PlaySoundFile(e.path, p.channel or "Master") return end
             FojjiCore.RaidPacks:PlaySoundValue(e.value, (p.text and p.text ~= "") and p.text or "Debuff", p.channel)
         end)
         r:SetScript("OnEnter", function(self) if self.entry and not self.entry.header then self.hl:Show() end end)
@@ -102,16 +173,27 @@ local function buildPicker()
 
     function p:BuildAll()
         local all = {}
+        if self.voice then
+            for _, l in ipairs(FojjiCore.RaidPacks:VoiceLines()) do
+                all[#all + 1] = { value = "say:" .. l.name, text = "fojjiTTS |cFFFF0000" .. l.name .. "|r", find = "fojjitts " .. l.name:lower(), path = l.path }
+            end
+            self.all = all
+            return
+        end
         if self.withTTS then
             all[#all + 1] = { header = true, text = "VOICE" }
-            all[#all + 1] = { value = "tts", text = "TTS (voice pack line or text-to-speech)" }
+            all[#all + 1] = { value = "tts", text = "TTS" }
         end
         all[#all + 1] = { value = "none", text = "No sound" }
         local LSM = LibStub and LibStub("LibSharedMedia-3.0", true)
-        if LSM then
+        local cues = self.cues or {}
+        if LSM or #cues > 0 then
             all[#all + 1] = { header = true, text = "SOUNDS" }
-            for _, name in ipairs(LSM:List("sound")) do
-                if name ~= "None" then all[#all + 1] = { value = "lsm:" .. name, text = name } end
+            for _, v in ipairs(cues) do all[#all + 1] = { value = v, text = v:match("^cue:(.+)$") } end
+            if LSM then
+                for _, name in ipairs(LSM:List("sound")) do
+                    if name ~= "None" then all[#all + 1] = { value = "lsm:" .. name, text = name } end
+                end
             end
         end
         self.all = all
@@ -123,7 +205,7 @@ local function buildPicker()
         for _, e in ipairs(self.all) do
             if e.header then
                 lastHeader = e
-            elseif q == "" or e.text:lower():find(q, 1, true) then
+            elseif q == "" or (e.find or e.text:lower()):find(q, 1, true) then
                 if lastHeader then view[#view + 1] = lastHeader; lastHeader = nil end
                 view[#view + 1] = e
             end
@@ -148,7 +230,7 @@ local function buildPicker()
                 else
                     setFont(r.t, 12)
                     r.t:SetColorName(e.value == self.current and "white" or "text")
-                    r.play:SetShown(e.value ~= "none")
+                    r.play:SetShown(e.value ~= "none" and not self.noPlay)
                     r.sel:SetShown(e.value == self.current)
                 end
             else
@@ -165,8 +247,24 @@ local function buildPicker()
     function p:Open(owner, o)
         self.current, self.text, self.channel, self.onPick = o.current, o.text or "", o.channel, o.onPick
         self.sub:SetText(o.name and ("for " .. o.name) or "")
-        if self.withTTS ~= (o.withTTS and true or false) or not self.all then
+        self.title:SetText(o.title or "Choose a sound")
+        self.noPlay = o.items ~= nil
+        local cues, seen = {}, {}
+        if o.withTTS then
+            local offered = { "cue:Debuff", o.default or false, o.current or false }
+            for i = 1, 3 do
+                local v = offered[i]
+                if type(v) == "string" and v:find("^cue:.") and not seen[v] then seen[v] = true; cues[#cues + 1] = v end
+            end
+        end
+        local cueSig = table.concat(cues, "|")
+        if o.items then
+            self.all, self.custom = o.items, true
+        elseif o.voice or self.voice or self.custom or self.withTTS ~= (o.withTTS and true or false) or not self.all or cueSig ~= self.cueSig then
+            self.custom = nil
+            self.voice = o.voice and true or false
             self.withTTS = o.withTTS and true or false
+            self.cues, self.cueSig = cues, cueSig
             self:BuildAll()
         end
         self.search.box:SetText("")
@@ -196,1513 +294,4840 @@ local function openPicker(owner, o)
     Picker:Open(owner, o)
 end
 
-local RAIL_W = 224
-local ROW_HEAD = 56
-local CARD_HEAD = 34
-
 local AUDIO_LABELS = { "TTS", "Sound" }
-local SEP = "  |cFF4a4f58/|r  "
+local LIST_W = 268
+local HEAD_H = 28
+local ITEM_H = 23
+local CAP_W = 112
+local SEC_PAD = 12
+local CAP_TOP = 17
 
-local function audioSummary(RP, pack, key, onField, modeField)
-    if not RP:Get(pack, key, onField) then return nil end
-    return tonumber(RP:Get(pack, key, modeField)) == 2 and "Sound" or "TTS"
+local PLAY_CHOICES = { "Text to speech", "Sound file" }
+local ICON_LOOKS = { "text", "icon", "largeicon", "barlarge", "bar", "barsmall", "special", "list" }
+local TEXT_LOOKS = { "text", "soon", "barlarge", "bar", "barsmall", "special", "list", "circle", "icon", "largeicon" }
+local CAST_BAR_LOOKS = { "barlarge", "bar", "barsmall" }
+local function lookExtras(sf, dep)
+    local pw = sf == "pwStyle"
+    local list = {
+        { t = "color", f = pw and "pwRingColor" or "ringColor", label = "Ring colour", fallback = { 1, 0.92, 0 }, half = true, dep = dep, look = true, whenLook = { sf, { "circle" } } },
+        { t = "check", f = pw and "pwRingBg" or "ringBg", label = "Background ring", half = true, dep = dep, look = true, whenLook = { sf, { "circle" } } },
+    }
+    if not pw then
+        table.insert(list, 1, { t = "input", f = "icon", label = "Custom icon", iconPreview = true, half = true, dep = dep, look = true, whenLook = { sf, ICON_LOOKS } })
+    end
+    return list
+end
+local function rows(list)
+    local out = {}
+    for _, r in ipairs(list) do
+        if r.extras then for _, e in ipairs(r.extras) do out[#out + 1] = e end else out[#out + 1] = r end
+    end
+    return out
+end
+local function soundRows(sw, mode, say, file, speak, extra)
+    local t = {
+        { t = "sound3", f = mode, sw = sw, label = "Sound", half = true },
+        { t = "input", f = say, label = "Voice says", dep = sw, depEq = { mode, 1 }, speak = speak, half = true },
+        { t = "sound", f = file, label = "Sound file", dep = sw, depEq = { mode, 2 }, half = true },
+    }
+    for k, v in pairs(extra or {}) do for _, r in ipairs(t) do r[k] = v end end
+    return t
 end
 
-local SECTIONS = {
-    { key = "timer", title = "Boss timer", icon = "icon-timeline",
-      summary = function(RP, pack, key, ab)
-          local parts = {}
-          if RP:Get(pack, key, "timer") then
-              parts[#parts + 1] = RP:Get(pack, key, "emphasize") and ("Timer, emphasize " .. (RP:Get(pack, key, "emphasizeAt") or 10) .. "s") or "Timer"
-          end
-          if RP:Get(pack, key, "ttsCountdown") then parts[#parts + 1] = "Countdown " .. (RP:Get(pack, key, "countdownFrom") or 5) end
-          if ab.allowActive and RP:Get(pack, key, "active") then parts[#parts + 1] = "Effect bar" end
-          if #parts == 0 then return nil end
-          return table.concat(parts, SEP)
-      end,
-      controls = {
-        { col = "screen", t = "map", f = "mapTo", label = "This timer is",
-          tip = "Learned timer: pick which ability it is. From then on this duration uses that ability's name, timer, pre-warning, cast bar and alerts." },
-        { col = "screen", t = "input", f = "label", label = "Name (optional)",
-          tip = "Your own name for this ability, used on its timer, pre-warning and alerts. Leave empty for the pack's name." },
-        { col = "screen", t = "switch", f = "timer", label = "Show boss timer" },
-        { col = "screen", t = "color", f = "barColor", label = "Timer colour", dep = "timer",
-          tip = "Own colour for this timer. Right-click to go back to the pack colour (Pack settings)." },
-        { col = "screen", t = "switch", f = "emphasize", label = "Emphasize near the end", dep = "timer",
-          tip = "Moves the timer to the emphasized (big) bars for its last seconds." },
-        { col = "screen", t = "stepper", f = "emphasizeAt", label = "Emphasize at", dep = "emphasize", min = 3, max = 30, step = 1 },
-        { col = "screen", t = "color", f = "emphColor", label = "Emphasized colour", dep = "emphasize",
-          tip = "Own colour for the emphasized bar. Right-click to go back to the pack colour." },
-        { col = "screen", t = "switch", f = "active", label = "Effect duration bar",
-          tip = "After the cast, a bar for how long the effect lasts (e.g. how long a Death & Decay stays on the ground)." },
-        { col = "sound", t = "switch", f = "ttsCountdown", label = "Countdown (TTS)", dep = "emphasize",
-          tip = "Counts down out loud on the emphasized bar, using your voice pack or text-to-speech." },
-        { col = "sound", t = "stepper", f = "countdownFrom", label = "Count down from", dep = "ttsCountdown", min = 3, max = 10, step = 1, suffix = "" },
+-- the parts of an ability's timer, picked and switched on like the displays of the other tabs
+local TIMER_PARTS = {
+    { key = "timer", name = "Boss timer", sw = "timer", anchor = "Fojji Anchors - Boss Timers" },
+    { key = "emph", name = "Emphasised", sw = "emphasize", anchor = "Fojji Anchors - Boss Timers Emphasize" },
+    { key = "count", name = "Countdown", sw = "ttsCountdown" },
+    { key = "active", name = "Effect bar", sw = "active", anchor = "Fojji Anchors - Progress Bars [Center]" },
+}
+local TABS = {
+    { key = "display", name = "Display", sws = { "alert", "cast" }, also = { "style", "castStyle" }, rules = true, rows = rows({
+        { t = "chips", f = "display", label = "Show as" },
+        { t = "showfor", f = "display", label = "Stays for", half = true, look = true },
+        { t = "spacer", f = "display", half = true, look = true, both = true },
+        { t = "input", f = "alertText", label = "Text", half = true, look = true, mode = "alert" },
+        { t = "input", f = "castText", label = "Text", half = true, look = true, mode = "cast" },
+        { t = "color", f = "textColor", label = "Text colour", half = true, look = true, whenLook = { "display", TEXT_LOOKS } },
+        { t = "color", f = "castColor", label = "Bar colour", half = true, look = true, mode = "cast", whenLook = { "display", CAST_BAR_LOOKS } },
+        { extras = lookExtras("display") },
+        { t = "percent", f = "alpha", label = "Opacity", half = true, look = true },
+        { t = "stepper", f = "displayTime", label = "Duration", min = 0, max = 60, step = 0.5, zero = "Pack time", half = true, look = true },
+        { t = "input", f = "tauntText", label = "Off-tank text", half = true, look = true, mode = "alert" },
+        { t = "info", f = "castInfo", look = true, mode = "cast" },
+        { t = "check", f = "who", label = "Show who it targets" },
+        { t = "head", text = "Sound", needs = { "tts" } },
+        { extras = soundRows("tts", "castAudio", "ttsText", "castSoundFile", "") },
+        { t = "stepper", f = "soundDelay", label = "Plays", dep = "tts", min = 0, max = 10, step = 0.5, timing = true, half = true },
+        { t = "sounds", f = "sounds", label = "Timed sounds" },
+        { t = "head", text = "When it ends", needs = { "endAudio" }, needsCast = true },
+        { extras = soundRows("endAudio", "endAudioMode", "endTtsText", "endSoundFile", " done", { needsCast = true }) },
+    }) },
+    { key = "prewarn", name = "Pre-Warning", sw = "prewarn", rules = true, rows = rows({
+        { t = "chips", f = "pwStyle", moment = "prewarn", label = "Show as" },
+        { t = "input", f = "pwText", label = "Text", half = true, look = true },
+        { t = "color", f = "pwTextColor", label = "Text colour", half = true, look = true, whenLook = { "pwStyle", TEXT_LOOKS } },
+        { extras = lookExtras("pwStyle") },
+        { t = "stepper", f = "pwt", label = "Seconds before", min = 1, max = 30, step = 0.5, half = true, look = true },
+        { t = "percent", f = "pwAlpha", label = "Opacity", half = true, look = true },
+        { t = "head", text = "Sound", needs = { "ttsPrewarn" } },
+        { extras = soundRows("ttsPrewarn", "pwAudio", "ttsPrewarnText", "pwSoundFile", " soon") },
+        { t = "stepper", f = "pwAudioAt", label = "Seconds before", dep = "ttsPrewarn", min = 0.5, max = 30, step = 0.5, half = true },
+    }) },
+    { key = "timer", name = "Timer", sw = "timer", rows = {
+        { t = "chips", f = "timerPart", items = TIMER_PARTS },
+        { t = "input", f = "label", label = "Custom name", half = true, look = true, whenLook = { "timerPart", { "timer" } } },
+        { t = "color", f = "barColor", label = "Bar colour", half = true, look = true, whenLook = { "timerPart", { "timer" } } },
+        { t = "input", f = "icon", label = "Custom icon", iconPreview = true, half = true, look = true, whenLook = { "timerPart", { "timer" } } },
+        { t = "stepper", f = "emphasizeAt", label = "Emphasise at", min = 3, max = 30, step = 1, half = true, look = true, whenLook = { "timerPart", { "emph" } } },
+        { t = "color", f = "emphColor", label = "Emphasised colour", half = true, look = true, whenLook = { "timerPart", { "emph" } } },
+        { t = "percent", f = "timerAlpha", label = "Opacity", half = true, look = true, whenLook = { "timerPart", { "timer", "emph" } } },
+        { t = "stepper", f = "countdownFrom", label = "Count from", min = 3, max = 10, step = 1, suffix = "", half = true, look = true, whenLook = { "timerPart", { "count" } } },
     } },
-    { key = "prewarn", title = "Pre-warning", icon = "icon-info",
-      summary = function(RP, pack, key)
-          local parts = {}
-          if RP:Get(pack, key, "prewarn") then
-              parts[#parts + 1] = RP:LookName("prewarn", RP:Get(pack, key, "pwStyle")) .. " " .. (RP:Get(pack, key, "pwt") or 4) .. "s"
-          end
-          local audio = audioSummary(RP, pack, key, "ttsPrewarn", "pwAudio")
-          if audio then parts[#parts + 1] = audio .. " " .. (RP:Get(pack, key, "pwAudioAt") or 4) .. "s" end
-          if #parts == 0 then return nil end
-          return table.concat(parts, " + ") .. " before"
-      end,
-      controls = {
-        { col = "screen", t = "switch", f = "prewarn", label = "Pre-warning on screen" },
-        { col = "screen", t = "looks", f = "pwStyle", moment = "prewarn", label = "Look", dep = "prewarn",
-          tip = "How the pre-warning shows - pick one or more. Each look is one of the raid pack's display auras (move and style them in /wa)." },
-        { col = "screen", t = "stepper", f = "pwt", label = "Seconds before cast", dep = "prewarn", min = 1, max = 30, step = 0.5 },
-        { col = "screen", t = "input", f = "pwText", label = "Warning text", dep = "prewarn" },
-        { col = "sound", t = "switch", f = "ttsPrewarn", label = "Before the cast",
-          tip = "A sound or TTS before the cast - with or without the on-screen pre-warning, at its own time." },
-        { col = "sound", t = "stepper", f = "pwAudioAt", label = "Seconds before cast", dep = "ttsPrewarn", min = 0.5, max = 30, step = 0.5 },
-        { col = "sound", t = "segment", f = "pwAudio", label = "Play", dep = "ttsPrewarn", labels = AUDIO_LABELS },
-        { col = "sound", t = "input", f = "ttsPrewarnText", label = "TTS text", dep = "ttsPrewarn", depEq = { "pwAudio", 1 }, speak = true },
-        { col = "sound", t = "sound", f = "pwSoundFile", label = "Sound", dep = "ttsPrewarn", depEq = { "pwAudio", 2 } },
-    } },
-    { key = "cast", title = "Cast bar", icon = "icon-stopwatch", needsCast = true,
-      summary = function(RP, pack, key)
-          local parts = {}
-          if RP:Get(pack, key, "cast") then parts[#parts + 1] = RP:LookName("cast", RP:Get(pack, key, "castStyle")) end
-          local audio = audioSummary(RP, pack, key, "endAudio", "endAudioMode")
-          if audio then parts[#parts + 1] = audio .. " at the end" end
-          if #parts == 0 then return nil end
-          return table.concat(parts, SEP)
-      end,
-      controls = {
-        { col = "screen", t = "info", f = "castInfo" },
-        { col = "screen", t = "switch", f = "cast", label = "Show cast bar" },
-        { col = "screen", t = "looks", f = "castStyle", moment = "cast", label = "Look", dep = "cast",
-          tip = "How the cast shows - pick one or more. Cast bar: the cast bar group.  Big bar: the special alert bar.  Icon: the icon alerts." },
-        { col = "screen", t = "input", f = "castText", label = "Cast bar text", dep = "cast" },
-        { col = "sound", t = "switch", f = "endAudio", label = "When the cast ends",
-          tip = "Plays when the boss finishes casting it - e.g. \"Safe\" or \"Go back in\"." },
-        { col = "sound", t = "segment", f = "endAudioMode", label = "Play", dep = "endAudio", labels = AUDIO_LABELS },
-        { col = "sound", t = "input", f = "endTtsText", label = "TTS text", dep = "endAudio", depEq = { "endAudioMode", 1 }, speak = true,
-          tip = "Empty = \"<name> done\"." },
-        { col = "sound", t = "sound", f = "endSoundFile", label = "Sound", dep = "endAudio", depEq = { "endAudioMode", 2 } },
-    } },
-    { key = "oncast", title = "On cast", icon = "icon-raid",
-      summary = function(RP, pack, key)
-          local parts = {}
-          if RP:Get(pack, key, "alert") then parts[#parts + 1] = RP:LookName("alert", RP:Get(pack, key, "style")) end
-          local audio = audioSummary(RP, pack, key, "tts", "castAudio")
-          if audio then parts[#parts + 1] = audio end
-          if #parts == 0 then return nil end
-          return table.concat(parts, " + ")
-      end,
-      controls = {
-        { col = "screen", t = "switch", f = "alert", label = "Alert on screen" },
-        { col = "screen", t = "looks", f = "style", moment = "alert", label = "Alert look", dep = "alert",
-          tip = "How the alert shows - pick one or more. Each look is one of the raid pack's display auras (move and style them in /wa)." },
-        { col = "screen", t = "input", f = "alertText", label = "Alert text", dep = "alert" },
-        { col = "screen", t = "input", f = "tauntText", label = "Off-tank alert text", dep = "alert" },
-        { col = "screen", t = "switch", f = "roleOnly", label = "Only my role / active tank",
-          tip = "The alert and the cast-start audio only play for the role this ability is for (tank abilities: the tank who has to act)." },
-        { col = "sound", t = "switch", f = "tts", label = "When the cast starts",
-          tip = "Plays the moment the boss starts it - with or without the on-screen alert." },
-        { col = "sound", t = "segment", f = "castAudio", label = "Play", dep = "tts", labels = AUDIO_LABELS },
-        { col = "sound", t = "input", f = "ttsText", label = "TTS text", dep = "tts", depEq = { "castAudio", 1 }, speak = true },
-        { col = "sound", t = "sound", f = "castSoundFile", label = "Sound", dep = "tts", depEq = { "castAudio", 2 } },
+    { key = "load", name = "Load", rows = {
+        { t = "note", text = "|cFFffe066Load needs a newer version of this raid pack: import its latest version.|r", missing = { "loadRole", "roleOnly" } },
+        { t = "note", text = "Nothing picked = everyone.", needs = { "loadRole" } },
+        { t = "pills", f = "loadRole", label = "Role", items = "roles" },
+        { t = "classspec", f = "loadClass", label = "Class and specialization" },
+        { t = "head", text = "Display", needs = { "roleOnly" } },
+        { t = "check", f = "roleOnly", label = "Only for the role it's for (tanks: the tank who has to act)" },
     } },
 }
 
+local ROLE_TEX = "Interface\\AddOns\\FojjiCore\\textures\\UI\\role-"
+local CLASS_TEX = "Interface\\TargetingFrame\\UI-Classes-Circles"
+local LOAD_ITEMS = {
+    roles = {
+        { key = "TANK", name = "Tank", tex = ROLE_TEX .. "tank" },
+        { key = "HEALER", name = "Healer", tex = ROLE_TEX .. "healer" },
+        { key = "DPS", name = "Damage", tex = ROLE_TEX .. "damage" },
+    },
+    classes = {},
+}
+do
+    local roles = LOAD_ITEMS.roles
+    local extended = {
+        roles[1], roles[2], roles[3],
+        { key = "LEADER", name = "Raid Leader", tex = ROLE_TEX .. "leader" },
+        { key = "ASSIST", name = "Assist", tex = ROLE_TEX .. "assist" },
+    }
+    LOAD_ITEMS.roles = function(pack)
+        return pack and pack.loadLeadership and extended or roles
+    end
+    local GRID = { WARRIOR = { 0, 0 }, MAGE = { 1, 0 }, ROGUE = { 2, 0 }, DRUID = { 3, 0 }, HUNTER = { 0, 1 },
+        SHAMAN = { 1, 1 }, PRIEST = { 2, 1 }, WARLOCK = { 3, 1 }, PALADIN = { 0, 2 } }
+    for _, class in ipairs({ "WARRIOR", "PALADIN", "HUNTER", "ROGUE", "PRIEST", "SHAMAN", "MAGE", "WARLOCK", "DRUID" }) do
+        local g = GRID[class]
+        local name = (LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[class]) or (class:sub(1, 1) .. class:sub(2):lower())
+        LOAD_ITEMS.classes[#LOAD_ITEMS.classes + 1] = { key = class, name = name, tex = CLASS_TEX,
+            coords = { g[1] / 4 + 0.02, (g[1] + 1) / 4 - 0.02, g[2] / 4 + 0.02, (g[2] + 1) / 4 - 0.02 } }
+    end
+end
+
+local function Flash(b)
+    local f = b:CreateTexture(nil, "OVERLAY", nil, 7)
+    f:SetTexture(WHITE)
+    f:SetAllPoints()
+    f:SetBlendMode("ADD")
+    f:Hide()
+    local g = f:CreateAnimationGroup()
+    local a = g:CreateAnimation("Alpha")
+    a:SetFromAlpha(0.3); a:SetToAlpha(0)
+    a:SetDuration(0.3)
+    a:SetSmoothing("OUT")
+    if g.SetToFinalAlpha then g:SetToFinalAlpha(true) end
+    g:SetScript("OnFinished", function() f:Hide() end)
+    g:SetScript("OnStop", function() f:Hide() end)
+    paint(function() local r, gg, bb = C("accent"); f:SetVertexColor(r, gg, bb, 1) end)
+    b:HookScript("OnClick", function()
+        g:Stop()
+        f:SetAlpha(0.3)
+        f:Show()
+        g:Play()
+    end)
+end
+
+local CTRL_H = K.Style.height.compact
+local PICK_H = 21
+
+local function CustomColor(parent, onChange)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetSize(180, CTRL_H)
+    b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    b.box = CreateFrame("Frame", nil, b)
+    b.box:SetSize(40, CTRL_H)
+    b.box:SetPoint("LEFT")
+    Surface(b.box, "frame", 1, "border", 1)
+    b.sw = b.box:CreateTexture(nil, "ARTWORK")
+    b.sw:SetTexture(WHITE)
+    b.sw:SetPoint("TOPLEFT", 2, -2); b.sw:SetPoint("BOTTOMRIGHT", -2, 2)
+    b.t = T(b, 12, "text")
+    b.t:SetPoint("LEFT", b.box, "RIGHT", 8, 0)
+    function b:SetValue(rgb, fallback)
+        self.value = type(rgb) == "table" and rgb[1] and rgb or nil
+        self.fallback = fallback
+        local c = self.value or fallback or { 1, 1, 1 }
+        self.sw:SetVertexColor(c[1], c[2], c[3], 1)
+        self.sw:SetAlpha(self.value and (c[4] or 1) or 1)
+        local txt = self.value and ("#%02X%02X%02X"):format(math.floor(c[1] * 255 + 0.5), math.floor(c[2] * 255 + 0.5), math.floor(c[3] * 255 + 0.5)) or "Pack default"
+        if self.value and c[4] and c[4] < 1 then txt = txt .. "  |cFF8a8f98" .. math.floor(c[4] * 100 + 0.5) .. "%|r" end
+        self.t:SetText(txt)
+        self.t:SetColorName(self.value and "text" or "dim")
+    end
+    b:SetScript("OnClick", function(self, button)
+        if button == "RightButton" then onChange(false) return end
+        if K.OpenColorPicker then K.OpenColorPicker(self.value or self.fallback, function(c) onChange(c) end) end
+    end)
+    b:SetScript("OnEnter", function(self) self.box.bd:Set("accent", 1) end)
+    b:SetScript("OnLeave", function(self) self.box.bd:Set("border", 1) end)
+    Tip(b, "Colour", "Click to pick. Right-click: back to the pack's colour.")
+    return b
+end
+
+local function PercentSlider(parent, minV, onChange)
+    local c = CreateFrame("Frame", nil, parent)
+    c:SetSize(176, CTRL_H)
+    c.box = CreateFrame("Frame", nil, c)
+    c.box:SetSize(48, CTRL_H)
+    c.box:SetPoint("RIGHT")
+    Surface(c.box, "frame", 1, "border", 1)
+    c.t = T(c.box, 12, "white", "CENTER")
+    c.t:SetAllPoints()
+    local s = CreateFrame("Slider", nil, c)
+    s:SetPoint("LEFT", 0, 0)
+    s:SetPoint("RIGHT", c.box, "LEFT", -10, 0)
+    s:SetHeight(18)
+    s:SetOrientation("HORIZONTAL")
+    s:SetMinMaxValues(minV, 100)
+    s:SetValueStep(1)
+    if s.SetObeyStepOnDrag then s:SetObeyStepOnDrag(true) end
+    s:EnableMouseWheel(true)
+    local track = solid(s:CreateTexture(nil, "BACKGROUND"), "border", 1)
+    track:SetPoint("LEFT"); track:SetPoint("RIGHT"); track:SetHeight(4)
+    local fill = solid(s:CreateTexture(nil, "ARTWORK"), "accent", 1)
+    fill:SetPoint("LEFT")
+    fill:SetHeight(4)
+    local thumb = s:CreateTexture(nil, "OVERLAY")
+    thumb:SetTexture(WHITE)
+    thumb:SetVertexColor(1, 1, 1, 1)
+    thumb:SetSize(8, 16)
+    s:SetThumbTexture(thumb)
+    local function whole() return math.max(minV, math.min(100, math.floor((s:GetValue() or 100) + 0.5))) end
+    local function draw()
+        local v = whole()
+        c.t:SetText(v .. "%")
+        fill:SetWidth(math.max(1, (s:GetWidth() or 0) * (v - minV) / (100 - minV)))
+    end
+    local function commit()
+        local v = whole()
+        if v ~= c.value then c.value = v; onChange(v / 100) end
+    end
+    s:SetScript("OnValueChanged", draw)
+    s:SetScript("OnSizeChanged", draw)
+    s:SetScript("OnMouseUp", commit)
+    s:SetScript("OnMouseWheel", function(self, d)
+        self:SetValue(math.max(minV, math.min(100, whole() + d * 5)))
+        commit()
+    end)
+    s:SetScript("OnEnter", function() c.box.bd:Set("accent", 1) end)
+    s:SetScript("OnLeave", function() c.box.bd:Set("border", 1) end)
+    c.slider = s
+    function c:SetValue(fraction)
+        local v = math.max(minV, math.min(100, math.floor((tonumber(fraction) or 1) * 100 + 0.5)))
+        self.value = v
+        s:SetValue(v)
+        draw()
+    end
+    return c
+end
+
+local function BoxSwitch(parent, onChange)
+    return W.Switch(parent, onChange)
+end
+
+local function Check(parent, label, onChange, onReset)
+    -- an on/off setting: the pill switch used everywhere else in FojjiCore, with its label
+    local b = CreateFrame("Button", nil, parent)
+    b:SetHeight(CTRL_H)
+    b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    b.sw = BoxSwitch(b, function(v) b.value = v and true or false; onChange(b.value) end)
+    b.sw:SetPoint("LEFT", 0, 0)
+    b.t = T(b, 13, "text")
+    b.t:SetPoint("LEFT", b.sw, "RIGHT", 10, 0)
+    b.t:SetPoint("RIGHT", b, "RIGHT", -14, 0)
+    b.t:SetText(label or "")
+    b.reset = Glyph(b, "icon-reset", 10, "warning")
+    b.reset:SetPoint("RIGHT", b, "RIGHT", 0, 0)
+    b.reset:Hide()
+    function b:Paint()
+        self.t:SetColorName(self.hover and "white" or "text")
+        self.sw.hover = self.hover
+        self.sw:Paint()
+    end
+    function b:SetValue(v) self.value = v and true or false; self.sw:SetValue(self.value); self:Paint() end
+    function b:SetCustom(v) self.reset:SetShown(v and true or false) end
+    function b:SetLabel(text) self.t:SetText(text) end
+    b:SetScript("OnClick", function(self, button)
+        if button == "RightButton" then if onReset then onReset() end return end
+        self.sw:Click()
+    end)
+    b:SetScript("OnEnter", function(self) self.hover = true; self:Paint() end)
+    b:SetScript("OnLeave", function(self) self.hover = false; self:Paint() end)
+    paint(function() b:Paint() end)
+    return b
+end
+
+local function specItems(classList)
+    local out = {}
+    local markers = FojjiCore and FojjiCore.SpecMarkers
+    if not markers then return out end
+    local picked
+    if type(classList) == "string" and classList ~= "" then
+        picked = {}
+        for c in classList:gmatch("[^,]+") do picked[c] = true end
+    end
+    for _, item in ipairs(LOAD_ITEMS.classes) do
+        local class = item.key
+        if not picked or picked[class] then
+            for _, sp in ipairs(markers[class] or {}) do
+                local key, name, spells = sp[1], sp[2], sp[3]
+                local icon, best = nil, -1
+                for id, depth in pairs(spells or {}) do
+                    if depth > best then
+                        local t = C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(id) or (GetSpellTexture and GetSpellTexture(id))
+                        if t then icon, best = t, depth end
+                    end
+                end
+                out[#out + 1] = { key = class .. ":" .. key, class = class, name = picked and name or (name .. " " .. item.name),
+                    tex = icon or item.tex, coords = icon and { 0.08, 0.92, 0.08, 0.92 } or item.coords }
+                if class == "DRUID" and key == "feralcombat" then
+                    for _, build in ipairs({ { "DRUID_FERAL_BEAR", "Feral Bear", 5487 }, { "DRUID_FERAL_CAT", "Feral Cat", 768 } }) do
+                        local tex = C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(build[3]) or (GetSpellTexture and GetSpellTexture(build[3]))
+                        out[#out + 1] = { key = build[1], class = class, extra = true, name = picked and build[2] or (build[2] .. " " .. item.name),
+                            tex = tex or item.tex, coords = tex and { 0.08, 0.92, 0.08, 0.92 } or item.coords }
+                    end
+                end
+            end
+        end
+    end
+    return out
+end
+LOAD_ITEMS.specs = specItems
+
+local function LoadPills(parent, items, onChange)
+    local c = CreateFrame("Frame", nil, parent)
+    c.btns = {}
+    c.h = 26
+    local function button(i)
+        local b = c.btns[i]
+        if b then return b end
+        b = CreateFrame("Button", nil, c)
+        Surface(b, "frame", 1, "border", 1)
+        b.ic = b:CreateTexture(nil, "ARTWORK")
+        K.SnapTexture(b.ic)
+        b.ic:SetSize(K.Style.icon.small, K.Style.icon.small)
+        b.ic:SetPoint("LEFT", K.Style.gap.control, 0)
+        b.t = T(b, K.Style.type.body, "dim", nil, true)
+        b.t:SetPoint("LEFT", b.ic, "RIGHT", 6, 0)
+        function b:Paint()
+            if self.on then
+                local r, g, bl = C("accent")
+                self.bg:SetVertexColor(r, g, bl, self.hover and 0.32 or 0.2)
+                self.bd:Set("accent", 0.9)
+                self.t:SetColorName("white")
+                self.ic:SetDesaturated(false); self.ic:SetAlpha(1)
+            else
+                local r, g, bl = C("frame")
+                self.bg:SetVertexColor(r, g, bl, 1)
+                self.bd:Set(self.hover and "accent" or "border", self.hover and 0.7 or 1)
+                self.t:SetColorName(self.hover and "text" or "dim")
+                self.ic:SetDesaturated(not self.hover); self.ic:SetAlpha(self.hover and 0.9 or 0.6)
+            end
+        end
+        b:SetScript("OnEnter", function(self) self.hover = true; self:Paint() end)
+        b:SetScript("OnLeave", function(self) self.hover = false; self:Paint() end)
+        K.Feedback(b)
+        b:SetScript("OnClick", function(self)
+            local out = {}
+            for _, o in ipairs(c.btns) do
+                if o:IsShown() and ((o == self) ~= (o.on and true or false)) then out[#out + 1] = o.key end
+            end
+            for _, key in ipairs(c.unknown) do out[#out + 1] = key end
+            onChange(table.concat(out, ","))
+        end)
+        c.btns[i] = b
+        return b
+    end
+    c.unknown = {}
+    function c:SetItems(list)
+        if self.items == list then return end
+        self.items, self.keys = list, {}
+        for i, it in ipairs(list) do
+            self.keys[it.key] = true
+            local b = button(i)
+            b.key = it.key
+            b.ic:SetTexture(it.tex)
+            b.ic:SetTexCoord(unpack(it.coords or { 0, 1, 0, 1 }))
+            b.t:SetText(it.name)
+            b:Show()
+        end
+        for i = #list + 1, #c.btns do c.btns[i]:Hide() end
+        self.count = #list
+    end
+    function c:Layout()
+        local w = self:GetWidth() or 300
+        if w < 50 then w = 300 end
+        local x, y = 0, 0
+        for i = 1, self.count or 0 do
+            local b = self.btns[i]
+            local bw = math.ceil(b.t:GetStringWidth() + 36)
+            if x > 0 and x + bw > w then x = 0; y = y + CTRL_H + K.Style.gap.tight end
+            b:ClearAllPoints()
+            b:SetPoint("TOPLEFT", x, -y)
+            b:SetSize(bw, CTRL_H)
+            x = x + bw + K.Style.gap.tight
+        end
+        local h = y + CTRL_H
+        if self.h ~= h then self.h = h; self:SetHeight(h); if self.onResize then self.onResize(h) end end
+    end
+    function c:SetValue(list)
+        local have = {}
+        wipe(self.unknown)
+        if type(list) == "string" then
+            for part in list:gmatch("[^,]+") do
+                if not self.keys[part] and not have[part] then self.unknown[#self.unknown + 1] = part end
+                have[part] = true
+            end
+        end
+        for i = 1, self.count or 0 do local b = self.btns[i]; b.on = have[b.key] or false; b:Paint() end
+    end
+    if type(items) == "table" then c:SetItems(items) end
+    c:SetScript("OnSizeChanged", function(self) self:Layout() end)
+    return c
+end
+
+local function ClassSpecGrid(parent, onChange)
+    local c = CreateFrame("Frame", nil, parent)
+    c.h = CTRL_H
+    c.lines = {}
+    local function pill(owner)
+        local b = CreateFrame("Button", nil, owner)
+        Surface(b, "frame", 1, "border", 1)
+        b.ic = b:CreateTexture(nil, "ARTWORK")
+        K.SnapTexture(b.ic)
+        b.ic:SetSize(K.Style.icon.small, K.Style.icon.small)
+        b.ic:SetPoint("LEFT", K.Style.gap.control, 0)
+        b.t = T(b, K.Style.type.body, "dim", nil, true)
+        b.t:SetPoint("LEFT", b.ic, "RIGHT", 6, 0)
+        function b:Paint()
+            local lit = self.on or self.inherit
+            if lit then
+                local r, g, bl = C("accent")
+                self.bg:SetVertexColor(r, g, bl, self.on and (self.hover and 0.32 or 0.2) or 0.1)
+                self.bd:Set("accent", self.on and 0.9 or 0.45)
+                self.t:SetColorName(self.on and "white" or "text")
+                self.ic:SetDesaturated(false); self.ic:SetAlpha(1)
+            else
+                local r, g, bl = C("frame")
+                self.bg:SetVertexColor(r, g, bl, 1)
+                self.bd:Set(self.hover and "accent" or "border", self.hover and 0.7 or 1)
+                self.t:SetColorName(self.hover and "text" or "dim")
+                self.ic:SetDesaturated(not self.hover); self.ic:SetAlpha(self.hover and 0.9 or 0.6)
+            end
+        end
+        b:SetScript("OnEnter", function(self) self.hover = true; self:Paint() end)
+        b:SetScript("OnLeave", function(self) self.hover = false; self:Paint() end)
+        K.Feedback(b)
+        return b
+    end
+    local function split(str)
+        local t = {}
+        if type(str) == "string" then for part in str:gmatch("[^,]+") do t[part] = true end end
+        return t
+    end
+    local function join(t, order)
+        local out = {}
+        for _, k in ipairs(order) do if t[k] then out[#out + 1] = k end end
+        return table.concat(out, ",")
+    end
+    function c:Build()
+        if self.built then return end
+        self.built = true
+        local all = specItems(nil)
+        self.specOrder = {}
+        for _, it in ipairs(LOAD_ITEMS.classes) do
+            local line = { class = it.key, specs = {} }
+            line.cb = pill(self)
+            line.cb.ic:SetTexture(it.tex); line.cb.ic:SetTexCoord(unpack(it.coords))
+            line.cb.t:SetText(it.name)
+            line.cb:SetScript("OnClick", function() self:Toggle(line, nil) end)
+            for _, sp in ipairs(all) do
+                local cls = sp.class
+                if cls == it.key then
+                    local b = pill(self)
+                    b.key = sp.key
+                    b.extra = sp.extra
+                    b.ic:SetTexture(sp.tex); b.ic:SetTexCoord(unpack(sp.coords or { 0, 1, 0, 1 }))
+                    b.t:SetText((sp.name:gsub("%s+" .. it.name .. "$", "")))
+                    b:SetScript("OnClick", function() self:Toggle(line, b) end)
+                    line.specs[#line.specs + 1] = b
+                    self.specOrder[#self.specOrder + 1] = sp.key
+                end
+            end
+            self.lines[#self.lines + 1] = line
+        end
+        self.classOrder = {}
+        for _, it in ipairs(LOAD_ITEMS.classes) do self.classOrder[#self.classOrder + 1] = it.key end
+    end
+    function c:Toggle(line, spec)
+        local cls, sps = split(self.classes), split(self.specs)
+        if not spec then
+            cls[line.class] = not cls[line.class] or nil
+            for _, b in ipairs(line.specs) do sps[b.key] = nil end
+        elseif cls[line.class] then
+            cls[line.class] = nil
+            for _, b in ipairs(line.specs) do
+                if spec.extra then
+                    if b.extra then sps[b.key] = (b ~= spec) or nil
+                    elseif b.key == "DRUID:feralcombat" then sps[b.key] = nil
+                    else sps[b.key] = true end
+                else
+                    sps[b.key] = (not b.extra and b ~= spec) or nil
+                end
+            end
+        else
+            sps[spec.key] = not sps[spec.key] or nil
+            if sps.DRUID_FERAL_BEAR and sps.DRUID_FERAL_CAT then
+                sps.DRUID_FERAL_BEAR, sps.DRUID_FERAL_CAT = nil, nil
+                sps["DRUID:feralcombat"] = true
+            elseif spec.key == "DRUID:feralcombat" and sps[spec.key] then
+                sps.DRUID_FERAL_BEAR, sps.DRUID_FERAL_CAT = nil, nil
+            elseif spec.extra and sps[spec.key] then
+                sps["DRUID:feralcombat"] = nil
+            end
+            local every = #line.specs > 0
+            for _, b in ipairs(line.specs) do if not b.extra and not sps[b.key] then every = false end end
+            if every then
+                cls[line.class] = true
+                for _, b in ipairs(line.specs) do sps[b.key] = nil end
+            end
+        end
+        onChange(join(cls, self.classOrder), join(sps, self.specOrder))
+    end
+    function c:SetValue(classes, specs)
+        self.classes, self.specs = classes or "", specs or ""
+        local cls, sps = split(self.classes), split(self.specs)
+        for _, line in ipairs(self.lines) do
+            line.cb.on = cls[line.class] or false
+            line.cb:Paint()
+            for _, b in ipairs(line.specs) do
+                b.on = sps[b.key] or false
+                b.inherit = line.cb.on
+                b:Paint()
+            end
+        end
+    end
+    function c:Layout()
+        local w = self:GetWidth() or 400
+        if w < 50 then w = 400 end
+        local cw = 0
+        for _, line in ipairs(self.lines) do cw = math.max(cw, math.ceil(line.cb.t:GetStringWidth() + 36)) end
+        cw = math.max(cw, 96)
+        local y = 0
+        for _, line in ipairs(self.lines) do
+            line.cb:ClearAllPoints()
+            line.cb:SetPoint("TOPLEFT", 0, -y)
+            line.cb:SetSize(cw, CTRL_H)
+            local x0 = cw + K.Style.gap.control
+            local x = x0
+            for _, b in ipairs(line.specs) do
+                local bw = math.ceil(b.t:GetStringWidth() + 36)
+                if x > x0 and x + bw > w then x = x0; y = y + CTRL_H + K.Style.gap.tight end
+                b:ClearAllPoints()
+                b:SetPoint("TOPLEFT", x, -y)
+                b:SetSize(bw, CTRL_H)
+                x = x + bw + K.Style.gap.tight
+            end
+            y = y + CTRL_H + 4
+        end
+        local h = math.max(CTRL_H, y - 4)
+        if self.h ~= h then self.h = h; self:SetHeight(h); if self.onResize then self.onResize(h) end end
+    end
+    c:SetScript("OnSizeChanged", function(self) self:Layout() end)
+    return c
+end
+
+local OPACITY_FIELDS = { alpha = true, pwAlpha = true, timerAlpha = true, displayTime = true, sounds = true, who = true }
+
 local function allowed(ab, field)
-    if field == "castInfo" then return true end
+    if not field then return true end
+    if field == "castInfo" or field == "timerPart" or field == "display" then return true end
+    if field == "soundDelay" then field = "tts" end
     if field == "mapTo" then return ab.duration ~= nil end
-    if not ab.fields then return true end
+    if not ab.fields then return not OPACITY_FIELDS[field] end
     for _, f in ipairs(ab.fields) do if f == field then return true end end
     return false
+end
+
+-- The displays of a part, in a row. A click picks one; the settings under the row, with its
+-- Enabled switch, are then that display's own. A display that is on carries a line.
+local RAIL_W, RAIL_H = 160, 26
+local function LookChips(parent, onToggle, onSelect)
+    local c = CreateFrame("Frame", nil, parent)
+    c:SetHeight(RAIL_H)
+    c.chips = {}
+    c.onToggle = onToggle
+    function c:Build(looks)
+        local sig = ""
+        for _, look in ipairs(looks) do sig = sig .. look.key .. "," end
+        if self.built == sig then return end
+        for _, chip in ipairs(self.chips) do chip:Hide() end
+        self.chips = {}
+        for i, look in ipairs(looks) do
+            local b = CreateFrame("Button", nil, self)
+            b.key = look.key
+            b.bg = b:CreateTexture(nil, "BACKGROUND", nil, 1)
+            b.bg:SetTexture(WHITE)
+            b.bg:SetAllPoints()
+            b.dot = b:CreateTexture(nil, "ARTWORK")
+            b.dot:SetTexture(WHITE)
+            b.dot:SetSize(6, 6)
+            b.dot:SetPoint("LEFT", 10, 0)
+            b.t = T(b, 13, "dim", "LEFT")
+            b.t:SetText(look.name)
+            function b:Paint()
+                local r, g, bl = C("accent")
+                self.dot:SetShown(self.dots and true or false)
+                if self.on then self.dot:SetVertexColor(r, g, bl, 1) else self.dot:SetVertexColor(1, 1, 1, 0.16) end
+                if self.picked then self.bg:SetVertexColor(r, g, bl, 0.22)
+                else self.bg:SetVertexColor(1, 1, 1, self.hover and 0.07 or 0.035) end
+                self.t:SetColorName(self.picked and "white" or ((self.on or self.hover) and "text" or "dim"))
+            end
+            b:SetScript("OnEnter", function(self) self.hover = true; self:Paint() end)
+            b:SetScript("OnLeave", function(self) self.hover = false; self:Paint() end)
+            b:SetScript("OnClick", function(self) onSelect(self.key) end)
+            self.chips[i] = b
+        end
+        self.built = sig
+    end
+    function c:Layout(w)
+        local n = #self.chips
+        if n == 0 then return end
+        local H = self.cellH or RAIL_H
+        w = w or self:GetWidth() or 400
+        if w < 50 then w = 400 end
+        local x, line = 0, 0
+        for _, b in ipairs(self.chips) do
+            local lead = b.dots ~= false and 24 or 12
+            local bw = math.ceil((b.t:GetStringWidth() or 0) + lead + 12)
+            if x > 0 and x + bw > w then x, line = 0, line + 1 end
+            b.t:ClearAllPoints()
+            b.t:SetPoint("LEFT", lead, 0)
+            b:ClearAllPoints()
+            b:SetPoint("TOPLEFT", x, -line * (H + 4))
+            b:SetSize(bw, H)
+            x = x + bw + 4
+        end
+        self.h = (line + 1) * (H + 4) - 4
+        self:SetHeight(self.h)
+    end
+    function c:SetValue(have, picked, dots)
+        for _, b in ipairs(self.chips) do
+            b.on = have[b.key] and true or false
+            b.picked = b.key == picked
+            b.dots = dots ~= false
+            b:Paint()
+        end
+    end
+    return c
 end
 
 function Addon.CreateRaidPackPage(page, UI)
     local RP = FojjiCore.RaidPacks
     page.UI = UI
-    local st = { pack = nil, boss = nil, query = "", mode = "abilities", view = "boss" }
-    local expanded = {}
-    local abilityRows, debuffRows = {}, {}
-    page.expanded, page.state = expanded, st
-    local refresh
+    -- mode: the list shows "abilities" (bosses with their abilities) or "sounds" (bosses for their aura sounds)
+    local st = { pack = nil, sel = nil, query = "", tab = "display", mode = "abilities", collapsed = {}, variant = {}, expanded = {}, lookMode = {} }
+    st.varTabs = { display = st.variant }
+    function st.timesLabel(spec)
+        spec = tostring(spec or ""):gsub("%s+", "")
+        if spec == "odd" then return "Odd times" end
+        if spec == "even" then return "Even times" end
+        local n = tonumber(spec)
+        if n then
+            local last, teen = n % 10, n % 100
+            local suffix = (teen >= 11 and teen <= 13) and "th" or (last == 1 and "st") or (last == 2 and "nd") or (last == 3 and "rd") or "th"
+            return n .. suffix .. " time"
+        end
+        return "Times " .. spec:gsub(",", ", ")
+    end
+    function st.setTab(key)
+        st.tab = key
+        st.varTabs[key] = st.varTabs[key] or {}
+        st.variant = st.varTabs[key]
+    end
+    page.state = st
+    local refresh, relayout
 
     local function castTime(ab) return ab.castTime or RP:GetCastTime(st.pack, ab.key) end
     local function soundLabel(v)
         if type(v) ~= "string" or v == "" or v == "none" then return "Choose a sound..." end
         return RP:SoundLabel(v)
     end
+    local function openSound(owner, d)
+        openPicker(owner, { current = RP:Get(st.pack, d.key, "sound"), text = RP:Get(st.pack, d.key, "text"), withTTS = true,
+            default = RP:GetDefault(st.pack, d.key, "sound"),
+            channel = RP:GetGlobal(st.pack, "soundChannel"), name = d.name,
+            onPick = function(value) RP:Set(st.pack, d.key, "sound", value) end })
+    end
+    local function openLine(owner, d)
+        local text = RP:Get(st.pack, d.key, "text")
+        openPicker(owner, { current = (type(text) == "string" and text ~= "") and ("say:" .. text) or nil, voice = true,
+            title = "Choose a voice line", channel = RP:GetGlobal(st.pack, "soundChannel"), name = d.name,
+            onPick = function(value)
+                local line = type(value) == "string" and value:match("^say:(.+)$")
+                if line then RP:Set(st.pack, d.key, "text", line) end
+            end })
+    end
+    local function lineLabel(pack, key)
+        local text = RP:Get(pack, key, "text")
+        if RP:VoiceLinePath(text) then return text end
+        return "Choose a line..."
+    end
+    local function bossIcon(boss)
+        if boss.icon then return boss.icon end
+        local art = BOSS_ART[boss.name or ""] or BOSS_ART[boss.matchName or ""]
+        if art then return ART_ROOT .. art end
+        for _, ab in ipairs(RP:GetAbilities(st.pack, boss.key)) do
+            if ab.icon and ab.icon ~= QUESTION then return ab.icon end
+        end
+        -- no art and no abilities yet: the pack's own icon before the question mark
+        local p = RP.packs[st.pack]
+        return (p and p.icon) or QUESTION
+    end
+    local TYPE_NAMES = {}
+    for _, t in ipairs(RP.TYPES) do TYPE_NAMES[t.key] = t.name end
 
-    local packDD = W.Dropdown(page, 260, function(self)
+    local packCap = T(page, 13, "dim")
+    packCap:SetPoint("TOPLEFT", 0, -61)
+    packCap:SetText("")
+    packCap:Hide()
+    local packDD = W.Dropdown(page, 240, function(self)
         local entries = {}
+        if st.pack then
+            entries[1] = { text = "All packs", selected = st.all and true or false, onClick = function()
+                st.all = true
+                if not (st.sel and st.sel.kind == "pack") then
+                    st.lastSel = st.sel
+                    st.sel = { kind = "pack", key = "pack" }
+                end
+                refresh()
+            end }
+        end
         for _, p in ipairs(RP:GetPacks()) do
             local key = p.key
-            entries[#entries + 1] = { text = p.name or key, tag = p.version and ("v" .. p.version) or nil, selected = st.pack == key,
-                onClick = function() st.pack = key; st.boss = nil; refresh() end }
+            entries[#entries + 1] = { text = p.name or key, tag = p.version and ("v" .. p.version) or nil, selected = st.pack == key and not st.all,
+                onClick = function() st.all = nil; st.pack = key; st.sel = nil; st.lastSel = nil; refresh() end }
         end
         openMenu(self, entries)
     end)
     packDD:SetPoint("TOPLEFT", 0, -54)
-    local search = W.Search(page, 220, function(text) st.query = (text or ""):lower(); refresh() end)
-    search:SetPoint("TOPRIGHT", -18, -54)
+    packDD:SetHeight(CTRL_H)
+    local search = W.Search(page, LIST_W, function(text) st.query = (text or ""):lower(); refresh() end)
+    search:SetPoint("TOPLEFT", 0, -102)
+    search:SetHeight(CTRL_H)
+
+    local layoutBtn = W.Button(page, "Edit Positions", 132, CTRL_H, nil, "icon-layout")
+    layoutBtn:SetPoint("TOPRIGHT", -18, -54)
+    layoutBtn:SetScript("OnClick", function() if st.pack and RP.EnterLayout then RP:EnterLayout(st.pack) end end)
+    local settingsBtn = W.Button(page, "Pack settings", 122, CTRL_H, nil, "icon-gear")
+    settingsBtn:SetPoint("RIGHT", layoutBtn, "LEFT", -6, 0)
+    settingsBtn:Hide()
+    settingsBtn:SetScript("OnClick", function()
+        if not st.pack then return end
+        if st.sel and st.sel.kind == "pack" then st.sel = st.lastSel; st.lastSel = nil
+        else st.lastSel = st.sel; st.sel = { kind = "pack", key = "pack" } end
+        refresh()
+    end)
+    -- the boss the current selection belongs to
+    local function selectedBoss()
+        local sel, p = st.sel, st.pack and RP.packs[st.pack]
+        if not (sel and p) then return nil end
+        if sel.kind == "pack" then sel = st.lastSel end
+        if not sel then return nil end
+        if sel.kind == "boss" or sel.kind == "dsounds" then return p.bosses[sel.key] end
+        local e = (sel.kind == "ability" and p.abilities[sel.key]) or (sel.kind == "debuff" and p.debuffs[sel.key])
+        return e and p.bosses[e.boss] or nil
+    end
 
     local none = T(page, 13, "text")
     none:SetPoint("TOPLEFT", 0, -110)
+    none:SetPoint("RIGHT", -18, 0)
     none:SetWordWrap(true)
-    none:SetText("No Fojji raid pack found in your ForeverAuras.\n\nImport a Fojji raid pack string - it shows up here automatically (no need to be in the raid).\nUntil you change something, the pack simply runs on its defaults.")
+    none:SetText("Import a Fojji raid pack and it shows up here.")
 
-    local rail = CreateFrame("Frame", nil, page)
-    rail:SetPoint("TOPLEFT", 0, -94)
-    rail:SetPoint("BOTTOMLEFT", 0, 0)
-    rail:SetWidth(RAIL_W)
-    Surface(rail, "sidebar", 0.6, "borderDim")
-    Sheen(rail, 60, 0.05)
-
-    local function railButton(parent)
-        local b = CreateFrame("Button", nil, parent)
-        b.hl = b:CreateTexture(nil, "BACKGROUND")
-        b.hl:SetTexture(K.TEX .. "grad-h")
-        b.hl:SetAllPoints()
-        b.stripe = solid(b:CreateTexture(nil, "ARTWORK"), "accent", 1)
-        b.stripe:SetWidth(3)
-        b.stripe:SetPoint("TOPLEFT"); b.stripe:SetPoint("BOTTOMLEFT")
-        b.name = T(b, 13, "text")
-        b.badge = T(b, 11, "accent", "RIGHT")
-        b.badge:SetPoint("RIGHT", -10, 0)
-        function b:Paint()
-            local sel = self.isSelected and self.isSelected()
-            local r, g, bl = C("accent")
-            if sel then self.hl:SetVertexColor(r, g, bl, 0.30)
-            elseif self.hover then self.hl:SetVertexColor(1, 1, 1, 0.07)
-            else self.hl:SetVertexColor(0, 0, 0, 0) end
-            self.stripe:SetShown(sel and true or false)
-            self.name:SetTextColor(C((sel or self.hover) and "white" or "text"))
-            if self.glyph then self.glyph:SetColorName((sel or self.hover) and "accent" or "dim") end
-        end
-        b:SetScript("OnEnter", function(self) self.hover = true; self:Paint() end)
-        b:SetScript("OnLeave", function(self) self.hover = false; self:Paint() end)
-        return b
-    end
-
-    local packBtn = railButton(rail)
-    packBtn:SetPoint("TOPLEFT", 1, -8)
-    packBtn:SetPoint("RIGHT", -1, 0)
-    packBtn:SetHeight(36)
-    packBtn.glyph = Glyph(packBtn, "icon-gear", 18, "dim")
-    packBtn.glyph:SetPoint("LEFT", 16, 0)
-    packBtn.name:SetPoint("LEFT", packBtn.glyph, "RIGHT", 12, 0)
-    packBtn.name:SetText("Pack settings")
-    packBtn.isSelected = function() return st.view == "pack" end
-    packBtn:SetScript("OnClick", function() st.view = "pack"; refresh() end)
-
-    local railTitle = T(rail, 12, "tab")
-    railTitle:SetPoint("TOPLEFT", 14, -56)
-    railTitle:SetText("Encounters")
-    local railLine = solid(rail:CreateTexture(nil, "ARTWORK"), "borderDim", 1)
-    railLine:SetHeight(1)
-    railLine:SetPoint("TOPLEFT", 12, -48)
-    railLine:SetPoint("TOPRIGHT", -12, -48)
-
-    local bossButtons = {}
-    local railScroll = UI.Scroll(rail)
-    railScroll:SetPoint("TOPLEFT", 1, -70)
-    railScroll:SetPoint("BOTTOMRIGHT", -12, 50)
-    local railBody = CreateFrame("Frame", nil, railScroll)
-    railBody:SetSize(RAIL_W - 14, 10)
-    railScroll:SetScrollChild(railBody)
-    railScroll:HookScript("OnSizeChanged", function(_, w) railBody:SetWidth(w) end)
-    local function bossButton(i)
-        local b = bossButtons[i]
-        if b then return b end
-        b = railButton(railBody)
-        b.icon = Icon(b, 22)
-        b.icon:SetPoint("LEFT", 12, 0)
-        b.name:SetPoint("LEFT", b.icon, "RIGHT", 10, 0)
-        b.name:SetPoint("RIGHT", -26, 0)
-        b:HookScript("OnEnter", function(self)
-            if not GameTooltip then return end
-            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:AddLine(self.name:GetText() or "", 1, 1, 1)
-            if self.changed and self.changed > 0 then
-                GameTooltip:AddLine(self.changed .. " setting" .. (self.changed == 1 and "" or "s") .. " changed from the pack defaults", 1, 0.9, 0.4)
-            end
-            GameTooltip:Show()
-        end)
-        b:HookScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
-        b.isSelected = function() return st.view == "boss" and b.key == st.boss end
-        b:SetScript("OnClick", function(self) st.view = "boss"; st.boss = self.key; page.scroll:SetVerticalScroll(0); refresh() end)
-        bossButtons[i] = b
-        return b
-    end
-
-    local function bossIcon(boss)
-        if boss.icon then return boss.icon end
-        for _, ab in ipairs(RP:GetAbilities(st.pack, boss.key)) do
-            if ab.icon and ab.icon ~= QUESTION then return ab.icon end
-        end
-        return QUESTION
-    end
-
-    local demoRaid = W.Button(rail, "Demo whole raid", 100, 28, nil, "icon-play")
-    demoRaid:SetPoint("BOTTOMLEFT", 12, 12)
-    demoRaid:SetPoint("BOTTOMRIGHT", -12, 12)
-    demoRaid:SetScript("OnClick", function() if st.pack then RP:StartDemo(st.pack, "ALL") end end)
-    Tip(demoRaid, "Demo the whole raid", "Every boss, one after another. Stop it from any boss or with /fc demo stop.")
-
-    local function refreshRail()
-        local bosses = RP:GetBosses(st.pack)
-        local avail = (rail:GetHeight() or 400) - 70 - 52
-        local bh = math.max(30, math.min(40, math.floor(avail / math.max(1, #bosses))))
-        railBody:SetHeight(math.max(10, #bosses * bh))
-        for i, boss in ipairs(bosses) do
-            local b = bossButton(i)
-            b.key = boss.key
-            b:SetHeight(bh)
-            b:ClearAllPoints()
-            b:SetPoint("TOPLEFT", 0, -(i - 1) * bh)
-            b:SetPoint("RIGHT", railBody, "RIGHT", 0, 0)
-            b.name:SetText(boss.name or boss.key)
-            b.icon:SetIcon(bossIcon(boss))
-            local n = RP:CountCustomized(st.pack, boss.key) + RP:CountCustomizedDebuffs(st.pack, boss.key)
-            b.badge:SetText(n > 0 and tostring(n) or "")
-            b.changed = n
-            b:Show()
-            b:Paint()
-        end
-        for i = #bosses + 1, #bossButtons do bossButtons[i]:Hide() end
-        for i, boss in ipairs(bosses) do
-            if boss.key == st.boss and st.view == "boss" then
-                local top, viewH = (i - 1) * bh, railScroll:GetHeight() or 300
-                local cur = railScroll:GetVerticalScroll() or 0
-                if top < cur then railScroll:SetVerticalScroll(top)
-                elseif top + bh > cur + viewH then railScroll:SetVerticalScroll(math.max(0, top + bh - viewH)) end
-            end
-        end
-        packBtn:Paint()
-        return bosses
-    end
-    rail:SetScript("OnSizeChanged", function() if st.pack then refreshRail() end end)
-
-    local main = CreateFrame("Frame", nil, page)
-    main:SetPoint("TOPLEFT", rail, "TOPRIGHT", 16, 0)
-    main:SetPoint("BOTTOMRIGHT", 0, 0)
-
-    local head = CreateFrame("Frame", nil, main)
-    head:SetPoint("TOPLEFT")
-    head:SetPoint("TOPRIGHT", -18, 0)
-    head:SetHeight(60)
-    Surface(head, "panel", 0.95, "borderDim")
-    local headGlow = head:CreateTexture(nil, "BACKGROUND", nil, 2)
-    headGlow:SetTexture(K.TEX .. "grad-h")
-    headGlow:SetPoint("TOPLEFT", 1, -1); headGlow:SetPoint("BOTTOMLEFT", 1, 1)
-    headGlow:SetWidth(260)
-    paint(function() local r, g, b = C("accent"); headGlow:SetVertexColor(r, g, b, 0.12) end)
-    head.icon = Icon(head, 40)
-    head.icon:SetPoint("LEFT", 12, 0)
-    head.name = T(head, 18, "white")
-    head.name:SetPoint("TOPLEFT", head.icon, "TOPRIGHT", 12, -2)
-    head.sub = T(head, 12, "dim")
-    head.sub:SetPoint("BOTTOMLEFT", head.icon, "BOTTOMRIGHT", 12, 2)
-    local right = CreateFrame("Frame", nil, head)
-    right:SetPoint("RIGHT", -10, 0)
-    right:SetSize(210, 30)
-    head.name:SetPoint("RIGHT", right, "LEFT", -10, 0)
-    head.sub:SetPoint("RIGHT", right, "LEFT", -10, 0)
-    local demoBtn = W.Button(right, "Demo", 84, 28, "primary", "icon-play")
-    demoBtn:SetPoint("LEFT", 0, 0)
-    demoBtn:SetScript("OnClick", function() if st.pack then RP:StartDemo(st.pack, st.boss or "ALL") end end)
-    Tip(demoBtn, "Demo this boss", "Plays the fight's timers with the Fojji - Raid Demo [Forever] aura, anywhere. Inside the raid the pack's own auras play it. Pulling a boss stops it.")
-    local stopBtn = W.Button(right, "Stop", 64, 28, nil, "icon-stop")
-    stopBtn:SetPoint("LEFT", demoBtn, "RIGHT", 6, 0)
-    stopBtn:SetScript("OnClick", function() if st.pack then RP:StopDemo(st.pack) end end)
-    local lenDD = W.Dropdown(right, 62, function(self)
+    -- The page's three views, as tabs in the top bar beside the pack: Abilities, Aura sounds and
+    -- Pack settings. The open one is white with a line under it.
+    local modeSeg = CreateFrame("Frame", nil, page)
+    modeSeg:SetHeight(28)
+    modeSeg:SetPoint("LEFT", packDD, "RIGHT", 16, 0)
+    modeSeg.buttons = {}
+    function modeSeg:Paint() for _, b in ipairs(self.buttons) do b:Paint() end end
+    function modeSeg:SetValue(v) self.value = v; self:Paint() end
+    function modeSeg.pick(i)
         if not st.pack then return end
-        local cur = RP:GetGlobal(st.pack, "demoLength") or 90
-        local entries = {}
-        for _, s in ipairs(DEMO_LENGTHS) do
-            entries[#entries + 1] = { text = s .. " seconds", selected = cur == s, onClick = function() RP:SetGlobal(st.pack, "demoLength", s) end }
-        end
-        openMenu(self, entries)
-    end)
-    lenDD:SetPoint("LEFT", stopBtn, "RIGHT", 6, 0)
-    Tip(lenDD, "Demo length")
-
-    local tabBar = CreateFrame("Frame", nil, main)
-    tabBar:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -10)
-    tabBar:SetPoint("TOPRIGHT", head, "BOTTOMRIGHT", 0, -10)
-    tabBar:SetHeight(32)
-    local tabLine = solid(tabBar:CreateTexture(nil, "BACKGROUND"), "borderDim", 1)
-    tabLine:SetHeight(1)
-    tabLine:SetPoint("BOTTOMLEFT"); tabLine:SetPoint("BOTTOMRIGHT")
-    local tabs = {}
-    local function tab(mode, glyph)
-        local b = CreateFrame("Button", nil, tabBar)
-        b:SetHeight(32)
-        b.glyph = Glyph(b, glyph, 14, "dim")
-        b.glyph:SetPoint("LEFT", 4, 1)
-        b.t = T(b, 13, "dim")
-        b.t:SetPoint("LEFT", b.glyph, "RIGHT", 7, 0)
-        b.line = solid(b:CreateTexture(nil, "ARTWORK"), "accent", 1)
-        b.line:SetHeight(2)
-        b.line:SetPoint("BOTTOMLEFT"); b.line:SetPoint("BOTTOMRIGHT")
-        function b:Paint()
-            local on = st.mode == mode
-            self.line:SetShown(on)
-            self.t:SetTextColor(C(on and "white" or (self.hover and "text" or "dim")))
-            self.glyph:SetColorName(on and "accent" or "dim")
-        end
-        b:SetScript("OnEnter", function(self) self.hover = true; self:Paint() end)
-        b:SetScript("OnLeave", function(self) self.hover = false; self:Paint() end)
-        b:SetScript("OnClick", function() page.SetMode(mode) end)
-        tabs[mode] = b
-        return b
-    end
-    local tabA = tab("abilities", "icon-timeline")
-    tabA:SetPoint("BOTTOMLEFT", 0, 0)
-    local tabD = tab("debuffs", "icon-speaker")
-
-    local ctx = CreateFrame("Frame", nil, tabBar)
-    ctx:SetPoint("TOPRIGHT", 0, -3)
-    ctx:SetSize(400, 24)
-    local resetBoss = W.Button(ctx, "Reset boss", 104, 24, nil, "icon-reset")
-    resetBoss:SetScript("OnClick", function()
-        if st.pack and st.boss then RP:ResetBoss(st.pack, st.boss, st.mode == "debuffs") end
-    end)
-    Tip(resetBoss, "Reset boss", "Everything on this tab for this boss goes back to the pack's defaults.")
-    local expandAll = W.Button(ctx, "", 28, 24, nil, "icon-chevron-down")
-    Tip(expandAll, "Expand / collapse all")
-    expandAll:SetScript("OnClick", function()
-        if next(expanded) then
-            for k in pairs(expanded) do expanded[k] = nil end
-        else
-            for _, ab in ipairs(RP:GetAbilities(st.pack, st.boss)) do expanded[ab.key] = true end
-        end
-        refresh()
-    end)
-    local forgetBoss = W.Button(ctx, "", 28, 24, nil, "icon-minus")
-    forgetBoss:SetScript("OnClick", function()
-        if not (st.pack and st.boss) then return end
-        if IsShiftKeyDown() then RP:ForgetBoss(st.pack, st.boss); st.boss = nil
-        elseif Addon.Print then Addon.Print("Hold SHIFT and click Forget boss to remove this learned boss and everything set up for it.") end
-    end)
-    Tip(forgetBoss, "Forget boss", "Hold SHIFT: removes this learned boss, its timers and your names for them. It comes back the next time you pull it.")
-    local forget = W.Button(ctx, "", 28, 24, nil, "icon-minus")
-    forget:SetScript("OnClick", function() if st.pack and st.boss then RP:ForgetDiscovered(st.pack, st.boss) end end)
-    Tip(forget, "Forget discovered", "Removes the timers this boss auto-discovered (Forever mode), including your names for them. They come back if seen again.")
-    local playAll = W.Button(ctx, "Play all", 86, 24, nil, "icon-play")
-    playAll:SetScript("OnClick", function()
-        if not st.pack or not st.boss then return end
-        local i = 0
-        for _, d in ipairs(RP:GetDebuffs(st.pack, st.boss)) do
-            if RP:Get(st.pack, d.key, "enabled") then
-                local key = d.key
-                C_Timer.After(i * 1.4, function() RP:PreviewDebuffSound(st.pack, key) end)
-                i = i + 1
+        if i ~= 3 then st.all = nil end
+        if i == 3 then
+            if not (st.sel and st.sel.kind == "pack") then
+                st.lastSel = st.sel
+                st.sel = { kind = "pack", key = "pack" }
             end
+            refresh()
+            return
         end
-    end)
-    Tip(playAll, "Play all", "Plays every enabled debuff sound of this boss, one after another.")
-    local function placeCtx(list)
+        st.mode = i == 2 and "sounds" or "abilities"
+        local boss = selectedBoss()
+        if st.sel and st.sel.kind == "pack" then st.sel = st.lastSel; st.lastSel = nil end
+        if st.sel and st.sel.kind == "all" then -- All stays All
+        elseif boss then st.sel = { kind = st.mode == "sounds" and "dsounds" or "boss", key = boss.key }
+        else st.sel = nil end
+        refresh()
+    end
+    do
         local x = 0
-        for _, w in ipairs(list) do
-            w:ClearAllPoints()
-            w:SetPoint("RIGHT", -x, 0)
-            w:Show()
-            x = x + w:GetWidth() + 6
+        local ICONS = { "rp-list", "rp-speaker", "rp-gear" }
+        for i, name in ipairs({ "Abilities", "Aura sounds", "Pack settings" }) do
+            local b = CreateFrame("Button", nil, modeSeg)
+            Surface(b, "frame", 1, "border", 1)
+            b.glyph = Glyph(b, ICONS[i], 14, "dim")
+            b.glyph:SetPoint("LEFT", 11, 0)
+            b.t = T(b, 13, "dim")
+            b.t:SetPoint("LEFT", 32, 0)
+            b.t:SetText(name)
+            b:SetSize(math.ceil((b.t:GetStringWidth() or 70) + 32 + 13), 28)
+            b:SetPoint("LEFT", x, 0)
+            x = x + b:GetWidth() + 4
+            function b:Paint()
+                local on = modeSeg.value == i
+                local r, g, bl = C("accent")
+                local fr, fg, fb = C("frame")
+                if on then
+                    self.bg:SetVertexColor(fr + (r - fr) * 0.22, fg + (g - fg) * 0.22, fb + (bl - fb) * 0.22, 1)
+                    self.bd:Set("accent", 1)
+                else
+                    self.bg:SetVertexColor(fr, fg, fb, 1)
+                    self.bd:Set(self.hover and "accent" or "border", self.hover and 0.7 or 1)
+                end
+                local tone = on and "white" or (self.hover and "text" or "dim")
+                self.t:SetColorName(tone)
+                self.glyph:SetColorName(tone)
+            end
+            b:SetScript("OnEnter", function(self) self.hover = true; self:Paint() end)
+            b:SetScript("OnLeave", function(self) self.hover = false; self:Paint() end)
+            b:SetScript("OnClick", function() modeSeg.pick(i) end)
+            modeSeg.buttons[i] = b
         end
+        modeSeg:SetWidth(x)
     end
+    modeSeg.rule = solid(page:CreateTexture(nil, "ARTWORK"), "borderDim", 1)
+    Addon.UIKit.PixelLine(modeSeg.rule)
+    modeSeg.rule:SetPoint("TOPLEFT", 0, -90)
+    modeSeg.rule:SetPoint("TOPRIGHT", -18, -90)
+    paint(function() modeSeg:Paint() end)
+    modeSeg:SetValue(1)
+    local list = CreateFrame("Frame", nil, page)
+    list:SetPoint("TOPLEFT", 0, -134)
+    list:SetPoint("BOTTOMLEFT", 0, 0)
+    list:SetWidth(LIST_W)
+    Surface(list, "sidebar", 0.6, "borderDim")
+    local listScroll = UI.Scroll(list)
+    listScroll:SetPoint("TOPLEFT", 4, -4)
+    listScroll:SetPoint("BOTTOMRIGHT", -12, 4)
+    local listBody = CreateFrame("Frame", nil, listScroll)
+    listBody:SetSize(LIST_W - 18, 10)
+    listScroll:SetScrollChild(listBody)
+    listScroll:HookScript("OnSizeChanged", function(_, w) listBody:SetWidth(w) end)
 
-    local scroll = UI.Scroll(main)
-    scroll:SetPoint("TOPLEFT", tabBar, "BOTTOMLEFT", 0, -10)
-    scroll:SetPoint("BOTTOMRIGHT", -18, 0)
-    local body = CreateFrame("Frame", nil, scroll)
-    body:SetSize(500, 10)
-    scroll:SetScrollChild(body)
-    page.scroll = scroll
-    local layoutList
-    scroll:SetScript("OnSizeChanged", function(_, w) body:SetWidth(w); if layoutList then layoutList() end end)
-    local empty = T(main, 13, "text")
-    empty:SetPoint("TOPLEFT", tabBar, "BOTTOMLEFT", 2, -18)
-    empty:SetPoint("RIGHT", -18, 0)
-    empty:SetWordWrap(true)
-
-    local function cardOpen(key, hasSomething)
-        local saved = FojjiCoreDB and FojjiCoreDB.raidPackCards and FojjiCoreDB.raidPackCards[key]
-        if saved ~= nil then return saved end
-        return hasSomething
-    end
-    local function setCardOpen(key, open)
-        FojjiCoreDB = FojjiCoreDB or {}
-        FojjiCoreDB.raidPackCards = FojjiCoreDB.raidPackCards or {}
-        FojjiCoreDB.raidPackCards[key] = open and true or false
-    end
-
-    st.variant = st.variant or {}
-    local function layer(ab)
-        local vi = st.variant[ab.key]
-        if vi and not RP:GetVariants(st.pack, ab.key)[vi] then
-            st.variant[ab.key] = nil
-            vi = nil
+    local CHILD_X = 18
+    local rows = {}
+    local function bossMenu(r)
+        local boss = r.item
+        if not boss then return end
+        local p = RP.packs[st.pack]
+        local entries = {
+            { text = "Demo this boss", onClick = function() RP:StartDemo(st.pack, boss.key) end },
+            { text = "Reset this boss", onClick = function()
+                W.AskBox("Reset boss", "Every ability and aura sound of " .. (boss.name or boss.key) .. " goes back to the pack's defaults.", "Reset",
+                    function() RP:ResetBoss(st.pack, boss.key); RP:ResetBoss(st.pack, boss.key, true) end)
+            end },
+        }
+        if p and boss.dynamic then
+            entries[#entries + 1] = { text = "Forget this boss", onClick = function()
+                W.AskBox("Forget boss", "Removes " .. (boss.name or boss.key) .. ", its learned timers and your names for them. It comes back the next time you pull it.", "Forget",
+                    function() RP:ForgetBoss(st.pack, boss.key); st.sel = nil; refresh() end)
+            end }
         end
-        return vi
+        openMenu(r, entries)
     end
-    local function get(ab, field)
-        local vi = layer(ab)
-        if vi then return RP:GetVariantValue(st.pack, ab.key, vi, field) end
-        return RP:Get(st.pack, ab.key, field)
-    end
-    local function isCustom(ab, field)
-        local vi = layer(ab)
-        if vi then return RP:IsVariantSet(st.pack, ab.key, vi, field) end
-        return RP:IsCustomized(st.pack, ab.key, field)
-    end
-    local function set(ab, field, value)
-        local vi = layer(ab)
-        if vi then RP:SetVariantField(st.pack, ab.key, vi, field, value) return end
-        RP:Set(st.pack, ab.key, field, value)
-    end
-    local function reset(ab, field)
-        local vi = layer(ab)
-        if vi then RP:SetVariantField(st.pack, ab.key, vi, field, nil) return end
-        RP:Set(st.pack, ab.key, field, RP:GetDefault(st.pack, ab.key, field))
-    end
-    local function baseValue(ab, field)
-        if layer(ab) then return RP:Get(st.pack, ab.key, field) end
-        return RP:GetDefault(st.pack, ab.key, field)
-    end
-    local function layerRP(ab)
-        return setmetatable({ Get = function(_, _, _, field) return get(ab, field) end }, { __index = RP })
-    end
-
-    local function buildDetail(row)
-        local d = CreateFrame("Frame", nil, row)
-        d:SetPoint("TOPLEFT", 0, -ROW_HEAD)
-        d:SetPoint("RIGHT", 0, 0)
-        d.line = solid(d:CreateTexture(nil, "ARTWORK"), "borderDim", 1)
-        d.line:SetHeight(1)
-        d.line:SetPoint("TOPLEFT", 14, 0)
-        d.line:SetPoint("TOPRIGHT", -14, 0)
-        d.tabBtns = {}
-        d.addRule = W.Button(d, "Cast rule", 104, 24, nil, "icon-plus")
-        Tip(d.addRule, "Add a cast rule", "Make particular casts different: change any setting for e.g. cast 3 only - another alert text, another look, another sound, or switch something off. Everything you don't change follows Every cast.")
-        d.addRule:SetScript("OnClick", function()
-            local ab = row.ab
-            if not ab then return end
-            st.addingRule = st.addingRule or {}
-            st.addingRule[ab.key] = not st.addingRule[ab.key] or nil
+    local function listRow(i)
+        local r = rows[i]
+        if r then return r end
+        r = CreateFrame("Button", nil, listBody)
+        r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        r.bg = solid(r:CreateTexture(nil, "BACKGROUND"), "panel", 0.5)
+        r.bg:SetPoint("TOPLEFT", 0, 0)
+        r.bg:SetPoint("BOTTOMRIGHT", 0, 1)
+        r.hl = r:CreateTexture(nil, "BACKGROUND", nil, 1)
+        r.hl:SetTexture(WHITE)
+        r.hl:SetAllPoints(r.bg)
+        r.bd = Border(r, "accent", 0)
+        for i_ = 1, 4 do r.bd[i_]:ClearAllPoints() end
+        r.bd[1]:SetPoint("TOPLEFT", r.bg); r.bd[1]:SetPoint("TOPRIGHT", r.bg)
+        r.bd[2]:SetPoint("BOTTOMLEFT", r.bg); r.bd[2]:SetPoint("BOTTOMRIGHT", r.bg)
+        r.bd[3]:SetPoint("TOPLEFT", r.bg); r.bd[3]:SetPoint("BOTTOMLEFT", r.bg)
+        r.bd[4]:SetPoint("TOPRIGHT", r.bg); r.bd[4]:SetPoint("BOTTOMRIGHT", r.bg)
+        r.stripe = r:CreateTexture(nil, "ARTWORK")
+        r.stripe:SetTexture(WHITE)
+        r.stripe:SetWidth(2)
+        r.stripe:SetPoint("TOPLEFT", r.bg, "TOPLEFT")
+        r.stripe:SetPoint("BOTTOMLEFT", r.bg, "BOTTOMLEFT")
+        r.guide = solid(listBody:CreateTexture(nil, "ARTWORK"), "borderDim", 1)
+        Addon.UIKit.PixelLine(r.guide, true)
+        r.changed = r:CreateTexture(nil, "OVERLAY")
+        r.changed:SetTexture(WHITE)
+        r.changed:SetVertexColor(1, 0.85, 0.3, 1)
+        r.changed:SetSize(5, 5)
+        r.chev = Glyph(r, "icon-chevron-right", 12, "dim")
+        r.fold = CreateFrame("Button", nil, r)
+        r.fold:SetPoint("TOPLEFT"); r.fold:SetPoint("BOTTOMLEFT")
+        r.fold:SetWidth(18)
+        r.fold:SetScript("OnClick", function()
+            if r.kind ~= "boss" or not r.item then return end
+            st.collapsed[r.item.key] = (st.collapsed[r.item.key] == false)
             refresh()
         end)
-        local function addRule(spec)
-            local ab = row.ab
-            if not ab then return end
-            spec = RP:CleanCasts(spec)
-            if not spec then
-                d.ruleError:Show()
+        r.fold:SetScript("OnEnter", function() r.chev:SetColorName("white", 1) end)
+        r.fold:SetScript("OnLeave", function() r:Paint() end)
+        r.icon = Icon(r, 18)
+        r.name = T(r, 12, "text")
+        r.tag = T(r, 12, "dim", "RIGHT")
+        r.speaker = Glyph(r, "icon-speaker", 12, "dim", 0.9)
+        function r:Paint()
+            local kind = self.kind
+            local folder = kind == "boss" or kind == "all"
+            if kind == "head" then
+                self.bg:Hide(); self.hl:SetVertexColor(0, 0, 0, 0); self.bd:Set("accent", 0)
+                self.name:SetColorName("dim")
                 return
             end
-            st.variant[ab.key] = RP:AddVariant(st.pack, ab.key, spec)
-            st.addingRule[ab.key] = nil
-            d.ruleInput:SetValue("")
-            refresh()
-        end
-        d.ruleInput = W.Input(d, function(v) if v and v ~= "" then addRule(v) end end)
-        d.ruleInput:SetSize(250, 26)
-        d.ruleInput.box:SetScript("OnTextChanged", function(self)
-            d.ruleHint2:SetShown(self:GetText() == "")
-            d.ruleError:Hide()
-        end)
-        d.ruleHint2 = T(d.ruleInput, 12, "dim")
-        d.ruleHint2:SetPoint("LEFT", 9, 0)
-        d.ruleHint2:SetText("Which casts?  3   1, 3   2-4   3+")
-        d.ruleAdd = W.Button(d, "Add", 64, 26, "primary")
-        d.ruleAdd:SetScript("OnClick", function() addRule(d.ruleInput.box:GetText()) end)
-        d.ruleOdd = W.Button(d, "Odd casts", 92, 26)
-        d.ruleOdd:SetScript("OnClick", function() addRule("odd") end)
-        d.ruleEven = W.Button(d, "Even casts", 96, 26)
-        d.ruleEven:SetScript("OnClick", function() addRule("even") end)
-        d.ruleError = T(d, 12, "warning")
-        d.ruleError:SetText("Use cast numbers: 3   or   1, 3   or   2-4   or   3+")
-        d.ruleError:Hide()
-        d.removeRule = W.Button(d, "Remove rule", 112, 24, "danger", "icon-minus")
-        d.removeRule:SetScript("OnClick", function()
-            local ab = row.ab
-            local vi = ab and st.variant[ab.key]
-            if not vi then return end
-            RP:RemoveVariant(st.pack, ab.key, vi)
-            st.variant[ab.key] = nil
-            refresh()
-        end)
-        d.ruleHint = T(d, 12, "dim")
-        d.ruleHint:SetWordWrap(true)
-        d.sections = {}
-        for si, sec in ipairs(SECTIONS) do
-            local sf = CreateFrame("Frame", nil, d)
-            sf.def = sec
-            sf.panel = CreateFrame("Frame", nil, sf)
-            sf.panel:SetAllPoints()
-            sf.panel:SetFrameLevel(math.max(0, sf:GetFrameLevel() - 1))
-            Surface(sf.panel, "frame", 0.45, "borderDim", 0.7)
-            sf.head = CreateFrame("Button", nil, sf)
-            sf.head:SetPoint("TOPLEFT", 0, 0)
-            sf.head:SetPoint("TOPRIGHT", 0, 0)
-            sf.head:SetHeight(CARD_HEAD)
-            sf.head.hl = sf.head:CreateTexture(nil, "BACKGROUND", nil, 1)
-            sf.head.hl:SetTexture(K.TEX .. "grad-h")
-            sf.head.hl:SetAllPoints()
-            sf.head.hl:Hide()
-            paint(function() local r, g, b = C("accent"); sf.head.hl:SetVertexColor(r, g, b, 0.08) end)
-            sf.chev = Glyph(sf.head, "icon-chevron-right", 12, "dim")
-            sf.chev:SetPoint("LEFT", 10, 0)
-            sf.glyph = Glyph(sf.head, sec.icon or "icon-info", 14, "accent")
-            sf.glyph:SetPoint("LEFT", sf.chev, "RIGHT", 8, 0)
-            sf.title = T(sf.head, 14, "white")
-            sf.title:SetPoint("LEFT", sf.glyph, "RIGHT", 8, 0)
-            sf.title:SetText(sec.title)
-            sf.sum = T(sf.head, 12, "accent", "RIGHT")
-            sf.sum:SetPoint("RIGHT", -12, 0)
-            sf.sum:SetPoint("LEFT", sf.title, "RIGHT", 16, 0)
-            sf.capScreen = Caption(sf, "Display")
-            sf.capSound = Caption(sf, "Audio")
-            sf.head:SetScript("OnEnter", function() sf.head.hl:Show(); sf.chev:SetColorName("accent") end)
-            sf.head:SetScript("OnLeave", function() sf.head.hl:Hide(); sf.chev:SetColorName("dim") end)
-            sf.head:SetScript("OnClick", function()
-                if not row.ab then return end
-                setCardOpen(sec.key, not sf.open)
-                refresh()
-            end)
-            if sec.tip then Tip(sf.head, sec.title, sec.tip) end
-            sf.controls = {}
-            for ci, def in ipairs(sec.controls) do
-                local c
-                local onChange = function(v) if row.ab then set(row.ab, def.f, v) end end
-                if def.t == "switch" then
-                    c = W.SwitchRow(sf, def.label, onChange)
-                    c.onReset = function() if row.ab then reset(row.ab, def.f) end end
-                elseif def.t == "map" then
-                    c = CreateFrame("Frame", nil, sf)
-                    c.cap = Caption(c, def.label)
-                    c.cap:SetPoint("TOPLEFT", 0, 0)
-                    c.w = W.Dropdown(c, 200, function(self)
-                        local ab = row.ab
-                        if not ab then return end
-                        local cur = RP:GetDurationMap(st.pack, ab.boss, ab.duration)
-                        local entries = { { text = "Unknown - set it up here", selected = cur == nil,
-                            onClick = function() RP:SetDurationMap(st.pack, ab.boss, ab.duration, nil) end } }
-                        for _, other in ipairs(RP:GetAbilities(st.pack, ab.boss)) do
-                            if not other.duration then
-                                local k = other.key
-                                entries[#entries + 1] = { text = RP:GetName(st.pack, k), selected = cur == k,
-                                    onClick = function() RP:SetDurationMap(st.pack, ab.boss, ab.duration, k) end }
-                            end
-                        end
-                        openMenu(self, entries)
-                    end)
-                    c.w:SetPoint("TOPLEFT", 0, -19)
-                    c.w:SetPoint("RIGHT", 0, 0)
-                    c.h = 47
-                    c.reset = W.ResetMark(c, function() if row.ab then RP:SetDurationMap(st.pack, row.ab.boss, row.ab.duration, nil) end end)
-                    c.reset:SetPoint("LEFT", c.cap, "RIGHT", 4, 0)
-                elseif def.t == "info" then
-                    c = CreateFrame("Frame", nil, sf)
-                    c.text = T(c, 12, "dim")
-                    c.text:SetPoint("TOPLEFT")
-                    c.text:SetPoint("RIGHT")
-                    c.text:SetWordWrap(true)
-                    c.h = 20
-                elseif def.t == "color" then
-                    c = CreateFrame("Frame", nil, sf)
-                    c.w = W.ColorSwatch(c, onChange, true, def.label)
-                    c.w:SetPoint("LEFT", 0, 0)
-                    c.w:SetPoint("RIGHT", -22, 0)
-                    c.reset = W.ResetMark(c, function() if row.ab then reset(row.ab, def.f) end end)
-                    c.reset:SetPoint("RIGHT", 0, 0)
-                    c.h = 26
-                else
-                    c = CreateFrame("Frame", nil, sf)
-                    c.cap = Caption(c, def.label)
-                    c.cap:SetPoint("TOPLEFT", 0, 0)
-                    if def.t == "stepper" then
-                        c.w = W.Stepper(c, def.min, def.max, def.step, onChange, def.suffix)
-                    elseif def.t == "input" then
-                        c.w = W.Input(c, onChange)
-                        c.w:SetPoint("RIGHT", def.speak and -34 or 0, 0)
-                        if def.speak then
-                            c.play = W.Button(c, "", 28, 28, nil, "icon-play")
-                            c.play:SetPoint("TOPRIGHT", 0, -19)
-                            Tip(c.play, "Listen", "Speaks it with your voice pack or text-to-speech.")
-                            c.play:SetScript("OnClick", function()
-                                if not row.ab then return end
-                                local txt = c.w.box:GetText()
-                                if not txt or txt == "" then
-                                    txt = RP:GetName(st.pack, row.ab.key) .. (def.f == "ttsPrewarnText" and " soon" or (def.f == "endTtsText" and " done" or ""))
-                                end
-                                if FojjiCore.Speak then FojjiCore:Speak(txt) end
-                            end)
-                        end
-                    elseif def.t == "segment" then
-                        c.w = W.Segmented(c, def.labels, onChange)
-                        c.w:SetPoint("RIGHT", 0, 0)
-                    elseif def.t == "looks" then
-                        c.w = W.Dropdown(c, 200, function(self)
-                            local ab = row.ab
-                            if not ab then return end
-                            local key, field, moment = ab.key, def.f, def.moment
-                            local entries = {}
-                            local function current()
-                                local have = {}
-                                for part in (get(ab, field) or ""):gmatch("[^,]+") do have[part] = true end
-                                return have
-                            end
-                            local function refresh()
-                                local have = current()
-                                entries[1].checked = not isCustom(ab, field)
-                                for i, look in ipairs(RP:GetLooks(moment)) do entries[i + 1].checked = have[look.key] or false end
-                            end
-                            entries[1] = {
-                                text = (layer(ab) and "Same as every cast (" or "Pack default (") .. RP:LookName(moment, baseValue(ab, field)) .. ")",
-                                keepOpen = true,
-                                onClick = function() reset(ab, field); refresh() end,
-                            }
-                            for _, look in ipairs(RP:GetLooks(moment)) do
-                                entries[#entries + 1] = {
-                                    text = look.name,
-                                    keepOpen = true,
-                                    onClick = function()
-                                        local have = current()
-                                        if have[look.key] then
-                                            have[look.key] = nil
-                                            if not next(have) then return end
-                                        else
-                                            have[look.key] = true
-                                        end
-                                        local list = {}
-                                        for k in pairs(have) do list[#list + 1] = k end
-                                        set(ab, field, table.concat(list, ","))
-                                        refresh()
-                                    end,
-                                }
-                            end
-                            refresh()
-                            openMenu(self, entries)
-                        end)
-                        c.w:SetPoint("RIGHT", 0, 0)
-                    elseif def.t == "sound" then
-                        c.w = W.Dropdown(c, 200, function(self)
-                            if not row.ab then return end
-                            openPicker(self, { current = get(row.ab, def.f), name = row.ab.name,
-                                channel = RP:GetGlobal(st.pack, "soundChannel"), onPick = onChange })
-                        end)
-                        c.w:SetPoint("RIGHT", -34, 0)
-                        c.play = W.Button(c, "", 28, 28, nil, "icon-play")
-                        c.play:SetPoint("TOPRIGHT", 0, -19)
-                        c.play:SetScript("OnClick", function()
-                            if row.ab then RP:PlaySoundValue(get(row.ab, def.f), nil, RP:GetGlobal(st.pack, "soundChannel")) end
-                        end)
-                    end
-                    c.w:SetPoint("TOPLEFT", 0, -19)
-                    c.h = 47
-                    c.reset = W.ResetMark(c, function() if row.ab then reset(row.ab, def.f) end end)
-                    c.reset:SetPoint("LEFT", c.cap, "RIGHT", 4, 0)
-                end
-                if def.tip then Tip(c, def.label, def.tip) end
-                c.def = def
-                sf.controls[ci] = c
-            end
-            d.sections[si] = sf
-        end
-        d.foot = T(d, 12, "dim")
-        d.foot:SetText("The reset icon next to a setting puts it back to the pack default.")
-        d.reset = W.Button(d, "Reset ability", 116, 24, nil, "icon-reset")
-        d.reset:SetScript("OnClick", function() if row.ab then RP:ResetAbility(st.pack, row.ab.key) end end)
-        row.detail = d
-    end
-
-    local function visible(ab, def)
-        if not allowed(ab, def.f) then return false end
-        if ab.duration and def.f ~= "mapTo" and RP:GetDurationMap(st.pack, ab.boss, ab.duration) then return false end
-        if def.dep and not get(ab, def.dep) then return false end
-        if def.depOff and get(ab, def.depOff) then return false end
-        if def.depEq and (tonumber(get(ab, def.depEq[1])) or 1) ~= def.depEq[2] then return false end
-        return true
-    end
-
-    local function layoutDetail(row, width)
-        local d, ab = row.detail, row.ab
-        local pack = st.pack
-        local pad, gap = 26, 36
-        local inner = width - pad * 2
-        local cast = castTime(ab)
-        local vi = layer(ab)
-        local secs = {}
-        local mapped = ab.duration and RP:GetDurationMap(pack, ab.boss, ab.duration)
-        for si, sf in ipairs(d.sections) do
-            local hide = (sf.def.needsCast and not cast) or (mapped and si > 1)
-                or (sf.def.needsField and not allowed(ab, sf.def.needsField))
-                or (sf.def.key == "timer" and layer(ab) ~= nil)
-            if hide then sf:Hide() else secs[#secs + 1] = sf end
-        end
-        local function bind(c, def)
-            local custom = isCustom(ab, def.f)
-            if def.t == "switch" then
-                c:SetValue(get(ab, def.f))
-                c:SetCustom(custom)
-            elseif def.t == "info" then
-                c.text:SetText(("Cast time |cFFffffff%.1fs|r%s"):format(cast, ab.castTime and "" or " (seen in combat)"))
-            elseif def.t == "map" then
-                local m = RP:GetDurationMap(pack, ab.boss, ab.duration)
-                c.w:SetText(m and RP:GetName(pack, m) or "Unknown - set it up here")
-                c.reset:SetShown(m ~= nil)
-            elseif def.t == "color" then
-                c.w.fallback = RP:GetBarColor(pack, ab.key, def.f == "emphColor") or { 1, 1, 1 }
-                c.w:SetValue(get(ab, def.f))
-                c.reset:SetShown(custom)
+            local sel = st.sel and self.item and st.sel.key == self.item.key
+                and (st.sel.kind == kind or (kind == "boss" and st.sel.kind == "dsounds"))
+            self.bg:SetShown(not folder and kind ~= "dsounds")
+            local pr, pg, pb = C("panel")
+            self.bg:SetVertexColor(pr, pg, pb, 0.5)
+            if sel then self.hl:SetVertexColor(1, 1, 1, 0.11)
+            elseif self.hover then self.hl:SetVertexColor(1, 1, 1, 0.05)
+            else self.hl:SetVertexColor(0, 0, 0, 0) end
+            self.bd:Set("accent", sel and 0.75 or 0)
+            if kind == "boss" then
+                self.name:SetColorName((sel or self.hover) and "white" or (self.dim and "dim" or "text"))
+            elseif kind == "all" then
+                self.name:SetColorName((sel or self.hover) and "white" or "text")
+            elseif kind == "dsounds" then
+                self.name:SetColorName((sel or self.hover) and "white" or "text")
+                self.chev:SetColorName((sel or self.hover) and "white" or "accent", 1)
+                return
             else
-                local v = get(ab, def.f)
-                if def.t == "sound" then
-                    c.w:SetText(soundLabel(v))
-                elseif def.t == "looks" then
-                    c.w:SetText(RP:LookName(def.moment, v) .. (custom and "" or (vi and "  |cFF8a8f98(every cast)|r" or "  |cFF8a8f98(default)|r")))
-                else
-                    c.w:SetValue(v)
-                end
-                c.reset:SetShown(custom)
-                if def.t == "segment" then c.w:Layout() end
+                self.name:SetColorName((sel or self.hover) and "white" or (self.dim and "dim" or "text"))
             end
+            self.chev:SetColorName(self.hover and "white" or "accent", 0.9)
         end
-        local function shown(c)
-            local def = c.def
-            local show = visible(ab, def)
-            if def.f == "castInfo" then show = cast ~= nil end
-            c:SetShown(show and true or false)
-            return show
-        end
-        local twoCols = inner >= 520
-        local colGap = 32
-        local colW = twoCols and math.floor((inner - 24 - colGap) / 2) or (inner - 24)
-        local variants = RP:GetVariants(pack, ab.key)
-        local tabs = { { label = "Every cast" } }
-        for i, v in ipairs(variants) do tabs[#tabs + 1] = { label = RP:CastsLabel(v.casts), index = i, set = RP:IsVariantSet(pack, ab.key, i) } end
-        local tx = pad
-        for i, tab in ipairs(tabs) do
-            local b = d.tabBtns[i]
-            if not b then
-                b = W.Button(d, "", 90, 24)
-                d.tabBtns[i] = b
+        r:SetScript("OnEnter", function(self)
+            self.hover = true
+            self:Paint()
+            -- what the number and the yellow mark on a boss mean
+            if self.kind == "boss" and self.item and GameTooltip then
+                local key = self.item.key
+                local nA, nD = #RP:GetAbilities(st.pack, key), #RP:GetDebuffs(st.pack, key)
+                local changed = RP:CountCustomized(st.pack, key) + RP:CountCustomizedDebuffs(st.pack, key)
+                GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                GameTooltip:AddLine(self.item.name or key, 1, 1, 1)
+                GameTooltip:AddLine(nA .. (nA == 1 and " ability" or " abilities") .. ", " .. nD .. (nD == 1 and " aura sound" or " aura sounds"), 0.75, 0.78, 0.82)
+                if changed > 0 then GameTooltip:AddLine(changed .. " changed", 1, 0.88, 0.4) end
+                GameTooltip:Show()
             end
-            b.label:SetText(tab.label .. ((tab.index and not tab.set) and "  |cFF8a8f98(empty)|r" or ""))
-            b:SetWidth(math.max(84, math.floor((b.label:GetStringWidth() or (#tab.label * 7)) + 26)))
-            b:SetKind(tab.index == vi and "primary" or "ghost")
-            b:SetScript("OnClick", function()
-                st.variant[ab.key] = tab.index
-                refresh()
-            end)
-            b:ClearAllPoints()
-            b:SetPoint("TOPLEFT", tx, -14)
-            b:Show()
-            tx = tx + b:GetWidth() + 6
-        end
-        for i = #tabs + 1, #d.tabBtns do d.tabBtns[i]:Hide() end
-        d.addRule:ClearAllPoints()
-        d.addRule:SetPoint("TOPLEFT", tx + 4, -14)
-        d.removeRule:ClearAllPoints()
-        d.removeRule:SetPoint("TOPRIGHT", -pad, -14)
-        d.removeRule:SetShown(vi ~= nil)
-        local y = 14 + 24 + 10
-        local adding = st.addingRule and st.addingRule[ab.key]
-        for _, w in ipairs({ d.ruleInput, d.ruleAdd, d.ruleOdd, d.ruleEven }) do w:SetShown(adding and true or false) end
-        if not adding then d.ruleError:Hide() end
-        if adding then
-            d.ruleInput:ClearAllPoints()
-            d.ruleInput:SetPoint("TOPLEFT", pad, -y)
-            d.ruleAdd:ClearAllPoints()
-            d.ruleAdd:SetPoint("LEFT", d.ruleInput, "RIGHT", 6, 0)
-            d.ruleOdd:ClearAllPoints()
-            d.ruleOdd:SetPoint("LEFT", d.ruleAdd, "RIGHT", 14, 0)
-            d.ruleEven:ClearAllPoints()
-            d.ruleEven:SetPoint("LEFT", d.ruleOdd, "RIGHT", 6, 0)
-            d.ruleHint2:SetShown(d.ruleInput.box:GetText() == "")
-            y = y + 26 + 8
-            d.ruleError:ClearAllPoints()
-            d.ruleError:SetPoint("TOPLEFT", pad, -y)
-            if d.ruleError:IsShown() then y = y + 20 end
-        end
-        if vi then
-            local label = RP:CastsLabel(variants[vi].casts)
-            d.ruleHint:SetText(("Changes here only apply to |cFFffffff%s|r. Anything you don't change follows |cFFffffffEvery cast|r - the boss timer always does."):format(label:lower()))
-            d.ruleHint:ClearAllPoints()
-            d.ruleHint:SetPoint("TOPLEFT", pad, -y)
-            d.ruleHint:SetPoint("RIGHT", -pad, 0)
-            d.ruleHint:Show()
-            y = y + 24
-        else
-            d.ruleHint:Hide()
-        end
-        for _, sf in ipairs(secs) do
-            ab.allowActive = allowed(ab, "active")
-            local sum = sf.def.summary and sf.def.summary(layerRP(ab), pack, ab.key, ab)
-            sf.sum:SetText(sum or "|cFF8a8f98Off|r")
-            local open = cardOpen(sf.def.key, sum ~= nil)
-            sf.open = open
-            sf.chev:SetTexture(K.TEX .. (open and "icon-chevron-down" or "icon-chevron-right"))
-            local hgt = CARD_HEAD
-            local hasScreen, hasSound = false, false
-            for _, c in ipairs(sf.controls) do
-                local def = c.def
-                local show = visible(ab, def)
-                if def.f == "castInfo" then show = cast ~= nil end
-                if show then
-                    if def.col == "sound" then hasSound = true else hasScreen = true end
-                end
-            end
-            sf.capScreen:SetShown(open and hasScreen and hasSound)
-            sf.capSound:SetShown(open and hasScreen and hasSound)
-            if open then
-                local top = CARD_HEAD + 6
-                if hasScreen and hasSound then top = top + 20 end
-                local yScreen, ySound = top, top
-                local soundX = twoCols and (12 + colW + colGap) or 12
-                sf.capScreen:ClearAllPoints()
-                sf.capScreen:SetPoint("TOPLEFT", 12, -(CARD_HEAD + 6))
-                for _, c in ipairs(sf.controls) do
-                    if shown(c) then
-                        local soundCol = c.def.col == "sound" and hasScreen
-                        c:ClearAllPoints()
-                        if soundCol and twoCols then
-                            c:SetPoint("TOPLEFT", soundX, -ySound)
-                            ySound = ySound + c.h + 8
-                        elseif soundCol then
-                            ySound = math.max(ySound, yScreen)
-                            c:SetPoint("TOPLEFT", 12, -ySound)
-                            ySound = ySound + c.h + 8
-                            yScreen = ySound
-                        else
-                            c:SetPoint("TOPLEFT", 12, -yScreen)
-                            yScreen = yScreen + c.h + 8
-                        end
-                        c:SetWidth(colW)
-                        c:SetHeight(c.h)
-                        bind(c, c.def)
-                    end
-                end
-                sf.capSound:ClearAllPoints()
-                if twoCols then
-                    sf.capSound:SetPoint("TOPLEFT", soundX, -(CARD_HEAD + 6))
-                else
-                    sf.capSound:SetPoint("TOPLEFT", 12, -(CARD_HEAD + 6))
-                    sf.capSound:Hide()
-                end
-                hgt = math.max(yScreen, ySound) + 4
-            else
-                for _, c in ipairs(sf.controls) do c:Hide() end
-            end
-            sf:Show()
-            sf:ClearAllPoints()
-            sf:SetPoint("TOPLEFT", pad, -y)
-            sf:SetSize(inner, hgt)
-            y = y + hgt + 8
-        end
-        local rowH = 0
-        y = y + 2
-        d.foot:ClearAllPoints()
-        d.foot:SetPoint("TOPLEFT", pad, -y - 5)
-        d.reset:ClearAllPoints()
-        d.reset:SetPoint("TOPRIGHT", -pad, -y)
-        local customised = RP:IsCustomized(pack, ab.key)
-        d.foot:SetText(vi and "The reset icon next to a setting puts it back to Every cast."
-            or "The reset icon next to a setting puts it back to the pack default.")
-        d.reset:SetShown(customised and not vi)
-        d.foot:SetShown(customised)
-        local h = y + 36
-        d:SetHeight(h)
-        return h
-    end
-
-    local function summary(ab)
-        local pack, key = st.pack, ab.key
-        local m = ab.duration and RP:GetDurationMap(pack, ab.boss, ab.duration)
-        if m then return "|cFF8a8f98is|r " .. RP:GetName(pack, m) end
-        local on = {}
-        local function add(txt) on[#on + 1] = txt end
-        if RP:Get(pack, key, "timer") then
-            add(RP:Get(pack, key, "emphasize") and ("Timer |cFF8a8f98" .. (RP:Get(pack, key, "emphasizeAt") or 10) .. "s|r") or "Timer")
-        end
-        if RP:Get(pack, key, "prewarn") then add("Pre |cFF8a8f98" .. (RP:Get(pack, key, "pwt") or 4) .. "s|r") end
-        if castTime(ab) and RP:Get(pack, key, "cast") then add("Cast") end
-        if RP:Get(pack, key, "alert") then add("Alert") end
-        if RP:Get(pack, key, "tts") or RP:Get(pack, key, "ttsPrewarn") or RP:Get(pack, key, "ttsCountdown")
-            or (castTime(ab) and RP:Get(pack, key, "endAudio")) then add("Audio") end
-        if #on == 0 then return "|cFF8a8f98Nothing shown|r" end
-        return table.concat(on, "  |cFF4a4f58/|r  ")
-    end
-
-    local function getAbilityRow(i)
-        if abilityRows[i] then return abilityRows[i] end
-        local row = CreateFrame("Frame", nil, body)
-        Surface(row, "panel", 0.95, "borderDim")
-        row.stripe = solid(row:CreateTexture(nil, "ARTWORK"), "accent", 1)
-        row.stripe:SetWidth(3)
-        row.stripe:SetPoint("TOPLEFT", 0, 0)
-        row.stripe:SetPoint("BOTTOMLEFT", 0, 0)
-        local hdr = CreateFrame("Button", nil, row)
-        hdr:SetPoint("TOPLEFT")
-        hdr:SetPoint("TOPRIGHT")
-        hdr:SetHeight(ROW_HEAD)
-        hdr.hl = hdr:CreateTexture(nil, "BACKGROUND", nil, 1)
-        hdr.hl:SetTexture(K.TEX .. "grad-h")
-        hdr.hl:SetAllPoints()
-        hdr.hl:Hide()
-        paint(function() local r, g, b = C("accent"); hdr.hl:SetVertexColor(r, g, b, 0.10) end)
-        row.icon = Icon(hdr, 36)
-        row.icon:SetPoint("LEFT", 14, 0)
-        row.chev = Glyph(hdr, "icon-chevron-right", 16, "dim")
-        row.chev:SetPoint("RIGHT", -14, 0)
-        row.preview = W.Button(hdr, "", 28, 26, nil, "icon-play")
-        row.preview:SetPoint("RIGHT", row.chev, "LEFT", -10, 0)
-        row.preview:SetScript("OnClick", function()
-            if not row.ab then return end
-            local vi = st.variant[row.ab.key]
-            local v = vi and RP:GetVariants(st.pack, row.ab.key)[vi]
-            RP:PreviewAbility(st.pack, row.ab.key, v and RP:CastsExample(v.casts) or nil)
         end)
-        Tip(row.preview, "Preview", "Plays just this ability once, with your settings: its timer, pre-warning, cast bar, alert and audio.")
-        row.state = T(hdr, 13, "accent", "RIGHT")
-        row.state:SetPoint("RIGHT", row.preview, "LEFT", -12, 0)
-        row.name = T(hdr, 15, "white")
-        row.name:SetPoint("TOPLEFT", row.icon, "TOPRIGHT", 12, -1)
-        row.name:SetPoint("RIGHT", row.state, "LEFT", -12, 0)
-        row.sub = T(hdr, 12, "dim")
-        row.sub:SetPoint("BOTTOMLEFT", row.icon, "BOTTOMRIGHT", 12, 1)
-        row.sub:SetPoint("RIGHT", row.state, "LEFT", -12, 0)
-        hdr:SetScript("OnEnter", function() hdr.hl:Show(); row.chev:SetColorName("accent") end)
-        hdr:SetScript("OnLeave", function() hdr.hl:Hide(); row.chev:SetColorName("dim") end)
-        hdr:SetScript("OnClick", function()
-            if not row.ab then return end
-            expanded[row.ab.key] = not expanded[row.ab.key] or nil
+        r:SetScript("OnLeave", function(self)
+            self.hover = false
+            self:Paint()
+            if GameTooltip and GameTooltip:GetOwner() == self then GameTooltip:Hide() end
+        end)
+        r:SetScript("OnClick", function(self, button)
+            if not self.item or self.kind == "head" then return end
+            local kind = self.kind
+            if kind == "boss" then
+                if button == "RightButton" then bossMenu(self) return end
+                local kindNow = st.mode == "sounds" and "dsounds" or "boss"
+                local same = st.sel and st.sel.kind == kindNow and st.sel.key == self.item.key
+                st.folded = (same and st.folded ~= self.item.key) and self.item.key or nil
+                st.sel = { kind = kindNow, key = self.item.key }
+            elseif kind == "all" then
+                st.sel = { kind = "all", key = "all" }
+            elseif kind == "ability" or kind == "dsounds" then
+                st.folded = nil
+                st.sel = { kind = kind, key = self.item.key }
+            elseif kind == "pack" then
+                st.sel = { kind = "pack", key = "pack" }
+            end
             refresh()
         end)
-        abilityRows[i] = row
-        return row
-    end
-
-    local TYPE_NAMES = {}
-    for _, t in ipairs(RP.TYPES) do TYPE_NAMES[t.key] = t.name:upper() end
-
-    local function bindAbility(row, ab)
-        row.ab = ab
-        local pack = st.pack
-        row.icon:SetIcon(ab.icon)
-        row.name:SetText(RP:GetName(pack, ab.key))
-        local tags = {}
-        local kind = RP:GetKind(pack, ab.key)
-        local tc = RP:GetTypeColor(pack, kind)
-        if not (ab.discovered and kind == "UNKNOWN") then tags[#tags + 1] = ("|cFF%02x%02x%02x%s|r"):format(math.floor(tc[1] * 255), math.floor(tc[2] * 255), math.floor(tc[3] * 255), TYPE_NAMES[kind] or kind) end
-        if ab.mythic then tags[#tags + 1] = "|cFFff9a3dMYTHIC|r" end
-        if ab.discovered then tags[#tags + 1] = ab.duration and ("|cFF4fc3f7AUTO " .. ab.duration .. "s|r") or "|cFF4fc3f7AUTO-DISCOVERED|r" end
-        if castTime(ab) then tags[#tags + 1] = ("CAST %.1fs"):format(castTime(ab)) end
-        local rules = {}
-        for _, v in ipairs(RP:GetVariants(pack, ab.key)) do rules[#rules + 1] = RP:CastsLabel(v.casts):upper() end
-        if #rules > 0 then tags[#tags + 1] = "|cFF4fc3f7" .. table.concat(rules, ", ") .. "|r" end
-        local custom = RP:IsCustomized(pack, ab.key)
-        if custom then tags[#tags + 1] = "|cFFffe066CHANGED|r" end
-        row.sub:SetText(table.concat(tags, "   "))
-        row.stripe:SetShown(custom)
-        local roomy = (body:GetWidth() or 600) >= 620
-        row.state:SetText(roomy and summary(ab) or "")
-        row.state:SetShown(roomy)
-        row.chev:SetTexture(K.TEX .. (expanded[ab.key] and "icon-chevron-down" or "icon-chevron-right"))
-    end
-
-    local function getDebuffRow(i)
-        if debuffRows[i] then return debuffRows[i] end
-        local row = CreateFrame("Frame", nil, body)
-        Surface(row, "panel", 0.95, "borderDim")
-        row.stripe = solid(row:CreateTexture(nil, "ARTWORK"), "accent", 1)
-        row.stripe:SetWidth(3)
-        row.stripe:SetPoint("TOPLEFT"); row.stripe:SetPoint("BOTTOMLEFT")
-        row.toggle = W.Switch(row, function(v) if row.d then RP:Set(st.pack, row.d.key, "enabled", v) end end)
-        row.toggle:SetPoint("TOPLEFT", 14, -19)
-        Tip(row.toggle, "Enable", "Play a sound when this debuff lands on you.")
-        row.icon = Icon(row, 32)
-        row.icon:SetPoint("TOPLEFT", 58, -11)
-        row.name = T(row, 14, "white")
-        row.name:SetPoint("TOPLEFT", row.icon, "TOPRIGHT", 12, -1)
-        row.sub = T(row, 11, "dim")
-        row.sub:SetPoint("BOTTOMLEFT", row.icon, "BOTTOMRIGHT", 12, 1)
-        row.reset = W.Button(row, "", 28, 26, nil, "icon-reset")
-        row.reset:SetPoint("TOPRIGHT", -14, -14)
-        row.reset:SetScript("OnClick", function() if row.d then RP:ResetAbility(st.pack, row.d.key) end end)
-        Tip(row.reset, "Reset", "Back to the pack's default.")
-        row.play = W.Button(row, "Play", 70, 26, nil, "icon-play")
-        row.play:SetPoint("TOPRIGHT", -48, -14)
-        row.play:SetScript("OnClick", function() if row.d then RP:PreviewDebuffSound(st.pack, row.d.key) end end)
-        row.name:SetPoint("RIGHT", row.play, "LEFT", -12, 0)
-        row.sub:SetPoint("RIGHT", row.play, "LEFT", -12, 0)
-        row.soundCap = Caption(row, "Play")
-        row.soundCap:SetPoint("TOPLEFT", 58, -54)
-        row.pick = W.Dropdown(row, 220, function(self)
-            if not row.d then return end
-            local d = row.d
-            openPicker(self, { current = RP:Get(st.pack, d.key, "sound"), text = RP:Get(st.pack, d.key, "text"), withTTS = true,
-                channel = RP:GetGlobal(st.pack, "soundChannel"), name = d.name,
-                onPick = function(value) RP:Set(st.pack, d.key, "sound", value) end })
-        end)
-        row.pick:SetPoint("TOPLEFT", 58, -69)
-        row.textCap = Caption(row, "TTS text")
-        row.textCap:SetPoint("TOPLEFT", row.pick, "TOPRIGHT", 14, 15)
-        row.text = W.Input(row, function(v) if row.d then RP:Set(st.pack, row.d.key, "text", v) end end)
-        row.text:SetPoint("TOPLEFT", row.pick, "TOPRIGHT", 14, 0)
-        row.text:SetPoint("RIGHT", -14, 0)
-        Tip(row.text, "TTS text", "Uses your voice pack's recording of this line when it has one (Audio & Voices), otherwise text-to-speech.")
-        debuffRows[i] = row
-        return row
-    end
-
-    local function bindDebuff(row, d)
-        row.d = d
-        local pack = st.pack
-        local sound = RP:Get(pack, d.key, "sound")
-        local text = RP:Get(pack, d.key, "text")
-        local enabled = RP:Get(pack, d.key, "enabled")
-        local custom = RP:IsCustomized(pack, d.key)
-        row.icon:SetIcon(d.icon)
-        row.name:SetText(d.name)
-        local sub = { "ID " .. d.spellID }
-        if d.mythic then sub[#sub + 1] = "|cFFff9a3dMYTHIC|r" end
-        if custom then sub[#sub + 1] = "|cFFffe066CHANGED|r" end
-        if d.note then sub[#sub + 1] = d.note end
-        row.sub:SetText(table.concat(sub, "   "))
-        row.stripe:SetShown(custom)
-        row.reset:SetShown(custom)
-        row.toggle:SetValue(enabled)
-        local tts = sound == "tts"
-        row.pick:SetText(tts and "TTS" or soundLabel(sound))
-        row.textCap:SetShown(tts)
-        row.text:SetShown(tts)
-        if tts then row.text:SetValue(text) end
-        row.icon:SetAlpha(enabled and 1 or 0.4)
-        row.name:SetColorName(enabled and "white" or "dim")
-        row.pick:SetAlpha(enabled and 1 or 0.5)
-        row.text:SetAlpha(enabled and 1 or 0.5)
-        local w = body:GetWidth() or 600
-        row.pick:SetWidth(math.max(140, math.min(240, math.floor((w - 58 - 28 - 14) / 2))))
+        rows[i] = r
+        return r
     end
 
     local function matches(item)
         local q = st.query
         if not q or q == "" then return true end
         return (item.name or ""):lower():find(q, 1, true) ~= nil or tostring(item.spellID or ""):find(q, 1, true) ~= nil
+            or (RP:GetName(st.pack, item.key) or ""):lower():find(q, 1, true) ~= nil
     end
 
-    function layoutList()
-        local width = body:GetWidth()
-        if not width or width < 50 then width = 500 end
-        local y = 0
-        local rows = st.mode == "debuffs" and debuffRows or abilityRows
-        for _, row in ipairs(rows) do
-            if row:IsShown() then
-                local h
-                if st.mode == "debuffs" then
-                    h = 110
-                else
-                    h = ROW_HEAD
-                    if expanded[row.ab.key] then
-                        if not row.detail then buildDetail(row) end
-                        row.detail:Show()
-                        h = h + layoutDetail(row, width)
-                    elseif row.detail then
-                        row.detail:Hide()
-                    end
-                end
-                row:ClearAllPoints()
-                row:SetPoint("TOPLEFT", 0, -y)
-                row:SetPoint("RIGHT", body, "RIGHT", 0, 0)
-                row:SetHeight(h)
-                y = y + h + 6
-            end
-        end
-        body:SetHeight(math.max(10, y))
-    end
-
-    function page.SetMode(mode)
-        st.mode = mode
-        st.view = "boss"
-        page.scroll:SetVerticalScroll(0)
-        refresh()
-    end
-
-    function page.RefreshList()
-        local p = RP.packs[st.pack]
-        local boss = st.boss and p.bosses[st.boss]
-        local abilities = boss and RP:GetAbilities(st.pack, st.boss) or {}
-        local debuffs = boss and RP:GetDebuffs(st.pack, st.boss) or {}
-        local changedA = boss and RP:CountCustomized(st.pack, st.boss) or 0
-        local changedD = boss and RP:CountCustomizedDebuffs(st.pack, st.boss) or 0
-        local running = RP:IsDemoRunning(st.pack)
-
-        local sub = { #abilities .. (#abilities == 1 and " ability" or " abilities") }
-        if #debuffs > 0 then sub[#sub + 1] = #debuffs .. (#debuffs == 1 and " debuff sound" or " debuff sounds") end
-        local changed = changedA + changedD
-        sub[#sub + 1] = changed > 0 and ("|cFFffe066" .. changed .. " changed|r") or "pack defaults"
-        if running then sub[#sub + 1] = "|cFF5cff8aDemo running|r" end
-        head.sub:SetText(table.concat(sub, "   /   "))
-        demoBtn.label:SetText(running and "Restart" or "Demo")
-        lenDD:SetText((RP:GetGlobal(st.pack, "demoLength") or 90) .. "s")
-        local narrow = (head:GetWidth() or 600) < 470
-        lenDD:SetShown(not narrow)
-        stopBtn:SetShown(not narrow or running)
-        right:SetWidth(84 + (stopBtn:IsShown() and 70 or 0) + (lenDD:IsShown() and 68 or 0))
-
-        tabA.t:SetText(("Abilities  |cFF8a8f98%d|r"):format(#abilities))
-        tabA:SetWidth(tabA.t:GetStringWidth() + 32)
-        tabD.t:SetText(("Debuff sounds  |cFF8a8f98%d|r"):format(#debuffs))
-        tabD:SetWidth(tabD.t:GetStringWidth() + 32)
-        tabD:ClearAllPoints()
-        tabD:SetPoint("BOTTOMLEFT", tabA, "BOTTOMRIGHT", 16, 0)
-        tabA:Paint(); tabD:Paint()
-        tabD:SetShown(#debuffs > 0 or st.mode == "debuffs")
-
-        for _, w in ipairs({ resetBoss, expandAll, forget, playAll, forgetBoss }) do w:Hide() end
-        local list = {}
-        if st.mode == "debuffs" then
-            for _, d in ipairs(debuffs) do if matches(d) then list[#list + 1] = d end end
-            local on = RP:GetGlobal(st.pack, "debuffSounds")
-            local ctxList = {}
-            if changedD > 0 then ctxList[#ctxList + 1] = resetBoss end
-            ctxList[#ctxList + 1] = playAll
-            placeCtx(ctxList)
-            for _, r in ipairs(abilityRows) do r:Hide() end
-            for i, d in ipairs(list) do
-                local row = getDebuffRow(i)
-                row:Show()
-                bindDebuff(row, d)
-            end
-            for i = #list + 1, #debuffRows do debuffRows[i]:Hide(); debuffRows[i].d = nil end
-            for _, r in ipairs(debuffRows) do r:SetAlpha(on and 1 or 0.5) end
-            if #debuffs == 0 then
-                empty:SetText(boss and "No debuff sounds for this boss in this pack version." or "")
-            elseif #list == 0 then
-                empty:SetText("Nothing matches your search.")
-            else
-                empty:SetText("")
-            end
-        else
-            local discovered = false
-            for _, ab in ipairs(abilities) do
-                if matches(ab) then list[#list + 1] = ab end
-                if ab.discovered then discovered = true end
-            end
-            expandAll.icon:SetTexture(K.TEX .. (next(expanded) and "icon-chevron-up" or "icon-chevron-down"))
-            local ctxList = {}
-            if changedA > 0 then ctxList[#ctxList + 1] = resetBoss end
-            ctxList[#ctxList + 1] = expandAll
-            if p.dynamic and boss then ctxList[#ctxList + 1] = forgetBoss
-            elseif discovered then ctxList[#ctxList + 1] = forget end
-            placeCtx(ctxList)
-            for _, r in ipairs(debuffRows) do r:Hide() end
-            for i, ab in ipairs(list) do
-                local row = getAbilityRow(i)
-                row:Show()
-                bindAbility(row, ab)
-            end
-            for i = #list + 1, #abilityRows do abilityRows[i]:Hide(); abilityRows[i].ab = nil end
-            if not boss and p.dynamic then
-                empty:SetText("No bosses learned yet.\n\nPull any raid boss with this pack loaded: it appears on the left, and every boss timer shows up here as \"Unknown (30s)\" for you to name and set up.")
-            elseif #abilities == 0 then
-                empty:SetText(boss and "No abilities yet. In Forever mode every boss timer the pack can't name appears here after a pull as \"Unknown (30s)\" - give it a name and set it up like any other ability." or "")
-            elseif #list == 0 then
-                empty:SetText("Nothing matches your search.")
-            else
-                empty:SetText("")
-            end
-        end
-        layoutList()
-    end
-
-    local packView = CreateFrame("Frame", nil, page)
-    packView:SetPoint("TOPLEFT", rail, "TOPRIGHT", 16, 0)
-    packView:SetPoint("BOTTOMRIGHT", 0, 0)
-    local pstack = K.CardStack(packView, 0, UI)
-    local pv = {}
-
-    local colCard = pstack:Add(K.Card(packView, "Boss timer colours",
-        "The only look setting outside the auras. Per-ability colours are on each ability (Boss timer section) and always win."))
-    local function capRow(caption, widget, h)
-        local f = CreateFrame("Frame")
-        f.cap = Caption(f, caption)
-        f.cap:SetPoint("TOPLEFT", 0, 0)
-        widget:SetParent(f)
-        widget:ClearAllPoints()
-        widget:SetPoint("TOPLEFT", 0, -19)
-        if widget.fill ~= false then widget:SetPoint("RIGHT", 0, 0) end
-        f.h = (h or 28) + 19
-        return f
-    end
-    pv.mode = W.Segmented(UIParent, { "Pack auras", "One colour", "By type" }, function(v) RP:SetGlobal(st.pack, "barColorMode", v) end)
-    colCard:Add(capRow("Timer colours", pv.mode), 47, 12)
-    pv.single = W.ColorSwatch(UIParent, function(c) if c then RP:SetGlobal(st.pack, "barColor", c) end end, false, "Timer colour")
-    pv.single.fill = false
-    colCard:Add(pv.single, 26, 10)
-    pv.types = CreateFrame("Frame")
-    pv.typeSw = {}
-    for i, t in ipairs(RP.TYPES) do
-        local kind = t.key
-        local sw = W.ColorSwatch(pv.types, function(c)
-            if c then RP:SetTypeColor(st.pack, kind, c) end
-        end, false, t.name)
-        sw:SetWidth(170)
-        pv.typeSw[i] = sw
-    end
-    function pv.types:Layout()
-        local w = self:GetWidth() or 400
-        local per = math.max(1, math.floor(w / 180))
-        for i, sw in ipairs(pv.typeSw) do
-            sw:ClearAllPoints()
-            sw:SetPoint("TOPLEFT", ((i - 1) % per) * 180, -math.floor((i - 1) / per) * 32)
-        end
-        local h = math.ceil(#pv.typeSw / per) * 32
-        if self.h ~= h then
-            self.h = h
-            for _, it in ipairs(colCard.items) do if it.w == self then it.h = h end end
-            pstack:Layout()
-        end
-    end
-    pv.types:SetScript("OnSizeChanged", function(self) self:Layout() end)
-    pv.types.h = 128
-    colCard:Add(pv.types, 128, 12)
-    pv.emode = W.Segmented(UIParent, { "Same as timer", "Own colour" }, function(v) RP:SetGlobal(st.pack, "emphColorMode", v) end)
-    colCard:Add(capRow("Emphasized bars", pv.emode), 47, 10)
-    pv.emph = W.ColorSwatch(UIParent, function(c) if c then RP:SetGlobal(st.pack, "emphColor", c) end end, false, "Emphasized colour")
-    pv.emph.fill = false
-    colCard:Add(pv.emph, 26, 6)
-
-    local behCard = pstack:Add(K.Card(packView, "Timers"))
-    local function gswitch(card, field, label, tip)
-        local r = W.SwitchRow(UIParent, label, function(v) if st.pack then RP:SetGlobal(st.pack, field, v) end end)
-        card:Add(r, 24, 8)
-        if tip then Tip(r, label, tip) end
-        pv[field] = r
-    end
-    gswitch(behCard, "emphasizeAll", "Emphasize every boss timer", "Every timer moves to the emphasized bars near the end (each ability's Emphasize at).")
-    gswitch(behCard, "showUnknown", "Show unknown boss timers", "Timers the pack can't name yet still show, as \"Boss Ability (Xs)\".")
-    gswitch(behCard, "autoDiscover", "Auto-discover spells", "Forever mode: spells the pack doesn't know get their own timer and appear in the boss list.")
-
-    local sndCard = pstack:Add(K.Card(packView, "Debuff sounds"))
-    gswitch(sndCard, "debuffSounds", "Play debuff sounds", "Master switch for this pack's debuff sounds.")
-    pv.channel = W.Dropdown(UIParent, 180, function(self)
-        if not st.pack then return end
-        local cur = RP:GetGlobal(st.pack, "soundChannel") or "Master"
+    local function refreshList()
         local entries = {}
-        for _, c in ipairs(CHANNELS) do
-            entries[#entries + 1] = { text = c, selected = cur == c, onClick = function() RP:SetGlobal(st.pack, "soundChannel", c) end }
+        local function add(kind, item, depth)
+            entries[#entries + 1] = { kind = kind, item = item, depth = depth or 0 }
+        end
+        local q = st.query ~= ""
+        local open = selectedBoss()
+        local sounds = st.mode == "sounds"
+        local all = st.sel and st.sel.kind == "all"
+        do
+            local total = 0
+            for _, b in ipairs(RP:GetBosses(st.pack)) do
+                total = total + (sounds and #RP:GetDebuffs(st.pack, b.key) or #RP:GetAbilities(st.pack, b.key))
+            end
+            local p_ = RP.packs[st.pack]
+            add("all", { key = "all", name = "All bosses", icon = p_ and p_.icon or QUESTION, count = total })
+        end
+        for _, boss in ipairs(RP:GetBosses(st.pack)) do
+            local abilities, debuffs = {}, {}
+            for _, ab in ipairs(RP:GetAbilities(st.pack, boss.key)) do if matches(ab) then abilities[#abilities + 1] = ab end end
+            for _, d in ipairs(RP:GetDebuffs(st.pack, boss.key)) do if matches(d) then debuffs[#debuffs + 1] = d end end
+            local hits = sounds and #debuffs or #abilities
+            if not q or hits > 0 or matches(boss) then
+                add("boss", boss)
+                -- only the selected boss shows its abilities (all matches while searching)
+                if not sounds and (q or (open and open.key == boss.key and st.folded ~= boss.key)) then
+                    for _, ab in ipairs(abilities) do add("ability", ab, 1) end
+                end
+            end
+        end
+        local y = 0
+        local w = listBody:GetWidth() or (LIST_W - 18)
+        for i, e in ipairs(entries) do
+            local r = listRow(i)
+            r.kind, r.item = e.kind, e.item
+            local folder = e.kind == "boss" or e.kind == "all"
+            local h = folder and 23 or (e.kind == "head" and 22 or 21)
+            if e.kind == "boss" and i > 1 then y = y + 2 end
+            if e.kind == "dsounds" then y = y + 3 end
+
+            local x = e.depth == 0 and 0 or (CHILD_X + (e.depth - 1) * 14)
+            r:ClearAllPoints()
+            r:SetPoint("TOPLEFT", x, -y)
+            r:SetSize(w - x, h)
+            for _, part in ipairs({ r.icon, r.name, r.tag, r.changed, r.speaker, r.chev }) do part:ClearAllPoints() end
+            r.chev:Hide(); r.icon:Show(); r.changed:Hide(); r.speaker:Hide(); r.stripe:Hide(); r.dim = false
+            r.fold:Hide()
+            r.tag:SetText("")
+            setFont(r.name, 11)
+            r.guide:ClearAllPoints()
+            if e.depth > 0 then
+                r.guide:SetPoint("TOPLEFT", listBody, "TOPLEFT", x - 9, -y)
+                r.guide:SetHeight(h)
+                r.guide:Show()
+            else
+                r.guide:Hide()
+            end
+            if r.line then r.line:Hide() end
+            if e.kind == "head" then
+                r.icon:Hide()
+                r.name:SetPoint("LEFT", 6, -1)
+                setFont(r.name, 11)
+                r.name:SetText("BOSS ENCOUNTERS")
+                if not r.line then r.line = solid(r:CreateTexture(nil, "ARTWORK"), "borderDim", 1); Addon.UIKit.PixelLine(r.line) end
+                r.line:ClearAllPoints()
+                r.line:SetPoint("LEFT", r.name, "RIGHT", 8, 0)
+                r.line:SetPoint("RIGHT", -6, 0)
+                r.line:Show()
+            elseif e.kind == "dsounds" then
+                r.icon:Hide()
+                r.chev:Show()
+                r.chev:SetTexture(K.TEX .. "icon-speaker")
+                r.chev:SetSize(14, 14)
+                r.chev:SetPoint("LEFT", 8, 0)
+                r.name:SetPoint("LEFT", 30, 0)
+                r.name:SetPoint("RIGHT", -40, 0)
+                r.name:SetText("Debuff Sounds")
+                local on, changed = 0, false
+                for _, d in ipairs(RP:GetDebuffs(st.pack, e.item.key)) do
+                    if RP:Get(st.pack, d.key, "enabled") then on = on + 1 end
+                    if RP:IsCustomized(st.pack, d.key) then changed = true end
+                end
+                r.tag:SetPoint("RIGHT", -7, 0)
+                r.tag:SetText(on .. "/" .. e.item.count)
+                if changed then r.changed:SetPoint("RIGHT", r.tag, "LEFT", -5, 0); r.changed:Show() end
+            elseif folder then
+                local item = e.item
+                r.icon:SetSize(16, 16)
+                r.icon:SetPoint("LEFT", 6, 0)
+                r.name:SetPoint("LEFT", r.icon, "RIGHT", 7, 0)
+                r.name:SetPoint("RIGHT", -40, 0)
+                r.tag:SetPoint("RIGHT", -6, 0)
+                if e.kind == "boss" then
+                    setFont(r.name, 12)
+                    r.icon:SetIcon(bossIcon(item))
+                    r.name:SetText(item.name or item.key)
+                    local n = RP:CountCustomized(st.pack, item.key) + RP:CountCustomizedDebuffs(st.pack, item.key)
+                    if st.mode == "sounds" then
+                        local ds, on = RP:GetDebuffs(st.pack, item.key), 0
+                        for _, d in ipairs(ds) do if RP:Get(st.pack, d.key, "enabled") then on = on + 1 end end
+                        r.tag:SetText(tostring(#ds))
+                        r.dim = #ds == 0
+                        n = RP:CountCustomizedDebuffs(st.pack, item.key)
+                    else
+                        r.tag:SetText(tostring(#RP:GetAbilities(st.pack, item.key)))
+                        r.dim = #RP:GetAbilities(st.pack, item.key) == 0
+                        n = RP:CountCustomized(st.pack, item.key)
+                    end
+                    if n > 0 then
+                        r.changed:SetPoint("RIGHT", r.tag, "LEFT", -6, 0)
+                        r.changed:Show()
+                    end
+                    if RP:IsDemoRunning(st.pack, item.key) then r.tag:SetText("|cFF5cff8ademo|r") end
+                else
+                    r.icon:SetIcon(item.icon)
+                    r.name:SetText(item.name)
+                    setFont(r.name, 12)
+                    r.tag:SetText(tostring(item.count))
+                end
+            else
+                local item = e.item
+                r.icon:SetSize(14, 14)
+                r.icon:SetPoint("LEFT", 7, 0)
+                r.icon:SetIcon(item.icon)
+                r.name:SetPoint("LEFT", r.icon, "RIGHT", 7, 0)
+                r.name:SetPoint("RIGHT", -18, 0)
+                if e.kind == "ability" then
+                    r.name:SetText(RP:GetName(st.pack, item.key))
+                    r.dim = RP:IsOff(st.pack, item.key)
+                    local mapped = item.duration and RP:GetDurationMap(st.pack, item.boss, item.duration)
+                    if mapped then
+                        r.name:SetPoint("RIGHT", -8, 0)
+                        r.name:SetText(RP:GetName(st.pack, item.key) .. "  |cFF8a8f98= " .. RP:GetName(st.pack, mapped) .. "|r")
+                    end
+                else
+                    r.name:SetText(item.name)
+                    local on = RP:Get(st.pack, item.key, "enabled")
+                    r.speaker:SetShown(on and true or false)
+                    r.dim = not on
+                end
+                if RP:IsCustomized(st.pack, item.key) then
+                    r.changed:SetPoint("RIGHT", -8, 0)
+                    r.changed:Show()
+                end
+            end
+            -- a long name wraps onto more lines instead of being cut
+            if e.kind == "boss" or e.kind == "ability" then
+                r.name:SetWordWrap(true)
+                local th = r.name:GetStringHeight() or 0
+                if th > 17 then
+                    h = math.ceil(th + 9)
+                    r:SetHeight(h)
+                    if e.depth > 0 then r.guide:SetHeight(h) end
+                end
+            else
+                r.name:SetWordWrap(false)
+            end
+            r:Show()
+            r:Paint()
+            y = y + h
+        end
+        for i = #entries + 1, #rows do rows[i]:Hide(); rows[i].guide:Hide(); rows[i].item = nil end
+        listBody:SetHeight(math.max(10, y + 6))
+    end
+
+    local EDITOR_MAX = 690
+    local editor = CreateFrame("Frame", nil, page)
+    editor:SetPoint("TOPLEFT", search, "TOPRIGHT", 12, 0)
+    editor:SetPoint("BOTTOMLEFT", list, "BOTTOMRIGHT", 12, 0)
+    editor:SetWidth(EDITOR_MAX)
+
+    local current, layer
+    local head = CreateFrame("Frame", nil, editor)
+    head:SetPoint("TOPLEFT")
+    head:SetPoint("TOPRIGHT")
+    head:SetHeight(38)
+    head.icon = Icon(head, 34)
+    head.icon:SetPoint("TOPLEFT", 0, -2)
+    head.name = T(head, 16, "white", nil, true)
+    head.name:SetPoint("TOPLEFT", head.icon, "TOPRIGHT", 10, -1)
+    head.sub = T(head, 10, "dim")
+    head.sub:SetPoint("BOTTOMLEFT", head.icon, "BOTTOMRIGHT", 10, 1)
+    function head.sub:SetTags(tags)
+        local out = {}
+        for _, tag in ipairs(tags) do
+            local c = tag.color
+            out[#out + 1] = c and ("|cFF%02x%02x%02x%s|r"):format(math.floor(c[1] * 255), math.floor(c[2] * 255), math.floor(c[3] * 255), tag.text) or tag.text
+        end
+        self:SetText(table.concat(out, "  ·  "))
+    end
+    head.btns = CreateFrame("Frame", nil, head)
+    head.btns:SetPoint("RIGHT", 0, 0)
+    head.btns:SetSize(10, CTRL_H)
+    head.name:SetPoint("RIGHT", head.btns, "LEFT", -8, 0)
+    head.sub:SetPoint("RIGHT", head.btns, "LEFT", -8, 0)
+    local YELLOW, ORANGE, BLUE = { 1, 0.88, 0.4 }, { 1, 0.6, 0.24 }, { 0.31, 0.76, 0.97 }
+    local preview = W.Button(head.btns, "Preview", 86, CTRL_H, nil, "icon-play")
+    local view = W.Button(head.btns, "View", 70, CTRL_H, nil, "icon-eye")
+    view:SetScript("OnClick", function()
+        if RP:IsViewing() then RP:StopView()
+        else
+            local ab = current()
+            if ab then
+                local vi = layer(ab)
+                local v = vi and RP:GetVariants(st.pack, ab.key)[vi]
+                RP:ViewAbility(st.pack, ab.key, v and RP:CastsExample(v.casts) or nil)
+            end
+        end
+        refresh()
+    end)
+    local resetOne = W.Button(head.btns, "", CTRL_H, CTRL_H, nil, "icon-reset")
+    local demoBoss = W.Button(head.btns, "Demo", 82, CTRL_H, nil, "icon-play")
+    local resetBoss = W.Button(head.btns, "Reset boss", 104, CTRL_H, nil, "icon-reset")
+    local forgetBoss = W.Button(head.btns, "Forget boss", 112, CTRL_H, nil, "icon-minus")
+    local resetDs = W.Button(head.btns, "Reset boss", 104, CTRL_H, nil, "icon-reset")
+    resetDs:SetScript("OnClick", function()
+        local boss = selectedBoss()
+        if not boss then return end
+        W.AskBox("Reset aura sounds", "Every aura sound of " .. (boss.name or boss.key) .. " goes back to the pack's defaults.", "Reset",
+            function() RP:ResetBoss(st.pack, boss.key, true) end)
+    end)
+    Tip(resetOne, "Reset")
+    local function VolumeControl(parent, label, read, setOn, setVolume)
+        local dg = CreateFrame("Frame", nil, parent)
+        local BAR_W = 150
+        dg.sw = BoxSwitch(dg, function(v)
+            setOn(v and true or false)
+            dg:Sync()
+        end)
+        dg.sw:SetPoint("LEFT", 0, 0)
+        if label then
+            dg.t = T(dg, 13, "text")
+            dg.t:SetPoint("LEFT", dg.sw, "RIGHT", 8, 0)
+            dg.t:SetText(label)
+        end
+        dg.bar = CreateFrame("Frame", nil, dg)
+        dg.bar:SetSize(BAR_W, CTRL_H)
+        dg.bar:SetPoint("RIGHT", 0, 0)
+        Surface(dg.bar, "frame", 1, "border", 1)
+        local s = CreateFrame("Slider", nil, dg.bar)
+        s:SetPoint("TOPLEFT", 1, -1)
+        s:SetPoint("BOTTOMRIGHT", -1, 1)
+        s:SetOrientation("HORIZONTAL")
+        s:SetMinMaxValues(0, 100)
+        s:SetValueStep(1)
+        s:SetObeyStepOnDrag(true)
+        s:EnableMouseWheel(true)
+        local fill = solid(s:CreateTexture(nil, "ARTWORK"), "accent", 0.5)
+        fill:SetPoint("TOPLEFT")
+        fill:SetPoint("BOTTOMLEFT")
+        local thumb = s:CreateTexture(nil, "OVERLAY")
+        thumb:SetTexture(WHITE)
+        thumb:SetSize(2, CTRL_H - 2)
+        s:SetThumbTexture(thumb)
+        dg.pct = T(s, 12, "white", "RIGHT")
+        dg.pct:SetPoint("RIGHT", -8, 0)
+        local function show(v)
+            dg.pct:SetText(math.floor(v + 0.5) .. "%")
+            fill:SetWidth(math.max(1, (BAR_W - 2) * v / 100))
+        end
+        s:SetScript("OnValueChanged", function(_, v)
+            v = math.floor(v + 0.5)
+            show(v)
+            if dg.loading then return end
+            setVolume(v / 100)
+        end)
+        s:SetScript("OnMouseWheel", function(self, d)
+            self:SetValue(math.max(0, math.min(100, (self:GetValue() or 0) + d * 5)))
+        end)
+        s:SetScript("OnEnter", function() dg.bar.bd:Set("accent", 1) end)
+        s:SetScript("OnLeave", function() dg.bar.bd:Set("border", 1) end)
+        dg.slider = s
+        Tip(s, "Volume")
+        function dg:Sync()
+            local on, volume = read()
+            local v = math.floor((tonumber(volume) or 1) * 100 + 0.5)
+            self:SetSize(self.sw:GetWidth() + (label and (8 + K.TextWidth(label, 13)) or 0) + 12 + BAR_W, CTRL_H)
+            self.sw:SetValue(on and true or false)
+            self.loading = true
+            s:SetValue(v)
+            self.loading = false
+            show(v)
+            self.bar:SetAlpha(on and 1 or 0.45)
+            return self
+        end
+        return dg
+    end
+    local CHANNEL_VOLUME = { Master = "Sound_MasterVolume", SFX = "Sound_SFXVolume", Dialog = "Sound_DialogVolume",
+        Music = "Sound_MusicVolume", Ambience = "Sound_AmbienceVolume" }
+    local function auraVolumeCVar()
+        return CHANNEL_VOLUME[st.pack and RP:GetGlobal(st.pack, "soundChannel") or "Master"] or "Sound_MasterVolume"
+    end
+    head.aura = VolumeControl(head.btns, "Aura Sound",
+        function() return st.pack and RP:GetGlobal(st.pack, "debuffSounds"), GetCVar(auraVolumeCVar()) end,
+        function(v) if st.pack then RP:SetGlobal(st.pack, "debuffSounds", v) end end,
+        function(v) SetCVar(auraVolumeCVar(), v) end)
+    head.aura:Hide()
+    st.ttsControl = function(parent)
+        return VolumeControl(parent, nil,
+            function()
+                if FojjiCore.DialogueEnabled then return FojjiCore.DialogueEnabled(), GetCVar("Sound_DialogVolume") end
+                return GetCVar("Sound_EnableDialog") == "1", GetCVar("Sound_DialogVolume")
+            end,
+            function(v)
+                if FojjiCore.SetDialogueEnabled then FojjiCore.SetDialogueEnabled(v)
+                else SetCVar("Sound_EnableDialog", v and "1" or "0") end
+            end,
+            function(v)
+                SetCVar("Sound_DialogVolume", v)
+                if FojjiCore.ApplyTTSSettings then FojjiCore:ApplyTTSSettings() end
+            end)
+    end
+    head.master = CreateFrame("Button", nil, head.btns)
+    head.master:SetHeight(CTRL_H)
+    head.master.sw = BoxSwitch(head.master, function(v)
+        local ab = current()
+        if ab then RP:SetOff(st.pack, ab.key, not v) end
+    end)
+    head.master.sw:SetPoint("RIGHT", -4, 0)
+    head.master.t = T(head.master, 13, "white", "RIGHT")
+    head.master.t:SetPoint("RIGHT", head.master.sw, "LEFT", -10, 0)
+    head.master:SetScript("OnClick", function(self) self.sw:Click() end)
+    head.master.sw:SetFrameLevel(head.master:GetFrameLevel() + 1)
+    head.master:Hide()
+    local function paintDemo(boss)
+        local running = boss and RP:IsDemoRunning(st.pack, boss.key)
+        demoBoss.label:SetText(running and "Stop demo" or "Demo")
+        demoBoss:SetWidth(math.ceil((demoBoss.label:GetStringWidth() or 40) + 42))
+        demoBoss:SetKind(running and "primary" or "ghost")
+        local list = RP:DemoBosses(st.pack) or {}
+        local has = false
+        for _, k in ipairs(boss and list or {}) do if k == boss.key then has = true end end
+        local ok = running or (RP:DemoAura() and has)
+        demoBoss:SetEnabled(ok and true or false)
+        demoBoss:SetAlpha(ok and 1 or 0.45)
+        return ok, has
+    end
+    local function placeButtons(list_)
+        local x = 0
+        for _, b in ipairs({ preview, view, resetOne, demoBoss, resetBoss, forgetBoss, resetDs, head.master, head.aura }) do b:Hide() end
+        local hw = head:GetWidth() or 0
+        local total, below = -6, nil
+        for _, b in ipairs(list_) do total = total + b:GetWidth() + 6 end
+        if hw > 0 and total > hw and #list_ > 1 and list_[#list_] == head.aura then below = head.aura end
+        for i = #list_, 1, -1 do
+            local b = list_[i]
+            if b ~= below then
+                b:ClearAllPoints()
+                b:SetPoint("RIGHT", -x, 0)
+                b:Show()
+                x = x + b:GetWidth() + 6
+            end
+        end
+        head.btns:SetWidth(math.max(10, x - 6))
+        if below then
+            below:ClearAllPoints()
+            below:SetPoint("TOPRIGHT", head.btns, "BOTTOMRIGHT", 0, -6)
+            below:Show()
+        end
+        local extra = below and (CTRL_H + 6) or 0
+        -- when the name and its tags don't fit beside the buttons, the buttons go on a line of their own
+        local nameW = head.name.GetUnboundedStringWidth and head.name:GetUnboundedStringWidth() or head.name:GetStringWidth() or 0
+        local subW = head.sub.GetUnboundedStringWidth and head.sub:GetUnboundedStringWidth() or head.sub:GetStringWidth() or 0
+        local wrap = hw > 0 and x > 0 and (hw - 44 - x - 8 < math.max(nameW, subW))
+        head.btns:ClearAllPoints()
+        head.name:ClearAllPoints()
+        head.sub:ClearAllPoints()
+        head.name:SetPoint("TOPLEFT", head.icon, "TOPRIGHT", 10, -1)
+        head.sub:SetPoint("BOTTOMLEFT", head.icon, "BOTTOMRIGHT", 10, 1)
+        if wrap then
+            head.btns:SetPoint("BOTTOMRIGHT", 0, extra)
+            head.name:SetPoint("RIGHT", head, "RIGHT", 0, 0)
+            head.sub:SetPoint("RIGHT", head, "RIGHT", 0, 0)
+            head:SetHeight(38 + CTRL_H + 8 + extra)
+        else
+            head.btns:SetPoint("TOPRIGHT", 0, -6)
+            head.name:SetPoint("RIGHT", head.btns, "LEFT", -8, 0)
+            head.sub:SetPoint("RIGHT", head.btns, "LEFT", -8, 0)
+            head:SetHeight(38 + extra)
+        end
+    end
+
+    local rulesBar = CreateFrame("Frame", nil, editor)
+    rulesBar:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -8)
+    rulesBar:SetPoint("TOPRIGHT", head, "BOTTOMRIGHT", 0, -8)
+    rulesBar:SetHeight(24)
+    rulesBar.btns = {}
+    local addRule = W.Button(rulesBar, "Cast rule", 96, 24, nil, "icon-plus")
+    local removeRule = W.Button(rulesBar, "Remove rule", 110, 24, "danger", "icon-minus")
+    local ruleRow = CreateFrame("Frame", nil, editor)
+    ruleRow:SetHeight(58)
+    local ruleInput = W.Input(ruleRow, nil)
+    ruleInput:SetHeight(26)
+    ruleInput:SetPoint("TOPLEFT", 0, 0)
+    ruleInput:SetPoint("TOPRIGHT", -62, 0)
+    local ruleHint = T(ruleInput, 12, "dim")
+    ruleHint:SetPoint("LEFT", 9, 0)
+    ruleHint:SetText("Which times, such as 1, 3 or 2-4 or 3+")
+    ruleInput.box:SetScript("OnTextChanged", function(self) ruleHint:SetShown(self:GetText() == "") end)
+    local ruleAdd = W.Button(ruleRow, "Add", 56, 26, "primary")
+    ruleAdd:SetPoint("TOPRIGHT", 0, 0)
+    local ruleOdd = W.Button(ruleRow, "Odd", 56, 26)
+    ruleOdd:SetPoint("BOTTOMLEFT", 0, 0)
+    local ruleEven = W.Button(ruleRow, "Even", 60, 26)
+    ruleEven:SetPoint("LEFT", ruleOdd, "RIGHT", 6, 0)
+    local ruleCancel = W.Button(ruleRow, "Cancel", 70, 26)
+    ruleCancel:SetPoint("LEFT", ruleEven, "RIGHT", 10, 0)
+    ruleCancel:SetScript("OnClick", function() st.addingRule = nil; refresh() end)
+
+    local tabBar = CreateFrame("Frame", nil, editor)
+    tabBar:SetHeight(35)
+    local tabLine = solid(tabBar:CreateTexture(nil, "BACKGROUND"), "borderDim", 1)
+    Addon.UIKit.PixelLine(tabLine)
+    tabLine:SetPoint("BOTTOMLEFT"); tabLine:SetPoint("BOTTOMRIGHT")
+    removeRule:Hide()
+    local rulesDD = W.Dropdown(rulesBar, 150, function(self)
+        local ab = current()
+        if not ab then return end
+        local vi = layer(ab)
+        local entries = { { text = "Every time", selected = vi == nil, onClick = function() st.variant[ab.key] = nil; refresh() end } }
+        for i, v in ipairs(RP:GetVariants(st.pack, ab.key)) do
+            local set_ = RP:IsVariantSet(st.pack, ab.key, i)
+            entries[#entries + 1] = { text = st.timesLabel(v.casts), tag = (not set_) and "empty" or nil, selected = vi == i,
+                onClick = function() st.variant[ab.key] = i; refresh() end }
+        end
+        if vi then
+            entries[#entries + 1] = { text = "|cFFff8080Remove this rule|r", onClick = function()
+                for _, f in ipairs(st.tabFields and st.tabFields[st.tab] or {}) do
+                    RP:SetVariantField(st.pack, ab.key, vi, f, nil)
+                end
+                if RP:IsVariantSet(st.pack, ab.key, vi) then
+                    st.variant[ab.key] = nil
+                else
+                    RP:RemoveVariant(st.pack, ab.key, vi)
+                    for _, t in pairs(st.varTabs) do t[ab.key] = nil end
+                end
+                refresh()
+            end }
         end
         openMenu(self, entries)
     end)
-    pv.channel.fill = false
-    sndCard:Add(capRow("Sound channel", pv.channel), 47, 6)
-
-    local gosCard = pstack:Add(K.Card(packView, "Inside this raid",
-        "Auto gossip answers NPC dialogue for you: the option you picked last time for that NPC, else the first one. Hold SHIFT to skip. Boss teleports the pack marks are never picked."))
-    pv.gosCard = gosCard
-    gswitch(gosCard, "autoGossip", "Auto-select gossip in this raid", "Hold SHIFT while talking to an NPC to answer yourself. What you pick yourself is remembered for that NPC.")
-    local grow = CreateFrame("Frame")
-    pv.gosInfo = T(grow, 12, "dim")
-    pv.gosForget = W.Button(grow, "Forget my choices", 150, 26, nil, "icon-reset")
-    pv.gosForget:SetPoint("LEFT", 0, 0)
-    pv.gosForget:SetScript("OnClick", function() if st.pack then RP:ForgetGossip(st.pack) end end)
-    Tip(pv.gosForget, "Forget my choices", "Auto gossip goes back to the first option for every NPC in this raid.")
-    pv.gosInfo:SetPoint("LEFT", pv.gosForget, "RIGHT", 12, 0)
-    gosCard:Add(grow, 26, 6)
-    gswitch(gosCard, "skipCinematics", "Skip cinematics", "Cinematics and movies that play inside this raid are skipped straight away.")
-
-    local expCard = pstack:Add(K.Card(packView, "Export"))
-    local erow = CreateFrame("Frame")
-    local expBtn = W.Button(erow, "Export settings", 140, 26, nil, "icon-export")
-    expBtn:SetPoint("LEFT", 0, 0)
-    expBtn:SetScript("OnClick", function()
-        if not st.pack then return end
-        local text = RP:ExportDefaults(st.pack)
-        if text then
-            K.CopyBox("Export: " .. (RP.packs[st.pack].name or st.pack), text,
-                "Copy it and send it to the pack author.", false)
+    rulesDD:SetHeight(PICK_H + 2)
+    rulesBar:SetHeight(PICK_H + 2)
+    local rulesCap = T(rulesBar, 12, "dim", "LEFT")
+    rulesCap:SetPoint("LEFT", 0, 0)
+    rulesCap:SetText("Applies to")
+    rulesDD:SetPoint("LEFT", rulesBar, "LEFT", math.ceil(rulesCap:GetStringWidth() or 60) + 10, 0)
+    addRule.label:SetText("Add rule")
+    addRule:SetHeight(PICK_H + 2)
+    addRule:SetPoint("LEFT", rulesDD, "RIGHT", 8, 0)
+    local tabBtns = {}
+    local function placeTabs(w)
+        w = (w and w > 50) and w or 600
+        local rw = 0
+        local x, line, limit = 0, 0, w - rw
+        for _, b in ipairs(tabBtns) do
+            if b:IsShown() then
+                local bw = b.want or 80
+                if x > 0 and x + bw > limit then x, line, limit = 0, line + 1, w end
+                b:SetWidth(math.min(bw, w))
+                b:ClearAllPoints()
+                b:SetPoint("TOPLEFT", x, -(6 + line * (PICK_H + 4)))
+                x = x + bw + 2
+            end
+        end
+        return 6 + (line + 1) * (PICK_H + 4) - 4
+    end
+    tabBar:SetScript("OnSizeChanged", function(self, w)
+        if self:GetParent() == editor and self:GetHeight() > 2 then
+            local h = placeTabs(w)
+            if math.abs(h - self:GetHeight()) > 0.5 then self:SetHeight(h) end
         end
     end)
-    Tip(expBtn, "Export settings", "Everything set up for this pack as one line of text. Shipped with the pack, it becomes everyone's default.")
-    pv.expInfo = T(erow, 12, "dim")
-    pv.expInfo:SetPoint("LEFT", expBtn, "RIGHT", 12, 0)
-    expCard:Add(erow, 28, 6)
+    for i, tab in ipairs(TABS) do
+        local b = CreateFrame("Button", nil, tabBar)
+        b:SetHeight(PICK_H)
+        Surface(b, "frame", 1, "border", 1)
+        b.t = T(b, 12, "dim", "CENTER")
+        b.t:SetPoint("CENTER", 0, 0)
+        b.t:SetText(tab.name)
+        -- a green dot when this moment is switched on, a yellow one when it differs from the pack
+        b.dot = b:CreateTexture(nil, "OVERLAY")
+        b.dot:SetTexture(WHITE)
+        b.dot:SetSize(5, 5)
+        b.dot:SetPoint("RIGHT", b.t, "LEFT", -6, 0)
+        b.dot:Hide()
+        b.mark = b:CreateTexture(nil, "OVERLAY")
+        b.mark:SetTexture(WHITE)
+        b.mark:SetSize(5, 5)
+        b.mark:SetPoint("LEFT", b.t, "RIGHT", 6, 0)
+        b.mark:SetVertexColor(1, 0.88, 0.4, 1)
+        b.mark:Hide()
+        b.sws, b.fields = {}, {}
+        for _, r in ipairs(tab.rows or {}) do
+            if (r.t == "head" or r.t == "sound3") and r.sw then b.sws[#b.sws + 1] = r.sw end
+            if r.sw then b.fields[#b.fields + 1] = r.sw end
+            if r.f and r.f ~= "display" then b.fields[#b.fields + 1] = r.f end
+        end
+        for _, f in ipairs(tab.sws or {}) do b.sws[#b.sws + 1] = f; b.fields[#b.fields + 1] = f end
+        for _, f in ipairs(tab.also or {}) do b.fields[#b.fields + 1] = f end
+        st.tabFields = st.tabFields or {}
+        st.tabFields[tab.key] = b.fields
+        if tab.sw then b.sws[#b.sws + 1] = tab.sw; b.fields[#b.fields + 1] = tab.sw end
+        function b:Paint()
+            local on = st.tab == tab.key
+            if not self.line then
+                self.line = self:CreateTexture(nil, "OVERLAY")
+                self.line:SetTexture(WHITE)
+                self.line:SetHeight(2)
+                self.line:SetPoint("TOPLEFT", 0, 0)
+                self.line:SetPoint("TOPRIGHT", 0, 0)
+            end
+            local pr, pg, pb = C("panel")
+            if on then self.bg:SetVertexColor(pr, pg, pb, 1)
+            else self.bg:SetVertexColor(1, 1, 1, self.hover and 0.06 or 0.025) end
+            self.bd:Set("borderDim", on and 1 or 0)
+            self.bd[2]:SetShown(not on)
+            self.line:SetShown(on)
+            self.line:SetVertexColor(C("accent"))
+            self.t:SetColorName(on and "white" or (self.hover and "text" or "dim"))
+        end
+        Flash(b)
+        b:SetScript("OnEnter", function(self) self.hover = true; self:Paint() end)
+        b:SetScript("OnLeave", function(self) self.hover = false; self:Paint() end)
+        b:SetScript("OnClick", function() st.setTab(tab.key); refresh() end)
+        b.def = tab
+        tabBtns[i] = b
+    end
 
-    local resetCard = pstack:Add(K.Card(packView, "Reset", "Hold SHIFT and click: every ability, debuff sound, colour and option of this pack goes back to the pack defaults."))
-    local rrow = CreateFrame("Frame")
-    local resetPack = W.Button(rrow, "Reset pack", 130, 28, "danger", "icon-reset")
-    resetPack:SetPoint("LEFT", 0, 0)
-    resetPack:SetScript("OnClick", function()
+    local scroll = UI.Scroll(editor)
+    scroll:SetPoint("TOPLEFT", tabBar, "BOTTOMLEFT", 0, -8)
+    scroll:SetPoint("BOTTOMRIGHT", 0, 0)
+    local body = CreateFrame("Frame", nil, scroll)
+    body:SetSize(500, 10)
+    scroll:SetScrollChild(body)
+    page.scroll = scroll
+    local layoutEditor
+    scroll:SetScript("OnSizeChanged", function(_, w) body:SetWidth(w); if layoutEditor then layoutEditor() end end)
+
+    function current()
+        local sel = st.sel
+        local p = sel and RP.packs[st.pack]
+        if not p then return nil end
+        if sel.kind == "ability" then return p.abilities[sel.key] end
+        if sel.kind == "boss" then
+            local k = st.expanded[sel.key]
+            return k and p.abilities[k]
+        end
+    end
+    function layer(ab)
+        local vi = st.variant[ab.key]
+        if vi and not RP:GetVariants(st.pack, ab.key)[vi] then st.variant[ab.key] = nil; vi = nil end
+        return vi
+    end
+    local function get(ab, field)
+        local vi = layer(ab)
+        if vi then return RP:GetVariantValue(st.pack, ab.key, vi, field) end
+        return RP:Get(st.pack, ab.key, field, true, true)
+    end
+    local function isCustom(ab, field)
+        local vi = layer(ab)
+        if vi then return RP:IsVariantSet(st.pack, ab.key, vi, field) end
+        return RP:IsCustomized(st.pack, ab.key, field)
+    end
+    -- the display being edited in a "Show as" row, and whether it is switched on
+    st.look = {}
+    st.lookSwitch = { style = "alert", castStyle = "cast", pwStyle = "prewarn" }
+    -- the displays of a part that are on (none while the part itself is off)
+    st.partItems = { timerPart = TIMER_PARTS }
+    -- the choices a row offers: the pack's looks, or (Timer) its parts
+    function st.modes(ab, key)
+        local m = {}
+        if allowed(ab, "style") then
+            for _, l in ipairs(RP:GetLooks("alert", st.pack)) do if l.key == key then m.alert = true end end
+        end
+        if allowed(ab, "castStyle") and castTime(ab) then
+            for _, l in ipairs(RP:GetLooks("cast", st.pack)) do if l.key == key then m.cast = true end end
+        end
+        return m
+    end
+    function st.modeOf(ab, key)
+        if not key then return "alert" end
+        local m = st.modes(ab, key)
+        if m.cast and st.looksOn(ab, "castStyle")[key] then return "cast" end
+        if m.alert and st.looksOn(ab, "style")[key] then return "alert" end
+        local want = st.lookMode[ab.key .. "|" .. key]
+        if want and m[want] then return want end
+        if m.alert and m.cast and RP:GetDefault(st.pack, ab.key, "cast") then
+            local packCast = "," .. tostring(RP:GetDefault(st.pack, ab.key, "castStyle") or "") .. ","
+            local packAlert = "," .. tostring(RP:GetDefault(st.pack, ab.key, "style") or "") .. ","
+            local inAlert = RP:GetDefault(st.pack, ab.key, "alert") and packAlert:find("," .. key .. ",", 1, true)
+            if packCast:find("," .. key .. ",", 1, true) and not inAlert then return "cast" end
+        end
+        return m.alert and "alert" or "cast"
+    end
+    function st.realField(ab, field)
+        if field ~= "display" then return field end
+        return st.modeOf(ab, (st.pickLook(ab, "display"))) == "cast" and "castStyle" or "style"
+    end
+    function st.choices(ab, field)
+        if field == "display" then
+            local out, seen = {}, {}
+            for _, moment in ipairs({ "alert", "cast" }) do
+                for _, l in ipairs(RP:GetLooks(moment, st.pack)) do
+                    if not seen[l.key] and st.modes(ab, l.key)[moment] then seen[l.key] = true; out[#out + 1] = l end
+                end
+            end
+            return out
+        end
+        local items = st.partItems[field]
+        if not items then return RP:GetLooks(RP.LOOK_FIELDS[field], st.pack) end
+        local out = {}
+        for _, it in ipairs(items) do if allowed(ab, it.sw) then out[#out + 1] = it end end
+        return out
+    end
+    function st.looksOn(ab, field)
+        local have = {}
+        if field == "display" then
+            if allowed(ab, "style") then have = st.looksOn(ab, "style") end
+            if allowed(ab, "castStyle") and castTime(ab) then
+                for k in pairs(st.looksOn(ab, "castStyle")) do have[k] = true end
+            end
+            return have
+        end
+        if st.partItems[field] then
+            for _, it in ipairs(st.partItems[field]) do if get(ab, it.sw) then have[it.key] = true end end
+            return have
+        end
+        if get(ab, st.lookSwitch[field]) then
+            for part in (get(ab, field) or ""):gmatch("[^,]+") do have[part] = true end
+        end
+        return have
+    end
+    function st.pickLook(ab, field)
+        local have = st.looksOn(ab, field)
+        local cur, first, firstOn = st.look[field], nil, nil
+        for _, l in ipairs(st.choices(ab, field)) do
+            if l.key == cur then return cur, have[cur] or false end
+            first = first or l.key
+            if have[l.key] and not firstOn then firstOn = l.key end
+        end
+        local k = firstOn or first
+        return k, (k and have[k]) or false
+    end
+    local viewTimer
+    local function liveView()
+        if not RP:IsViewing() then return end
+        if viewTimer then viewTimer:Cancel() end
+        viewTimer = C_Timer.NewTimer(0.15, function()
+            viewTimer = nil
+            local ab = page:IsVisible() and current()
+            if not ab then RP:StopView() return end
+            local vi = layer(ab)
+            local v = vi and RP:GetVariants(st.pack, ab.key)[vi]
+            RP:ViewAbility(st.pack, ab.key, v and RP:CastsExample(v.casts) or nil)
+        end)
+    end
+    local function set(ab, field, value)
+        liveView()
+        local vi = layer(ab)
+        if vi then RP:SetVariantField(st.pack, ab.key, vi, field, value) return end
+        RP:Set(st.pack, ab.key, field, value)
+    end
+    local function reset(ab, field)
+        liveView()
+        local vi = layer(ab)
+        if vi then RP:SetVariantField(st.pack, ab.key, vi, field, nil) return end
+        RP:Set(st.pack, ab.key, field, RP:GetDefault(st.pack, ab.key, field))
+    end
+
+    function st.listSet(ab, field, key, on)
+        local sw = st.lookSwitch[field]
+        local have = st.looksOn(ab, field)
+        if (have[key] or false) == (on and true or false) then return end
+        have[key] = on or nil
+        if not next(have) then set(ab, sw, false) return end
+        local out = {}
+        for _, l in ipairs(RP:GetLooks(RP.LOOK_FIELDS[field], st.pack)) do
+            if have[l.key] then out[#out + 1] = l.key; have[l.key] = nil end
+        end
+        for k in pairs(have) do out[#out + 1] = k end
+        set(ab, field, table.concat(out, ","))
+        if not get(ab, sw) then set(ab, sw, true) end
+    end
+    function st.toggleDisplay(ab, key)
+        local mode = st.modeOf(ab, key)
+        if st.looksOn(ab, "display")[key] then
+            st.lookMode[ab.key .. "|" .. key] = mode
+            st.listSet(ab, "style", key, false)
+            st.listSet(ab, "castStyle", key, false)
+        else
+            st.listSet(ab, mode == "cast" and "castStyle" or "style", key, true)
+            st.look.display = key
+        end
+    end
+    function st.setMode(ab, key, mode)
+        if not (key and st.modes(ab, key)[mode]) then return end
+        local on = st.looksOn(ab, "display")[key]
+        st.lookMode[ab.key .. "|" .. key] = mode
+        if on then
+            st.listSet(ab, mode == "cast" and "style" or "castStyle", key, false)
+            st.listSet(ab, mode == "cast" and "castStyle" or "style", key, true)
+        end
+    end
+
+    local inputs = {}
+    local function commitFocus()
+        for _, w in ipairs(inputs) do
+            if w.box:HasFocus() then w.box:ClearFocus() end
+        end
+    end
+    local function setBound(b, field, value)
+        if not b then return end
+        if b.key and RP.packs[b.pack] and RP.packs[b.pack].abilities[b.key] then liveView() end
+        if b.vi then RP:SetVariantField(b.pack, b.key, b.vi, field, value) return end
+        RP:Set(b.pack, b.key, field, value)
+    end
+
+    local function makeRow(def)
+        local r = CreateFrame("Frame", nil, body)
+        r.def = def
+        local function onChange(v) local ab = current(); if ab then set(ab, def.f, v) end end
+        local function onReset() local ab = current(); if ab then reset(ab, def.f) end end
+        if def.t == "head" then
+            r.h = (def.text and 24 or 0) + (def.sw and (CTRL_H + 4) or 0)
+            if def.text then
+                r.title = T(r, 13, "accent")
+                r.title:SetPoint("TOPLEFT", 0, -5)
+                r.title:SetText(def.text)
+                r.line = solid(r:CreateTexture(nil, "ARTWORK"), "borderDim", 1)
+                Addon.UIKit.PixelLine(r.line)
+                r.line:SetPoint("LEFT", r.title, "RIGHT", 8, 0)
+                r.line:SetPoint("RIGHT", r, "RIGHT", 0, 0)
+            end
+            if def.sw then
+                r.cb = Check(r, def.check or def.text, function(v) local ab = current(); if ab then set(ab, def.sw, v) end end,
+                    function() local ab = current(); if ab then reset(ab, def.sw) end end)
+                r.cb:SetPoint("BOTTOMLEFT", 0, 2)
+                r.cb:SetPoint("RIGHT")
+            end
+            function r:Bind(ab)
+                if def.sw then
+                    self.cb:SetValue(get(ab, def.sw))
+                    self.cb:SetCustom(isCustom(ab, def.sw))
+                    if def.check == "Enable" then self.cb:SetLabel(get(ab, def.sw) and "Enabled" or "Off") end
+                end
+            end
+            return r
+        end
+        if def.t == "spacer" then
+            r.h = CTRL_H + CAP_TOP
+            function r:Bind() end
+            return r
+        end
+        if def.t == "note" then
+            r.h = 18
+            r.text = T(r, 11, "dim")
+            r.text:SetPoint("TOPLEFT", 0, -2)
+            r.text:SetPoint("RIGHT")
+            r.text:SetWordWrap(true)
+            r.text:SetText(def.text)
+            function r:Bind() end
+            return r
+        end
+        if def.t == "info" then
+            r.h = 18
+            r.text = T(r, 11, "dim")
+            r.text:SetPoint("LEFT", 0, 0)
+            r.text:SetPoint("RIGHT")
+            function r:Bind(ab)
+                local cast = castTime(ab)
+                self.text:SetText(cast and ("Cast time %.1fs%s"):format(cast, ab.castTime and "" or " (seen in combat)") or "")
+            end
+            return r
+        end
+        if def.t == "check" then
+            r.h = def.half and (CTRL_H + CAP_TOP) or (CTRL_H + 2)
+            r.w = Check(r, def.label, onChange, onReset)
+            r.w:SetPoint("BOTTOMLEFT", 0, 0)
+            r.w:SetPoint("RIGHT")
+            if def.tip then Tip(r.w, def.label, def.tip) end
+            function r:Bind(ab)
+                self.w:SetValue(get(ab, def.f))
+                self.w:SetCustom(isCustom(ab, def.f))
+            end
+            return r
+        end
+        r.cap = T(r, 12, "dim")
+        r.cap:SetPoint("TOPLEFT", 0, 0)
+        r.cap:SetText(def.label or "")
+        r.reset = W.ResetMark(r, onReset)
+        r.reset:SetPoint("LEFT", r.cap, "RIGHT", 4, 0)
+        r.reset:SetScale(0.8)
+        r.h = CAP_TOP + CTRL_H
+        if def.t == "classspec" then
+            r.w = ClassSpecGrid(r, function(classes, specs)
+                local ab = current()
+                if not ab then return end
+                set(ab, "loadClass", classes)
+                set(ab, "loadSpec", specs)
+            end)
+            r.reset:SetScript("OnClick", function()
+                local ab = current()
+                if ab then reset(ab, "loadClass"); reset(ab, "loadSpec") end
+            end)
+            r.w:SetPoint("TOPLEFT", 0, -CAP_TOP)
+            r.w:SetPoint("RIGHT")
+            r.w.onResize = function(h)
+                r.h = h + CAP_TOP
+                if r:IsShown() and layoutEditor and not st.laying then layoutEditor() end
+            end
+            function r:Bind(ab)
+                self.w:Build()
+                self.w:Layout()
+                self.w:SetValue(get(ab, "loadClass"), get(ab, "loadSpec"))
+                self.reset:SetShown(isCustom(ab, "loadClass") or isCustom(ab, "loadSpec"))
+                self.h = (self.w.h or CTRL_H) + CAP_TOP
+            end
+        elseif def.t == "pills" then
+            r.w = LoadPills(r, type(LOAD_ITEMS[def.items]) == "table" and LOAD_ITEMS[def.items] or {}, onChange)
+            r.w:SetPoint("TOPLEFT", 0, -CAP_TOP)
+            r.w:SetPoint("RIGHT")
+            r.w.onResize = function(h)
+                r.h = h + CAP_TOP
+                if r:IsShown() and layoutEditor and not st.laying then layoutEditor() end
+            end
+            function r:Bind(ab)
+                if type(LOAD_ITEMS[def.items]) == "function" then
+                    self.w:SetItems(LOAD_ITEMS[def.items](RP.packs[st.pack]))
+                end
+                self.w:Layout()
+                self.w:SetValue(get(ab, def.f))
+                self.reset:SetShown(isCustom(ab, def.f))
+                self.h = (self.w.h or CTRL_H) + CAP_TOP
+            end
+        elseif def.t == "chips" then
+            r.w = LookChips(r, function(key)
+                local ab = current()
+                if not ab then return end
+                if def.f == "display" then st.toggleDisplay(ab, key) return end
+                if def.items then
+                    for _, it in ipairs(def.items) do
+                        if it.key == key then set(ab, it.sw, not get(ab, it.sw)) end
+                    end
+                    st.look[def.f] = key
+                    return
+                end
+                -- a part is on while at least one of its displays is: the first one switched on
+                -- switches the part on, the last one switched off switches it off
+                local sw = st.lookSwitch[def.f]
+                local have = st.looksOn(ab, def.f)
+                if have[key] then
+                    have[key] = nil
+                    if not next(have) then set(ab, sw, false) return end
+                else
+                    have[key] = true
+                    st.look[def.f] = key
+                end
+                local out = {}
+                for k in pairs(have) do out[#out + 1] = k end
+                set(ab, def.f, table.concat(out, ","))
+                if not get(ab, sw) then set(ab, sw, true) end
+            end, function(key)
+                st.look[def.f] = key
+                refresh()
+            end)
+            r.w:SetPoint("TOPLEFT", 0, 0)
+            r.cap:Hide()
+            function r:Bind(ab)
+                local looks = st.choices(ab, def.f)
+                self.w:Build(looks)
+                self.w:SetWidth(self:GetWidth())
+                self.w:Layout(self:GetWidth())
+                self.w:SetValue(st.looksOn(ab, def.f), (st.pickLook(ab, def.f)))
+                self.reset:Hide()
+                self.h = self.w.h or RAIL_H
+            end
+        elseif def.t == "sound3" then
+            r.w = LookChips(r, nil, function(key)
+                local ab = current()
+                if not ab then return end
+                if key == "none" then set(ab, def.sw, false)
+                else
+                    set(ab, def.f, key == "file" and 2 or 1)
+                    if not get(ab, def.sw) then set(ab, def.sw, true) end
+                end
+                refresh()
+            end)
+            r.w.cellH = CTRL_H
+            r.w:SetPoint("TOPLEFT", 0, -CAP_TOP)
+            function r:Bind(ab)
+                self.w:Build({ { key = "none", name = "None" }, { key = "voice", name = "Voice" }, { key = "file", name = "Sound file" } })
+                local cur = (not get(ab, def.sw)) and "none" or ((get(ab, def.f) == 2) and "file" or "voice")
+                self.w:SetValue({}, cur, false)
+                self.w:SetWidth(self:GetWidth())
+                self.w:Layout(self:GetWidth())
+                self.reset:SetShown(isCustom(ab, def.sw) or isCustom(ab, def.f))
+                self.h = (self.w.h or CTRL_H) + CAP_TOP
+            end
+            r.reset:SetScript("OnClick", function()
+                local ab = current()
+                if ab then reset(ab, def.sw); reset(ab, def.f) end
+            end)
+        elseif def.t == "showfor" then
+            r.w = LookChips(r, nil, function(key)
+                local ab = current()
+                if ab then st.setMode(ab, (st.pickLook(ab, "display")), key); refresh() end
+            end)
+            r.w.cellH = CTRL_H
+            r.w:SetPoint("TOPLEFT", 0, -CAP_TOP)
+            function r:Bind(ab)
+                self.w:Build({ { key = "alert", name = "A moment" }, { key = "cast", name = "Until it ends" } })
+                self.w:SetWidth(self:GetWidth())
+                self.w:SetValue({}, st.modeOf(ab, (st.pickLook(ab, "display"))), false)
+                self.w:Layout(self:GetWidth())
+                self.reset:Hide()
+                self.h = (self.w.h or CTRL_H) + CAP_TOP
+            end
+        elseif def.t == "sounds" then
+            local MAX, GAP_Y = 6, 4
+            r.lines = {}
+            local function stored(b)
+                local cur
+                if b.vi then cur = RP:GetVariantValue(b.pack, b.key, b.vi, def.f) else cur = RP:Get(b.pack, b.key, def.f, true, true) end
+                local out = {}
+                for i, e in ipairs(type(cur) == "table" and cur or {}) do
+                    out[i] = { at = tonumber(e.at) or 0, from = e.from == "end" and "end" or "start", mode = e.mode == "file" and "file" or "voice",
+                        text = type(e.text) == "string" and e.text or "", file = type(e.file) == "string" and e.file or "" }
+                end
+                return out
+            end
+            local function change(i, fn)
+                local b = r.bound
+                if not b then return end
+                local list = stored(b)
+                if fn(list, list[i]) == false then return end
+                setBound(b, def.f, list)
+            end
+            local function num(v) return (v % 1 == 0) and ("%d"):format(v) or ("%.1f"):format(v) end
+            local function line(i)
+                local l = CreateFrame("Frame", nil, r)
+                l:SetHeight(CTRL_H)
+                l.mode = W.Dropdown(l, 104, function(self)
+                    local e = r.bound and stored(r.bound)[i]
+                    if not e then return end
+                    openMenu(self, {
+                        { text = "Voice", selected = e.mode == "voice", onClick = function() change(i, function(_, row) if row then row.mode = "voice" end end) end },
+                        { text = "Sound file", selected = e.mode == "file", onClick = function() change(i, function(_, row) if row then row.mode = "file" end end) end },
+                    })
+                end)
+                l.mode:SetHeight(CTRL_H)
+                l.mode:SetPoint("LEFT")
+                l.del = W.Button(l, "", CTRL_H, CTRL_H, nil, "icon-minus")
+                l.del:SetPoint("RIGHT")
+                Tip(l.del, "Remove")
+                l.del:SetScript("OnClick", function() change(i, function(list) table.remove(list, i) end) end)
+                l.play = W.Button(l, "", CTRL_H, CTRL_H, nil, "icon-play")
+                l.play:SetPoint("RIGHT", l.del, "LEFT", -4, 0)
+                Tip(l.play, "Listen")
+                l.play:SetScript("OnClick", function()
+                    local b = r.bound
+                    local e = b and stored(b)[i]
+                    if not e then return end
+                    if e.mode == "file" then
+                        RP:PlaySoundValue(e.file, nil, RP:GetGlobal(b.pack, "soundChannel"))
+                    else
+                        local txt = l.say.box:GetText()
+                        if txt and txt ~= "" and FojjiCore.Speak then FojjiCore:Speak(txt) end
+                    end
+                end)
+                l.when = W.Stepper(l, -20.5, 30, 0.5, function(v)
+                    change(i, function(_, row)
+                        if not row then return false end
+                        if v < 0 then row.from, row.at = "end", -v - 0.5 else row.from, row.at = "start", v end
+                    end)
+                end)
+                l.when:SetSize(176, CTRL_H)
+                l.when.minus:SetSize(22, CTRL_H - 2); l.when.plus:SetSize(22, CTRL_H - 2)
+                l.when:SetPoint("RIGHT", l.play, "LEFT", -4, 0)
+                l.when.format = function(v)
+                    if v == 0 then return "As it happens" end
+                    if v > 0 then return num(v) .. "s after" end
+                    if v == -0.5 then return "When it ends" end
+                    return num(-v - 0.5) .. "s before the end"
+                end
+                l.say = W.Input(l, function(v) change(i, function(_, row) if not row then return false end row.text = v end) end)
+                l.say:SetHeight(CTRL_H)
+                inputs[#inputs + 1] = l.say
+                l.say:SetPoint("LEFT", l.mode, "RIGHT", 4, 0)
+                l.say:SetPoint("RIGHT", l.when, "LEFT", -4, 0)
+                l.file = W.Dropdown(l, 120, function(self)
+                    local b = r.bound
+                    local e = b and stored(b)[i]
+                    local ab = current()
+                    if not e or not ab then return end
+                    openPicker(self, { current = e.file, name = ab.name, channel = RP:GetGlobal(b.pack, "soundChannel"),
+                        onPick = function(v) change(i, function(_, row) if not row then return false end row.file = v end) end })
+                end)
+                l.file:SetHeight(CTRL_H)
+                l.file:SetPoint("LEFT", l.mode, "RIGHT", 4, 0)
+                l.file:SetPoint("RIGHT", l.when, "LEFT", -4, 0)
+                return l
+            end
+            r.add = W.Button(r, "Add sound", 116, CTRL_H, nil, "icon-plus")
+            r.add:SetScript("OnClick", function()
+                change(0, function(list)
+                    if #list >= MAX then return false end
+                    list[#list + 1] = { at = 0, from = "start", mode = "voice", text = "", file = "" }
+                end)
+            end)
+            function r:Bind(ab)
+                self.bound = { pack = st.pack, key = ab.key, vi = layer(ab) }
+                local list = stored(self.bound)
+                local y = CAP_TOP
+                for i, e in ipairs(list) do
+                    local l = self.lines[i]
+                    if not l then l = line(i); self.lines[i] = l end
+                    l:ClearAllPoints()
+                    l:SetPoint("TOPLEFT", 0, -y)
+                    l:SetPoint("RIGHT")
+                    l.mode:SetText(e.mode == "file" and "Sound file" or "Voice")
+                    l.say:SetShown(e.mode ~= "file")
+                    l.file:SetShown(e.mode == "file")
+                    l.say:SetValue(e.text)
+                    l.file:SetText(soundLabel(e.file))
+                    l.when:SetValue(e.from == "end" and (-e.at - 0.5) or e.at)
+                    l:Show()
+                    y = y + CTRL_H + GAP_Y
+                end
+                for i = #list + 1, #self.lines do self.lines[i]:Hide() end
+                self.add:ClearAllPoints()
+                self.add:SetPoint("TOPLEFT", 0, -y)
+                self.add:SetShown(#list < MAX)
+                if #list < MAX then y = y + CTRL_H else y = y - GAP_Y end
+                self.reset:SetShown(isCustom(ab, def.f))
+                self.h = y
+            end
+        elseif def.t == "percent" then
+            r.w = PercentSlider(r, 10, onChange)
+            r.w:SetPoint("TOPLEFT", 0, -CAP_TOP)
+            function r:Bind(ab)
+                self.w:SetValue(get(ab, def.f))
+                self.reset:SetShown(isCustom(ab, def.f))
+            end
+        elseif def.t == "stepper" then
+            r.w = W.Stepper(r, def.min, def.max, def.step, onChange, def.suffix)
+            r.w:SetSize(110, CTRL_H)
+            r.w.minus:SetSize(22, CTRL_H - 2); r.w.plus:SetSize(22, CTRL_H - 2)
+            r.w:SetPoint("TOPLEFT", 0, -CAP_TOP)
+            if def.zero then
+                r.w.format = function(v)
+                    if v <= 0 then return def.zero end
+                    return ((v % 1 == 0) and ("%d"):format(v) or ("%.1f"):format(v)) .. "s"
+                end
+            end
+            if def.timing then
+                r.w:SetWidth(150)
+                r.w.format = function(v)
+                    if v <= 0 then return "As it happens" end
+                    local ct = r.castT or 0
+                    local s_ = (v % 1 == 0) and tostring(v) or ("%.1f"):format(v)
+                    if ct > 0 and math.abs(v - ct) < 0.01 then return "When it ends" end
+                    if ct > 0 and v > ct then
+                        local a = v - ct
+                        return "End +" .. ((a % 1 == 0) and tostring(a) or ("%.1f"):format(a)) .. "s"
+                    end
+                    return s_ .. "s after"
+                end
+            end
+            function r:Bind(ab)
+                if def.timing then
+                    self.castT = tonumber(castTime(ab)) or 0
+                    self.w:SetRange(0, self.castT + 10)
+                end
+                self.w:SetValue(get(ab, def.f) or 0)
+                self.reset:SetShown(isCustom(ab, def.f))
+            end
+        elseif def.t == "input" then
+            r.w = W.Input(r, function(v) setBound(r.bound, def.f, v) end)
+            r.w:SetHeight(CTRL_H)
+            inputs[#inputs + 1] = r.w
+            r.w:SetPoint("TOPLEFT", 0, -CAP_TOP)
+            r.w:SetPoint("RIGHT", (def.speak or def.iconPreview) and -(CTRL_H + 4) or 0, 0)
+            if def.iconPreview then
+                r.prev = Icon(r, CTRL_H)
+                r.prev:SetPoint("TOPRIGHT", 0, -CAP_TOP)
+            end
+            if def.speak then
+                r.play = W.Button(r, "", CTRL_H, CTRL_H, nil, "icon-play")
+                r.play:SetPoint("TOPRIGHT", 0, -CAP_TOP)
+                Tip(r.play, "Listen")
+                r.play:SetScript("OnClick", function()
+                    local ab = current()
+                    if not ab then return end
+                    local txt = r.w.box:GetText()
+                    if not txt or txt == "" then txt = RP:GetName(st.pack, ab.key) .. def.speak end
+                    if FojjiCore.Speak then FojjiCore:Speak(txt) end
+                end)
+            end
+            function r:Bind(ab)
+                if self.prev then
+                    local vi = layer(ab)
+                    local v = vi and RP:GetVariants(st.pack, ab.key)[vi]
+                    self.prev:SetIcon(RP:IconFor(st.pack, ab.key, v and RP:CastsExample(v.casts) or nil))
+                end
+                self.bound = { pack = st.pack, key = ab.key, vi = layer(ab) }
+                self.w:SetValue(get(ab, def.f))
+                self.reset:SetShown(isCustom(ab, def.f))
+            end
+        elseif def.t == "choice" then
+            r.w = W.Dropdown(r, 160, function(self)
+                local ab = current()
+                if not ab then return end
+                local cur = tonumber(get(ab, def.f)) or 1
+                local entries = {}
+                for i, label in ipairs(def.labels) do
+                    entries[#entries + 1] = { text = label, selected = cur == i, onClick = function() onChange(i) end }
+                end
+                openMenu(self, entries)
+            end)
+            r.w:SetHeight(CTRL_H)
+            r.w:SetPoint("TOPLEFT", 0, -CAP_TOP)
+            r.w:SetPoint("RIGHT")
+            function r:Bind(ab)
+                self.w:SetText(def.labels[tonumber(get(ab, def.f)) or 1] or "")
+                self.reset:SetShown(isCustom(ab, def.f))
+            end
+        elseif def.t == "sound" then
+            r.w = W.Dropdown(r, 200, function(self)
+                local ab = current()
+                if not ab then return end
+                openPicker(self, { current = get(ab, def.f), name = ab.name, channel = RP:GetGlobal(st.pack, "soundChannel"), onPick = onChange })
+            end)
+            r.w:SetHeight(CTRL_H)
+            r.w:SetPoint("TOPLEFT", 0, -CAP_TOP)
+            r.w:SetPoint("RIGHT", -(CTRL_H + 4), 0)
+            r.play = W.Button(r, "", CTRL_H, CTRL_H, nil, "icon-play")
+            r.play:SetPoint("TOPRIGHT", 0, -CAP_TOP)
+            Tip(r.play, "Listen")
+            r.play:SetScript("OnClick", function()
+                local ab = current()
+                if ab then RP:PlaySoundValue(get(ab, def.f), nil, RP:GetGlobal(st.pack, "soundChannel")) end
+            end)
+            function r:Bind(ab)
+                self.w:SetText(soundLabel(get(ab, def.f)))
+                self.reset:SetShown(isCustom(ab, def.f))
+            end
+        elseif def.t == "color" then
+            r.w = CustomColor(r, function(v) if v == false and def.f == "castColor" then onReset() else onChange(v) end end)
+            r.w:SetPoint("TOPLEFT", 0, -CAP_TOP)
+            function r:Bind(ab)
+                local fallback
+                if def.f == "barColor" or def.f == "emphColor" then
+                    local was = get(ab, def.f)
+                    fallback = type(was) ~= "table" and RP:GetBarColor(st.pack, ab.key, def.f == "emphColor") or nil
+                    if not fallback then
+                        local emph = def.f == "emphColor"
+                        local d = RP.LookRenderers and RP:LookRenderers(emph and "Fojji Anchors - Boss Timers Emphasize" or "Fojji Anchors - Boss Timers")[1]
+                        local c = d and type(d.barColor) == "table" and d.barColor or (emph and RP.GLOBAL_FIELDS.emphColor or RP.GLOBAL_FIELDS.barColor)
+                        fallback = { c[1], c[2], c[3] }
+                    end
+                elseif def.f == "textColor" or def.f == "pwTextColor" then
+                    local field = def.whenLook and def.whenLook[1] or "display"
+                    local key, anchor = st.pickLook(ab, field), nil
+                    local moment = RP.LOOK_FIELDS[st.realField(ab, field)]
+                    for _, l in ipairs(moment and RP:GetLooks(moment, st.pack) or {}) do if l.key == key then anchor = l.anchor end end
+                    local c = anchor and RP.LookTextColor and RP:LookTextColor(anchor, key)
+                    fallback = c and { c[1], c[2], c[3] } or { 1, 1, 1 }
+                elseif def.f == "castColor" then
+                    local key, anchor = st.pickLook(ab, "display"), nil
+                    for _, l in ipairs(RP:GetLooks("cast", st.pack)) do if l.key == key then anchor = l.anchor end end
+                    local d = anchor and RP.LookRenderer and RP:LookRenderer(anchor, key)
+                    local c = d and type(d.barColor) == "table" and d.barColor or { 0.3, 0.55, 1 }
+                    fallback = { c[1], c[2], c[3] }
+                else
+                    fallback = def.fallback or { 1, 1, 1 }
+                end
+                self.w:SetValue(get(ab, def.f), fallback)
+                self.reset:SetShown(isCustom(ab, def.f))
+            end
+        elseif def.t == "map" then
+            r.w = W.Dropdown(r, 220, function(self)
+                local ab = current()
+                if not ab then return end
+                local cur = RP:GetDurationMap(st.pack, ab.boss, ab.duration)
+                local entries = { { text = "Unknown", selected = cur == nil,
+                    onClick = function() RP:SetDurationMap(st.pack, ab.boss, ab.duration, nil) end } }
+                for _, other in ipairs(RP:GetAbilities(st.pack, ab.boss)) do
+                    if not other.duration then
+                        local k = other.key
+                        entries[#entries + 1] = { text = RP:GetName(st.pack, k), selected = cur == k,
+                            onClick = function() RP:SetDurationMap(st.pack, ab.boss, ab.duration, k) end }
+                    end
+                end
+                openMenu(self, entries)
+            end)
+            r.w:SetHeight(CTRL_H)
+            r.w:SetPoint("TOPLEFT", 0, -CAP_TOP)
+            r.w:SetPoint("RIGHT")
+            r.reset:SetScript("OnClick", function()
+                local ab = current()
+                if ab then RP:SetDurationMap(st.pack, ab.boss, ab.duration, nil) end
+            end)
+            function r:Bind(ab)
+                local m = RP:GetDurationMap(st.pack, ab.boss, ab.duration)
+                self.w:SetText(m and RP:GetName(st.pack, m) or "Unknown")
+                self.reset:SetShown(m ~= nil)
+            end
+        end
+        if def.tip then
+            if r.w and r.w.box then Tip(r.w.box, def.label or "", def.tip)
+            else Tip(r, def.label or "", def.tip) end
+        end
+        return r
+    end
+
+    local tabRows = {}
+    for _, tab in ipairs(TABS) do
+        tabRows[tab.key] = {}
+        for i, def in ipairs(tab.rows) do tabRows[tab.key][i] = makeRow(def) end
+    end
+
+    local function rowVisible(ab, def)
+        if def.needsCast and not castTime(ab) then return false end
+        if def.t == "sound3" and not allowed(ab, def.sw) then return false end
+        if def.mode or def.t == "showfor" or def.both then
+            local key = st.pickLook(ab, "display")
+            if not key then return false end
+            if def.mode and st.modeOf(ab, key) ~= def.mode then return false end
+            if def.t == "showfor" or def.both then
+                local m = st.modes(ab, key)
+                if key == "text" or not (m.alert and m.cast) then return false end
+            end
+        end
+        local f = def.t == "head" and def.sw or def.f
+        if f and not allowed(ab, f) then return false end
+        if def.missing then
+            for _, n in ipairs(def.missing) do if allowed(ab, n) then return false end end
+            return true
+        end
+        if def.needs then
+            local any = false
+            for _, n in ipairs(def.needs) do if allowed(ab, n) then any = true end end
+            if not any then return false end
+        end
+        local mapped = ab.duration and RP:GetDurationMap(st.pack, ab.boss, ab.duration)
+        if mapped and def.f ~= "mapTo" then return false end
+        if layer(ab) and (def.f == "label" or def.f == "mapTo" or def.sw == "timer" or def.f == "barColor" or def.f == "timerAlpha") then return false end
+        if def.dep and not get(ab, def.dep) then return false end
+        if def.items == "specs" and #LOAD_ITEMS.specs(get(ab, "loadClass")) == 0 then return false end
+        if def.whenLook then
+            -- only the settings of the display being edited
+            local picked = st.pickLook(ab, def.whenLook[1])
+            local any = false
+            for _, l in ipairs(def.whenLook[2]) do if l == picked then any = true end end
+            if not any then return false end
+        end
+        if def.depLook then
+            local any = false
+            for _, m in ipairs({ { "prewarn", "pwStyle" }, { "alert", "style" }, { "cast", "castStyle" } }) do
+                if get(ab, m[1]) and (get(ab, m[2]) or ""):find(def.depLook, 1, true) then any = true end
+            end
+            if not any then return false end
+        end
+        if def.depEq and (tonumber(get(ab, def.depEq[1])) or 1) ~= def.depEq[2] then return false end
+        return true
+    end
+
+    local dbf = CreateFrame("Frame", nil, body)
+    Surface(dbf, "panel", 0.45, "borderDim")
+    do
+        local P = SEC_PAD
+        local function cap(text, y)
+            local c = T(dbf, 12, "text")
+            c:SetPoint("TOPLEFT", P, -y)
+            c:SetText(text)
+            return c
+        end
+        local band = dbf:CreateTexture(nil, "BACKGROUND", nil, 1)
+        band:SetTexture(K.TEX .. "grad-h")
+        band:SetPoint("TOPLEFT", 1, -1); band:SetPoint("TOPRIGHT", -1, -1)
+        band:SetHeight(31)
+        paint(function() local rr, g, b = C("accent"); band:SetVertexColor(rr, g, b, 0.16) end)
+        local bl = solid(dbf:CreateTexture(nil, "ARTWORK"), "borderDim", 1)
+        Addon.UIKit.PixelLine(bl)
+        bl:SetPoint("TOPLEFT", 1, -32); bl:SetPoint("TOPRIGHT", -1, -32)
+        local t = T(dbf, 14, "white")
+        t:SetPoint("LEFT", dbf, "TOPLEFT", P, -16)
+        t:SetText("Sound")
+        local n = T(dbf, 11, "dim")
+        n:SetPoint("LEFT", t, "RIGHT", 10, 0)
+        n:SetText("")
+        dbf.on = W.SwitchRow(dbf, "Play a sound", function(v) if dbf.d then RP:Set(st.pack, dbf.d.key, "enabled", v) end end)
+        dbf.on:SetPoint("TOPLEFT", P + CAP_W, -42)
+        dbf.on:SetPoint("RIGHT", -P, 0)
+        dbf.on.onReset = function() if dbf.d then RP:Set(st.pack, dbf.d.key, "enabled", RP:GetDefault(st.pack, dbf.d.key, "enabled")) end end
+        dbf.soundCap = cap("Play", 80)
+        dbf.pick = W.Dropdown(dbf, 220, function(self)
+            local d = dbf.d
+            if not d then return end
+            openSound(self, d)
+        end)
+        dbf.pick:SetPoint("TOPLEFT", P + CAP_W, -74)
+        dbf.pick:SetPoint("RIGHT", -(P + 34), 0)
+        dbf.play = W.Button(dbf, "", 28, 28, nil, "icon-play")
+        dbf.play:SetPoint("TOPRIGHT", -P, -74)
+        dbf.play:SetScript("OnClick", function() if dbf.d then RP:PreviewDebuffSound(st.pack, dbf.d.key) end end)
+        dbf.lineCap = cap("Say", 114)
+        dbf.line = W.Dropdown(dbf, 220, function(self) if dbf.d then openLine(self, dbf.d) end end)
+        dbf.line:SetPoint("TOPLEFT", P + CAP_W, -108)
+        dbf.line:SetPoint("RIGHT", -P, 0)
+        dbf.note = T(dbf, 11, "dim")
+        dbf.note:SetPoint("TOPLEFT", P, -152)
+        dbf.note:SetPoint("RIGHT", -P, 0)
+        dbf.note:SetWordWrap(true)
+        dbf:Hide()
+    end
+    local function bindDebuff(d)
+        dbf.d = d
+        dbf.bound = { pack = st.pack, key = d.key }
+        local pack = st.pack
+        local enabled = RP:Get(pack, d.key, "enabled")
+        dbf.on:SetValue(enabled)
+        dbf.on:SetCustom(RP:IsCustomized(pack, d.key, "enabled"))
+        local sound = RP:Get(pack, d.key, "sound")
+        local tts = sound == "tts"
+        for _, w in ipairs({ dbf.soundCap, dbf.pick, dbf.play }) do w:SetShown(enabled) end
+        dbf.lineCap:SetShown(enabled and tts)
+        dbf.line:SetShown(enabled and tts)
+        dbf.pick:SetText(tts and "TTS" or soundLabel(sound))
+        if tts then dbf.line:SetText(lineLabel(pack, d.key)) end
+        local notes = {}
+        if d.note then notes[#notes + 1] = d.note end
+        notes[#notes + 1] = "On screen it shows on the Large icons row when the game marks it as a priority debuff, otherwise on the Icons row (move them in Edit Positions)."
+        if not RP:GetGlobal(pack, "debuffSounds") then notes[#notes + 1] = "|cFFffe066Aura sounds are off for this pack.|r" end
+        dbf.note:SetText(table.concat(notes, "\n"))
+        local top = enabled and (tts and 152 or 118) or 84
+        dbf.note:ClearAllPoints()
+        dbf.note:SetPoint("TOPLEFT", SEC_PAD, -top)
+        dbf.note:SetPoint("RIGHT", -SEC_PAD, 0)
+        dbf.noteTop = top
+    end
+
+    -- the aura sounds table: one panel, a header line and a hairline between rows
+    -- Shared look of the overview pages: one flat panel, small-caps section labels with a rule,
+    -- one line per item at 12pt, the same as the ability editor.
+    local V_PAD, V_ROW = 12, 32
+    local function sectionLabel(parent)
+        local f = CreateFrame("Frame", nil, parent)
+        f:SetHeight(26)
+        f.t = T(f, 11, "dim")
+        f.t:SetPoint("BOTTOMLEFT", 0, 7)
+        f.line = solid(f:CreateTexture(nil, "ARTWORK"), "borderDim", 1)
+        Addon.UIKit.PixelLine(f.line)
+        f.line:SetPoint("LEFT", f.t, "RIGHT", 8, 0)
+        f.line:SetPoint("RIGHT", f, "RIGHT", 0, 0)
+        f.count = T(f, 11, "dim", "RIGHT")
+        f.demo = W.Button(f, "Demo", 70, 20, nil, "icon-play")
+        f.demo:SetPoint("BOTTOMRIGHT", 0, 2)
+        f.demo:Hide()
+        f.demo:SetScript("OnClick", function()
+            if not (f.boss and st.pack) then return end
+            if RP:IsDemoRunning(st.pack, f.boss) then RP:StopDemo(st.pack) else RP:StartDemo(st.pack, f.boss) end
+            refresh()
+        end)
+        -- a boss heading can carry its own Demo button
+        function f:SetBoss(bossKey)
+            self.boss = bossKey
+            local has = false
+            for _, k in ipairs(bossKey and RP:DemoAura() and RP:DemoBosses(st.pack) or {}) do if k == bossKey then has = true end end
+            self.demo:SetShown(has)
+            if has then
+                local running = RP:IsDemoRunning(st.pack, bossKey)
+                self.demo.label:SetText(running and "Stop" or "Demo")
+                self.demo:SetKind(running and "primary" or "ghost")
+                self.line:SetPoint("RIGHT", self.demo, "LEFT", -8, 0)
+            end
+        end
+        function f:Set(text, count)
+            self.t:SetText((text or ""):upper())
+            self.count:SetText(count or "")
+            self.line:ClearAllPoints()
+            self.line:SetPoint("LEFT", self.t, "RIGHT", 8, 0)
+            if count and count ~= "" then
+                self.count:ClearAllPoints()
+                self.count:SetPoint("BOTTOMRIGHT", 0, 7)
+                self.line:SetPoint("RIGHT", self.count, "LEFT", -8, 0)
+            else
+                self.line:SetPoint("RIGHT", self, "RIGHT", 0, 0)
+            end
+        end
+        return f
+    end
+
+    local dsView = CreateFrame("Frame", nil, body)
+    dsView:Hide()
+    Surface(dsView, "panel", 0.6, "borderDim", 1)
+    dsView.rows, dsView.labels = {}, {}
+    dsView.note = T(dsView, 11, "dim")
+    dsView.note:SetWordWrap(true)
+    dsView.note:SetJustifyV("TOP")
+    dsView.note:SetJustifyH("LEFT")
+    local WHEN_W, DS_GAP, SOUND_W, TTS_W = 96, 6, 276, 68
+    local function dsRow(i)
+        local r = dsView.rows[i]
+        if r then return r end
+        r = CreateFrame("Frame", nil, dsView)
+        r.hl = r:CreateTexture(nil, "BACKGROUND")
+        r.hl:SetTexture(WHITE)
+        r.hl:SetPoint("TOPLEFT", -6, 0); r.hl:SetPoint("BOTTOMRIGHT", 6, 0)
+        r.hl:SetVertexColor(1, 1, 1, 0)
+        -- the first line of a row; its controls are centred on it
+        r.top = CreateFrame("Frame", nil, r)
+        r.top:SetPoint("TOPLEFT"); r.top:SetPoint("TOPRIGHT")
+        r.sw = BoxSwitch(r, function(v) if r.d then RP:Set(st.pack, r.d.key, "enabled", v) end end)
+        r.sw:SetPoint("LEFT", r.top, "LEFT", 0, 0)
+        r.icon = Icon(r, 20)
+        r.icon:SetPoint("LEFT", r.top, "LEFT", 44, 0)
+        r.name = T(r, 12, "text")
+        r.name:SetWordWrap(true)
+        r.name:SetJustifyH("LEFT")
+        -- one button: plays the sound and shows the debuff on its row
+        r.play = W.Button(r, "", CTRL_H, CTRL_H, nil, "icon-play")
+        r.play:SetPoint("RIGHT", r.top, "RIGHT", 0, 0)
+        Tip(r.play, "Preview")
+        r.play:SetScript("OnClick", function()
+            local d = r.d
+            if not d then return end
+            if RP.PreviewDebuff and RP:Get(st.pack, d.key, "enabled") then RP:PreviewDebuff(st.pack, d.spellID)
+            else RP:PreviewDebuffSound(st.pack, d.key) end
+        end)
+        r.when = W.Dropdown(r, WHEN_W, function(self)
+            local d = r.d
+            if not d then return end
+            local cur = RP:Get(st.pack, d.key, "when") or "apply"
+            openMenu(self, {
+                { text = "Applied", selected = cur == "apply", onClick = function() RP:Set(st.pack, d.key, "when", "apply") end },
+                { text = "Removed", selected = cur == "remove", onClick = function() RP:Set(st.pack, d.key, "when", "remove") end },
+            })
+        end)
+        r.when:SetHeight(CTRL_H)
+        Tip(r.when, "When to play")
+        r.dd = W.Dropdown(r, 110, function(self)
+            local d = r.d
+            if not d then return end
+            openSound(self, d)
+        end)
+        r.dd:SetHeight(CTRL_H)
+        Tip(r.dd, "Sound")
+        r.line = W.Dropdown(r, 110, function(self) if r.d then openLine(self, r.d) end end)
+        r.line:SetHeight(CTRL_H)
+        Tip(r.line, "Voice line")
+        r.reset = W.ResetMark(r, function()
+            local d = r.d
+            if not d then return end
+            for _, f in ipairs({ "enabled", "sound", "text", "when" }) do RP:Set(st.pack, d.key, f, RP:GetDefault(st.pack, d.key, f)) end
+        end)
+        r:SetScript("OnEnter", function(self) self.hl:SetVertexColor(1, 1, 1, 0.03) end)
+        r:SetScript("OnLeave", function(self) self.hl:SetVertexColor(1, 1, 1, 0) end)
+        dsView.rows[i] = r
+        return r
+    end
+    local ROLE_NAMES = { TANK = "Tank", HEALER = "Healer", DAMAGER = "Damage" }
+    local function bindDebuffSounds(bossKey, width)
+        local pack = st.pack
+        local all = bossKey == "ALL"
+        local w = width - 2 * V_PAD
+        -- wide: everything on one line; narrow: the controls go under the name
+        local wide = w >= 500
+        local ctrlW = SOUND_W + DS_GAP + WHEN_W + DS_GAP + CTRL_H
+        local nameX = 72
+        local nameW = wide and (w - nameX - ctrlW - 22) or (w - nameX)
+        local y, n, nl = 6, 0, 0
+        local bosses = all and RP:GetBosses(pack) or { { key = bossKey } }
+        for _, boss in ipairs(bosses) do
+          local list = RP:GetDebuffs(pack, boss.key)
+          -- in All, each boss's sounds sit under its name
+          if all and #list > 0 then
+            nl = nl + 1
+            local lab = dsView.labels[nl]
+            if not lab then lab = sectionLabel(dsView); dsView.labels[nl] = lab end
+            local on = 0
+            for _, d in ipairs(list) do if RP:Get(pack, d.key, "enabled") then on = on + 1 end end
+            lab:Set(boss.name or boss.key)
+            lab:ClearAllPoints()
+            lab:SetPoint("TOPLEFT", V_PAD, -y)
+            lab:SetWidth(w)
+            lab:Show()
+            y = y + 28
+          end
+          for _, d in ipairs(list) do
+            n = n + 1
+            local r = dsRow(n)
+            r.d = d
+            r.bound = { pack = pack, key = d.key }
+            r:ClearAllPoints()
+            r:SetPoint("TOPLEFT", V_PAD, -y)
+            r:SetWidth(w)
+            local on = RP:Get(pack, d.key, "enabled") and true or false
+            local sound = RP:Get(pack, d.key, "sound")
+            local tts = sound == "tts"
+            r.sw:SetValue(on)
+            r.icon:SetIcon(d.icon)
+            -- after the name, dim: who it's for, Mythic, the pack's note, and how a word without a
+            -- recording will be played
+            local tags = {}
+            if d.role and ROLE_NAMES[d.role] then tags[#tags + 1] = ROLE_NAMES[d.role] end
+            if d.mythic then tags[#tags + 1] = "|cFFff9a3dMythic|r" end
+            if on and sound ~= "none" and not RP:NativeSoundPath(pack, d.key) then tags[#tags + 1] = "|cFFff6b6bno sound|r" end
+            r.name:SetWidth(nameW)
+            r.name:SetText(d.name .. (#tags > 0 and ("   |cFF80868f" .. table.concat(tags, "  ·  ") .. "|r") or ""))
+            r.name:SetColorName(on and "text" or "dim")
+            local nameH = tonumber(r.name:GetStringHeight()) or 13
+            local topH = math.max(V_ROW, math.ceil(nameH + 14))
+            r.top:SetHeight(topH)
+            r.name:ClearAllPoints()
+            r.name:SetPoint("LEFT", r.top, "LEFT", nameX, 0)
+            r.dd:ClearAllPoints(); r.when:ClearAllPoints(); r.line:ClearAllPoints(); r.reset:ClearAllPoints(); r.play:ClearAllPoints()
+            local h = topH
+            if wide then
+                r.play:SetPoint("RIGHT", r.top, "RIGHT", 0, 0)
+                r.when:SetPoint("RIGHT", r.play, "LEFT", -DS_GAP, 0)
+                r.dd:SetPoint("LEFT", r.top, "RIGHT", -ctrlW, 0)
+                if tts then
+                    r.dd:SetWidth(TTS_W)
+                    r.line:SetPoint("LEFT", r.dd, "RIGHT", DS_GAP, 0)
+                    r.line:SetPoint("RIGHT", r.when, "LEFT", -DS_GAP, 0)
+                else
+                    r.dd:SetPoint("RIGHT", r.when, "LEFT", -DS_GAP, 0)
+                end
+                r.reset:SetPoint("RIGHT", r.dd, "LEFT", -6, 0)
+            else
+                local cy = -(topH + CTRL_H / 2)
+                r.play:SetPoint("RIGHT", r, "TOPRIGHT", 0, cy)
+                r.when:SetPoint("RIGHT", r.play, "LEFT", -DS_GAP, 0)
+                r.dd:SetPoint("LEFT", r, "TOPLEFT", nameX, cy)
+                if tts then
+                    r.dd:SetWidth(TTS_W)
+                    r.line:SetPoint("LEFT", r.dd, "RIGHT", DS_GAP, 0)
+                    r.line:SetPoint("RIGHT", r.when, "LEFT", -DS_GAP, 0)
+                else
+                    r.dd:SetPoint("RIGHT", r.when, "LEFT", -DS_GAP, 0)
+                end
+                r.reset:SetPoint("RIGHT", r.dd, "LEFT", -6, 0)
+                h = topH + CTRL_H + 8
+            end
+            r.dd:SetText(tts and "TTS" or soundLabel(sound))
+            r.when:SetText((RP:Get(pack, d.key, "when") == "remove") and "Removed" or "Applied")
+            r.line:SetShown(tts)
+            if tts then r.line:SetText(lineLabel(pack, d.key)) end
+            r:SetHeight(h)
+            for _, c in ipairs({ r.dd, r.when, r.line, r.play, r.icon }) do c:SetAlpha(on and 1 or 0.4) end
+            local custom = false
+            for _, f in ipairs({ "enabled", "sound", "text", "when" }) do if RP:IsCustomized(pack, d.key, f) then custom = true end end
+            r.reset:SetShown(custom)
+            r:Show()
+            y = y + h
+          end
+        end
+        for i = n + 1, #dsView.rows do dsView.rows[i]:Hide(); dsView.rows[i].d = nil end
+        for i = nl + 1, #dsView.labels do dsView.labels[i]:Hide() end
+        local panelH = y + 6
+        local notes = {}
+        if not RP:GetGlobal(pack, "debuffSounds") then notes[#notes + 1] = "|cFFffe066Aura sounds are off for this pack.|r" end
+        dsView.note:ClearAllPoints()
+        dsView.note:SetPoint("TOPLEFT", dsView, "BOTTOMLEFT", 2, -10)
+        dsView.note:SetWidth(width - 4)
+        dsView.note:SetText(table.concat(notes, "\n\n"))
+        dsView:SetSize(width, panelH)
+        return panelH + (#notes > 0 and (10 + (tonumber(dsView.note:GetStringHeight()) or 14)) or 0) + 10
+    end
+
+    local bossView = CreateFrame("Frame", nil, body)
+    bossView.text = T(bossView, 12, "text")
+    bossView.text:SetPoint("TOPLEFT", 0, -4)
+    bossView.text:SetPoint("RIGHT")
+    bossView.text:SetWordWrap(true)
+    bossView.text:SetJustifyV("TOP")
+    bossView:Hide()
+
+    local packView = CreateFrame("Frame", nil, editor)
+    packView:SetPoint("TOPLEFT", 0, 0)
+    packView:SetPoint("BOTTOMRIGHT", 0, 0)
+    local pScroll = UI.Scroll(packView)
+    pScroll:SetPoint("TOPLEFT", 0, 0)
+    pScroll:SetPoint("BOTTOMRIGHT", 0, 0)
+    local pBody = CreateFrame("Frame", nil, pScroll)
+    pBody:SetSize(500, 10)
+    pScroll:SetScrollChild(pBody)
+    pScroll:HookScript("OnSizeChanged", function(_, w) pBody:SetWidth(w) end)
+    local pv = { secs = {}, fits = {}, ROW = 38, GAP = 4, GUT = 8, CH = 26, PAD_L = 16, PAD_R = 14, SW = 22,
+        COLOUR_MODES = { "Pack default", "One colour", "By type" }, EMPH_MODES = { "Same as normal", "One colour" } }
+
+    pv.head = CreateFrame("Frame", nil, pBody)
+    pv.head.icon = Icon(pv.head, 34)
+    pv.head.icon:SetPoint("TOPLEFT", 0, 0)
+    pv.head.name = T(pv.head, 16, "white", nil, true)
+    pv.head.name:SetWordWrap(true)
+    pv.head.name:SetJustifyH("LEFT")
+    pv.head.sub = T(pv.head, 12, "dim")
+    pv.head.sub:SetWordWrap(true)
+    pv.head.sub:SetJustifyH("LEFT")
+    pv.head.items = {}
+
+    function pv.section(title, show)
+        local s = { rows = {}, show = show }
+        s.f = CreateFrame("Frame", nil, pBody)
+        s.f:SetHeight(30)
+        s.f.t = T(s.f, 12, "accent")
+        s.f.t:SetPoint("BOTTOMLEFT", 2, 9)
+        s.f.t:SetWordWrap(true)
+        s.f.t:SetJustifyH("LEFT")
+        s.f.t:SetText(title)
+        s.f.rule = K.Hairline(s.f)
+        s.f.rule:SetPoint("BOTTOMLEFT", 0, 3)
+        s.f.rule:SetPoint("BOTTOMRIGHT", 0, 3)
+        pv.secs[#pv.secs + 1] = s
+        return s
+    end
+
+    function pv.layRow(self, w, forceStack)
+        local inner = w - pv.PAD_L - pv.PAD_R
+        local fixed, n, flex = 0, 0, nil
+        for _, it in ipairs(self.items) do
+            if it:IsShown() then
+                n = n + 1
+                if it.min then flex = it else fixed = fixed + it:GetWidth() end
+            end
+        end
+        local slotOn = false
+        for _, sw in ipairs(self.slot or {}) do slotOn = slotOn or sw:IsShown() end
+        if self.slot then fixed, n = fixed + self.slotW, n + 1 end
+        local gaps = math.max(0, n - 1) * 6
+        local capW = self.capW or pv.tw(self.cap)
+        local stack = forceStack and n > 0
+        if flex then
+            local fw = math.floor(math.min(flex.nat, inner - fixed - gaps - capW - 12))
+            if fw < flex.min or stack then
+                stack = true
+                if self.slot and not slotOn then fixed, gaps = fixed - self.slotW, gaps - 6 end
+                fw = math.floor(math.max(40, inner - fixed - gaps))
+            end
+            flex:SetWidth(fw)
+            if flex.Layout then flex:Layout() end
+            fixed = fixed + fw
+        elseif n > 0 and capW > inner - fixed - gaps - 12 and inner - fixed - gaps - 12 < 72 then
+            stack = true
+        end
+        local capRoom = (stack or n == 0) and inner or (inner - fixed - gaps - 12)
+        self.cap:ClearAllPoints()
+        self.cap:SetWidth(math.max(20, capRoom))
+        local capH = math.ceil(tonumber(self.cap:GetStringHeight()) or 12)
+        local h, anchor, cy
+        if stack then
+            self.cap:SetPoint("TOPLEFT", pv.PAD_L, -11)
+            cy = 11 + capH + 8 + pv.CH / 2
+            h = 11 + capH + 8 + pv.CH + 11
+            anchor = "TOPRIGHT"
+        else
+            self.cap:SetPoint("LEFT", pv.PAD_L, 0)
+            h = math.max(pv.ROW, capH + 16)
+            anchor, cy = "RIGHT", 0
+        end
+        local x = pv.PAD_R
+        for i = #self.items, 1, -1 do
+            local it = self.items[i]
+            if it:IsShown() then
+                it:ClearAllPoints()
+                it:SetPoint("RIGHT", self, anchor, -x, -cy)
+                x = x + it:GetWidth() + 6
+            end
+        end
+        if self.slot then
+            for _, sw in ipairs(self.slot) do
+                sw:ClearAllPoints()
+                sw:SetPoint("RIGHT", self, anchor, -x, -cy)
+            end
+        end
+        self.stacked = stack
+        return h
+    end
+    function pv.row(sec, label, show, clickable, parent)
+        local r = CreateFrame(clickable and "Button" or "Frame", nil, parent or pBody)
+        r.band = solid(r:CreateTexture(nil, "BACKGROUND"), "panel", 0.97)
+        r.band:SetAllPoints()
+        r.cap = T(r, 12, "text")
+        r.cap:SetWordWrap(true)
+        r.cap:SetJustifyH("LEFT")
+        r.cap:SetText(label or "")
+        r.items, r.show = {}, show
+        r.Lay = pv.layRow
+        if sec then sec.rows[#sec.rows + 1] = r end
+        return r
+    end
+    function pv.add(r, widget)
+        widget:SetParent(r)
+        r.items[#r.items + 1] = widget
+        return widget
+    end
+    function pv.get(field)
+        if st.all then return (RP:GetAllGlobal(field)) end
+        return RP:GetGlobal(st.pack, field)
+    end
+    function pv.set(field, value)
+        if st.all then RP:SetAllGlobal(field, value) return end
+        if st.pack then RP:SetGlobal(st.pack, field, value) end
+    end
+    function pv.toggle(sec, field, label, show)
+        local r = pv.row(sec, label, show, true)
+        local sw = pv.add(r, W.Switch(r, function(v) pv.set(field, v) end))
+        r.half = true
+        r.hl = r:CreateTexture(nil, "BACKGROUND", nil, 1)
+        r.hl:SetTexture(WHITE)
+        r.hl:SetAllPoints()
+        r.hl:SetVertexColor(1, 1, 1, 0)
+        r:SetScript("OnClick", function() sw:Click() end)
+        r:SetScript("OnEnter", function(self) self.hl:SetVertexColor(1, 1, 1, 0.025); sw.hover = true; sw:Paint() end)
+        r:SetScript("OnLeave", function(self) self.hl:SetVertexColor(1, 1, 1, 0); sw.hover = false; sw:Paint() end)
+        pv[field] = sw
+        return r
+    end
+    function pv.swatch(parent, onChange)
+        local b = CustomColor(parent, onChange)
+        b:SetSize(pv.SW, pv.SW)
+        b.box:SetSize(pv.SW, pv.SW)
+        b.t:Hide()
+        b:SetScript("OnEnter", function(self) self.box.bd:Set("accent", 1) end)
+        b:SetScript("OnLeave", function(self) self.box.bd:Set("border", 1) end)
+        return b
+    end
+    function pv.tw(fs) return K.TextWidth(fs:GetText(), 12) end
+    function pv.fitted(widget, fit)
+        widget.fit = fit
+        pv.fits[#pv.fits + 1] = widget
+        fit(widget)
+        return widget
+    end
+    function pv.drop(r, texts, onOpen)
+        local d = pv.add(r, W.Dropdown(r, 120, onOpen))
+        d:SetHeight(pv.CH)
+        return pv.fitted(d, function(self)
+            local wd = pv.tw(self.label)
+            for _, t in ipairs(texts) do wd = math.max(wd, K.TextWidth(t, 12)) end
+            self:SetWidth(wd + 38)
+        end)
+    end
+    function pv.button(r, text, icon, widest)
+        local b = pv.add(r, W.Button(r, text, 100, pv.CH, nil, icon))
+        return pv.fitted(b, function(self)
+            local wd = math.max(pv.tw(self.label), K.TextWidth(widest or text, 12))
+            self:SetWidth(wd + (icon and 46 or 28))
+        end)
+    end
+    function pv.slider(r, col, onChange)
+        local c = pv.add(r, CreateFrame("Frame", nil, r))
+        local step = col.step or 1
+        c:SetSize(150 + 10 + (col.box or 46), pv.CH)
+        c.box = CreateFrame("Button", nil, c)
+        c.box:SetPoint("RIGHT")
+        c.box:SetSize(col.box or 46, 22)
+        Surface(c.box, "frame", 1, "border", 1)
+        c.value = T(c.box, 12, "white", "CENTER")
+        c.value:SetPoint("LEFT", 3, 0)
+        c.value:SetPoint("RIGHT", -3, 0)
+        local s = CreateFrame("Slider", nil, c)
+        s:SetPoint("LEFT", 0, 0)
+        s:SetPoint("RIGHT", c.box, "LEFT", -10, 0)
+        s:SetHeight(18)
+        s:SetOrientation("HORIZONTAL")
+        s:SetMinMaxValues(col.min, col.max)
+        s:SetValueStep(step)
+        if s.SetObeyStepOnDrag then s:SetObeyStepOnDrag(true) end
+        s:EnableMouseWheel(true)
+        local track = solid(s:CreateTexture(nil, "BACKGROUND"), "border", 1)
+        track:SetPoint("LEFT")
+        track:SetPoint("RIGHT")
+        track:SetHeight(3)
+        local fill = s:CreateTexture(nil, "ARTWORK")
+        fill:SetTexture(WHITE)
+        fill:SetPoint("LEFT")
+        fill:SetHeight(3)
+        local thumb = s:CreateTexture(nil, "OVERLAY")
+        if Addon.Native then
+            thumb:SetTexture("Interface\\Buttons\\UI-SliderBar-Button-Horizontal")
+            thumb:SetSize(32, 32)
+        else
+            thumb:SetTexture(K.TEX .. "ui-disc", nil, nil, "TRILINEAR")
+            thumb:SetSize(14, 14)
+        end
+        s:SetThumbTexture(thumb)
+        local syncing, hover, held, dirty = false, false, false, false
+        local function clamp(v) return math.max(col.min, math.min(col.max, math.floor((tonumber(v) or col.min) / step + 0.5) * step)) end
+        local function whole(v) return ("%d"):format(math.floor((tonumber(v) or 0) + 0.5)) end
+        local function text(v) return col.format and col.format(v) or whole(v) end
+        local function draw()
+            local w = s:GetWidth() or 0
+            local pct = col.max > col.min and (clamp(s:GetValue()) - col.min) / (col.max - col.min) or 0
+            fill:SetShown(pct > 0)
+            fill:SetWidth(math.max(1, w * pct))
+            local cr, cg, cb = C("accent")
+            fill:SetVertexColor(cr, cg, cb, 1)
+            if not Addon.Native then
+                local size = (hover or held) and 16 or 14
+                thumb:SetSize(size, size)
+                if held then thumb:SetVertexColor(cr, cg, cb, 1) else thumb:SetVertexColor(1, 1, 1, 1) end
+            end
+            c.box.bd:Set((hover or held or c.box.hover) and "accent" or "border", 1)
+        end
+        local function commit()
+            if not dirty then return end
+            dirty = false
+            local v = clamp(s:GetValue())
+            if v ~= c.committed then
+                c.committed = v
+                onChange(v)
+            end
+        end
+        local function release()
+            held = false
+            if c.tick then c.tick:Cancel(); c.tick = nil end
+            commit()
+            draw()
+        end
+        s:SetScript("OnValueChanged", function()
+            draw()
+            if syncing then return end
+            c.value:SetText(text(clamp(s:GetValue())))
+            dirty = true
+        end)
+        s:SetScript("OnMouseDown", function()
+            held = true
+            if c.tick then c.tick:Cancel() end
+            c.tick = C_Timer.NewTicker(0.15, commit)
+            draw()
+        end)
+        s:SetScript("OnMouseUp", release)
+        s:SetScript("OnHide", function() hover = false; release() end)
+        s:SetScript("OnMouseWheel", function(_, d)
+            s:SetValue(clamp(clamp(s:GetValue()) + d * step))
+            commit()
+        end)
+        s:SetScript("OnEnter", function() hover = true; draw() end)
+        s:SetScript("OnLeave", function() hover = false; draw() end)
+        s:SetScript("OnSizeChanged", draw)
+        c.edit = CreateFrame("EditBox", nil, c.box)
+        c.edit:SetPoint("TOPLEFT", 3, 0)
+        c.edit:SetPoint("BOTTOMRIGHT", -3, 0)
+        K.Type(c.edit, K.Style.type.body)
+        c.edit:SetJustifyH("CENTER")
+        c.edit:SetAutoFocus(false)
+        c.edit:SetMaxLetters(4)
+        c.edit:Hide()
+        local function closeEdit()
+            c.edit:Hide()
+            c.value:Show()
+        end
+        c.edit:SetScript("OnEnterPressed", function(self)
+            local n = tonumber(self:GetText())
+            closeEdit()
+            if not n then return end
+            n = clamp(n)
+            s:SetValue(n)
+            c.value:SetText(text(n))
+            dirty = true
+            commit()
+        end)
+        c.edit:SetScript("OnEscapePressed", closeEdit)
+        c.edit:SetScript("OnEditFocusLost", closeEdit)
+        c.box:SetScript("OnClick", function()
+            c.value:Hide()
+            c.edit:SetText(whole(c.shown or clamp(s:GetValue())))
+            c.edit:Show()
+            c.edit:SetFocus()
+            c.edit:HighlightText()
+        end)
+        c.box:SetScript("OnEnter", function(self) self.hover = true; draw() end)
+        c.box:SetScript("OnLeave", function(self) self.hover = false; draw() end)
+        function c:SetValue(v)
+            if held or self.edit:IsShown() then return end
+            v = tonumber(v) or col.min
+            self.shown = v
+            self.committed = clamp(v)
+            syncing = true
+            s:SetValue(clamp(v))
+            syncing = false
+            dirty = false
+            self.value:SetText(text(v))
+            draw()
+        end
+        return c
+    end
+    function pv.mark(parent, onClick)
+        local b = W.ResetMark(parent, onClick)
+        b:SetScript("OnEnter", function(self)
+            self.t:SetColorName("accent")
+            if GameTooltip then
+                GameTooltip:SetOwner(self, "ANCHOR_TOP")
+                GameTooltip:AddLine("Reset", 1, 1, 1)
+                GameTooltip:Show()
+            end
+        end)
+        return b
+    end
+
+    pv.sTimers = pv.section("Boss timers")
+    pv.preview = W.Button(pv.sTimers.f, "Preview", 100, pv.CH, nil, "icon-play")
+    pv.preview:SetScript("OnClick", function()
         if not st.pack then return end
-        if IsShiftKeyDown() then RP:ResetPack(st.pack)
-        elseif Addon.Print then Addon.Print("Hold SHIFT and click Reset pack to reset every setting of this pack.") end
+        if RP:IsTimerPreview() then RP:StopTimerPreview() else RP:StartTimerPreview(st.pack) end
+        refresh()
     end)
-    resetCard:Add(rrow, 28, 6)
+    pv.sTimers.btn = pv.preview
+    pv.noAnchors = T(pv.sTimers.f, 12, "dim", "RIGHT")
+    pv.noAnchors:SetPoint("RIGHT", pv.preview, "LEFT", -10, 0)
+    pv.noAnchors:SetText("Raid Pack Anchors not imported")
+
+    pv.grid = CreateFrame("Frame", nil, pBody)
+    pv.grid.block = true
+    pv.grid.scope = "pack"
+    pv.HEAD_SIZE = 14
+    pv.KINDS = { { id = "Fojji Anchors - Boss Timers", name = "Normal" }, { id = "Fojji Anchors - Boss Timers Emphasize", name = "Emphasised", emph = true } }
+    pv.COLS = { { f = "w", name = "Width", min = 20, max = 500 }, { f = "h", name = "Height", min = 4, max = 80 },
+        { lay = "space", name = "Spacing", min = -10, max = 40 }, { f = "size", name = "Text size", min = 6, max = 32 },
+        { lay = "limit", name = "Bars shown", min = 1, max = 12 }, { name = "Growth direction", grow = true }, { name = "Bar colour", colour = true } }
+    function pv.colourCell(band, kind)
+        local c = CreateFrame("Frame", nil, band)
+        local labels = kind.emph and pv.EMPH_MODES or pv.COLOUR_MODES
+        local field = kind.emph and "emphColorMode" or "barColorMode"
+        c.sw = pv.swatch(c, function(col)
+            if not st.pack then return end
+            RP:SetGlobal(st.pack, kind.emph and "emphColor" or "barColor", col or nil)
+            if RP.KickSamples then RP:KickSamples() end
+        end)
+        c.sw:SetPoint("LEFT", 0, 0)
+        if not kind.emph then
+            c.pack = pv.swatch(c, function() end)
+            c.pack:SetPoint("LEFT", 0, 0)
+            c.pack:EnableMouse(false)
+            c.pack.box.bd:Set("borderDim", 1)
+        end
+        c.dd = W.Dropdown(c, 120, function(self)
+            if not st.pack then return end
+            local cur = RP:GetGlobal(st.pack, field) or 1
+            local e = {}
+            for i, text in ipairs(labels) do
+                e[#e + 1] = { text = text, selected = cur == i, onClick = function()
+                    RP:SetGlobal(st.pack, field, i)
+                    if RP.KickSamples then RP:KickSamples() end
+                end }
+            end
+            openMenu(self, e)
+        end)
+        c.dd:SetHeight(pv.CH)
+        c.dd:SetPoint("LEFT", pv.SW + 6, 0)
+        function c:fit()
+            local wd = 0
+            for _, list in ipairs({ pv.COLOUR_MODES, pv.EMPH_MODES }) do
+                for _, text in ipairs(list) do wd = math.max(wd, K.TextWidth(text, 12)) end
+            end
+            self.dd:SetWidth(wd + 38)
+            self:SetSize(pv.SW + 6 + wd + 38, pv.CH)
+        end
+        pv.fits[#pv.fits + 1] = c
+        c:fit()
+        return c
+    end
+    for i, kind in ipairs(pv.KINDS) do
+        local l = { rows = {}, cells = {}, dashes = {} }
+        l.head = pv.row(nil, kind.name, nil, false, pv.grid)
+        l.head.cap:SetColorName("white")
+        K.setFont(l.head.cap, pv.HEAD_SIZE)
+        l.reset = pv.mark(l.head, function()
+            for _, col in ipairs(pv.COLS) do
+                if col.f then RP:ResetStyle(kind.id, col.f) end
+                if col.lay then RP:ResetLayoutField(kind.id, col.lay) end
+            end
+            RP:ResetLayoutField(kind.id, "grow")
+        end)
+        for k, col in ipairs(pv.COLS) do
+            local r = pv.row(nil, col.name, nil, false, pv.grid)
+            if col.f then
+                l.cells[k] = pv.slider(r, col, function(v) RP:SetStyle(kind.id, col.f, v) end)
+            elseif col.lay then
+                l.cells[k] = pv.slider(r, col, function(v) RP:SetLayoutValue(kind.id, col.lay, v) end)
+            elseif col.grow then
+                local names = {}
+                for _, g in ipairs(RP.LAYOUT_GROWTH) do names[#names + 1] = g[2] end
+                l.cells[k] = pv.drop(r, names, function(self)
+                    local cur = RP:LayoutValue(kind.id, "grow")
+                    local e = {}
+                    for _, g in ipairs(RP.LAYOUT_GROWTH) do
+                        e[#e + 1] = { text = g[2], selected = cur == g[1], onClick = function() RP:SetLayoutValue(kind.id, "grow", g[1]) end }
+                    end
+                    openMenu(self, e)
+                end)
+            else
+                l.cells[k] = pv.add(r, pv.colourCell(r, kind))
+                l.colour = l.cells[k]
+            end
+            l.dashes[k] = T(r, 12, "dim", "RIGHT")
+            l.dashes[k]:SetPoint("RIGHT", -pv.PAD_R, 0)
+            l.dashes[k]:SetText("-")
+            l.rows[k] = r
+        end
+        kind.l = l
+    end
+    function pv.grid:Lay(width, two, half)
+        local any, has = {}, {}
+        for i, kind in ipairs(pv.KINDS) do
+            has[i] = {}
+            for _, f in ipairs(RP.StyleFields and RP:StyleFields(kind.id) or {}) do has[i][f] = true end
+            for k, col in ipairs(pv.COLS) do
+                local ok = (col.f and has[i][col.f]) or (col.grow and RP:CanGrow(kind.id)) or col.colour
+                    or (col.lay and RP:CanGrow(kind.id) and RP:LayoutValue(kind.id, col.lay) ~= nil)
+                has[i][k] = ok and true or false
+                if ok then any[k] = true end
+            end
+        end
+        local bottom = 0
+        for i, kind in ipairs(pv.KINDS) do
+            local l = kind.l
+            local x = two and (i - 1) * (half + pv.GUT) or 0
+            local w = two and (i == 2 and (width - x) or half) or width
+            local y = two and 4 or (bottom + (i > 1 and 0 or 4))
+            l.head.capW = K.TextWidth(l.head.cap:GetText(), pv.HEAD_SIZE)
+            local hh = l.head:Lay(w)
+            l.head:ClearAllPoints()
+            l.head:SetPoint("TOPLEFT", x, -y)
+            l.head:SetSize(w, hh)
+            l.reset:ClearAllPoints()
+            l.reset:SetPoint("LEFT", l.head, "LEFT", pv.PAD_L + l.head.capW + 8, 0)
+            y = y + hh + pv.GAP
+            local changed = RP:IsLayoutSet(kind.id, "grow") or RP:IsLayoutSet(kind.id, "space") or RP:IsLayoutSet(kind.id, "limit")
+            for k, col in ipairs(pv.COLS) do
+                local r, cell = l.rows[k], l.cells[k]
+                r:SetShown(any[k] and true or false)
+                if col.f and has[i][k] and RP:IsStyleSet(kind.id, col.f) then changed = true end
+                if any[k] then
+                    local on = has[i][k]
+                    cell:SetShown(on)
+                    l.dashes[k]:SetShown(not on)
+                    if on and col.f then
+                        cell:SetValue(RP:GetStyle(kind.id, col.f) or 0)
+                        if RP:IsStyleSet(kind.id, col.f) then changed = true end
+                    elseif on and col.lay then
+                        cell:SetValue(RP:LayoutValue(kind.id, col.lay) or 0)
+                    elseif on and col.grow then
+                        local cur = RP:LayoutValue(kind.id, "grow")
+                        local label = cur
+                        for _, g in ipairs(RP.LAYOUT_GROWTH) do if g[1] == cur then label = g[2] end end
+                        cell:SetText(label or "")
+                    end
+                    local h = r:Lay(w)
+                    r:ClearAllPoints()
+                    r:SetPoint("TOPLEFT", x, -y)
+                    r:SetSize(w, h)
+                    y = y + h + pv.GAP
+                end
+            end
+            l.reset:SetShown(changed)
+            bottom = math.max(bottom, y)
+        end
+        self.rule:ClearAllPoints()
+        self.rule:SetPoint("TOPLEFT", 0, -(bottom + 6))
+        self.rule:SetPoint("TOPRIGHT", self, "TOPLEFT", width, -(bottom + 6))
+        return bottom + 7
+    end
+    pv.grid.rule = K.Hairline(pv.grid)
+    pv.grid.after = 10
+    pv.sTimers.rows[1] = pv.grid
+
+    pv.types = CreateFrame("Frame", nil, pBody)
+    pv.types.block = true
+    pv.types.scope = "pack"
+    pv.types.show = function() return RP:GetGlobal(st.pack, "barColorMode") == 3 end
+    pv.typeSw = {}
+    for i, t in ipairs(RP.TYPES) do
+        local kind = t.key
+        local cell = CreateFrame("Frame", nil, pv.types)
+        cell.band = solid(cell:CreateTexture(nil, "BACKGROUND"), "panel", 0.97)
+        cell.band:SetAllPoints()
+        local sw = pv.swatch(cell, function(c) if c then RP:SetTypeColor(st.pack, kind, c) end end)
+        sw:SetPoint("RIGHT", -pv.PAD_R, 0)
+        cell.cap = T(cell, 12, "text")
+        cell.cap:SetWordWrap(true)
+        cell.cap:SetJustifyH("LEFT")
+        cell.cap:SetPoint("LEFT", pv.PAD_L, 0)
+        cell.cap:SetText(t.name)
+        sw.cell = cell
+        pv.typeSw[i] = sw
+    end
+    function pv.types:Lay(width)
+        local need = 0
+        for _, sw in ipairs(pv.typeSw) do need = math.max(need, pv.tw(sw.cell.cap)) end
+        local used = pv.PAD_L + 12 + pv.SW + pv.PAD_R
+        need = need + used
+        local hw = math.floor((width - pv.GUT) / 2)
+        local qw = math.floor((hw - pv.GUT) / 2)
+        local per = (qw >= need and 4) or (hw >= need and 2) or 1
+        local y, lineH = 0, 0
+        for i, sw in ipairs(pv.typeSw) do
+            local c = (i - 1) % per
+            if c == 0 then
+                y = y + lineH
+                lineH = pv.ROW
+                for j = i, math.min(#pv.typeSw, i + per - 1) do
+                    local cap = pv.typeSw[j].cell.cap
+                    cap:SetWidth(math.max(20, (per == 4 and qw or per == 2 and hw or width) - used))
+                    lineH = math.max(lineH, math.ceil(tonumber(cap:GetStringHeight()) or 12) + 16)
+                end
+                if i > 1 then y = y + pv.GAP end
+            end
+            local x, w = 0, width
+            if per == 2 then
+                x = c * (hw + pv.GUT)
+                w = c == 1 and (width - x) or hw
+            elseif per == 4 then
+                local hx = math.floor(c / 2) * (hw + pv.GUT)
+                local hEnd = c >= 2 and width or hw
+                x = hx + (c % 2) * (qw + pv.GUT)
+                w = (c % 2 == 1) and (hEnd - x) or qw
+            end
+            sw.cell:ClearAllPoints()
+            sw.cell:SetPoint("TOPLEFT", x, -y)
+            sw.cell:SetSize(w, lineH)
+        end
+        return y + lineH
+    end
+    pv.sTimers.rows[#pv.sTimers.rows + 1] = pv.types
+    pv.rEmphAll = pv.toggle(pv.sTimers, "emphasizeAll", "Emphasise every timer")
+    pv.rEmphAt = pv.row(pv.sTimers, "Emphasise from (seconds)", function() return pv.get("emphasizeAll") and true or false end)
+    pv.rEmphAt.half = true
+    pv.emphAt = pv.slider(pv.rEmphAt, { min = 3, max = 30 }, function(v) pv.set("emphasizeAllAt", v) end)
+    function pv.declares(field)
+        if st.all then return true end
+        local p = RP.packs[st.pack]
+        return p and type(p.globalDefaults) == "table" and p.globalDefaults[field] ~= nil
+    end
+    pv.rShowFrom = pv.row(pv.sTimers, "Show timers from (seconds)", function() return pv.declares("timerShowFrom") end)
+    pv.rShowFrom.half = true
+    pv.showFrom = pv.slider(pv.rShowFrom, { min = 0, max = 120, step = 5, box = 58, format = function(v) return (tonumber(v) or 0) <= 0 and "Always" or ("%d"):format(v) end },
+        function(v) pv.set("timerShowFrom", v) end)
+
+    pv.sDebuffs = pv.section("Debuffs", function()
+        if st.all then return true end
+        for _, sw in ipairs(RP.DEBUFF_SWITCHES or {}) do
+            if RP:AuraExists(sw.id:format(st.pack or "")) then return true end
+        end
+        return false
+    end)
+    for _, sw in ipairs(RP.DEBUFF_SWITCHES or {}) do
+        pv.toggle(pv.sDebuffs, sw.field, sw.name, function() return st.all or RP:AuraExists(sw.id:format(st.pack or "")) end)
+    end
+
+    pv.sSound = pv.section("Sound")
+    pv.ttsRow = pv.row(pv.sSound, "TTS Sound")
+    pv.tts = pv.add(pv.ttsRow, st.ttsControl(pv.ttsRow))
+    pv.tts:Sync()
+
+    pv.sRaid = pv.section("Raid settings", function() local p = RP.packs[st.pack]; return st.all or (p and p.instance ~= nil) end)
+    pv.toggle(pv.sRaid, "autoGossip", "Auto-select gossip")
+    pv.toggle(pv.sRaid, "skipCinematics", "Skip cinematics")
+    pv.gossipRow = pv.row(pv.sRaid, "", function() return RP:CountLearnedGossip(st.pack) > 0 end)
+    pv.gossipRow.half = true
+    pv.gossipRow.scope = "pack"
+    pv.gosForget = pv.button(pv.gossipRow, "Forget gossip choices", "icon-reset")
+    pv.gosForget:SetScript("OnClick", function() if st.pack then RP:ForgetGossip(st.pack) end end)
+
+    pv.export = pv.button(pv.head, "Export", "icon-export", "Reset all")
+    pv.export:SetScript("OnClick", function()
+        if not st.pack then return end
+        local text = RP:ExportDefaults(st.pack)
+        if text then K.CopyBox("Export: " .. (RP.packs[st.pack].name or st.pack), text, nil, false) end
+    end)
+    pv.resetAll = pv.button(pv.head, "Reset all", "icon-reset")
+    pv.resetAll:SetScript("OnClick", function()
+        if not st.pack then return end
+        if st.all then
+            W.AskBox("Reset all", "The settings for all packs go back to their defaults. A pack's own settings stay.", "Reset", function() RP:ResetAllGlobals() end)
+            return
+        end
+        W.AskBox("Reset all", "Everything you changed in this pack goes back to its defaults.", "Reset", function()
+            RP:ResetPack(st.pack)
+            for id in pairs(RP.SIZE_ANCHORS or {}) do
+                for _, f in ipairs({ "w", "h", "size" }) do RP:ResetStyle(id, f) end
+                for _, f in ipairs({ "grow", "space", "limit" }) do RP:ResetLayoutField(id, f) end
+            end
+        end)
+    end)
+
+    function pv.layout()
+        local width = math.floor(math.max(220, math.min((pBody:GetWidth() or 500) - 14, 900)))
+        local head = pv.head
+        local hasIcon = head.icon:IsShown()
+        local tx = hasIcon and 44 or 0
+        for _, widget in ipairs(pv.fits) do widget:fit() end
+        pv.export:SetShown(not st.all)
+        local bw = (st.all and 0 or (pv.export:GetWidth() + 6)) + pv.resetAll:GetWidth()
+        local nameNeed = math.max(K.TextWidth(head.name:GetText() or "", 16), K.TextWidth((head.sub:GetText() or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""), 12))
+        local beside = width - tx - bw - 16 >= math.min(nameNeed, 260)
+        local textW = beside and (width - tx - bw - 16) or (width - tx)
+        head.name:ClearAllPoints()
+        head.name:SetPoint("TOPLEFT", tx, -1)
+        head.name:SetWidth(textW)
+        local nameH = tonumber(head.name:GetStringHeight()) or 16
+        head.sub:ClearAllPoints()
+        head.sub:SetPoint("TOPLEFT", tx, -(nameH + 6))
+        head.sub:SetWidth(textW)
+        local headH = math.ceil(math.max(hasIcon and 34 or 0, nameH + 6 + (tonumber(head.sub:GetStringHeight()) or 12)))
+        pv.export:ClearAllPoints()
+        pv.resetAll:ClearAllPoints()
+        if beside then
+            pv.resetAll:SetPoint("TOPRIGHT", 0, -4)
+            pv.export:SetPoint("RIGHT", pv.resetAll, "LEFT", -6, 0)
+        elseif st.all then
+            pv.resetAll:SetPoint("TOPLEFT", 0, -(headH + 8))
+            headH = headH + 8 + pv.CH
+        else
+            pv.export:SetPoint("TOPLEFT", 0, -(headH + 8))
+            pv.resetAll:SetPoint("LEFT", pv.export, "RIGHT", 6, 0)
+            headH = headH + 8 + pv.CH
+        end
+        head:ClearAllPoints()
+        head:SetPoint("TOPLEFT", 0, -2)
+        head:SetSize(width, headH)
+        local y = 2 + headH
+        local two = width >= 480
+        local half = two and math.floor((width - pv.GUT) / 2) or width
+        local function put(r, x, w, h)
+            r:ClearAllPoints()
+            r:SetPoint("TOPLEFT", x, -y)
+            r:SetSize(w, h)
+        end
+        local function isHalf(r)
+            local hf = r and r.half
+            if type(hf) == "function" then hf = hf() end
+            return two and hf and true or false
+        end
+        local function scoped(x) return not x.scope or (x.scope == "all") == (st.all and true or false) end
+        for _, s in ipairs(pv.secs) do
+            local on = scoped(s) and (not s.show or s.show())
+            if s.btn then s.btn:SetShown(not st.all) end
+            local vis = {}
+            for _, r in ipairs(s.rows) do
+                local rs = on and scoped(r) and (not r.show or r.show()) and true or false
+                r:SetShown(rs)
+                if rs then vis[#vis + 1] = r end
+            end
+            s.f:SetShown(#vis > 0)
+            if #vis > 0 then
+                s.f.t:SetWidth(width - 4 - (s.btn and (s.btn:GetWidth() + 10) or 0))
+                local hh = 30 + math.max(0, math.ceil(tonumber(s.f.t:GetStringHeight()) or 12) - 16) + (s.btn and 8 or 0)
+                if s.btn then
+                    s.f.t:ClearAllPoints()
+                    s.f.t:SetPoint("BOTTOMLEFT", 2, 15)
+                    s.btn:ClearAllPoints()
+                    s.btn:SetPoint("BOTTOMRIGHT", 0, 8)
+                end
+                y = y + 10
+                put(s.f, 0, width, hh)
+                y = y + hh
+                local i = 1
+                while i <= #vis do
+                    local r, nx = vis[i], vis[i + 1]
+                    if r.block then
+                        local h = r:Lay(width, two, half)
+                        put(r, 0, width, h)
+                        y = y + h + (r.after or pv.GAP)
+                        i = i + 1
+                    elseif isHalf(r) and isHalf(nx) and not nx.block then
+                        local rx = half + pv.GUT
+                        local h = math.max(r:Lay(half), nx:Lay(width - rx))
+                        put(r, 0, half, h)
+                        put(nx, rx, width - rx, h)
+                        y = y + h + pv.GAP
+                        i = i + 2
+                    else
+                        local rw = isHalf(r) and half or width
+                        local rx = (rw < width and r.right) and (half + pv.GUT) or 0
+                        if rx > 0 then rw = width - rx end
+                        local h = r:Lay(rw)
+                        put(r, rx, rw, h)
+                        y = y + h + pv.GAP
+                        i = i + 1
+                    end
+                end
+            end
+        end
+        pBody:SetHeight(y + 12)
+    end
 
     local function refreshPackView()
         local pack = st.pack
+        local p = RP.packs[pack]
+        local function plural(n, one, many) return n .. " " .. (n == 1 and one or many) end
+        pv.head.icon:SetShown(p.icon ~= nil and not st.all)
+        if p.icon then pv.head.icon:SetIcon(p.icon) end
+        pv.head.name:SetText(st.all and "All packs" or (p.name or p.key))
+        local n = RP:CountCustomized(pack) + RP:CountCustomizedDebuffs(pack)
+        local parts = {}
+        if st.all then
+            parts[1] = "A pack's own setting wins"
+        else
+            if p.version then parts[#parts + 1] = "Version " .. p.version end
+            parts[#parts + 1] = n > 0 and ("|cFFffe066" .. plural(n, "change", "changes") .. "|r") or "No changes"
+        end
+        if RP:TimelineOff() then parts[#parts + 1] = "|cFFffe066The game's boss timeline is switched off|r" end
+        pv.head.sub:SetText(table.concat(parts, "  ·  "))
+
         local mode = RP:GetGlobal(pack, "barColorMode") or 1
-        pv.mode:SetValue(mode); pv.mode:Layout()
-        pv.single:SetValue(RP:GetGlobal(pack, "barColor"))
-        pv.single:SetShown(mode == 2)
-        pv.types:SetShown(mode == 3)
+        local normal, emph = pv.KINDS[1].l.colour, pv.KINDS[2].l.colour
+        normal.dd:SetText(pv.COLOUR_MODES[mode] or "")
+        normal.sw:SetValue(RP:GetGlobal(pack, "barColor"), { 0.25, 0.56, 1 })
+        normal.sw:SetShown(mode == 2)
+        local timerBar = RP.LookRenderers and RP:LookRenderers("Fojji Anchors - Boss Timers")[1]
+        local packColour = timerBar and type(timerBar.barColor) == "table" and timerBar.barColor or RP.GLOBAL_FIELDS.barColor
+        normal.pack:SetValue({ packColour[1], packColour[2], packColour[3] })
+        normal.pack:SetShown(mode == 1)
         for i, t in ipairs(RP.TYPES) do pv.typeSw[i]:SetValue(RP:GetTypeColor(pack, t.key)) end
         local emode = RP:GetGlobal(pack, "emphColorMode") or 1
-        pv.emode:SetValue(emode); pv.emode:Layout()
-        pv.emph:SetValue(RP:GetGlobal(pack, "emphColor"))
-        pv.emph:SetShown(emode == 2)
-        for _, f in ipairs({ "emphasizeAll", "showUnknown", "autoDiscover", "debuffSounds", "autoGossip", "skipCinematics" }) do pv[f]:SetValue(RP:GetGlobal(pack, f)) end
-        local p = RP.packs[pack]
-        pv.gosCard:SetShown(p and p.instance ~= nil)
-        local learned = RP:CountLearnedGossip(pack)
-        pv.gosInfo:SetText(learned > 0 and (learned .. " NPC choice" .. (learned == 1 and "" or "s") .. " remembered") or "No choices remembered yet")
-        pv.gosForget:SetShown(learned > 0)
-        pv.gosInfo:ClearAllPoints()
-        if learned > 0 then pv.gosInfo:SetPoint("LEFT", pv.gosForget, "RIGHT", 12, 0) else pv.gosInfo:SetPoint("LEFT", 0, 0) end
-        local nA, nD = RP:CountCustomized(pack), RP:CountCustomizedDebuffs(pack)
-        pv.expInfo:SetText((nA + nD) .. " changed setting" .. ((nA + nD) == 1 and "" or "s") .. " in this pack")
-        pv.channel:SetText(RP:GetGlobal(pack, "soundChannel") or "Master")
-        pstack:Layout()
-        if pv.types:IsShown() then pv.types:Layout() end
+        emph.dd:SetText(pv.EMPH_MODES[emode] or "")
+        emph.sw:SetValue(RP:GetGlobal(pack, "emphColor"), { 1, 0.28, 0.33 })
+        emph.sw:SetShown(emode == 2)
+        local canPreview = RP:DemoAura() ~= nil
+        local previewing = RP.IsTimerPreview and RP:IsTimerPreview()
+        pv.preview.label:SetText(previewing and "Stop" or "Preview")
+        pv.preview:SetKind(previewing and "primary" or "ghost")
+        pv.preview:SetEnabled(canPreview)
+        pv.preview:SetAlpha(canPreview and 1 or 0.45)
+        pv.noAnchors:SetShown(not canPreview and not st.all)
+        for _, f in ipairs({ "emphasizeAll", "autoGossip", "skipCinematics" }) do pv[f]:SetValue(pv.get(f)) end
+        pv.emphAt:SetValue(pv.get("emphasizeAllAt") or 10)
+        pv.showFrom:SetValue(pv.get("timerShowFrom") or 0)
+        for _, sw in ipairs(RP.DEBUFF_SWITCHES or {}) do pv[sw.field]:SetValue(pv.get(sw.field)) end
+        pv.gossipRow.cap:SetText(plural(RP:CountLearnedGossip(pack), "gossip choice", "gossip choices"))
+        pv.tts:Sync()
+        pv.layout()
+    end
+    pScroll:HookScript("OnSizeChanged", function() if packView:IsShown() and st.pack then pv.layout() end end)
+
+    local layAbility
+    local LOOK_NAME = { text = "Text", soon = "Text, no countdown", icon = "Icon", largeicon = "Large icon", barlarge = "Large bar", bar = "Bar", barsmall = "Small bar", special = "Special bar", circle = "Circle", list = "List",
+        timer = "Boss timer", emph = "Emphasised", count = "Countdown", active = "Effect bar" }
+    local function looksOf(ab, field)
+        local out = {}
+        for part in (RP:Get(st.pack, ab.key, field, true) or ""):gmatch("[^,]+") do out[#out + 1] = LOOK_NAME[part] or part end
+        return table.concat(out, ", ")
+    end
+    local function moments(ab)
+        local out = {}
+        local function add(on, label, field)
+            if RP:Get(st.pack, ab.key, on) then out[#out + 1] = { label = label, look = field and looksOf(ab, field) or nil } end
+        end
+        add("alert", "Alert", "style")
+        if castTime(ab) then add("cast", "Cast", "castStyle") end
+        add("prewarn", "Pre-warning", "pwStyle")
+        add("timer", "Timer")
+        if #out == 0 then out[1] = { label = "Nothing switched on" } end
+        return out
+    end
+    local function summary(ab)
+        local parts = {}
+        local function add(on, label, field)
+            if RP:Get(st.pack, ab.key, on) then parts[#parts + 1] = "|cFF9aa3ad" .. label .. "|r " .. looksOf(ab, field) end
+        end
+        add("alert", "Alert", "style")
+        if castTime(ab) then add("cast", "Cast", "castStyle") end
+        add("prewarn", "Pre-warning", "pwStyle")
+        if RP:Get(st.pack, ab.key, "timer") then parts[#parts + 1] = "|cFF9aa3adTimer|r" end
+        if #parts == 0 then return "|cFF7a828cNothing switched on|r" end
+        return table.concat(parts, "   ")
+    end
+    -- The overview: one line per ability. Its columns say what each moment shows as.
+    local MOMENT_COLS = {
+        { title = "ALERT", on = "alert", field = "style" },
+        { title = "CAST", on = "cast", field = "castStyle", needsCast = true },
+        { title = "PRE-WARNING", on = "prewarn", field = "pwStyle" },
+        { title = "TIMER", on = "timer" },
+    }
+    local ovPlate = CreateFrame("Frame", nil, body)
+    Surface(ovPlate, "panel", 0.6, "borderDim", 1)
+    ovPlate:Hide()
+    ovPlate.cols = {}
+    for i, col in ipairs(MOMENT_COLS) do
+        ovPlate.cols[i] = T(ovPlate, 11, "dim")
+        ovPlate.cols[i]:SetText(col.title)
+    end
+    ovPlate.colName = T(ovPlate, 11, "dim")
+    ovPlate.colName:SetText("ABILITY")
+    local cards = {}
+    local function card(i)
+        local c = cards[i]
+        if c then return c end
+        c = CreateFrame("Button", nil, ovPlate)
+        c.hl = c:CreateTexture(nil, "BACKGROUND")
+        c.hl:SetTexture(WHITE)
+        c.hl:SetPoint("TOPLEFT", -6, 0); c.hl:SetPoint("BOTTOMRIGHT", 6, 0)
+        -- the ability's type colour
+        c.kind = c:CreateTexture(nil, "ARTWORK")
+        c.kind:SetTexture(WHITE)
+        c.kind:SetSize(3, 34)
+        c.kind:SetPoint("LEFT", 0, 0)
+        c.icon = Icon(c, 34)
+        c.icon:SetPoint("LEFT", 11, 0)
+        c.name = T(c, 15, "text")
+        c.name:SetPoint("LEFT", c.icon, "RIGHT", 8, 0)
+        c.name:SetWordWrap(true)
+        c.name:SetJustifyH("LEFT")
+        c.cells = {}
+        for k = 1, #MOMENT_COLS do
+            c.cells[k] = T(c, 11, "dim")
+            c.cells[k]:SetWordWrap(true)
+            c.cells[k]:SetJustifyH("LEFT")
+        end
+        -- narrow windows: the moments go on a line under the name
+        c.sub = T(c, 10, "dim")
+        c.sub:SetWordWrap(true)
+        c.sub:SetJustifyH("LEFT")
+        c.changed = c:CreateTexture(nil, "OVERLAY")
+        c.changed:SetTexture(WHITE)
+        c.changed:SetVertexColor(1, 0.85, 0.3, 1)
+        c.changed:SetSize(5, 5)
+        c.changed:SetPoint("RIGHT", -22, 0)
+        c.chev = Glyph(c, "icon-chevron-right", 12, "dim")
+        c.chev:SetPoint("RIGHT", -2, 0)
+        function c:Paint()
+            self.hl:SetVertexColor(1, 1, 1, self.hover and 0.05 or 0)
+            self.chev:SetColorName(self.hover and "white" or "dim")
+            self.name:SetColorName(self.hover and "white" or "text")
+        end
+        c:SetScript("OnEnter", function(self) self.hover = true; self:Paint() end)
+        c:SetScript("OnLeave", function(self) self.hover = false; self:Paint() end)
+        c:SetScript("OnClick", function(self)
+            -- a click opens that ability on its own page
+            local sel = st.sel
+            if not (sel and (sel.kind == "boss" or sel.kind == "all") and self.key) then return end
+            st.sel = { kind = "ability", key = self.key }
+            refresh()
+        end)
+        Flash(c)
+        cards[i] = c
+        return c
+    end
+    local allHeads = {}
+    local function layBoss(bossKey, y, width)
+        local n, h = 0, 0
+        local all = bossKey == "ALL"
+        local w = width - 2 * V_PAD
+        local wide = false
+        local cellW = math.floor(math.max(80, math.min(104, (w - 190) / 4)))
+        local cellsX = w - 34 - 4 * cellW
+        local nameW = (w - 34) - 57 - 12
+        local py = 6
+        ovPlate.colName:SetShown(wide)
+        for k, t in ipairs(ovPlate.cols) do
+            t:SetShown(wide)
+            t:ClearAllPoints()
+            t:SetPoint("TOPLEFT", V_PAD + cellsX + (k - 1) * cellW, -12)
+        end
+        ovPlate.colName:ClearAllPoints()
+        ovPlate.colName:SetPoint("TOPLEFT", V_PAD + 36, -12)
+        if wide then py = 32 end
+        local bosses = all and RP:GetBosses(st.pack) or { { key = bossKey } }
+        for _, boss in ipairs(bosses) do
+          local abilities = RP:GetAbilities(st.pack, boss.key)
+          if all and #abilities > 0 then
+            h = h + 1
+            local lab = allHeads[h]
+            if not lab then lab = sectionLabel(ovPlate); allHeads[h] = lab end
+            lab:Set(boss.name or boss.key)
+            lab:SetBoss(boss.key)
+            lab:ClearAllPoints()
+            lab:SetPoint("TOPLEFT", V_PAD, -py)
+            lab:SetWidth(w)
+            lab:Show()
+            py = py + 28
+          end
+          for _, ab in ipairs(abilities) do
+            n = n + 1
+            local c = card(n)
+            c.key = ab.key
+            c.icon:SetIcon(RP:IconFor(st.pack, ab.key) or ab.icon)
+            c.name:SetWidth(nameW)
+            c.name:SetText(RP:GetName(st.pack, ab.key))
+            local kc = RP:GetTypeColor(st.pack, RP:GetKind(st.pack, ab.key))
+            c.kind:SetShown(type(kc) == "table")
+            if type(kc) == "table" then c.kind:SetVertexColor(kc[1], kc[2], kc[3], 1) end
+            local rowH = math.max(48, math.ceil((tonumber(c.name:GetStringHeight()) or 16) + 18))
+            local parts = {}
+            for k, col in ipairs(MOMENT_COLS) do
+                local cell = c.cells[k]
+                local on = RP:Get(st.pack, ab.key, col.on) and not (col.needsCast and not castTime(ab))
+                local text = on and (col.field and looksOf(ab, col.field) or "On") or nil
+                if on then parts[#parts + 1] = col.title:sub(1, 1) .. col.title:sub(2):lower() .. (col.field and (" " .. text) or "") end
+                cell:SetShown(wide)
+                if wide then
+                    cell:SetWidth(cellW - 8)
+                    cell:SetText(text or "-")
+                    cell:SetColorName(on and "text" or "dim")
+                    cell:SetAlpha(on and 0.9 or 0.45)
+                    cell:ClearAllPoints()
+                    cell:SetPoint("LEFT", c, "LEFT", cellsX + (k - 1) * cellW, 0)
+                    rowH = math.max(rowH, math.ceil((tonumber(cell:GetStringHeight()) or 12) + 14))
+                end
+            end
+            -- under the name: what kind of ability it is, in its type colour, and its cast time
+            do
+                local bits = {}
+                local kind = RP:GetKind(st.pack, ab.key)
+                if not (ab.discovered and kind == "UNKNOWN") then
+                    local tc = type(kc) == "table" and kc or { 0.7, 0.72, 0.76 }
+                    bits[#bits + 1] = ("|cFF%02x%02x%02x%s|r"):format(math.floor(tc[1] * 255), math.floor(tc[2] * 255), math.floor(tc[3] * 255), TYPE_NAMES[kind] or kind)
+                end
+                if ab.mythic then bits[#bits + 1] = "|cFFff9a3dMythic|r" end
+                if castTime(ab) then bits[#bits + 1] = ("Cast %.1fs"):format(castTime(ab)) end
+                c.sub:SetShown(#bits > 0)
+                c.sub:SetWidth(nameW)
+                c.sub:SetText(table.concat(bits, "  ·  "))
+                local nh = math.ceil(tonumber(c.name:GetStringHeight()) or 16)
+                local sh = #bits > 0 and (math.ceil(tonumber(c.sub:GetStringHeight()) or 12) + 4) or 0
+                rowH = math.max(48, nh + sh + 16)
+                c.name:ClearAllPoints()
+                c.name:SetPoint("TOPLEFT", c, "TOPLEFT", 57, -math.floor((rowH - nh - sh) / 2))
+                c.sub:ClearAllPoints()
+                c.sub:SetPoint("TOPLEFT", c.name, "BOTTOMLEFT", 0, -4)
+            end
+            if true then
+            else
+                c.sub:SetWidth(nameW)
+                c.sub:SetText(#parts > 0 and table.concat(parts, "  ·  ") or "Nothing switched on")
+                c.name:SetPoint("TOPLEFT", c, "TOPLEFT", 36, -7)
+                c.sub:ClearAllPoints()
+                c.sub:SetPoint("TOPLEFT", c.name, "BOTTOMLEFT", 0, -3)
+                rowH = math.ceil((tonumber(c.name:GetStringHeight()) or 13) + 3 + (tonumber(c.sub:GetStringHeight()) or 12) + 14)
+            end
+            c.changed:SetShown(RP:IsCustomized(st.pack, ab.key) and true or false)
+            c:ClearAllPoints()
+            c:SetPoint("TOPLEFT", V_PAD, -py)
+            c:SetSize(w, rowH)
+            c:Show(); c:Paint()
+            py = py + rowH
+          end
+        end
+        local customs = (not all) and RP.CustomAlerts and RP:CustomAlerts(st.pack, bossKey) or {}
+        ovPlate.custom = ovPlate.custom or {}
+        if #customs > 0 then
+            local head = ovPlate.customHead
+            if not head then
+                head = T(ovPlate, 13, "accent")
+                head:SetText("Custom alerts")
+                ovPlate.customHead = head
+            end
+            py = py + (n > 0 and 14 or 4)
+            head:ClearAllPoints()
+            head:SetPoint("TOPLEFT", V_PAD, -py)
+            head:Show()
+            py = py + 24
+            for i, it in ipairs(customs) do
+                local r = ovPlate.custom[i]
+                if not r then
+                    r = CreateFrame("Button", nil, ovPlate)
+                    r.sw = BoxSwitch(r, function(v) if r.id and st.pack then RP:SetCustomAlert(st.pack, r.id, v) end end)
+                    r.sw:SetPoint("RIGHT", -4, 0)
+                    r.name = T(r, 13, "text")
+                    r.name:SetPoint("LEFT", 2, 0)
+                    r.name:SetPoint("RIGHT", r.sw, "LEFT", -10, 0)
+                    r.name:SetWordWrap(true)
+                    r.name:SetJustifyH("LEFT")
+                    r.sub = T(r, 11, "dim")
+                    r.sub:SetWordWrap(true)
+                    r.sub:SetJustifyH("LEFT")
+                    r.div = solid(r:CreateTexture(nil, "BACKGROUND"), "borderDim", 1)
+                    Addon.UIKit.PixelLine(r.div)
+                    r.div:SetPoint("TOPLEFT")
+                    r.div:SetPoint("TOPRIGHT")
+                    r:SetScript("OnClick", function() r.sw:Click() end)
+                    ovPlate.custom[i] = r
+                end
+                r.id = it.id
+                r.name:SetText(it.name)
+                r.name:SetColorName(it.on and "text" or "dim")
+                r.sw:SetValue(it.on)
+                r:ClearAllPoints()
+                r:SetPoint("TOPLEFT", V_PAD, -py)
+                r:SetWidth(w)
+                local subText = (it.where and it.info) and (it.where .. "  ·  " .. it.info) or it.where or it.info
+                r.name:ClearAllPoints()
+                r.sub:ClearAllPoints()
+                r.sub:SetShown(subText ~= nil)
+                local rh
+                if subText then
+                    r.sub:SetText(subText)
+                    r.name:SetPoint("TOPLEFT", 2, -8)
+                    r.name:SetPoint("RIGHT", r.sw, "LEFT", -10, 0)
+                    r.sub:SetPoint("TOPLEFT", r.name, "BOTTOMLEFT", 0, -3)
+                    r.sub:SetPoint("RIGHT", r.sw, "LEFT", -10, 0)
+                    rh = math.ceil((tonumber(r.name:GetStringHeight()) or 14) + (tonumber(r.sub:GetStringHeight()) or 12) + 21)
+                else
+                    r.name:SetPoint("LEFT", 2, 0)
+                    r.name:SetPoint("RIGHT", r.sw, "LEFT", -10, 0)
+                    rh = math.max(32, math.ceil((tonumber(r.name:GetStringHeight()) or 14) + 16))
+                end
+                r:SetHeight(rh)
+                r:Show()
+                py = py + rh
+            end
+        elseif ovPlate.customHead then
+            ovPlate.customHead:Hide()
+        end
+        for i = #customs + 1, #ovPlate.custom do ovPlate.custom[i]:Hide() end
+        for i = h + 1, #allHeads do allHeads[i]:Hide() end
+        for i = n + 1, #cards do cards[i]:Hide() end
+        if n == 0 and #customs == 0 then
+            ovPlate:Hide()
+            bossView.text:SetText("No abilities yet.")
+            bossView:ClearAllPoints()
+            bossView:SetPoint("TOPLEFT", 0, -y)
+            bossView:SetSize(width, 30)
+            bossView:Show()
+            return y + 30
+        end
+        ovPlate:ClearAllPoints()
+        ovPlate:SetPoint("TOPLEFT", 0, -y)
+        ovPlate:SetSize(width, py + 6)
+        ovPlate:Show()
+        return y + py + 6 + 10
     end
 
+    local secs = {}
+    local secN
+    local abPlate = CreateFrame("Frame", nil, body)
+    Surface(abPlate, "panel", 0.6, "borderDim", 1)
+    abPlate:SetFrameLevel(math.max(0, body:GetFrameLevel()))
+    abPlate:Hide()
+    -- How it looks: a still drawing of the part whose tab is open, showing the display being
+    -- edited.
+    local strip = CreateFrame("Frame", nil, body)
+    strip:Hide()
+    strip.cells = {}
+    strip.H = 170
+    strip.moments = {
+        { key = "display", sw = "alert", f = "display", name = "DISPLAY" },
+        { key = "prewarn", sw = "prewarn", f = "pwStyle", text = "pwText", name = "PRE-WARNING" },
+        { key = "timer", sw = "timer", f = "timerPart", name = "TIMER" },
+    }
+    function strip.cell(i)
+        local c = strip.cells[i]
+        if c then return c end
+        c = CreateFrame("Button", nil, strip)
+        Surface(c, "panel", 0.6, "borderDim", 1)
+        c:SetClipsChildren(true)
+        c.cap = T(c, 11, "dim")
+        c.cap:SetPoint("TOPLEFT", 10, -8)
+        c.text = T(c, 20, "white", "CENTER")
+        c.text.colorName = nil
+        c.icons = { Icon(c, 30), Icon(c, 42) }
+        c.ringBg = c:CreateTexture(nil, "ARTWORK", nil, 1)
+        c.ringBg:SetTexture(K.TEX .. "ui-ring", nil, nil, "TRILINEAR")
+        c.ring = c:CreateTexture(nil, "ARTWORK", nil, 2)
+        c.ring:SetTexture(K.TEX .. "ui-ring", nil, nil, "TRILINEAR")
+        c.bars = {}
+        for k = 1, 2 do
+            local b = CreateFrame("Frame", nil, c)
+            b.bg = b:CreateTexture(nil, "BACKGROUND")
+            b.bg:SetTexture(WHITE)
+            b.bg:SetAllPoints()
+            b.fill = b:CreateTexture(nil, "BORDER")
+            b.fill:SetTexture(WHITE)
+            b.fill:SetPoint("TOPLEFT")
+            b.fill:SetPoint("BOTTOMLEFT")
+            b.icon = b:CreateTexture(nil, "ARTWORK")
+            Addon.UIKit.Crop(b.icon)
+            b.icon:SetPoint("LEFT", 2, 0)
+            b.t = T(b, 11, "white")
+            b.t:SetWordWrap(true)
+            b.t:SetJustifyH("LEFT")
+            b.time = T(b, 11, "white", "RIGHT")
+            b.time:SetPoint("RIGHT", -6, 0)
+            c.bars[k] = b
+        end
+        c.list = T(c, 11, "text")
+        c.list:SetWordWrap(true)
+        c.list:SetJustifyH("LEFT")
+        c:SetScript("OnEnter", function(self) self.bd:Set("accent", 0.7) end)
+        c:SetScript("OnLeave", function(self) self.bd:Set("borderDim", 1) end)
+        c:SetScript("OnClick", function(self) if self.key then st.setTab(self.key); refresh() end end)
+        strip.cells[i] = c
+        return c
+    end
+    -- the anchor a display of a part is drawn at ("Fojji Anchors - Text [Vertical]")
+    function strip.anchorOf(field, key)
+        for _, it in ipairs(st.partItems[field] or {}) do
+            if it.key == key then return it.anchor end
+        end
+        if not RP.LOOK_FIELDS[field] then return nil end
+        for _, l in ipairs(RP:GetLooks(RP.LOOK_FIELDS[field], st.pack)) do
+            if l.key == key then return l.anchor end
+        end
+    end
+
+    -- beside the list of displays: the picked display's name and its own on/off switch
+    function strip.layLookHead(ab, rail, x, y, w)
+        local h = strip.head
+        if not h then
+            h = CreateFrame("Frame", nil, body)
+            h:SetHeight(RAIL_H)
+            h.name = T(h, 14, "white")
+            h.name:SetPoint("LEFT", 0, 0)
+            h.sw = BoxSwitch(h, function() if h.rail and h.key then h.rail.w.onToggle(h.key) end end)
+            h.sw:SetPoint("RIGHT", 0, 0)
+            h.state = T(h, 13, "text", "RIGHT")
+            h.state:SetPoint("RIGHT", h.sw, "LEFT", -10, 0)
+            h.click = CreateFrame("Button", nil, h)
+            h.click:SetPoint("TOPLEFT", h.state, "TOPLEFT", -6, 6)
+            h.click:SetPoint("BOTTOMRIGHT", h.sw, "BOTTOMRIGHT", 0, -6)
+            h.click:SetScript("OnClick", function() h.sw:Click() end)
+            h.sw:SetFrameLevel(h.click:GetFrameLevel() + 1)
+            h.line = solid(h:CreateTexture(nil, "ARTWORK"), "borderDim", 1)
+            Addon.UIKit.PixelLine(h.line)
+            h.line:SetPoint("BOTTOMLEFT")
+            h.line:SetPoint("BOTTOMRIGHT")
+            strip.head = h
+        end
+        local key, isOn = st.pickLook(ab, rail.def.f)
+        h.rail, h.key = rail, key
+        h.name:SetText(LOOK_NAME[key] or key or "")
+        h.sw:SetValue(isOn)
+        h.state:SetText(isOn and "Enabled" or "Off")
+        h.state:SetColorName(isOn and "white" or "dim")
+        strip.lookOff = not isOn
+        h:ClearAllPoints()
+        h:SetPoint("TOPLEFT", x, -y)
+        h:SetWidth(w)
+        h:Show()
+        return y + RAIL_H + 10
+    end
+
+    -- Style: how every display of this kind looks. Read from the pack's own aura and written back
+    -- to it, so what is set here is what shows in the fight.
+    strip.styleRows = {}
+    strip.styleDefs = {
+        font = { label = "Font", kind = "list", media = "font", title = "Choose a font" },
+        size = { label = "Font size", kind = "step", min = 6, max = 72 },
+        outline = { label = "Outline", kind = "menu", items = { { "None", "None" }, { "OUTLINE", "Outline" }, { "THICKOUTLINE", "Thick outline" } } },
+        texture = { label = "Bar texture", kind = "list", media = "statusbar", title = "Choose a bar texture" },
+        w = { label = "Width", kind = "step", min = 4, max = 800 },
+        h = { label = "Height", kind = "step", min = 4, max = 400 },
+    }
+    function strip.hideStyle()
+        for _, r in pairs(strip.styleRows) do r:Hide() end
+        if strip.styleHead then strip.styleHead:Hide() end
+        if strip.head then strip.head:Hide() end
+        strip.lookOff = nil
+    end
+    function strip.styleRow(field)
+        local r = strip.styleRows[field]
+        if r then return r end
+        local def = strip.styleDefs[field]
+        r = CreateFrame("Frame", nil, body)
+        r:SetHeight(CAP_TOP + CTRL_H)
+        r.cap = T(r, 12, "dim")
+        r.cap:SetPoint("TOPLEFT", 0, 0)
+        r.cap:SetText(def.label)
+        r.reset = W.ResetMark(r, function() if r.anchor then RP:ResetStyle(r.anchor, field) end end)
+        r.reset:SetPoint("LEFT", r.cap, "RIGHT", 4, 0)
+        r.reset:SetScale(0.8)
+        local function change(v) if r.anchor then RP:SetStyle(r.anchor, field, v) end end
+        if def.kind == "step" then
+            r.w = W.Stepper(r, def.min, def.max, 1, change, "")
+            r.w:SetSize(110, CTRL_H)
+            r.w.minus:SetSize(22, CTRL_H - 2); r.w.plus:SetSize(22, CTRL_H - 2)
+            r.w:SetPoint("TOPLEFT", 0, -CAP_TOP)
+        else
+            r.w = W.Dropdown(r, 160, function(self)
+                if def.kind == "menu" then
+                    local entries = {}
+                    for _, it in ipairs(def.items) do
+                        entries[#entries + 1] = { text = it[2], selected = r.value == it[1], onClick = function() change(it[1]) end }
+                    end
+                    openMenu(self, entries)
+                    return
+                end
+                local LSM = LibStub and LibStub("LibSharedMedia-3.0", true)
+                local items = {}
+                for _, name in ipairs(LSM and LSM:List(def.media) or {}) do items[#items + 1] = { value = name, text = name } end
+                openPicker(self, { current = r.value, items = items, title = def.title, onPick = change })
+            end)
+            r.w:SetHeight(CTRL_H)
+            r.w:SetPoint("TOPLEFT", 0, -CAP_TOP)
+            r.w:SetPoint("RIGHT")
+        end
+        strip.styleRows[field] = r
+        return r
+    end
+    -- lays the style rows of the picked display in two columns; returns the new y
+    function strip.layStyle(ab, def, x, y, w)
+        local key = st.pickLook(ab, def.f)
+        local anchor = key and strip.anchorOf(st.realField(ab, def.f), key)
+        local fields = anchor and RP.StyleFields and RP:StyleFields(anchor) or {}
+        if #fields == 0 then return y end
+        local h = strip.styleHead
+        if not h then
+            h = CreateFrame("Frame", nil, body)
+            h:SetHeight(24)
+            h.t = T(h, 13, "accent")
+            h.t:SetPoint("TOPLEFT", 0, -6)
+            h.t:SetText("Style")
+            h.line = solid(h:CreateTexture(nil, "ARTWORK"), "borderDim", 1)
+            Addon.UIKit.PixelLine(h.line)
+            h.line:SetPoint("LEFT", h.t, "RIGHT", 8, 0)
+            h.line:SetPoint("RIGHT", h, "RIGHT", 0, 0)
+            strip.styleHead = h
+        end
+        y = y + 4
+        h:ClearAllPoints()
+        h:SetPoint("TOPLEFT", x, -y)
+        h:SetWidth(w)
+        h:SetAlpha(strip.lookOff and 0.4 or 1)
+        h:Show()
+        y = y + 24 + 8
+        local colW = math.floor((w - 16) / 2)
+        for i, field in ipairs(fields) do
+            local r = strip.styleRow(field)
+            local sd = strip.styleDefs[field]
+            r.anchor = anchor
+            r.value = RP:GetStyle(anchor, field)
+            if sd.kind == "step" then
+                r.w:SetValue(tonumber(r.value) or sd.min)
+            elseif sd.kind == "menu" then
+                local text = tostring(r.value or "")
+                for _, it in ipairs(sd.items) do if it[1] == r.value then text = it[2] end end
+                r.w:SetText(text)
+            else
+                r.w:SetText(tostring(r.value or ""))
+            end
+            r.reset:SetShown(RP:IsStyleSet(anchor, field))
+            r:ClearAllPoints()
+            r:SetPoint("TOPLEFT", x + ((i - 1) % 2) * (colW + 16), -(y + math.floor((i - 1) / 2) * (CAP_TOP + CTRL_H + 8)))
+            r:SetWidth(colW)
+            r:SetAlpha(strip.lookOff and 0.4 or 1)
+            r:Show()
+        end
+        return y + math.ceil(#fields / 2) * (CAP_TOP + CTRL_H + 8)
+    end
+
+    -- Drawing a display the way its aura really looks: font, size, outline, bar texture, sizes and
+    -- the places of its texts all come from the pack's display aura.
+    function strip.font(fs, name, size, flags, color)
+        local LSM = LibStub and LibStub("LibSharedMedia-3.0", true)
+        local path = LSM and name and LSM:Fetch("font", name, true) or STANDARD_TEXT_FONT
+        if flags == "None" then flags = "" end
+        if not fs:SetFont(path, size or 12, flags or "") then fs:SetFont(STANDARD_TEXT_FONT, size or 12, flags or "") end
+        if color then fs:SetTextColor(color[1] or 1, color[2] or 1, color[3] or 1, color[4] or 1) end
+        fs:SetShadowColor(0, 0, 0, 1)
+        fs:SetShadowOffset(1, -1)
+    end
+    -- the texts an aura puts on or around a bar, icon or ring
+    function strip.subtexts(host, d, words)
+        host.subs = host.subs or {}
+        local n, above, below = 0, 0, 0
+        for _, sr in ipairs(type(d.subRegions) == "table" and d.subRegions or {}) do
+            if type(sr) == "table" and sr.type == "subtext" and sr.text_visible ~= false then
+                local txt = tostring(sr.text_text or "")
+                if words.picked then txt = txt:gsub("|c%x%x%x%x%x%x%x%x([^|]-%%text)", "%1") end
+                txt = txt:gsub("%%text", words.text):gsub("%%%d*%.?n", words.name):gsub("%%%d*%.?[pt]", words.time)
+                txt = txt:gsub("%%%d*%.?%a+", "")
+                local bare = txt:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("[%s«»]", "")
+                if bare ~= "" then
+                    n = n + 1
+                    local fs = host.subs[n]
+                    if not fs then
+                        fs = host:CreateFontString(nil, "OVERLAY")
+                        host.subs[n] = fs
+                    end
+                    local size = tonumber(sr.text_fontSize) or 12
+                    strip.font(fs, sr.text_font, size, sr.text_fontType, sr.text_color)
+                    fs:SetText(txt)
+                    local ap = tostring(sr.anchor_point or "CENTER")
+                    local ox, oy = tonumber(sr.text_anchorXOffset) or 0, tonumber(sr.text_anchorYOffset) or 0
+                    fs:ClearAllPoints()
+                    local hh = (host:GetHeight() or 0) / 2
+                    if ap == "TOP" or ap:find("OUTER_TOP", 1, true) then
+                        fs:SetPoint("BOTTOM", host, "TOP", ox, oy)
+                        above = math.max(above, oy + size + 4)
+                    elseif ap == "BOTTOM" or ap:find("OUTER_BOTTOM", 1, true) then
+                        fs:SetPoint("TOP", host, "BOTTOM", ox, oy)
+                        below = math.max(below, -oy + size + 4)
+                    else
+                        if ap:find("LEFT", 1, true) then fs:SetPoint("LEFT", host, "LEFT", (host.textLeft or 0) + 4 + ox, oy)
+                        elseif ap:find("RIGHT", 1, true) then fs:SetPoint("RIGHT", host, "RIGHT", -4 + ox, oy)
+                        else fs:SetPoint("CENTER", host, "CENTER", ox, oy) end
+                        above = math.max(above, oy + size / 2 + 2 - hh)
+                        below = math.max(below, -oy + size / 2 + 2 - hh)
+                    end
+                    fs:Show()
+                end
+            end
+        end
+        for i = n + 1, #host.subs do host.subs[i]:Hide() end
+        return math.max(0, above), math.max(0, below)
+    end
+    -- draws the picked display of the open part from its aura; returns the height, or nil when
+    -- the aura can't be found (then the plain sketch is drawn instead)
+    function strip.real(c, ab, m, key, w)
+        local anchor = (m.f and strip.anchorOf(m.f, key)) or (m.key == "timer" and "Fojji Anchors - Boss Timers") or nil
+        local d = anchor and RP.LookRenderers and (RP:LookRenderer(anchor, key) or RP:LookRenderers(anchor)[1])
+        if not d then return nil end
+        local kind = d.regionType
+        if kind ~= "text" and kind ~= "aurabar" and kind ~= "icon" and kind ~= "progresstexture" then return nil end
+        local vi = layer(ab)
+        local v = vi and RP:GetVariants(st.pack, ab.key)[vi]
+        local name = RP:GetName(st.pack, ab.key)
+        local icon = RP:IconFor(st.pack, ab.key, v and RP:CastsExample(v.casts) or nil) or ab.icon
+        local txt = m.text and get(ab, m.text)
+        if type(txt) ~= "string" or txt == "" then txt = name end
+        local words = { text = txt, name = name, time = m.key == "timer" and "24" or "2.1" }
+        local pw = m.key == "prewarn"
+        local picked = get(ab, pw and "pwTextColor" or "textColor")
+        if kind ~= "text" and m.key ~= "timer" and type(picked) == "table" and picked[1] then
+            words.text = ("|cFF%02x%02x%02x"):format(math.floor(picked[1] * 255 + 0.5), math.floor(picked[2] * 255 + 0.5), math.floor(picked[3] * 255 + 0.5)) .. txt .. "|r"
+            words.picked = true
+        end
+        local LSM = LibStub and LibStub("LibSharedMedia-3.0", true)
+        for _, o in ipairs({ c.text, c.icons[1], c.icons[2], c.ring, c.ringBg, c.bars[1], c.bars[2], c.list }) do o:Hide() end
+        if not c.host then
+            c.host = CreateFrame("Frame", nil, c)
+            c.host.bg = c.host:CreateTexture(nil, "BACKGROUND")
+            c.host.fill = c.host:CreateTexture(nil, "BORDER")
+            c.host.icon = c.host:CreateTexture(nil, "ARTWORK")
+            Addon.UIKit.Crop(c.host.icon)
+        end
+        local host = c.host
+        host.bg:Hide(); host.fill:Hide(); host.icon:Hide()
+        for _, fs in ipairs(host.subs or {}) do fs:Hide() end
+        local y = 30 + (c.yOff or 0)
+        if kind == "text" then
+            host:Hide()
+            local tc = picked
+            if not (type(tc) == "table" and tc[1]) then
+                tc = RP.LookTextColor and RP:LookTextColor(anchor, key) or (type(d.color) == "table" and d.color) or { 1, 1, 1 }
+            end
+            c.text:Show()
+            strip.font(c.text, d.font, tonumber(d.fontSize) or 18, d.outline, tc)
+            c.text:SetWordWrap(true)
+            c.text:SetWidth(w - 20)
+            c.text:SetText(txt)
+            c.text:ClearAllPoints()
+            c.text:SetPoint("TOP", c, "TOP", 0, -y)
+            local th = math.ceil(tonumber(c.text:GetStringHeight()) or 22)
+            if not c.sides then
+                c.sides = {}
+                for i = 1, 2 do
+                    c.sides[i] = c:CreateTexture(nil, "ARTWORK")
+                    c.sides[i]:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+                end
+            end
+            local size = math.max(12, math.min(th, tonumber(d.fontSize) or 18))
+            local half = math.min(w - 20, tonumber(c.text:GetStringWidth()) or 0) / 2 + 6 + size / 2
+            for i, side in ipairs(pw and {} or c.sides) do
+                side:SetTexture(icon)
+                side:SetSize(size, size)
+                side:ClearAllPoints()
+                side:SetPoint("CENTER", c.text, "CENTER", i == 1 and -half or half, 0)
+                side:Show()
+            end
+            return y + th + 12
+        end
+        host:Show()
+        local hw, hh = tonumber(d.width) or 200, tonumber(d.height) or 24
+        -- shown at its real size; only made smaller when it wouldn't fit the panel
+        local scale = math.min(1, (w - 24) / hw, 130 / hh)
+        host:SetScale(scale)
+        host:SetSize(hw, hh)
+        host.textLeft = 0
+        if kind == "aurabar" then
+            local bc = d.barColor
+            if m.key == "timer" and key ~= "active" then bc = RP:GetBarColor(st.pack, ab.key, key == "emph") or bc end
+            if m.f == "castStyle" and (key == "barlarge" or key == "bar" or key == "barsmall") then
+                local cc = get(ab, "castColor")
+                if type(cc) == "table" and cc[1] then bc = cc end
+            end
+            if type(bc) ~= "table" then bc = { 0.3, 0.55, 1 } end
+            local bg = type(d.backgroundColor) == "table" and d.backgroundColor or { 0, 0, 0, 0.6 }
+            host.bg:Show()
+            host.bg:SetTexture(WHITE)
+            host.bg:ClearAllPoints()
+            host.bg:SetAllPoints()
+            host.bg:SetVertexColor(bg[1], bg[2], bg[3], bg[4] or 1)
+            local showIcon = d.icon and true or false
+            local left = 0
+            if showIcon then
+                host.icon:Show()
+                host.icon:SetSize(hh, hh)
+                host.icon:ClearAllPoints()
+                host.icon:SetPoint(d.icon_side == "RIGHT" and "RIGHT" or "LEFT", 0, 0)
+                host.icon:SetTexture(icon)
+                left = hh
+            end
+            local fx = (showIcon and d.icon_side ~= "RIGHT") and left or 0
+            host.textLeft = fx
+            host.fill:Show()
+            host.fill:SetTexture((LSM and d.texture and LSM:Fetch("statusbar", d.texture, true)) or WHITE)
+            host.fill:SetVertexColor(bc[1], bc[2], bc[3], bc[4] or 1)
+            host.fill:ClearAllPoints()
+            host.fill:SetPoint("TOPLEFT", fx, 0)
+            host.fill:SetPoint("BOTTOMLEFT", fx, 0)
+            host.fill:SetWidth(math.max(1, (hw - left) * 0.62))
+        elseif kind == "icon" then
+            host.icon:Show()
+            host.icon:SetSize(hw, hh)
+            host.icon:ClearAllPoints()
+            host.icon:SetPoint("CENTER")
+            host.icon:SetTexture(icon)
+        else
+            local rc = get(ab, pw and "pwRingColor" or "ringColor")
+            if not (type(rc) == "table" and rc[1]) then rc = type(d.foregroundColor) == "table" and d.foregroundColor or { 1, 0.92, 0 } end
+            host.fill:Show()
+            host.fill:SetTexture(d.foregroundTexture or (K.TEX .. "ui-ring"))
+            host.fill:ClearAllPoints()
+            host.fill:SetAllPoints()
+            host.fill:SetVertexColor(rc[1], rc[2], rc[3], rc[4] or 1)
+            if get(ab, pw and "pwRingBg" or "ringBg") ~= false then
+                local bg = type(d.backgroundColor) == "table" and d.backgroundColor or { 0, 0, 0, 0.6 }
+                host.bg:Show()
+                host.bg:SetTexture(d.backgroundTexture or d.foregroundTexture or (K.TEX .. "ui-ring"))
+                host.bg:ClearAllPoints()
+                host.bg:SetAllPoints()
+                host.bg:SetVertexColor(bg[1], bg[2], bg[3], bg[4] or 1)
+            end
+        end
+        local above, below = strip.subtexts(host, d, words)
+        local room = strip.H - 30 - 12
+        if (above + hh + below) * scale > room then
+            scale = room / (above + hh + below)
+            host:SetScale(scale)
+        end
+        host:ClearAllPoints()
+        host:SetPoint("TOP", c, "TOP", 0, -(y / scale + above))
+        return y + (above + hh + below) * scale + 12
+    end
+
+    -- draws one part into a cell of the given width; returns the height it needs
+    function strip.fade(c, ab, m, part)
+        local field = (m.key == "prewarn" and "pwAlpha") or (m.key == "timer" and part ~= "active" and "timerAlpha") or "alpha"
+        local op = 1
+        if allowed(ab, field) and not (field == "timerAlpha" and part and part ~= "timer" and part ~= "emph") then
+            op = math.max(0.1, math.min(1, tonumber(get(ab, field)) or 1))
+        end
+        for _, o in ipairs({ c.text, c.icons[1], c.icons[2], c.ring, c.ringBg, c.bars[1], c.bars[2], c.list }) do o:SetAlpha(op) end
+        if c.host then c.host:SetAlpha(op) end
+        for _, side in ipairs(c.sides or {}) do side:SetAlpha(op) end
+    end
+    function strip.draw(c, ab, m, w)
+        local vi = layer(ab)
+        local v = vi and RP:GetVariants(st.pack, ab.key)[vi]
+        local name = RP:GetName(st.pack, ab.key)
+        local icon = RP:IconFor(st.pack, ab.key, v and RP:CastsExample(v.casts) or nil) or ab.icon
+        local have = {}
+        if m.key == "timer" then have.timerbar = true
+        elseif m.f then for part in (get(ab, st.realField(ab, m.f)) or ""):gmatch("[^,]+") do have[part] = true end end
+        c.key = m.key
+        c.cap:SetText("PREVIEW")
+        c:SetAlpha(1)
+        for _, side in ipairs(c.sides or {}) do side:Hide() end
+        if m.f and m.key == st.tab then
+            -- the open tab shows the display being edited (faded while that display is off)
+            local k, isOn = st.pickLook(ab, m.f)
+            if k then
+                have = { [k] = true, timerbar = m.key == "timer" or nil }
+                c.cap:SetText("PREVIEW  ·  " .. (LOOK_NAME[k] or k):upper())
+                c:SetAlpha(isOn and 1 or 0.4)
+                local mm = m
+                if m.f == "display" then
+                    local rf = st.realField(ab, "display")
+                    mm = { key = "display", f = rf, text = rf == "castStyle" and "castText" or "alertText" }
+                end
+                local rh = strip.real(c, ab, mm, k, w)
+                if rh then strip.fade(c, ab, m, k) return rh end
+            end
+        end
+        if c.host then c.host:Hide() end
+        local barC = RP:GetBarColor(st.pack, ab.key) or RP:GetTypeColor(st.pack, RP:GetKind(st.pack, ab.key))
+        if type(barC) ~= "table" then barC = { 0.3, 0.55, 1 } end
+        local y = 28 + (c.yOff or 0)
+        local line = {}
+        c.icons[1]:SetShown(have.icon and true or false)
+        c.icons[2]:SetShown(have.largeicon and true or false)
+        if have.icon then c.icons[1]:SetIcon(icon); line[#line + 1] = c.icons[1] end
+        if have.largeicon then c.icons[2]:SetIcon(icon); line[#line + 1] = c.icons[2] end
+        c.ring:SetShown(have.circle and true or false)
+        local pw = m.key == "prewarn"
+        c.ringBg:SetShown(have.circle and get(ab, pw and "pwRingBg" or "ringBg") and true or false)
+        if have.circle then
+            local rc = get(ab, pw and "pwRingColor" or "ringColor")
+            if not (type(rc) == "table" and rc[1]) then rc = { 1, 0.92, 0 } end
+            c.ring:SetSize(42, 42)
+            c.ring:SetVertexColor(rc[1], rc[2], rc[3], 1)
+            c.ringBg:SetSize(46, 46)
+            c.ringBg:SetVertexColor(0, 0, 0, 0.55)
+            line[#line + 1] = c.ring
+        end
+        if #line > 0 then
+            local total = -10
+            for _, o in ipairs(line) do total = total + o:GetWidth() + 10 end
+            local x = (w - total) / 2
+            for _, o in ipairs(line) do
+                o:ClearAllPoints()
+                o:SetPoint("LEFT", c, "TOPLEFT", x, -(y + 21))
+                x = x + o:GetWidth() + 10
+            end
+            if have.circle then c.ringBg:ClearAllPoints(); c.ringBg:SetPoint("CENTER", c.ring, "CENTER") end
+            y = y + 42 + 8
+        end
+        c.text:SetShown(have.text and true or false)
+        if have.text then
+            local txt = get(ab, m.text)
+            if type(txt) ~= "string" or txt == "" then txt = name end
+            local tc = get(ab, pw and "pwTextColor" or "textColor")
+            if not (type(tc) == "table" and tc[1]) then tc = { 1, 1, 1 } end
+            c.text:SetTextColor(tc[1], tc[2], tc[3])
+            c.text:SetWordWrap(true)
+            c.text:SetWidth(w - 20)
+            c.text:SetText(txt)
+            c.text:ClearAllPoints()
+            c.text:SetPoint("TOP", c, "TOP", 0, -y)
+            y = y + math.ceil(tonumber(c.text:GetStringHeight()) or 22) + 8
+        end
+        local function bar(k, show, h, time, barC)
+            local b = c.bars[k]
+            b:SetShown(show and true or false)
+            if not show then return end
+            local bw = math.min(300, w - 20)
+            b.t:SetWidth(bw - 26 - 44)
+            b.t:SetText(name)
+            h = math.max(h, math.ceil(tonumber(b.t:GetStringHeight()) or 12) + 8)
+            b:ClearAllPoints()
+            b:SetPoint("TOP", c, "TOP", 0, -y)
+            b:SetSize(bw, h)
+            b.bg:SetVertexColor(barC[1] * 0.28, barC[2] * 0.28, barC[3] * 0.28, 0.9)
+            b.fill:SetWidth(math.floor(bw * 0.62))
+            b.fill:SetVertexColor(barC[1], barC[2], barC[3], 1)
+            b.icon:SetSize(18, 18)
+            b.icon:SetTexture(icon)
+            b.t:ClearAllPoints()
+            b.t:SetPoint("LEFT", 26, 0)
+            b.time:SetText(time)
+            y = y + h + 8
+        end
+        local castC = m.f == "display" and not have.timerbar and st.realField(ab, "display") == "castStyle" and get(ab, "castColor")
+        if type(castC) ~= "table" or not castC[1] then castC = barC end
+        bar(1, have.special, 26, "2.1", barC)
+        bar(2, have.bar or have.barlarge or have.barsmall or have.timerbar, 22, have.timerbar and "0:24" or "2.1", castC)
+        c.list:SetShown(have.list and true or false)
+        if have.list then
+            c.list:SetWidth(w - 20)
+            c.list:SetText(name .. "   2.1")
+            c.list:ClearAllPoints()
+            c.list:SetPoint("TOPLEFT", 10, -y)
+            y = y + math.ceil(tonumber(c.list:GetStringHeight()) or 12) + 8
+        end
+        strip.fade(c, ab, m)
+        return y + 4
+    end
+    -- lays the strip out at the given top and width; returns its height (0 when nothing is on)
+    function strip.lay(ab, top, w)
+        local on = {}
+        if not (ab.duration and RP:GetDurationMap(st.pack, ab.boss, ab.duration)) then
+            for _, m in ipairs(strip.moments) do
+                -- only the part whose tab is open
+                local ok = m.key == st.tab and allowed(ab, m.sw)
+                if m.needsCast and not castTime(ab) then ok = false end
+                if m.key == "timer" and layer(ab) then ok = false end
+                if ok then on[#on + 1] = m end
+            end
+        end
+        for i = #on + 1, #strip.cells do strip.cells[i]:Hide() end
+        if #on == 0 then strip:Hide() return 0 end
+        local per = (w >= 420 and #on > 1) and 2 or 1
+        local GAP = 6
+        local y, i = 0, 1
+        while i <= #on do
+            -- a part left alone on the last line takes the whole width
+            local n = math.min(per, #on - i + 1)
+            local cw = math.floor((w - (n - 1) * GAP) / n)
+            -- one fixed height, so nothing below it moves when the display changes; what is
+            -- drawn sits in the middle
+            local h = strip.H
+            for k = 0, n - 1 do
+                local c = strip.cell(i + k)
+                c.yOff = 0
+                local need = strip.draw(c, ab, on[i + k], cw)
+                c.yOff = math.max(0, math.floor((h - need) / 2))
+                if c.yOff > 0 then strip.draw(c, ab, on[i + k], cw) end
+            end
+            for k = 0, n - 1 do
+                local c = strip.cells[i + k]
+                c:ClearAllPoints()
+                c:SetPoint("TOPLEFT", k * (cw + GAP), -y)
+                c:SetSize(cw, h)
+                c:Show()
+            end
+            y = y + h + GAP
+            i = i + n
+        end
+        strip:ClearAllPoints()
+        strip:SetPoint("TOPLEFT", 0, -top)
+        strip:SetSize(w, y - GAP)
+        strip:Show()
+        return y - GAP
+    end
+
+    function layAbility(ab, y, width, x0)
+        x0 = x0 or 0
+        st.laying = true
+        local GAP, COLGAP = 8, 16
+        abPlate.split = nil
+        -- rows go into a zone: the whole width, or (beside the list of displays) the part to its right
+        local zoneX, zoneW = x0, width
+        local colW = math.floor((zoneW - COLGAP) / 2)
+        local col, lineTop, lineH = 0, y, 0
+        local any = false
+        local rail, railTop, stacked
+        local function newLine()
+            if col > 0 then y = lineTop + lineH + GAP end
+            col, lineH = 0, 0
+        end
+        -- after the picked display's own settings come its style settings; then back to full width
+        local function endRail()
+            if not rail then return end
+            newLine()
+            if not stacked then y = math.max(y, railTop + rail.h + GAP) end
+            rail = nil
+            zoneX, zoneW = x0, width
+            colW = math.floor((zoneW - COLGAP) / 2)
+        end
+        strip.hideStyle()
+        for _, r in ipairs(tabRows[st.tab] or {}) do
+            if rowVisible(ab, r.def) then
+                local def = r.def
+                if rail and not def.look then endRail() end
+                r:SetAlpha((def.look and strip.lookOff) and 0.4 or 1)
+                if def.t == "chips" then
+                    newLine()
+                    r:ClearAllPoints()
+                    r:SetPoint("TOPLEFT", x0, -y)
+                    r:SetWidth(width)
+                    r.w:SetWidth(width)
+                    r:Bind(ab)
+                    r:SetHeight(r.h)
+                    r:Show()
+                    rail, railTop = r, y
+                    -- too narrow for the list and its settings side by side: the settings go under it
+                    stacked = true
+                    if stacked then
+                        y = y + r.h + GAP
+                    else
+                        zoneX, zoneW = x0 + RAIL_W + 14, width - RAIL_W - 14
+                        colW = math.floor((zoneW - COLGAP) / 2)
+                    end
+                    y = strip.layLookHead(ab, r, zoneX, y, zoneW)
+                    any = true
+                elseif def.half then
+                    if col == 0 then lineTop = y end
+                    any = true
+                    r:ClearAllPoints()
+                    r:SetPoint("TOPLEFT", zoneX + col * (colW + COLGAP), -lineTop)
+                    r:SetWidth(colW)
+                    r:Bind(ab)
+                    r:SetHeight(r.h)
+                    r:Show()
+                    lineH = math.max(lineH, r.h)
+                    col = col + 1
+                    if col == 2 then y = lineTop + lineH + GAP; col, lineH = 0, 0 end
+                else
+                    newLine()
+                    if def.t == "head" and def.text == "Sound" and any then
+                        -- sound gets a panel of its own under the displays
+                        abPlate.split = y + 6
+                        y = y + 28
+                    elseif def.t == "head" and def.text then y = y + 4 end
+                    r:ClearAllPoints()
+                    r:SetPoint("TOPLEFT", zoneX, -y)
+                    r:SetWidth(zoneW)
+                    r:Bind(ab)
+                    r:SetHeight(r.h)
+                    r:Show()
+                    y = y + r.h + GAP
+                    any = true
+                end
+            end
+        end
+        endRail()
+        newLine()
+        st.laying = false
+        if not any then
+            local mapped = ab.duration and RP:GetDurationMap(st.pack, ab.boss, ab.duration)
+            bossView.text:SetText(mapped and ("This timer is |cFFffffff" .. RP:GetName(st.pack, mapped) .. "|r: it uses that ability's settings (Timer tab).") or "Nothing to set here for this ability.")
+            bossView:ClearAllPoints()
+            bossView:SetPoint("TOPLEFT", x0, -y)
+            bossView:SetSize(width, 40)
+            bossView:Show()
+            y = y + 40
+        end
+        return y
+    end
+
+    function layoutEditor()
+        local width = body:GetWidth()
+        if not width or width < 50 then width = 480 end
+        local y = 4
+        for _, list_ in pairs(tabRows) do for _, r in ipairs(list_) do r:Hide() end end
+        for _, sec in ipairs(secs) do sec:Hide() end
+        dbf:Hide(); bossView:Hide(); dsView:Hide()
+        ovPlate:Hide()
+        local sel = st.sel
+        secN = 0
+        abPlate:Hide()
+        if abPlate.second then abPlate.second:Hide() end
+        if abPlate.rules then abPlate.rules:Hide() end
+        strip:Hide()
+        strip.hideStyle()
+        if sel and sel.kind == "ability" then
+            local ab = current()
+            if ab then
+                local sh = strip.lay(ab, y, width)
+                if sh > 0 then y = y + sh + 10 end
+                -- the settings of the open tab sit on one panel
+                local top = y
+                y = layAbility(ab, y + 12, width - 24, 12) + 4
+                local split = abPlate.split
+                abPlate:ClearAllPoints()
+                abPlate:SetPoint("TOPLEFT", 0, -top)
+                abPlate:SetSize(width, (split or y) - top)
+                abPlate:Show()
+                if split then
+                    if not abPlate.second then
+                        abPlate.second = CreateFrame("Frame", nil, body)
+                        Surface(abPlate.second, "panel", 0.6, "borderDim", 1)
+                        abPlate.second:SetFrameLevel(abPlate:GetFrameLevel())
+                    end
+                    abPlate.second:ClearAllPoints()
+                    abPlate.second:SetPoint("TOPLEFT", 0, -(split + 10))
+                    abPlate.second:SetSize(width, y - split - 10)
+                    abPlate.second:Show()
+                end
+                y = y + 10
+                local ruled = false
+                for _, t in ipairs(TABS) do if t.key == st.tab and t.rules then ruled = true end end
+                if ruled then
+                    local rp = abPlate.rules
+                    if not rp then
+                        rp = CreateFrame("Frame", nil, body)
+                        Surface(rp, "panel", 0.6, "borderDim", 1)
+                        rp.title = T(rp, 13, "accent")
+                        rp.title:SetPoint("TOPLEFT", 12, -12)
+                        rp.title:SetText("Cast rule")
+                        rulesBar:SetParent(rp)
+                        ruleRow:SetParent(rp)
+                        abPlate.rules = rp
+                    end
+                    local adding = st.addingRule == ab.key
+                    rulesBar:SetShown(not adding)
+                    ruleRow:SetShown(adding)
+                    local row = adding and ruleRow or rulesBar
+                    row:ClearAllPoints()
+                    row:SetPoint("TOPLEFT", 12, -38)
+                    row:SetPoint("RIGHT", -12, 0)
+                    local rh = 38 + (row:GetHeight() or 26) + 14
+                    rp:ClearAllPoints()
+                    rp:SetPoint("TOPLEFT", 0, -y)
+                    rp:SetSize(width, rh)
+                    rp:Show()
+                    y = y + rh + 10
+                end
+            end
+        elseif sel and sel.kind == "dsounds" then
+            if #RP:GetDebuffs(st.pack, sel.key) == 0 then
+                bossView.text:SetText("No aura sounds for this boss.")
+                bossView:ClearAllPoints()
+                bossView:SetPoint("TOPLEFT", 0, -y)
+                bossView:SetSize(width, 30)
+                bossView:Show()
+                y = y + 30
+            else
+                dsView:ClearAllPoints()
+                dsView:SetPoint("TOPLEFT", 0, -y)
+                local h = bindDebuffSounds(sel.key, width)
+                dsView:Show()
+                y = y + h
+            end
+        elseif sel and sel.kind == "debuff" then
+            dbf:ClearAllPoints()
+            dbf:SetPoint("TOPLEFT", 0, -y)
+            dbf:SetWidth(width)
+            dbf:Show()
+            local nh = dbf.note:GetStringHeight() or 40
+            dbf:SetHeight((dbf.noteTop or 84) + nh + 12)
+            y = y + dbf:GetHeight()
+        elseif sel and sel.kind == "boss" then
+            y = layBoss(sel.key, y, width)
+        elseif sel and sel.kind == "all" then
+            if st.mode == "sounds" then
+                dsView:ClearAllPoints()
+                dsView:SetPoint("TOPLEFT", 0, -y)
+                y = y + bindDebuffSounds("ALL", width)
+                dsView:Show()
+            else
+                y = layBoss("ALL", y, width)
+            end
+        end
+        body:SetHeight(math.max(10, y + 10))
+    end
+
+    local previewTimer, previewDone
+    local function bindHeader()
+        local sel, pack = st.sel, st.pack
+        local p = RP.packs[pack]
+        local showRules, showTabs = false, false
+        body:SetAlpha((sel.kind == "ability" and RP:IsOff(pack, sel.key)) and 0.45 or 1)
+        if sel.kind == "ability" then
+            local ab = current()
+            head.icon:SetIcon(ab.icon)
+            head.name:SetText(RP:GetName(pack, ab.key))
+            local tags = {}
+            local kind = RP:GetKind(pack, ab.key)
+            if not (ab.discovered and kind == "UNKNOWN") then tags[#tags + 1] = { text = TYPE_NAMES[kind] or kind, color = RP:GetTypeColor(pack, kind) } end
+            if ab.mythic then tags[#tags + 1] = { text = "Mythic", color = ORANGE } end
+            if castTime(ab) then tags[#tags + 1] = { text = ("Cast %.1fs"):format(castTime(ab)) } end
+            if RP:IsCustomized(pack, ab.key) then tags[#tags + 1] = { text = "Changed", color = YELLOW } end
+            head.sub:SetTags(tags)
+            local off = RP:IsOff(pack, ab.key)
+            head.master.sw:SetValue(not off)
+            head.master.t:SetText(off and "Disabled" or "Enabled")
+            head.master.t:SetColorName(off and "dim" or "white")
+            head.master:SetWidth(math.ceil(K.TextWidth(off and "Disabled" or "Enabled", 13)) + 18 + (head.master.sw:GetWidth() or 34))
+            if st.previewing and st.previewing ~= ab.key then previewDone() end
+            preview.label:SetText(st.previewing and "Stop" or "Preview")
+            preview:SetKind(st.previewing and "primary" or "ghost")
+            view.label:SetText(RP:IsViewing() and "Hide" or "View")
+            view:SetKind(RP:IsViewing() and "primary" or "ghost")
+            local btns = { head.master, view, preview }
+            if RP:IsCustomized(pack, ab.key) then btns[#btns + 1] = resetOne end
+            placeButtons(btns)
+            showRules, showTabs = true, true
+        elseif sel.kind == "dsounds" then
+            local boss = p.bosses[sel.key]
+            head.icon:SetIcon(bossIcon(boss))
+            head.name:SetText(boss.name or boss.key)
+            local list = RP:GetDebuffs(pack, boss.key)
+            local on = 0
+            for _, d in ipairs(list) do if RP:Get(pack, d.key, "enabled") then on = on + 1 end end
+            local changed = RP:CountCustomizedDebuffs(pack, boss.key)
+            local tags = {}
+            if #list == 0 then tags[1] = { text = "No aura sounds" } end
+            if changed > 0 then tags[#tags + 1] = { text = changed .. " changed", color = YELLOW } end
+            head.sub:SetTags(tags)
+            paintDemo(boss)
+            local btns = { demoBoss }
+            if changed > 0 then btns[#btns + 1] = resetDs end
+            btns[#btns + 1] = head.aura:Sync()
+            placeButtons(btns)
+        elseif sel.kind == "debuff" then
+            local d = p.debuffs[sel.key]
+            head.icon:SetIcon(d.icon)
+            head.name:SetText(d.name)
+            local tags = {}
+            local b = p.bosses[d.boss]
+            if b then tags[#tags + 1] = { text = b.name } end
+            tags[#tags + 1] = { text = "Debuff on you" }
+            tags[#tags + 1] = { text = "ID " .. d.spellID }
+            if d.mythic then tags[#tags + 1] = { text = "Mythic", color = ORANGE } end
+            if RP:IsCustomized(pack, d.key) then tags[#tags + 1] = { text = "Changed", color = YELLOW } end
+            head.sub:SetTags(tags)
+            local btns = { preview }
+            if RP:IsCustomized(pack, d.key) then btns[#btns + 1] = resetOne end
+            placeButtons(btns)
+        elseif sel.kind == "all" then
+            head.icon:SetIcon(p.icon or QUESTION)
+            head.name:SetText("All bosses")
+            local nA, nD, on = 0, 0, 0
+            for _, b in ipairs(RP:GetBosses(pack)) do
+                nA = nA + #RP:GetAbilities(pack, b.key)
+                for _, d in ipairs(RP:GetDebuffs(pack, b.key)) do
+                    nD = nD + 1
+                    if RP:Get(pack, d.key, "enabled") then on = on + 1 end
+                end
+            end
+            local changed = RP:CountCustomized(pack) + RP:CountCustomizedDebuffs(pack)
+            local sub = st.mode == "sounds" and {} or { { text = nA .. (nA == 1 and " ability" or " abilities") } }
+            if changed > 0 then sub[#sub + 1] = { text = changed .. " changed", color = YELLOW } end
+            if RP:TimelineOff() then sub[#sub + 1] = { text = "The game's boss timeline is switched off", color = YELLOW } end
+            head.sub:SetTags(sub)
+            placeButtons(st.mode == "sounds" and { head.aura:Sync() } or {})
+        elseif sel.kind == "boss" then
+            local boss = p.bosses[sel.key]
+            head.icon:SetIcon(bossIcon(boss))
+            head.name:SetText(boss.name or boss.key)
+            local nA, nD = #RP:GetAbilities(pack, boss.key), #RP:GetDebuffs(pack, boss.key)
+            local changed = RP:CountCustomized(pack, boss.key) + RP:CountCustomizedDebuffs(pack, boss.key)
+            local sub = { { text = nA .. (nA == 1 and " ability" or " abilities") } }
+            if nD > 0 then sub[#sub + 1] = { text = nD .. (nD == 1 and " aura sound" or " aura sounds") } end
+            sub[#sub + 1] = changed > 0 and { text = changed .. " changed", color = YELLOW } or { text = "Pack defaults" }
+            if RP:IsDemoRunning(pack, boss.key) then sub[#sub + 1] = { text = "Demo running", color = { 0.36, 1, 0.54 } } end
+            local _, hasDemo = paintDemo(boss)
+            if not RP:DemoAura() then sub[#sub + 1] = { text = "Raid Pack Anchors missing", color = YELLOW }
+            elseif not hasDemo then sub[#sub + 1] = { text = "No demo timings" } end
+            if RP:IsLegacyLooks(pack) then sub[#sub + 1] = { text = "Older pack: fewer looks", color = YELLOW } end
+            if RP:TimelineOff() then sub[#sub + 1] = { text = "The game's boss timeline is switched off", color = YELLOW } end
+            head.sub:SetTags(sub)
+            local btns = { demoBoss }
+            if changed > 0 then btns[#btns + 1] = resetBoss end
+            if boss.dynamic then btns[#btns + 1] = forgetBoss end
+            placeButtons(btns)
+        end
+        local ab = showRules and current()
+        local ruled = false
+        for _, t in ipairs(TABS) do if t.key == st.tab and t.rules then ruled = ab and true or false end end
+        if not abPlate.rules then rulesBar:Hide(); ruleRow:Hide() end
+        if ab then
+            local vi = layer(ab)
+            local v = vi and RP:GetVariants(pack, ab.key)[vi]
+            rulesDD:SetText(v and ("|cFFffe066" .. st.timesLabel(v.casts) .. "|r") or "Every time")
+        end
+        local top = head
+        scroll:ClearAllPoints()
+        scroll:SetPoint("BOTTOMRIGHT", 0, 0)
+        if sel.kind == "boss" then
+            tabBar:SetParent(body)
+            tabBar:SetWidth(math.max(200, (body:GetWidth() or 500) - 20))
+            tabBar:SetHeight(35)
+            tabBar:SetShown(showTabs and true or false)
+            scroll:SetPoint("TOPLEFT", top, "BOTTOMLEFT", 0, -8)
+        else
+            tabBar:SetParent(editor)
+            tabBar:ClearAllPoints()
+            tabBar:SetPoint("TOPLEFT", top, "BOTTOMLEFT", 0, -4)
+            tabBar:SetPoint("TOPRIGHT", top, "BOTTOMRIGHT", 0, -4)
+            tabBar:SetHeight(showTabs and 35 or 1)
+            scroll:SetPoint("TOPLEFT", tabBar, "BOTTOMLEFT", 0, -8)
+        end
+        local x = 0
+        for _, b in ipairs(tabBtns) do
+            local show = showTabs and (not b.def.needsField or allowed(ab, b.def.needsField))
+            if show and b.def.needsCast and not castTime(ab) then show = false end
+            if show and b.def.needsAny then
+                show = false
+                for _, n in ipairs(b.def.needsAny) do if allowed(ab, n) then show = true end end
+            end
+            b:SetShown(show and true or false)
+            if show then
+                local on, changed = false, false
+                for _, f in ipairs(b.sws) do if get(ab, f) then on = true end end
+                for _, f in ipairs(b.fields) do if isCustom(ab, f) then changed = true end end
+                b.dot:SetShown(on)
+                b.dot:SetVertexColor(0.36, 0.9, 0.5, 1)
+                b.mark:SetShown(changed)
+                b.want = math.max(64, math.floor(b.t:GetStringWidth() + 26 + (on and 11 or 0) + (changed and 11 or 0)))
+                x = x + b.want + 3
+                b:Paint()
+            end
+        end
+        if sel.kind ~= "boss" then tabBar:SetHeight(showTabs and placeTabs(tabBar:GetWidth()) or 1) end
+        if showTabs then
+            local okTab = false
+            for _, b in ipairs(tabBtns) do if b:IsShown() and b.def.key == st.tab then okTab = true end end
+            if not okTab then st.setTab("display"); for _, b in ipairs(tabBtns) do b:Paint() end end
+        end
+    end
+
+    addRule:SetScript("OnClick", function()
+        local ab = current()
+        if not ab then return end
+        st.addingRule = st.addingRule ~= ab.key and ab.key or nil
+        refresh()
+    end)
+    local function commitRule(spec)
+        local ab = current()
+        if not ab then return end
+        spec = RP:CleanCasts(spec)
+        if not spec then
+            if Addon.Print then Addon.Print("Rules use numbers: 3   or   1, 3   or   2-4   or   3+   (or Odd / Even).") end
+            return
+        end
+        st.variant[ab.key] = RP:AddVariant(st.pack, ab.key, spec)
+        st.addingRule = nil
+        ruleInput:SetValue("")
+        refresh()
+    end
+    ruleInput.box:SetScript("OnEnterPressed", function(self) commitRule(self:GetText()); self:ClearFocus() end)
+    ruleAdd:SetScript("OnClick", function() commitRule(ruleInput.box:GetText()) end)
+    ruleOdd:SetScript("OnClick", function() commitRule("odd") end)
+    ruleEven:SetScript("OnClick", function() commitRule("even") end)
+    removeRule:SetScript("OnClick", function()
+        local ab = current()
+        local vi = ab and st.variant[ab.key]
+        if not vi then return end
+        RP:RemoveVariant(st.pack, ab.key, vi)
+        st.variant[ab.key] = nil
+        refresh()
+    end)
+    function previewDone()
+        if previewTimer then previewTimer:Cancel(); previewTimer = nil end
+        st.previewing = nil
+    end
+    preview:SetScript("OnClick", function()
+        local sel = st.sel
+        if not sel then return end
+        if st.previewing then
+            RP:StopDemo(st.pack)
+            previewDone()
+            refresh()
+            return
+        end
+        if sel.kind == "ability" then
+            local ab = current()
+            if not ab then return end
+            local vi = st.variant[ab.key]
+            local v = vi and RP:GetVariants(st.pack, ab.key)[vi]
+            if RP:PreviewAbility(st.pack, sel.key, v and RP:CastsExample(v.casts) or nil) then
+                local len = 4 + (get(ab, "prewarn") and (tonumber(get(ab, "pwt")) or 4) or 0) + (castTime(ab) or 0)
+                st.previewing = sel.key
+                previewTimer = C_Timer.NewTimer(len, function() previewTimer = nil; st.previewing = nil; refresh() end)
+            end
+        elseif sel.kind == "debuff" then
+            local d = RP.packs[st.pack].debuffs[sel.key]
+            if d and RP.PreviewDebuff then RP:PreviewDebuff(st.pack, d.spellID) end
+        end
+        refresh()
+    end)
+    resetOne:SetScript("OnClick", function() if st.sel then RP:ResetAbility(st.pack, st.sel.key) end end)
+    demoBoss:SetScript("OnClick", function()
+        local boss = selectedBoss()
+        if boss then
+            if RP:IsDemoRunning(st.pack, boss.key) then RP:StopDemo(st.pack) else RP:StartDemo(st.pack, boss.key) end
+        end
+        refresh()
+    end)
+    resetBoss:SetScript("OnClick", function()
+        local boss = selectedBoss()
+        if not boss then return end
+        W.AskBox("Reset boss", "Every ability and aura sound of " .. (boss.name or boss.key) .. " goes back to the pack's defaults.", "Reset",
+            function() RP:ResetBoss(st.pack, boss.key); RP:ResetBoss(st.pack, boss.key, true) end)
+    end)
+    forgetBoss:SetScript("OnClick", function()
+        local boss = selectedBoss()
+        if not boss then return end
+        W.AskBox("Forget boss", "Removes " .. (boss.name or boss.key) .. ", its learned timers and your names for them. It comes back the next time you pull it.", "Forget",
+            function() RP:ForgetBoss(st.pack, boss.key); st.sel = nil; refresh() end)
+    end)
+
+    local refreshing, lastSig, lastPick = false, nil, nil
     function refresh()
-        if not page:IsVisible() then return end
+        if not page:IsVisible() or refreshing then return end
+        refreshing = true
+        local sel = st.sel
+        local sig = tostring(st.pack) .. "|" .. (sel and (sel.kind .. ":" .. sel.key) or "") .. "|" .. st.tab
+            .. "|" .. tostring(sel and st.variant[sel.key]) .. "|" .. tostring(sel and st.expanded[sel.key])
+        if sig ~= lastSig then
+            commitFocus()
+            local pick = sel and sel.kind == "ability" and (tostring(st.pack) .. sel.key .. tostring(st.variant[sel.key]))
+            if pick ~= lastPick and RP:IsViewing() then
+                if pick then liveView() else RP:StopView() end
+            end
+            lastPick = pick
+            lastSig = sig
+        end
+        local ok, err = pcall(page.Render)
+        refreshing = false
+        if not ok and Addon.Report then Addon.Report(err) end
+    end
+    function page.Render()
         local packs = RP:GetPacks()
-        if not st.pack or not RP.packs[st.pack] then st.pack = packs[1] and packs[1].key end
+        if not st.pack or not RP.packs[st.pack] then
+            st.pack = packs[1] and packs[1].key
+            for _, each in ipairs(packs) do
+                if (each.name or each.key):lower():find("hyjal", 1, true) then st.pack = each.key break end
+            end
+        end
+        if RP.IsTimerPreview and RP:IsTimerPreview() and not (st.sel and st.sel.kind == "pack") then
+            C_Timer.After(0, function() RP:StopTimerPreview() end)
+        end
         local has = st.pack ~= nil
         none:SetShown(not has)
-        rail:SetShown(has)
-        search:SetShown(has and st.view == "boss")
+        list:SetShown(has)
+        modeSeg:SetShown(has)
+        editor:SetShown(has)
+        search:SetShown(has)
+        layoutBtn:SetShown(has)
+        modeSeg.rule:SetShown(has)
         if not has then
-            main:Hide(); packView:Hide()
             packDD:SetText("No packs detected")
+            relayout()
             return
         end
         local p = RP.packs[st.pack]
-        packDD:SetText((p.name or p.key) .. (p.version and ("   |cFF8a8f98v" .. p.version .. "|r") or ""))
-        local bosses = refreshRail()
-        if st.boss and not p.bosses[st.boss] then st.boss = nil end
-        if not st.boss then st.boss = bosses[1] and bosses[1].key end
-        for _, b in ipairs(bossButtons) do if b:IsShown() then b:Paint() end end
-        if st.view == "pack" then
-            main:Hide()
+        if st.all and not (st.sel and st.sel.kind == "pack") then st.all = nil end
+        packDD:SetText(st.all and "All packs" or ((p.name or p.key) .. (p.version and ("   |cFF8a8f98v" .. p.version .. "|r") or "")))
+        relayout()
+        local inSettings = st.sel and st.sel.kind == "pack"
+        settingsBtn:SetKind(inSettings and "primary" or "ghost")
+        local sel = st.sel
+        if sel then
+            if (sel.kind == "ability" and not p.abilities[sel.key]) or (sel.kind == "debuff" and not p.debuffs[sel.key])
+                or (sel.kind == "all" and #RP:GetBosses(st.pack) == 0)
+                or (sel.kind == "boss" and not p.bosses[sel.key]) then
+                sel = nil
+            end
+        end
+        if sel and sel.kind == "debuff" then
+            local d = p.debuffs[sel.key]
+            sel = d and { kind = "dsounds", key = d.boss } or nil
+        end
+        if sel and sel.kind == "dsounds" and not p.bosses[sel.key] then sel = nil end
+        if not sel then
+            if RP:GetBosses(st.pack)[1] then sel = { kind = "all", key = "all" }
+            else sel = { kind = "pack", key = "pack" } end
+        end
+        st.sel = sel
+        -- the list switch follows what is open
+        if sel.kind == "dsounds" then st.mode = "sounds" elseif sel.kind == "boss" or sel.kind == "ability" then st.mode = "abilities" end
+        modeSeg:SetValue(sel.kind == "pack" and 3 or (st.mode == "sounds" and 2 or 1))
+        refreshList()
+        relayout()
+        if sel.kind == "pack" then
+            head:Hide(); rulesBar:Hide(); ruleRow:Hide(); tabBar:Hide(); scroll:Hide()
             packView:Show()
             refreshPackView()
             return
         end
         packView:Hide()
-        main:Show()
-        local boss = st.boss and p.bosses[st.boss]
-        head.icon:SetIcon(boss and bossIcon(boss))
-        head.name:SetText(boss and boss.name or (p.dynamic and "Waiting for the first pull" or ""))
-        page.RefreshList()
+        head:Show(); tabBar:Show(); scroll:Show()
+        bindHeader()
+        if sel.kind == "debuff" then bindDebuff(p.debuffs[sel.key]) end
+        layoutEditor()
     end
     page.Refresh = refresh
     Addon.RaidPackPage = page
 
-    page:HookScript("OnSizeChanged", function(_, w)
+    function page.SetMode(mode)
+        if mode ~= "debuffs" or not st.pack then return end
+        st.mode = "sounds"
+        for _, boss in ipairs(RP:GetBosses(st.pack)) do
+            if RP:GetDebuffs(st.pack, boss.key)[1] then
+                st.sel = { kind = "dsounds", key = boss.key }
+                break
+            end
+        end
+        refresh()
+    end
+
+    -- fits the toolbar, list and editor to the page; run on resize and every time the page opens,
+    -- since the page can get its real size before this hook exists or while it is hidden
+    function relayout(w)
+        w = w or page:GetWidth()
         if not w or w <= 0 then return end
-        rail:SetWidth(w < 640 and 172 or RAIL_W)
+        local lw = w < 700 and 220 or LIST_W
+        -- the pack name is never cut: the picker is as wide as its text, up to the room left
+        local right = layoutBtn:GetWidth() + 18 + 16 + modeSeg:GetWidth() + 22
+        local room = w - right
+        local want = math.ceil((packDD.label:GetStringWidth() or 150) + 40)
+        packDD:SetWidth(math.max(150, math.min(want, room)))
+        list:SetWidth(lw)
+        search:SetWidth(lw)
+        local packMode = st.sel ~= nil and st.sel.kind == "pack"
+        list:SetShown(st.pack ~= nil and not packMode)
+        search:SetShown(st.pack ~= nil and not packMode)
+        editor:ClearAllPoints()
+        if packMode then
+            editor:SetPoint("TOPLEFT", search, "TOPLEFT", 0, 0)
+            editor:SetPoint("BOTTOMLEFT", list, "BOTTOMLEFT", 0, 0)
+            editor:SetWidth(math.max(300, math.min(900, w - 8)))
+        else
+            editor:SetPoint("TOPLEFT", search, "TOPRIGHT", 12, 0)
+            editor:SetPoint("BOTTOMLEFT", list, "BOTTOMRIGHT", 12, 0)
+            editor:SetWidth(math.max(300, math.min(EDITOR_MAX, w - lw - 30)))
+        end
+    end
+    page.relayout = function() relayout() end
+    local resizeQueued
+    page:HookScript("OnSizeChanged", function(_, w)
+        relayout(w)
+        if resizeQueued or not page:IsVisible() then return end
+        resizeQueued = true
+        C_Timer.After(0.05, function()
+            resizeQueued = nil
+            if page:IsVisible() and st.pack then refresh() end
+        end)
     end)
-    RP:RegisterCallback(function() if page:IsVisible() then refresh() end end)
+    local refreshQueued
+    local function queueRefresh()
+        if refreshQueued then return end
+        refreshQueued = true
+        C_Timer.After(0, function()
+            refreshQueued = nil
+            if page:IsVisible() then relayout() refresh() end
+        end)
+    end
+    RP:RegisterCallback(function() if page:IsVisible() then queueRefresh() end end)
+    page:HookScript("OnHide", function()
+        if RP.IsViewing and RP:IsViewing() then RP:StopView() end
+        if RP.IsTimerPreview and RP:IsTimerPreview() then RP:StopTimerPreview() end
+    end)
     page:HookScript("OnShow", function()
         local now = GetTime()
         if RP.ScanInstalledPacks and (not page.lastScan or now - page.lastScan > 5) then
             page.lastScan = now
             RP:ScanInstalledPacks()
         end
+        relayout()
         repaint(); refresh()
+        queueRefresh()
     end)
-end
-
-function Addon.CreateTimelinePage(page, UI)
-    local RP = FojjiCore.RaidPacks
-    page.UI = UI
-    FONT = UI.Font or FONT
-    local selected = 1
-
-    local intro = T(page, 12, "dim")
-    intro:SetPoint("TOPLEFT", 0, -54)
-    intro:SetPoint("RIGHT", -18, 0)
-    intro:SetWordWrap(true)
-    intro:SetText("Every boss pull is recorded (last 15). The duration summary maps a new boss (duration -> ability); the full log below can be copied.")
-
-    local pick = W.Dropdown(page, 380, nil)
-    pick:SetPoint("TOPLEFT", 0, -84)
-
-    local panel = CreateFrame("Frame", nil, page)
-    panel:SetPoint("TOPLEFT", 0, -124)
-    panel:SetPoint("BOTTOMRIGHT", 0, 0)
-    Surface(panel, "frame", 0.6, "borderDim")
-
-    local scroll = UI.Scroll(panel)
-    scroll:SetPoint("TOPLEFT", 10, -10)
-    scroll:SetPoint("BOTTOMRIGHT", -24, 10)
-    local holder = CreateFrame("Frame", nil, scroll)
-    holder:SetSize(640, 400)
-    scroll:SetScrollChild(holder)
-    local box = CreateFrame("EditBox", nil, holder)
-    box:SetMultiLine(true)
-    box:SetAutoFocus(false)
-    box:SetFont(FONT, 12, "")
-    box:SetTextColor(0.9, 0.92, 0.96)
-    box:SetPoint("TOPLEFT", 4, -4)
-    box:SetWidth(620)
-    box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
-    scroll:SetScript("OnSizeChanged", function(_, width) holder:SetWidth(width); box:SetWidth(width - 8) end)
-
-    local function logName(log)
-        return ("%s   %s   (%s, %s)"):format(log.date or "?", log.name or tostring(log.encounterID), tostring(log.difficultyID),
-            log.success and "kill" or "wipe")
-    end
-
-    local function refresh()
-        if not page:IsVisible() then return end
-        local logs = RP:GetTimelineLogs()
-        local log = logs[selected] or logs[1]
-        if not log then
-            pick:SetText("No pulls recorded yet")
-            box:SetText("")
-            return
-        end
-        pick:SetText(logName(log))
-        local lines = { ("-- %s | encounter %s | difficulty %s | %.0fs"):format(log.name or "?", tostring(log.encounterID), tostring(log.difficultyID), log.length or 0),
-            "-- Durations seen (rounded):" }
-        for _, l in ipairs(RP:SummarizeLog(log)) do lines[#lines + 1] = "--   " .. l end
-        lines[#lines + 1] = ""
-        for _, l in ipairs(log.lines or {}) do lines[#lines + 1] = l end
-        box:SetText(table.concat(lines, "\n"))
-        holder:SetHeight(math.max(400, #lines * 15 + 20))
-    end
-
-    pick:SetScript("OnClick", function(self)
-        local entries = {}
-        for i, log in ipairs(RP:GetTimelineLogs()) do
-            local idx = i
-            entries[#entries + 1] = { text = logName(log), selected = idx == selected, onClick = function() selected = idx; refresh() end }
-        end
-        openMenu(self, entries)
-    end)
-
-    RP:RegisterCallback(function(reason) if reason == "timeline" then selected = 1; refresh() end end)
-    page:HookScript("OnShow", function() repaint(); refresh() end)
 end
 
 function Addon.RaidPackSlash(msg)
     local RP = FojjiCore.RaidPacks
     local cmd, rest = (msg or ""):match("^%s*(%S*)%s*(.-)%s*$")
     cmd = cmd:lower()
+    if cmd == "packs" and rest:lower() == "check" then
+        local saved = Addon.AuraSaved or ForeverAurasSaved
+        if not (saved and saved.displays) then Addon.Print("Raid packs: no ForeverAuras saved data found.") return true end
+        RP:ScanInstalledPacks()
+        local r = RP.lastScan or {}
+        Addon.Print(("Raid packs: %d auras, %d named \"Fojji - ...\", %d boss parts found, %d set to never load, %d failed to read, %d pack%s registered."):format(
+            r.auras or 0, r.fojji or 0, r.found or 0, r.never or 0, r.failed or 0, #RP:GetPacks(), #RP:GetPacks() == 1 and "" or "s"))
+        local listed, live = 0, 0
+        for _, pk in ipairs(RP:GetPacks()) do for _ in pairs(RP.packs[pk.key].debuffs or {}) do listed = listed + 1 end end
+        for _ in pairs(RP.auraSoundIDs or {}) do live = live + 1 end
+        Addon.Print(("Aura sounds: %d listed, %d registered with the game right now."):format(listed, live))
+        return true
+    end
     if cmd == "packs" then FojjiCore:ToggleOptions("raidpacks") return true end
     if cmd == "sounds" then
         FojjiCore:ToggleOptions("raidpacks")
         if Addon.RaidPackPage and Addon.RaidPackPage.SetMode then Addon.RaidPackPage.SetMode("debuffs") end
         return true
     end
-    if cmd == "timeline" then FojjiCore:ToggleOptions("timeline") return true end
     if cmd ~= "demo" then return false end
     local packs = RP:GetPacks()
     if #packs == 0 then Addon.Print("No Fojji raid pack detected.") return true end

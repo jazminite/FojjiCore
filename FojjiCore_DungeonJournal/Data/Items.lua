@@ -1,5 +1,5 @@
 local Addon = FojjiCoreNS
-if not (Addon and Addon.IsForever) then return end
+if not (Addon and Addon.IsForever and Addon.ForeverModules ~= false) then return end
 local FDJ = Addon.DJ
 
 FDJ.ItemTags = {
@@ -14,6 +14,7 @@ FDJ.ItemTags = {
         273031, 273032, 273033, 273034, 273035, 273036, 273037, 273038, 273039, 273040, 273041, 273042,
         273043, 273044, 273047, 273048, 273049, 273051, 273053, 273054, 273055,
         284715, 285292,
+        274425, 274428, 274430, 274485, 251400,
     },
     reworked = {
         872, 888, 932, 1155, 1156, 1292, 1937, 2169, 2280, 2816, 2941, 2942,

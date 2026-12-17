@@ -1,5 +1,5 @@
 local Addon = FojjiCoreNS
-if not (Addon and Addon.IsForever) then return end
+if not (Addon and Addon.IsForever and Addon.ForeverModules ~= false) then return end
 local FDJ = Addon.DJ
 local Pins = FDJ.Pins
 local L = FDJ.L
@@ -48,6 +48,7 @@ function WP.Add(m, x, y, title, opts)
             if opts.route then old.route = opts.route end
             if opts.stop then old.stop = opts.stop end
             if opts.pickup then old.pickup = opts.pickup end
+            if opts.by then old.by = opts.by end
             if title and not old.title then old.title = FDJ.Clip(title, 80) end
             if opts.focus then WP.focus = old end
             if not opts.quiet then say(L.WP_EXISTS:format(FDJ.Hi(FDJ.MapName(m)), FDJ.Paint("accent", ("%.1f, %.1f"):format(x * 100, y * 100)))) end
@@ -56,7 +57,7 @@ function WP.Add(m, x, y, title, opts)
         end
     end
     if #list >= MAX then table.remove(list, 1) end
-    local wp = { m = m, x = x, y = y, title = title and FDJ.Clip(title, 80) or nil, route = opts.route, stop = opts.stop, pickup = opts.pickup }
+    local wp = { m = m, x = x, y = y, title = title and FDJ.Clip(title, 80) or nil, route = opts.route, stop = opts.stop, pickup = opts.pickup, by = opts.by }
     list[#list + 1] = wp
     if opts.focus then WP.focus = wp end
     if not opts.quiet then
@@ -64,6 +65,14 @@ function WP.Add(m, x, y, title, opts)
     end
     changed()
     return wp
+end
+
+function WP.FindAt(m, x, y)
+    if not FDJ.db then return nil end
+    for _, wp in ipairs(WP.List()) do
+        if wp.m == m and math.abs(wp.x - x) < 0.0005 and math.abs(wp.y - y) < 0.0005 then return wp end
+    end
+    return nil
 end
 
 function WP.Remove(wp, arrived)
@@ -163,8 +172,12 @@ local function locate(wp, start)
     return false
 end
 
+-- the player's map, read once per frame however many waypoints ask
+local pmAt, pmVal
 function WP.Offset(wp)
-    local pm = C_Map.GetBestMapForUnit("player")
+    local now = GetTime()
+    if now ~= pmAt then pmAt, pmVal = now, C_Map.GetBestMapForUnit("player") end
+    local pm = pmVal
     if not pm then return nil end
     if pm ~= cacheMap then
         cacheMap = pm
@@ -219,6 +232,7 @@ local function describe(wp)
     end
     local n = #WP.List()
     local label = wp.title or L.WP_TITLE
+    if wp.by and wp.by ~= "" then where = wp.by .. "  ·  " .. (where or "") end
     if n > 1 then label = label .. FDJ.Paint("dim", "  +" .. (n - 1)) end
     return label, where
 end
@@ -446,3 +460,5 @@ FDJ:On("PLAYER_LOGIN", function() C_Timer.After(1, function() Guard(buildClear)(
 FDJ:On("ADDON_LOADED", function(name)
     if name == "Blizzard_WorldMap" then C_Timer.After(0, function() Guard(buildClear)() end) end
 end)
+
+if Pins.RegisterMover then Pins.RegisterMover(KIND, "Waypoint arrow", 41) end

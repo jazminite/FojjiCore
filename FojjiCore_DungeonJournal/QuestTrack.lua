@@ -1,5 +1,5 @@
 local Addon = FojjiCoreNS
-if not (Addon and Addon.IsForever) then return end
+if not (Addon and Addon.IsForever and Addon.ForeverModules ~= false) then return end
 local FDJ = Addon.DJ
 
 local Track = {}
@@ -49,6 +49,8 @@ local function setWatch(qid, on)
     if on and AddQuestWatch then AddQuestWatch(i) elseif not on and RemoveQuestWatch then RemoveQuestWatch(i) end
 end
 
+-- Inside a dungeon only its quests are tracked. What you tracked before comes back when you
+-- leave; quests you pick up inside stay tracked.
 local function enter(d)
     if not (Track.On() and FDJ.char and d) then return end
     local wanted = {}
@@ -57,25 +59,34 @@ local function enter(d)
     end
     if not next(wanted) then return end
     local now = watched()
-    if not FDJ.char.trackSaved then FDJ.char.trackSaved = now end
+    if not FDJ.char.trackSaved then
+        FDJ.char.trackSaved = now
+        FDJ.char.trackAdded = {}
+    end
     for _, qid in ipairs(now) do
         if not wanted[qid] then setWatch(qid, false) end
     end
+    local before = {}
+    for _, qid in ipairs(now) do before[qid] = true end
     local room = tonumber(MAX_WATCHABLE_QUESTS) or 25
     local n = 0
     for qid in pairs(wanted) do
         n = n + 1
-        if n <= room then setWatch(qid, true) end
+        if n <= room then
+            setWatch(qid, true)
+            if not before[qid] then FDJ.char.trackAdded[#FDJ.char.trackAdded + 1] = qid end
+        end
     end
 end
 
 local function leave()
     local saved = FDJ.char and FDJ.char.trackSaved
     if not saved then return end
-    FDJ.char.trackSaved = nil
+    local added = FDJ.char.trackAdded or {}
+    FDJ.char.trackSaved, FDJ.char.trackAdded = nil, nil
     local keep = {}
     for _, qid in ipairs(saved) do keep[qid] = true end
-    for _, qid in ipairs(watched()) do
+    for _, qid in ipairs(added) do
         if not keep[qid] then setWatch(qid, false) end
     end
     for _, qid in ipairs(saved) do

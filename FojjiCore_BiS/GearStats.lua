@@ -1,5 +1,5 @@
 local Addon = FojjiCoreNS
-if not (Addon and Addon.IsForever) then return end
+if not (Addon and Addon.IsForever and Addon.ForeverModules ~= false) then return end
 local FDJ = Addon.DJ
 
 local L = FDJ.L
@@ -17,15 +17,28 @@ Measure.LIST = {
     { id = "AP", label = "Attack Power", group = "off" },
     { id = "RAP", label = "Ranged Attack Power", group = "off" },
     { id = "SP", label = "Spell Damage", group = "off" },
+    -- damage for one school only ("Increases damage done by Fire spells..."): only counts for specs that cast it
+    { id = "SP_ARCANE", label = "Arcane Spell Damage", group = "off" },
+    { id = "SP_FIRE", label = "Fire Spell Damage", group = "off" },
+    { id = "SP_FROST", label = "Frost Spell Damage", group = "off" },
+    { id = "SP_SHADOW", label = "Shadow Spell Damage", group = "off" },
+    { id = "SP_NATURE", label = "Nature Spell Damage", group = "off" },
+    { id = "SP_HOLY", label = "Holy Spell Damage", group = "off" },
     { id = "HEAL", label = "Healing", group = "off" },
     { id = "DPS", label = "Weapon DPS", group = "off", pct = false },
+    -- the off-hand weapon, and a hunter's melee weapon, count for less than the main weapon
+    { id = "DPS_OFF", label = "Off Hand Weapon DPS", group = "off", pct = false },
+    { id = "DPS_MELEE", label = "Melee Weapon DPS", group = "off", pct = false },
     { id = "FAP", label = "Feral Attack Power", group = "off" },
     { id = "HIT", label = "Hit", group = "off", pct = true },
     { id = "CRIT", label = "Crit", group = "off", pct = true },
-    { id = "SPELLHIT", label = "Spell Hit", group = "off", pct = true },
-    { id = "SPELLCRIT", label = "Spell Crit", group = "off", pct = true },
     { id = "HASTE", label = "Haste", group = "off", pct = true },
+    -- faster melee and ranged attacks only (some enchants): worth what haste is, to specs that hit things
+    { id = "ATKSPEED", label = "Attack Speed", group = "off", pct = true },
+    { id = "EXPERTISE", label = "Expertise", group = "off", pct = true },
+    { id = "ARP", label = "Armour Penetration", group = "off" },
     { id = "MP5", label = "Mana per 5", group = "off" },
+    { id = "SPELLPEN", label = "Spell Penetration", group = "off" },
     { id = "ARMOR", label = "Armor", group = "def" },
     { id = "DEF", label = "Defense", group = "def" },
     { id = "DODGE", label = "Dodge", group = "def", pct = true },
@@ -49,15 +62,21 @@ local STAT_FIELDS = {
     { "HEALTH", false }, { "SPELL_HEALING", "HEAL" }, { "HEAL", "HEAL" }, { "SPELL_DAMAGE", "SP" }, { "SPELL_POWER", "SP" },
     { "CRIT", false }, { "HIT", false }, { "HASTE", false }, { "DEFENSE", "DEF" }, { "DODGE", false },
     { "PARRY", false }, { "BLOCK", false }, { "MANA_REGENERATION", "MP5" }, { "POWER_REGEN0", "MP5" },
+    { "ARMOR_PENETRATION", "ARP" }, { "EXPERTISE_RATING", "EXPERTISE", 10 },
     { "DAMAGE_PER_SECOND", "DPS" },
 }
 
 local EQUIP = {
-    { "critical strike with spells by ([%d%.]+)%%", "SPELLCRIT" },
+    -- on Forever hit and crit are one stat each, for spells and weapons alike
+    { "critical strike with spells by ([%d%.]+)%%", "CRIT" },
     { "critical strike.-by ([%d%.]+)%%", "CRIT" },
-    { "hit with spells by ([%d%.]+)%%", "SPELLHIT" },
+    { "hit with spells by ([%d%.]+)%%", "HIT" },
     { "chance to hit by ([%d%.]+)%%", "HIT" },
     { "haste by ([%d%.]+)%%", "HASTE" },
+    { "expertise by ([%d%.]+)%%", "EXPERTISE" },
+    { "ignore (%d+) of your opponent's armor", "ARP" },
+    { "armor penetration by (%d+)$", "ARP" },
+    { "armor penetration by (%d+)%.$", "ARP" },
     { "attack speed by ([%d%.]+)%%", "HASTE" },
     { "damage and healing done by magical spells and effects by up to (%d+)", "SP" },
     { "healing done by spells and effects by up to (%d+)", "HEAL" },
@@ -67,6 +86,7 @@ local EQUIP = {
     { "%+(%d+) attack power", "AP" },
     { "attack power by (%d+)", "AP" },
     { "(%d+) mana per 5 sec", "MP5" },
+    { "magical resistances of your spell targets by (%d+)", "SPELLPEN" },
     { "defense %+(%d+)", "DEF" },
     { "defense skill by (%d+)", "DEF" },
     { "dodge an attack by ([%d%.]+)%%", "DODGE" },
@@ -76,6 +96,7 @@ local EQUIP = {
 }
 
 local EQUIP_PREFIX = ITEM_SPELL_TRIGGER_ONEQUIP or "Equip:"
+local SCHOOLS = { arcane = "SP_ARCANE", fire = "SP_FIRE", frost = "SP_FROST", shadow = "SP_SHADOW", nature = "SP_NATURE", holy = "SP_HOLY" }
 
 local cache = {}
 
@@ -106,10 +127,17 @@ function Measure.Item(itemID)
     local ok, raw = pcall(get, link or ("item:" .. itemID))
     local stats, effects = {}, {}
     for key, value in pairs(ok and type(raw) == "table" and raw or {}) do
-        if type(value) == "number" then
+        -- spell damage for one school is its own stat, not general spell damage
+        local school
+        if type(value) == "number" and key:find("SPELL", 1, true) and not key:find("RESIST", 1, true) then
+            for word, id in pairs(SCHOOLS) do if key:find(word:upper(), 1, true) then school = id break end end
+        end
+        if school then
+            stats[school] = (stats[school] or 0) + value
+        elseif type(value) == "number" then
             for _, k in ipairs(STAT_FIELDS) do
                 if key:find(k[1], 1, true) then
-                    if k[2] then stats[k[2]] = (stats[k[2]] or 0) + value end
+                    if k[2] then stats[k[2]] = (stats[k[2]] or 0) + (k[3] and value / k[3] or value) end
                     break
                 end
             end
@@ -117,9 +145,39 @@ function Measure.Item(itemID)
     end
     local fromGame = {}
     for k in pairs(stats) do fromGame[k] = true end
-    for _, text in ipairs(equipLines(itemID)) do
+    local lines = equipLines(itemID)
+    local schoolLine, generalLine, vsLine, generalSP, vsAP = false, false, false, 0, 0
+    for _, text in ipairs(lines) do
         local lower, matched = text:lower(), false
-        for _, rule in ipairs(EQUIP) do
+        local word, n = lower:match("damage done by (%a+) spells and effects by up to (%d+)")
+        if word and SCHOOLS[word] then
+            local id = SCHOOLS[word]
+            if not fromGame[id] then stats[id] = (stats[id] or 0) + (tonumber(n) or 0) end
+            matched, schoolLine = true, true
+        end
+        -- a bonus against one kind of enemy is kept apart: it only counts if you choose that kind
+        if not matched then
+            local kind, num = lower:match("damage done to (%a+) by magical spells and effects by up to (%d+)")
+            if not kind then kind, num = lower:match("damage done to (%a+) by up to (%d+)") end
+            local stat = "SP_VS_"
+            if not kind then
+                num, kind = lower:match("attack power by (%d+) when fighting (%a+)")
+                if not kind then num, kind = lower:match("%+(%d+) attack power when fighting (%a+)") end
+                stat = "AP_VS_"
+            end
+            if kind then
+                if kind ~= "undead" and kind ~= "dragonkin" then kind = kind:gsub("s$", "") end
+                local id = stat .. kind:upper()
+                stats[id] = (stats[id] or 0) + (tonumber(num) or 0)
+                matched, vsLine = true, true
+                if stat == "AP_VS_" then vsAP = vsAP + (tonumber(num) or 0) end
+            end
+        end
+        if not matched and lower:find("damage and healing done by magical spells", 1, true) then
+            generalLine = true
+            generalSP = generalSP + (tonumber(lower:match("up to (%d+)")) or 0)
+        end
+        for _, rule in ipairs(matched and {} or EQUIP) do
             local n = lower:match(rule[1])
             if n then
                 matched = true
@@ -138,9 +196,21 @@ function Measure.Item(itemID)
         end
         if not matched then effects[#effects + 1] = text end
     end
+    -- the game can report one school's spell damage as general spell damage: with only school lines
+    -- on the item, that number isn't general spell damage
+    -- the game also adds one school's spell damage, or a bonus against one kind of enemy, into its
+    -- spell damage number: then the general "damage and healing" lines are the real figure
+    if (schoolLine or vsLine) and fromGame.SP then stats.SP = generalSP > 0 and generalSP or nil end
+    if vsAP > 0 and fromGame.AP and (stats.AP or 0) >= vsAP then
+        stats.AP = stats.AP - vsAP
+        if stats.AP <= 0 then stats.AP = nil end
+    end
     local _, _, _, loc = C_Item.GetItemInfoInstant(itemID)
     hit = { stats = stats, effects = effects, loc = loc }
-    cache[itemID] = hit
+    -- only keep it once the game has the whole item (its "Equip:" lines can arrive a moment later,
+    -- and an item read too early would miss its spell damage and the like for good)
+    local whole = #lines > 0 or not (C_Item.IsItemDataCachedByID) or C_Item.IsItemDataCachedByID(itemID)
+    if whole then cache[itemID] = hit end
     return hit
 end
 
@@ -149,8 +219,8 @@ local D = {
     agility = { AGI = 1, STR = 0.5, STA = 0.15, AP = 0.5, ARMOR = 0.005, DPS = 7, HIT = 12, CRIT = 11, HASTE = 7 },
     feral = { STR = 1, AGI = 1.1, STA = 0.2, AP = 0.5, FAP = 0.5, ARMOR = 0.01, HIT = 12, CRIT = 11 },
     ranged = { AGI = 1, INT = 0.15, STA = 0.1, RAP = 0.45, AP = 0.45, ARMOR = 0.005, DPS = 7, HIT = 11, CRIT = 11, HASTE = 6 },
-    caster = { SP = 1, INT = 0.25, SPI = 0.1, STA = 0.1, MP5 = 0.5, SPELLHIT = 10, SPELLCRIT = 8, HASTE = 6 },
-    healer = { HEAL = 1, SP = 1, INT = 0.6, SPI = 0.5, STA = 0.1, MP5 = 1.6, SPELLCRIT = 5, HASTE = 4 },
+    caster = { SP = 1, INT = 0.25, SPI = 0.1, STA = 0.1, MP5 = 0.5, HIT = 10, CRIT = 8, HASTE = 6 },
+    healer = { HEAL = 1, SP = 1, INT = 0.6, SPI = 0.5, STA = 0.1, MP5 = 1.6, CRIT = 5, HASTE = 4 },
     tank = { STA = 1, STR = 0.5, AGI = 0.7, ARMOR = 0.05, DEF = 1.5, DODGE = 12, PARRY = 10, BLOCK = 6, BLOCKVAL = 0.4, HIT = 6, CRIT = 3, AP = 0.15, DPS = 2 },
 }
 local SPEC_ROLE = {
@@ -162,7 +232,7 @@ local SPEC_ROLE = {
     SHAMAN = { elemental = "caster", enhancement = "melee", restoration = "healer" },
     MAGE = { arcane = "caster", fire = "caster", frost = "caster" },
     WARLOCK = { affliction = "caster", demonology = "caster", destruction = "caster" },
-    DRUID = { balance = "caster", feralcombat = "feral", restoration = "healer" },
+    DRUID = { balance = "caster", feralcombat = "feral", feralcat = "feral", feralbear = "bear", restoration = "healer" },
 }
 
 function Measure.Role(class, spec)
@@ -171,9 +241,119 @@ function Measure.Role(class, spec)
         or ((class == "WARRIOR" or class == "PALADIN") and "melee") or "caster"
 end
 
+-- WoWSims Forever 1.0.69. Rating weights here are per percentage point.
+-- Specs without an EP preset retain the class or role defaults.
+local SPEC = {
+    WARRIOR = {
+        -- "Pre-BiS - Fury" (dual wield, the sim's default)
+        fury = { STR = 2.2, AGI = 1.7, AP = 1, HIT = 16.9, CRIT = 31.64, HASTE = 17.6, DPS = 12.59, DPS_OFF = 2.66, ARP = 0.39,
+            EXPERTISE = 23.5 },
+        -- "Pre-BiS - Arms"; hit is its value below the 8% cap
+        arms = { STR = 2.2, AGI = 1.76, AP = 1, HIT = 50.3, CRIT = 32.48, HASTE = 12.9, DPS = 16.71, DPS_OFF = 0, ARP = 0.46,
+            EXPERTISE = 15.7 },
+        -- "Pre-BiS - Balanced" (the sim's default); block chance measures as nothing
+        protection = { STA = 1.15, STR = 0.63, AGI = 0.58, AP = 0.27, HIT = 0.4, CRIT = 6.02, HASTE = 2.6, DEF = 0.41,
+            BLOCKVAL = 0.8, DODGE = 1.32, PARRY = 1.95, ARMOR = 0.07, DPS = 1.38, EXPERTISE = 20.6, ARP = 0.11 },
+    },
+    ROGUE = {
+        -- "Assassination", "Combat Sinister" (the sim's default) and "Subtlety"
+        assassination = { STA = 0.01, AGI = 2.06, STR = 1.1, AP = 1, HIT = 28, CRIT = 28.28, HASTE = 19.3, SPELLPEN = 0.65,
+            DPS = 8.44, DPS_OFF = 4.16, EXPERTISE = 27.7, ARP = 0.4 },
+        combat = { STA = 0.01, AGI = 1.96, STR = 1.1, AP = 1, HIT = 24.2, CRIT = 23.8, HASTE = 17.2, SPELLPEN = 0.19,
+            DPS = 10.57, DPS_OFF = 2.93, EXPERTISE = 25.5, ARP = 0.41 },
+        subtlety = { STA = 0.01, AGI = 1.93, STR = 1.1, AP = 1, HIT = 21.2, CRIT = 22.82, HASTE = 14.3, SPELLPEN = 0.16,
+            DPS = 10.47, DPS_OFF = 2.27, EXPERTISE = 24.2, ARP = 0.33 },
+    },
+    HUNTER = {
+        -- attack power on gear is ranged attack power too, so its value here is the sim's two added up
+        -- "Turret" (the sim's Beast Mastery and Marksmanship builds shoot from range)
+        beastmastery = { AGI = 1, INT = 0.81, AP = 0.34, RAP = 0.34, HIT = 13.2, CRIT = 12.18, HASTE = 7.1, MP5 = 0.66,
+            DPS = 3.29, SPI = 0.21, ARP = 0.12 },
+        marksmanship = { AGI = 1, INT = 0.81, AP = 0.34, RAP = 0.34, HIT = 13.2, CRIT = 12.18, HASTE = 7.1, MP5 = 0.66,
+            DPS = 3.29, SPI = 0.21, ARP = 0.12 },
+        -- "Weave" (the sim's default, and its first Survival build): DPS is the ranged weapon
+        survival = { AGI = 1, STR = 0.22, INT = 0.44, AP = 0.39, RAP = 0.19, HIT = 14.3, CRIT = 11.62, HASTE = 5.2, MP5 = 0.1,
+            DPS = 1.63, DPS_MELEE = 2.93, SPI = 0.03, ARP = 0.14, EXPERTISE = 6.4 },
+    },
+    SHAMAN = {
+        -- "Pre-BiS"; hit is its value below the 8% cap
+        enhancement = { STR = 2.2, AGI = 1.54, INT = 2.21, AP = 1, HIT = 77, CRIT = 40.74, HASTE = 25.2, SP = 1.38,
+            SP_NATURE = 0.69, SP_FIRE = 0.69, SPELLPEN = 3.09, DPS = 14.44, SPI = 0.28, EXPERTISE = 50.2, ARP = 0.39 },
+        -- "Default"; hit is its value below the 17% cap
+        elemental = { INT = 0.19, SPI = 0.02, SP = 1, SP_NATURE = 0.69, SP_FIRE = 0.31, SPELLPEN = 1.81, HIT = 11.8,
+            CRIT = 8.54, HASTE = 12.3, MP5 = 0.04 },
+    },
+    PALADIN = {
+        -- "Unsealed Wrath" (the sim's default build); hit is its value 2% under the 8% cap
+        retribution = { STR = 2.4, AGI = 1.91, INT = 1.48, SP = 1.95, SP_HOLY = 1.59, SPELLPEN = 0.66, AP = 1, HIT = 77.6,
+            CRIT = 38.36, HASTE = 35.3, MP5 = 0.01, DPS = 14.14, ARP = 0.23, EXPERTISE = 54.5 },
+    },
+    DRUID = {
+        -- "Pre-BiS"
+        balance = { INT = 0.23, SPI = 0.02, SP = 1, SP_ARCANE = 0.62, SP_NATURE = 0.38, HIT = 11.5, CRIT = 10.08, HASTE = 10,
+            MP5 = 0.08 },
+        -- Separate Cat and Bear presets. The mixed Feral option follows Cat.
+        feralcombat = { STR = 0.6, AGI = 0.68, INT = 0.05, SPI = 0.02, AP = 0.24, FAP = 0.24, HIT = 5.75, CRIT = 7.42,
+            HASTE = 2.07, MP5 = 0.07, DPS = 2.17, ARP = 0.08, EXPERTISE = 5.5 },
+        feralcat = { STR = 0.6, AGI = 0.68, INT = 0.05, SPI = 0.02, AP = 0.24, FAP = 0.24, HIT = 5.75, CRIT = 7.42,
+            HASTE = 2.07, MP5 = 0.07, DPS = 2.17, ARP = 0.08, EXPERTISE = 5.5 },
+        feralbear = { STA = 1.11, STR = 0.46, AGI = 0.44, AP = 0.21, FAP = 0.21, HIT = 7.33, CRIT = 4.83, HASTE = 1.49,
+            DEF = 1.87, ARMOR = 0.2, DPS = 2.92, ARP = 0.07, EXPERTISE = 21.49, DODGE = 2.67 },
+    },
+    PRIEST = {
+        -- "Shadow"; haste loses a little damage on the sim's build
+        shadow = { INT = 0.26, SP = 1, SP_SHADOW = 1, SPELLPEN = 2.49, HIT = 12, CRIT = 13.86, HASTE = -0.9, MP5 = 0.01 },
+        -- "Holy Raid Healing" and "Disc Raid Healing"; spell damage and healing gear heals in full
+        holy = { HEAL = 1, SP = 1, CRIT = 3.22, HASTE = 4.8, INT = 0.3, SPI = 0.25, MP5 = 0.6 },
+        discipline = { HEAL = 1, SP = 1, CRIT = 6.72, HASTE = 1, INT = 0.2, SPI = 0.1, MP5 = 0.19 },
+    },
+    -- no published weights: the other casters' numbers, with each spec's own school
+    MAGE = {
+        arcane = { INT = 0.25, SPI = 0.02, SP = 1, SP_ARCANE = 1, HIT = 12, CRIT = 11, HASTE = 8, MP5 = 0.1 },
+        fire = { INT = 0.25, SPI = 0.02, SP = 1, SP_FIRE = 1, HIT = 12, CRIT = 11, HASTE = 8, MP5 = 0.1 },
+        frost = { INT = 0.25, SPI = 0.02, SP = 1, SP_FROST = 1, HIT = 12, CRIT = 11, HASTE = 8, MP5 = 0.1 },
+    },
+    WARLOCK = {
+        affliction = { INT = 0.2, SPI = 0.02, SP = 1, SP_SHADOW = 1, HIT = 12, CRIT = 9, HASTE = 8, MP5 = 0.05 },
+        demonology = { INT = 0.2, SPI = 0.02, SP = 1, SP_SHADOW = 1, HIT = 12, CRIT = 10, HASTE = 8, MP5 = 0.05 },
+        destruction = { INT = 0.2, SPI = 0.02, SP = 1, SP_SHADOW = 1, SP_FIRE = 0.5, HIT = 12, CRIT = 11, HASTE = 8, MP5 = 0.05 },
+    },
+}
+
+-- the stats the Gear Score panel lists for each kind of spec, in this order: the main stat and
+-- stamina first, then what matters for the role (tanks see their armor and avoidance)
+local SHOW = {
+    caster = { "INT", "STA", "SP", "SCHOOL", "HIT", "CRIT", "HASTE", "SPI", "MP5" },
+    healer = { "INT", "STA", "HEAL", "CRIT", "HASTE", "SPI", "MP5" },
+    melee = { "STR", "STA", "AGI", "AP", "HIT", "CRIT", "HASTE", "DPS" },
+    agility = { "AGI", "STA", "STR", "AP", "HIT", "CRIT", "HASTE", "DPS" },
+    feral = { "AGI", "STA", "STR", "AP", "FAP", "HIT", "CRIT", "HASTE" },
+    bear = { "STA", "AGI", "STR", "ARMOR", "DEF", "DODGE", "AP", "FAP", "HIT", "CRIT" },
+    ranged = { "AGI", "STA", "INT", "RAP", "AP", "HIT", "CRIT", "HASTE", "DPS" },
+    tank = { "STA", "STR", "AGI", "ARMOR", "DEF", "DODGE", "PARRY", "BLOCK", "BLOCKVAL", "HIT" },
+}
+function Measure.ShowStats(class, spec, weights)
+    local role = Measure.Role(class, spec)
+    if class == "PALADIN" and spec == "protection" then role = "tank" end
+    local list = SHOW[role] or SHOW.caster
+    local out = {}
+    for _, id in ipairs(list) do
+        if id == "SCHOOL" then
+            -- the spell schools this spec casts
+            for _, s in ipairs(Measure.LIST) do
+                if s.id:find("^SP_") and not s.id:find("_VS_") and (weights and (weights[s.id] or 0) > 0) then out[#out + 1] = s.id end
+            end
+        else
+            out[#out + 1] = id
+        end
+    end
+    return out
+end
+
 function Measure.Defaults(class, spec)
     local out = {}
-    for k, v in pairs(D[Measure.Role(class, spec)] or D.caster) do out[k] = v end
+    local own = SPEC[class or ""] and SPEC[class][spec or ""]
+    for k, v in pairs(own or D[Measure.Role(class, spec)] or D.caster) do out[k] = v end
     return out
 end
 
@@ -188,12 +368,113 @@ local function myClass()
     return c
 end
 
+-- how much one school's spell damage is worth next to general spell damage, for the specs that cast it
+local SCHOOL_SHARE = {
+    MAGE = { arcane = { SP_ARCANE = 1 }, fire = { SP_FIRE = 1 }, frost = { SP_FROST = 1 } },
+    WARLOCK = { affliction = { SP_SHADOW = 1 }, demonology = { SP_SHADOW = 1 }, destruction = { SP_SHADOW = 1, SP_FIRE = 0.5 } },
+    PRIEST = { shadow = { SP_SHADOW = 1 } },
+    DRUID = { balance = { SP_ARCANE = 0.62, SP_NATURE = 0.38 } },
+    SHAMAN = { elemental = { SP_NATURE = 0.69, SP_FIRE = 0.31 }, enhancement = { SP_NATURE = 0.5, SP_FIRE = 0.5 } },
+}
+local function withSchools(w, class, spec)
+    -- on Forever hit and crit are one stat each, for spells and weapons alike; weights saved
+    -- before had separate spell hit and spell crit, which now count as hit and crit
+    if w.SPELLCRIT or w.SPELLHIT then
+        local copy = {}
+        for k, v in pairs(w) do copy[k] = v end
+        copy.CRIT = math.max(copy.CRIT or 0, copy.SPELLCRIT or 0)
+        copy.HIT = math.max(copy.HIT or 0, copy.SPELLHIT or 0)
+        copy.SPELLCRIT, copy.SPELLHIT = nil, nil
+        w = copy
+    end
+    local share = SCHOOL_SHARE[class or ""] and SCHOOL_SHARE[class][spec or ""]
+    -- the enemy kind picked in the settings: bonuses against it count like the normal stat
+    local vs = Gear.Options and Gear.Options().vsType
+    if vs then
+        local extra = {}
+        if w.SP then extra["SP_VS_" .. vs] = w.SP end
+        if w.AP then extra["AP_VS_" .. vs] = w.AP end
+        local copy = {}
+        for k, v in pairs(w) do copy[k] = v end
+        for k, v in pairs(extra) do if copy[k] == nil then copy[k] = v end end
+        w = copy
+    end
+    if not share or not w.SP then return w end
+    local out
+    for id, f in pairs(share) do
+        if w[id] == nil then
+            out = out or {}
+            out[id] = w.SP * f
+        end
+    end
+    if not out then return w end
+    for k, v in pairs(w) do if out[k] == nil then out[k] = v end end
+    return out
+end
+
+-- Hit stops helping at the cap (WoWSims Forever: 17% for spells, 8% for melee). Your current hit
+-- comes from the game (gear and talents); once you're at the cap hit is worth nothing, and close to
+-- it, less. Only for your own character, since the game can't tell us another one's hit.
+local SPELL_CAP, MELEE_CAP = 17, 8
+local function num(v) return type(v) == "number" and not (issecretvalue and issecretvalue(v)) and v or 0 end
+local function currentHit(spell)
+    local rating = spell and CR_HIT_SPELL or CR_HIT_MELEE
+    local fromRating = (GetCombatRatingBonus and rating) and num(GetCombatRatingBonus(rating)) or 0
+    local other = spell and (GetSpellHitModifier and num(GetSpellHitModifier()) or 0) or (GetHitModifier and num(GetHitModifier()) or 0)
+    return fromRating + other
+end
+-- "Hit cap first": below the cap, 1% hit is worth twice the best other rating stat (crit, haste,
+-- dodge...), so hit wins over everything until you reach it. WoWSims Forever has no raid buffs or
+-- debuffs that give hit, so only gear and talents count toward it.
+local RATING_STATS = { "HIT", "CRIT", "HASTE", "DODGE", "PARRY", "EXPERTISE" }
+local function withHitCap(w, class)
+    if class ~= myClass() then return w end
+    local caster = (w.SP or w.HEAL) and not w.AP
+    local room = (caster and SPELL_CAP or MELEE_CAP) - currentHit(caster)
+    local first = Gear.Options and Gear.Options().hitFirst and w.HIT and room > 0
+    if room >= 2 and not first then return w end
+    local copy = {}
+    for k, v in pairs(w) do copy[k] = v end
+    if copy.HIT then
+        if first then
+            local best = 0
+            for _, k in ipairs(RATING_STATS) do best = math.max(best, copy[k] or 0) end
+            copy.HIT = best * 2
+        end
+        if room < 2 then copy.HIT = copy.HIT * math.max(0, room) / 2 end
+    end
+    return copy
+end
+Measure.HitCap = function(caster) return caster and SPELL_CAP or MELEE_CAP end
+Measure.CurrentHit = currentHit
+
+-- the values as set (for the Weights window and exports), without the school split or hit cap
+function Measure.RawStatValues(class, spec)
+    class = class or myClass()
+    spec = spec or Gear.SpecOf()
+    local mine = saved()[class .. ":" .. tostring(spec)] or (spec == "feralcat" and saved()[class .. ":feralcombat"]) or nil
+    if type(mine) == "table" and next(mine) then return mine, true end
+    return Measure.Defaults(class, spec), false
+end
+
+-- which class a set of weights is for (a hunter's weapons are valued differently)
+local weightClass = setmetatable({}, { __mode = "k" })
+function Measure.WeightClass(weights) return weights and weightClass[weights] or myClass() end
+
 function Measure.StatValues(class, spec)
     class = class or myClass()
     spec = spec or Gear.SpecOf()
-    local mine = saved()[class .. ":" .. tostring(spec)]
-    if type(mine) == "table" and next(mine) then return mine, true end
-    return Measure.Defaults(class, spec), false
+    local mine = saved()[class .. ":" .. tostring(spec)] or (spec == "feralcat" and saved()[class .. ":feralcombat"]) or nil
+    local custom = type(mine) == "table" and next(mine) ~= nil
+    local w = withHitCap(withSchools(custom and mine or Measure.Defaults(class, spec), class, spec), class)
+    if w.ATKSPEED == nil and w.HASTE and (w.AP or w.RAP or w.FAP) then
+        local copy = {}
+        for k, v in pairs(w) do copy[k] = v end
+        copy.ATKSPEED = w.HASTE
+        w = copy
+    end
+    weightClass[w] = class
+    return w, custom
 end
 
 function Measure.SetStatValue(id, value, class, spec)
@@ -227,15 +508,20 @@ local WEIGHT_KEYS = {
     blockrating = "BLOCK", block = "BLOCK", blockvalue = "BLOCKVAL",
     fireresist = "FIRE", natureresist = "NATURE", frostresist = "FROST", shadowresist = "SHADOW", arcaneresist = "ARCANE",
 }
+WEIGHT_KEYS.offhanddps = "DPS_OFF"
+WEIGHT_KEYS.spellpenetration = "SPELLPEN"
+WEIGHT_KEYS.spellpiercing = "SPELLPEN"
 for _, s in ipairs(Measure.LIST) do
     WEIGHT_KEYS[s.id:lower()] = s.id
+    -- (ids are looked up with everything but letters taken out, like every other key)
+    WEIGHT_KEYS[(s.id:lower():gsub("[^%a]", ""))] = s.id
     WEIGHT_KEYS[s.label:lower():gsub("[^%a]", "")] = s.id
 end
 
 local WEIGHT_OUT = {
     STR = "Strength", AGI = "Agility", STA = "Stamina", INT = "Intellect", SPI = "Spirit", AP = "Ap", RAP = "Rap",
     SP = "SpellDamage", HEAL = "Healing", DPS = "Dps", HIT = "Hit", CRIT = "Crit", HASTE = "Haste", MP5 = "Mp5",
-    SPELLHIT = "SpellHit", SPELLCRIT = "SpellCrit", FAP = "FeralAp",
+    SPELLHIT = "SpellHit", SPELLCRIT = "SpellCrit", FAP = "FeralAp", DPS_OFF = "OffHandDps", SPELLPEN = "SpellPenetration",
     ARMOR = "Armor", DEF = "Defense", DODGE = "Dodge", PARRY = "Parry", BLOCK = "Block", BLOCKVAL = "BlockValue",
     FIRE = "FireResist", NATURE = "NatureResist", FROST = "FrostResist", SHADOW = "ShadowResist", ARCANE = "ArcaneResist",
 }
@@ -265,7 +551,7 @@ end
 function Measure.ToText(class, spec)
     class = class or myClass()
     spec = spec or Gear.SpecOf()
-    local w = Measure.StatValues(class, spec)
+    local w = Measure.RawStatValues(class, spec)
     local parts = {}
     for _, s in ipairs(Measure.LIST) do
         if w[s.id] then parts[#parts + 1] = ("%s=%s"):format(WEIGHT_OUT[s.id] or s.id, tostring(w[s.id])) end
@@ -280,21 +566,55 @@ end
 local SLOTS = { 1, 2, 3, 15, 5, 9, 10, 6, 7, 8, 11, 12, 13, 14, 16, 17, 18, 19 }
 Measure.SLOTS = SLOTS
 
-function Measure.Sum(set)
+-- which weight a weapon's DPS counts under, by the slot it is worn in: the main weapon is "DPS"
+-- (a hunter's is the ranged one), the off hand "DPS_OFF", a hunter's melee weapon "DPS_MELEE"
+local MELEE_LOC = { INVTYPE_WEAPON = true, INVTYPE_2HWEAPON = true, INVTYPE_WEAPONMAINHAND = true }
+local RANGED_LOC = { INVTYPE_RANGED = true, INVTYPE_RANGEDRIGHT = true, INVTYPE_THROWN = true }
+function Measure.DpsStat(slot, class)
+    if class == "HUNTER" then
+        return slot == 18 and "DPS" or (slot == 16 and "DPS_MELEE") or nil
+    end
+    return slot == 16 and "DPS" or (slot == 17 and "DPS_OFF") or nil
+end
+local function dpsStatForLoc(loc, class)
+    if RANGED_LOC[loc] then return Measure.DpsStat(18, class) end
+    if MELEE_LOC[loc] then return Measure.DpsStat(16, class) end
+    if loc == "INVTYPE_WEAPONOFFHAND" then return Measure.DpsStat(17, class) end
+    return nil
+end
+
+-- enchants: { [slot] = enchant } adds each one's stats to the slot's item
+function Measure.Sum(set, class, enchants)
     local total, effects, missing = {}, {}, 0
     local mh = set[16] and Measure.Item(set[16])
     local isTwoHander = mh and mh.loc == "INVTYPE_2HWEAPON"
-    local _, class = UnitClass("player")
-    local dpsSlot = class == "HUNTER" and 18 or 16
+    class = class or select(2, UnitClass("player"))
+    local Ench = Gear.Enchants
     for _, slot in ipairs(SLOTS) do
         local id = set[slot]
         if id and not (slot == 17 and isTwoHander) then
             local item = Measure.Item(id)
             if item then
+                local dps = Measure.DpsStat(slot, class)
                 for k, v in pairs(item.stats) do
-                    if k ~= "DPS" or slot == dpsSlot then total[k] = (total[k] or 0) + v end
+                    if k ~= "DPS" then
+                        total[k] = (total[k] or 0) + v
+                    elseif dps then
+                        total[dps] = (total[dps] or 0) + v
+                    end
                 end
                 for _, e in ipairs(item.effects) do effects[#effects + 1] = e end
+                local row = enchants and enchants[slot]
+                if row and Ench then
+                    for k, v in pairs(Ench.Stats(row, id)) do
+                        if k ~= "DPS" then
+                            total[k] = (total[k] or 0) + v
+                        elseif dps then
+                            total[dps] = (total[dps] or 0) + v
+                        end
+                    end
+                    if row.text then effects[#effects + 1] = row.text end
+                end
             else
                 missing = missing + 1
             end
@@ -309,10 +629,18 @@ function Measure.Value(total, weights)
     return s
 end
 
+-- an item's worth on its own: its weapon DPS counts as the slot it normally goes in would
 function Measure.ItemValue(itemID, weights)
     local item = Measure.Item(itemID)
     if not item then return nil end
-    return Measure.Value(item.stats, weights or Measure.StatValues())
+    weights = weights or Measure.StatValues()
+    local value = Measure.Value(item.stats, weights)
+    local dps = item.stats.DPS
+    if dps then
+        local as = dpsStatForLoc(item.loc, Measure.WeightClass(weights))
+        value = value - dps * (weights.DPS or 0) + dps * (as and weights[as] or 0)
+    end
+    return value
 end
 
 function Measure.Worn(unit)
@@ -324,37 +652,104 @@ function Measure.Worn(unit)
     return set
 end
 
+-- the planned set, and the enchant on each of its slots: the one planned, or for a slot that
+-- keeps what you wear (nothing planned, or the planned item is the one equipped) the one on it now
 function Measure.PlannedSet(charKey, keepWorn)
-    local set = {}
+    local set, enchants = {}, {}
+    local Ench = Gear.Enchants
     for _, g in ipairs(Gear.GROUPS) do
-        local picks = Gear.ItemsIn(g, charKey)
         for i, slot in ipairs(g.slots) do
-            local id = picks[i]
-            if not id and keepWorn then id = GetInventoryItemID("player", slot) end
+            local id = Gear.SlotPick and Gear.SlotPick(g, i, charKey) or Gear.ItemsIn(g, charKey)[i]
+            local worn = keepWorn and GetInventoryItemID("player", slot) or nil
+            local row = id and Ench and Ench.Planned(g, i, charKey) or nil
+            if not row and Ench and worn and (not id or id == worn) then row = Ench.Worn(slot) end
+            if not id then id = worn end
             set[slot] = id
+            enchants[slot] = row
         end
     end
-    return set
+    return set, enchants
 end
 
-function Measure.GearScore(set, weights)
-    local total, _, missing = Measure.Sum(set)
+function Measure.WornEnchants(unit)
+    local out = {}
+    local Ench = Gear.Enchants
+    if not Ench then return out end
+    for _, slot in ipairs(SLOTS) do out[slot] = Ench.Worn(slot, unit) end
+    return out
+end
+
+function Measure.GearScore(set, weights, class, enchants)
+    local total, _, missing = Measure.Sum(set, class, enchants)
     return math.floor(Measure.Value(total, weights) + 0.5), missing
 end
 
 local scores = {}
 local queue, inspecting, lastAsk = nil, nil, 0
 
-local function avgItemLevel(set)
-    local sum, n = 0, 0
+-- The tooltip's gear score is the familiar GearScore number: item level and
+-- quality per slot, weighted by slot. It's the same scale for every class and
+-- spec, so a tank's armour or a big two-hander no longer inflates it.
+local SLOT_MOD = {
+    INVTYPE_HEAD = 1, INVTYPE_CHEST = 1, INVTYPE_ROBE = 1, INVTYPE_LEGS = 1,
+    INVTYPE_SHOULDER = 0.75, INVTYPE_WAIST = 0.75, INVTYPE_FEET = 0.75, INVTYPE_HAND = 0.75,
+    INVTYPE_NECK = 0.5625, INVTYPE_WRIST = 0.5625, INVTYPE_FINGER = 0.5625, INVTYPE_CLOAK = 0.5625, INVTYPE_TRINKET = 0.5625,
+    INVTYPE_2HWEAPON = 2, INVTYPE_WEAPON = 1, INVTYPE_WEAPONMAINHAND = 1, INVTYPE_WEAPONOFFHAND = 1,
+    INVTYPE_SHIELD = 1, INVTYPE_HOLDABLE = 1,
+    INVTYPE_RANGED = 0.3164, INVTYPE_RANGEDRIGHT = 0.3164, INVTYPE_THROWN = 0.3164, INVTYPE_RELIC = 0.3164,
+}
+local HUNTER_WEAPON = { INVTYPE_2HWEAPON = true, INVTYPE_WEAPON = true, INVTYPE_WEAPONMAINHAND = true, INVTYPE_WEAPONOFFHAND = true, INVTYPE_SHIELD = true, INVTYPE_HOLDABLE = true }
+local HUNTER_RANGED = { INVTYPE_RANGED = true, INVTYPE_RANGEDRIGHT = true, INVTYPE_THROWN = true }
+local LOW = { [4] = { 26, 1.2 }, [3] = { 0.75, 1.8 }, [2] = { 8, 2 } }
+local SKIP = { [4] = true, [19] = true } -- shirt and tabard
+
+local function itemScore(id, class)
+    local _, _, rarity, ilvl, _, _, _, _, loc = C_Item.GetItemInfo(id)
+    if not rarity or not ilvl then return nil end
+    local mod = SLOT_MOD[loc or ""]
+    if not mod then return 0, ilvl end
+    local scale = 1.8618
+    if rarity == 5 then scale, rarity = scale * 1.3, 4
+    elseif rarity <= 1 then scale, rarity = scale * 0.005, 2
+    elseif rarity > 5 then rarity = 3 end
+    if class == "HUNTER" then
+        if HUNTER_WEAPON[loc] then mod = mod * 0.3164 elseif HUNTER_RANGED[loc] then mod = mod * 5.3224 end
+    end
+    local f = LOW[rarity]
+    local score = math.floor(((ilvl - f[1]) / f[2]) * mod * scale)
+    return math.max(0, score), ilvl
+end
+
+function Measure.TooltipScore(set, class)
+    local total, sum, n, missing = 0, 0, 0, 0
+    local twoHander = false
+    -- a two-hander in the main hand: whatever is in the off hand can't be worn with it
+    local mainLoc = set[16] and select(4, C_Item.GetItemInfoInstant(set[16]))
+    local skipOff = mainLoc == "INVTYPE_2HWEAPON"
     for _, slot in ipairs(SLOTS) do
         local id = set[slot]
-        if id then
-            local _, _, _, ilvl = C_Item.GetItemInfo(id)
-            if ilvl then sum, n = sum + ilvl, n + 1 end
+        if slot == 17 and skipOff then id = nil end
+        if id and not SKIP[slot] then
+            local score, ilvl = itemScore(id, class)
+            if score then
+                total = total + score
+                sum, n = sum + ilvl, n + 1
+                if slot == 16 then
+                    local _, _, _, _, _, _, _, _, loc = C_Item.GetItemInfo(id)
+                    twoHander = loc == "INVTYPE_2HWEAPON"
+                end
+            else
+                C_Item.RequestLoadItemDataByID(id)
+                missing = missing + 1
+            end
         end
     end
-    return n > 0 and math.floor(sum / n + 0.5) or nil
+    -- a two-hander fills both hands, so it counts twice in the average item level
+    if twoHander and (skipOff or not set[17]) then
+        local _, _, _, ilvl = C_Item.GetItemInfo(set[16])
+        if ilvl then sum, n = sum + ilvl, n + 1 end
+    end
+    return total, n > 0 and math.floor(sum / n + 0.5) or nil, missing
 end
 
 local function specOfUnit(unit, class)
@@ -368,7 +763,7 @@ local function readGear(unit)
     local set = {}
     for _, slot in ipairs(SLOTS) do
         local link = GetInventoryItemLink(unit, slot)
-        local id = link and not FDJ.Secret(link) and tonumber(link:match("item:(%d+)"))
+        local id = not FDJ.Secret(link) and link and tonumber(link:match("item:(%d+)"))
         if id then set[slot] = id end
     end
     if not next(set) then return nil end
@@ -376,8 +771,8 @@ local function readGear(unit)
 end
 
 local function scoreGear(gear)
-    local score, missing = Measure.GearScore(gear.set, Measure.StatValues(gear.class, gear.spec))
-    return score, avgItemLevel(gear.set), missing
+    local score, ilvl, missing = Measure.TooltipScore(gear.set, gear.class)
+    return score, ilvl, missing
 end
 
 local function measure(unit)
@@ -386,53 +781,169 @@ local function measure(unit)
     return scoreGear(gear)
 end
 
-local function addLine(tooltip, data)
-    if not data or not data.score then return end
+local function lineText(data, ilvl)
     local text = L.BIS_GS_LINE:format(FDJ.Paint("amber", tostring(data.score)))
-    if data.ilvl then text = text .. FDJ.Paint("dim", "  ·  ") .. L.BIS_ILVL_LINE:format(data.ilvl) end
-    tooltip:AddLine(text, 0.85, 0.87, 0.9)
+    if ilvl and data.ilvl then text = text .. FDJ.Paint("dim", "  ·  ") .. L.BIS_ILVL_LINE:format(data.ilvl) end
+    return text
+end
+-- another addon (EllesmereUI and the like) already showing an item level line on unit tooltips:
+-- then the gear score line leaves its own item level out, so it never shows twice
+local ILVL_PREFIX = (type(ITEM_LEVEL) == "string" and ITEM_LEVEL:match("^(.-)%s*%%d")) or "Item Level"
+local ILVL_PLAIN = "Item Level"
+local ellesmere
+local function ellesmereLoaded()
+    if ellesmere ~= nil then return ellesmere end
+    ellesmere = false
+    local count = (C_AddOns and C_AddOns.GetNumAddOns and C_AddOns.GetNumAddOns()) or (GetNumAddOns and GetNumAddOns()) or 0
+    for i = 1, count do
+        local name = (C_AddOns and C_AddOns.GetAddOnInfo and C_AddOns.GetAddOnInfo(i)) or (GetAddOnInfo and GetAddOnInfo(i))
+        local loaded = (C_AddOns and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded(i)) or (IsAddOnLoaded and IsAddOnLoaded(i))
+        if type(name) == "string" and name:lower():find("^ellesmere") and loaded then ellesmere = true break end
+    end
+    return ellesmere
+end
+-- the gear score line already on this tooltip, if there is one
+local GS_PREFIX = (L.BIS_GS_LINE:match("^(.-)%%s") or L.BIS_GS_LINE)
+local function existingLine(tooltip)
+    local name = tooltip:GetName()
+    if not name then return nil end
+    for i = 1, tooltip:NumLines() or 0 do
+        local fs = _G[name .. "TextLeft" .. i]
+        local t = fs and fs:GetText()
+        if type(t) == "string" and not FDJ.Secret(t) and t:find(GS_PREFIX, 1, true) == 1 then return fs end
+    end
+end
+local function otherItemLevel(tooltip)
+    local name = tooltip:GetName()
+    if not name then return false end
+    for i = 1, tooltip:NumLines() or 0 do
+        local fs = _G[name .. "TextLeft" .. i]
+        local t = fs and fs:GetText()
+        if type(t) == "string" and not FDJ.Secret(t) and t:find(GS_PREFIX, 1, true) ~= 1 then
+            t = t:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+            if t:find(ILVL_PREFIX, 1, true) == 1 or t:find(ILVL_PLAIN, 1, true) == 1 then return true end
+        end
+    end
+    return false
+end
+-- keep the gear score line last: when another addon adds a line after ours, everything below
+-- ours moves up one and ours goes to the bottom (texts and colours are moved, the line count stays)
+local function keepLast(tooltip)
+    if InCombatLockdown() or not tooltip.fcGS then return end
+    local name = tooltip:GetName()
+    local n = tooltip:NumLines() or 0
+    if not name or n < 2 then return end
+    local at
+    for i = 1, n do
+        local fs = _G[name .. "TextLeft" .. i]
+        local t = fs and fs:GetText()
+        if type(t) == "string" and not FDJ.Secret(t) and t:find(GS_PREFIX, 1, true) == 1 then at = i break end
+    end
+    if not at or at == n then return end
+    local L0, R0 = _G[name .. "TextLeft" .. at], _G[name .. "TextRight" .. at]
+    local ours, r, g, b = L0:GetText(), L0:GetTextColor()
+    for i = at, n - 1 do
+        local L1, R1 = _G[name .. "TextLeft" .. i], _G[name .. "TextRight" .. i]
+        local L2, R2 = _G[name .. "TextLeft" .. (i + 1)], _G[name .. "TextRight" .. (i + 1)]
+        if not (L1 and L2) then return end
+        local lt = L2:GetText()
+        if type(lt) == "string" and FDJ.Secret(lt) then return end
+        L1:SetText(lt) L1:SetTextColor(L2:GetTextColor())
+        if R1 and R2 then
+            local rt = R2:GetText()
+            if type(rt) == "string" and FDJ.Secret(rt) then return end
+            R1:SetText(rt) R1:SetTextColor(R2:GetTextColor())
+            R1:SetShown(R2:IsShown())
+        end
+    end
+    local Ln, Rn = _G[name .. "TextLeft" .. n], _G[name .. "TextRight" .. n]
+    Ln:SetText(ours) Ln:SetTextColor(r, g, b)
+    if Rn then Rn:SetText("") Rn:Hide() end
+end
+local lastHooked = {}
+local function hookLast(tooltip)
+    if lastHooked[tooltip] or not hooksecurefunc then return end
+    lastHooked[tooltip] = true
+    -- other addons call Show after adding their lines, so check then
+    hooksecurefunc(tooltip, "Show", function(self) pcall(keepLast, self) end)
+    if tooltip.HookScript then tooltip:HookScript("OnTooltipCleared", function(self) self.fcGS = nil end) end
 end
 
-local function unitToken(guid)
-    for _, u in ipairs({ "mouseover", "target", "focus", "player" }) do
-        if UnitExists(u) then
-            local g = UnitGUID(u)
-            if g and not FDJ.Secret(g) and g == guid then return u end
+-- one gear score line per tooltip: a fresh score replaces the old one instead of adding a second
+local function addLine(tooltip, data)
+    hookLast(tooltip)
+    tooltip.fcGS = true
+    if not data or not data.score then return end
+    -- in combat unit tooltips carry protected text, so they're never read: just add the line
+    -- (no inspects happen in combat either, so nothing arrives to replace it)
+    if not InCombatLockdown() then
+        local own = not otherItemLevel(tooltip)
+        local fs = existingLine(tooltip)
+        if fs then fs:SetText(lineText(data, own)) keepLast(tooltip) return end
+        tooltip:AddLine(lineText(data, own), 0.85, 0.87, 0.9)
+        -- another addon may add its item level line just after ours: look again a moment later
+        if own and C_Timer then
+            C_Timer.After(0, function()
+                if InCombatLockdown() or not tooltip:IsShown() or not otherItemLevel(tooltip) then return end
+                local line = existingLine(tooltip)
+                if line then line:SetText(lineText(data, false)) keepLast(tooltip) tooltip:Show() end
+            end)
         end
+        return
+    end
+    tooltip:AddLine(lineText(data, not ellesmereLoaded()), 0.85, 0.87, 0.9)
+end
+
+-- Prefer a unit token that stays valid after the mouse moves away (target,
+-- focus, group), so the inspect answer can still be read; mouseover last.
+local function unitToken(guid)
+    local function same(u)
+        if not UnitExists(u) then return false end
+        local g = UnitGUID(u)
+        return not FDJ.Secret(g) and g and g == guid
+    end
+    for _, u in ipairs({ "target", "focus", "player" }) do
+        if same(u) then return u end
     end
     if IsInGroup() then
         local prefix = IsInRaid() and "raid" or "party"
         for i = 1, (IsInRaid() and 40 or 4) do
-            local u = prefix .. i
-            if UnitExists(u) then
-            local g = UnitGUID(u)
-            if g and not FDJ.Secret(g) and g == guid then return u end
-        end
+            if same(prefix .. i) then return prefix .. i end
         end
     end
+    if same("mouseover") then return "mouseover" end
 end
 
-local function tooltipUnit(tooltip)
+-- raid and party frames (EllesmereUI's, for one) can show players on a tooltip of their own
+-- rather than GameTooltip, so the score goes on whichever tooltip is showing the player
+local liveTip = GameTooltip
+local function tooltipUnit(tooltip, data)
+    if not (tooltip and tooltip.GetUnit) then return nil end
     local _, unit = tooltip:GetUnit()
-    if unit == nil then return nil end
-    if FDJ.Secret(unit) then
-        return UnitExists("mouseover") and "mouseover" or nil
+    if type(unit) == "string" and not FDJ.Secret(unit) and UnitExists(unit) then return unit end
+    local guid = data and data.guid
+    if type(guid) == "string" and not FDJ.Secret(guid) then
+        local u = unitToken(guid)
+        if u then return u end
     end
-    return unit
+    return UnitExists("mouseover") and "mouseover" or nil
 end
 
 local function store(guid, gear, tries)
     local score, ilvl, missing = scoreGear(gear)
-    if missing > 0 and (tries or 0) < 5 then
-        C_Timer.After(0.6, function() store(guid, gear, (tries or 0) + 1) end)
+    if missing > 0 and (tries or 0) < 8 then
+        C_Timer.After(0.5, function() store(guid, gear, (tries or 0) + 1) end)
         return
     end
     scores[guid] = { score = score, ilvl = ilvl, t = GetTime() }
-    local tipUnit = tooltipUnit(GameTooltip)
+    -- in combat the tooltip can't be read, so a late answer would add a second line; it shows next hover
+    if InCombatLockdown() then return end
+    local tip = liveTip
+    local tipUnit = tip and tip:IsShown() and tooltipUnit(tip)
     local tipGuid = tipUnit and UnitGUID(tipUnit)
-    if tipGuid and not FDJ.Secret(tipGuid) and tipGuid == guid and GameTooltip:IsShown() then
-        addLine(GameTooltip, scores[guid])
-        GameTooltip:Show()
+    if not FDJ.Secret(tipGuid) and tipGuid and tipGuid == guid and scores[guid].score then
+        addLine(tip, scores[guid])
+        tip:Show()
     end
 end
 
@@ -447,29 +958,53 @@ local function canAsk(unit)
     return GetTime() - lastAsk > 1.5
 end
 
-local function unitTooltip(tooltip)
-    if tooltip ~= GameTooltip or not (Gear.Enabled() and Gear.Options().gearScore) then return end
-    local unit = tooltipUnit(tooltip)
+local retrying = false
+local unitTooltip
+function unitTooltip(tooltip, data)
+    if not (Gear.Enabled() and Gear.Options().gearScore) then return end
+    if not tooltip or tooltip == ItemRefTooltip or (tooltip.IsForbidden and tooltip:IsForbidden()) then return end
+    local unit = tooltipUnit(tooltip, data)
     if not unit or not UnitIsPlayer(unit) or not UnitIsFriend("player", unit) then return end
     local guid = UnitGUID(unit)
-    if not guid or FDJ.Secret(guid) then return end
+    if FDJ.Secret(guid) or not guid then return end
     if UnitIsUnit(unit, "player") then
         if not scores[guid] or scores[guid].stale then
             local score, ilvl = measure("player")
             scores[guid] = { score = score, ilvl = ilvl, t = GetTime() }
         end
     end
-    local data = scores[guid]
-    if data then addLine(tooltip, data) end
-    if (not data or GetTime() - data.t > 300) and not UnitIsUnit(unit, "player") and canAsk(unit) then
-        lastAsk = GetTime()
-        inspecting = guid
-        NotifyInspect(unit)
+    liveTip = tooltip
+    local known = scores[guid]
+    if known then addLine(tooltip, known) end
+    -- out of combat, hovering someone (in the world or on a unit frame) re-checks their gear once
+    -- the score is more than a few seconds old, so a gear change shows up the next time you hover
+    -- gear changes mark scores stale (UNIT_INVENTORY_CHANGED), so a minute between re-checks is plenty
+    if (not known or known.stale or GetTime() - known.t > 60) and not UnitIsUnit(unit, "player") then
+        local asking = unitToken(guid) or unit
+        if canAsk(asking) then
+            lastAsk = GetTime()
+            inspecting = guid
+            NotifyInspect(asking)
+        elseif not retrying and not InCombatLockdown() and GetTime() - lastAsk <= 1.5 then
+            -- asked too recently for someone else: try again shortly if still hovering this player
+            retrying = true
+            C_Timer.After(1.6, function()
+                retrying = false
+                local tip = liveTip
+                local u = tip and tooltipUnit(tip)
+                local g = u and UnitGUID(u)
+                local d = scores[guid]
+                if InCombatLockdown() then return end
+                if tip:IsShown() and not FDJ.Secret(g) and g and g == guid and (not d or d.stale or GetTime() - d.t > 60) then
+                    pcall(unitTooltip, tip)
+                end
+            end)
+        end
     end
 end
 
-local function onUnitTooltip(tooltip)
-    pcall(unitTooltip, tooltip)
+local function onUnitTooltip(tooltip, data)
+    pcall(unitTooltip, tooltip, data)
 end
 
 FDJ:On("PLAYER_EQUIPMENT_CHANGED", function()
@@ -480,18 +1015,29 @@ FDJ:On("FDJ_GEAR_WEIGHTS", function()
     local me = UnitGUID("player")
     if me and scores[me] then scores[me].stale = true end
 end)
+-- someone in your group (or your target) changed gear: re-check them next time they're hovered
+FDJ:On("UNIT_INVENTORY_CHANGED", function(unit)
+    if not unit or unit == "player" or not UnitExists(unit) then return end
+    local g = UnitGUID(unit)
+    if not FDJ.Secret(g) and g and scores[g] then scores[g].stale = true end
+end)
+-- keep scores across zones (players' gear rarely changes); just drop old ones
 FDJ:On("ZONE_CHANGED_NEW_AREA", function()
-    local me = UnitGUID("player")
-    for guid in pairs(scores) do if guid ~= me then scores[guid] = nil end end
+    local me, now = UnitGUID("player"), GetTime()
+    for guid, d in pairs(scores) do
+        if guid ~= me and now - (d.t or 0) > 1800 then scores[guid] = nil end
+    end
 end)
 
 FDJ:On("INSPECT_READY", function(guid)
-    if not guid or FDJ.Secret(guid) or guid ~= inspecting then return end
-    inspecting = nil
+    if FDJ.Secret(guid) or not guid then return end
+    local ours = guid == inspecting
+    if ours then inspecting = nil end
+    -- also take the answer when you inspect someone yourself, so their score is fresh
     local unit = unitToken(guid)
     local gear = unit and readGear(unit)
     if gear then store(guid, gear) end
-    if not (InspectFrame and InspectFrame:IsShown()) and ClearInspectPlayer then ClearInspectPlayer() end
+    if ours and not (InspectFrame and InspectFrame:IsShown()) and ClearInspectPlayer then ClearInspectPlayer() end
 end)
 
 FDJ:On("PLAYER_LOGIN", function()

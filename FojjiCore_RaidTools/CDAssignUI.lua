@@ -5,7 +5,6 @@ local AM = Addon.Assignments
 
 local K
 local function kit() K = K or Addon.UIKit; return K end
-local function trim(s) return ((s or ""):gsub("^%s+", ""):gsub("%s+$", "")) end
 
 local function spellLabel(e)
     local name, icon = e.name, e.icon
@@ -83,7 +82,7 @@ local function pasteField(card, height)
     sc:SetPoint("TOPLEFT", 8, -6); sc:SetPoint("BOTTOMRIGHT", -8, 6)
     local eb = CreateFrame("EditBox", nil, sc)
     eb:SetMultiLine(true); eb:SetAutoFocus(false); eb:SetMaxLetters(0)
-    eb:SetFont(K.FONT, 12, ""); eb:SetTextColor(0.95, 0.96, 0.98); eb:SetWidth(500)
+    K.Type(eb, K.Style.type.body); eb:SetTextColor(0.95, 0.96, 0.98); eb:SetWidth(500)
     sc:SetScrollChild(eb)
     sc:SetScript("OnSizeChanged", function(_, w) eb:SetWidth(math.max(100, w)) end)
     field:EnableMouse(true); field:SetScript("OnMouseDown", function() eb:SetFocus() end)
@@ -105,12 +104,13 @@ local function buildCooldowns(view, UI)
     local d = CD.DB()
     local stack = K.CardStack(view, -44, UI)
 
-    local imp = stack:Add(K.Card(view, "Import Cooldowns"))
+    local imp = stack:Add(K.Card(view, "Import cooldowns"))
     local name, eb, clearField = pasteField(imp, 110)
     local row = CreateFrame("Frame", nil, imp); row.fill = false; row:SetSize(420, 28)
     local go = K.Button(row, "Import", 110, 28, "primary"); go:SetPoint("LEFT", 0, 0)
     local fmt = K.Button(row, "Format", 90, 28, nil, "icon-info"); fmt:SetPoint("LEFT", go, "RIGHT", 8, 0)
     K.Tip(fmt, "Import format", FORMAT_TIP)
+    row.flow = { go, fmt }
     imp:Add(row, 28, 8)
     go:SetScript("OnClick", function() if CD:Import(eb:GetText(), name.box:GetText()) then clearField() end end)
 
@@ -124,6 +124,11 @@ local function buildCooldowns(view, UI)
     local brow = CreateFrame("Frame")
     send:SetParent(brow); send:SetPoint("LEFT", 0, 0)
     test:SetParent(brow); test:SetPoint("LEFT", send, "RIGHT", 8, 0)
+    local clearActive = K.Button(UIParent, "Clear", 90, 28, nil, "icon-minus")
+    clearActive:SetParent(brow); clearActive:SetPoint("LEFT", test, "RIGHT", 8, 0)
+    K.Tip(clearActive, "Clear", "Stops using the active assignments (yours or a leader's). Your imported list below stays.")
+    clearActive:SetScript("OnClick", function() CD:Clear() end)
+    brow.flow = { send, test, clearActive }
     plans:Add(brow, 28, 10)
     send:SetScript("OnClick", function() CD:Send() end)
     test:SetScript("OnClick", function() CD:Test() end)
@@ -143,6 +148,7 @@ local function buildCooldowns(view, UI)
     local frow = CreateFrame("Frame")
     seg:SetParent(frow); seg:SetPoint("LEFT", 0, 0); seg:SetHeight(28)
     search:SetParent(frow); search:SetPoint("LEFT", seg, "RIGHT", 10, 0)
+    frow.flow = { seg, search }; frow.flowGap = 10
     prev:Add(frow, 28, 10)
     local tbl = Table(prev, { { title = "Key", w = 0.28 }, { title = "#", w = 0.07 }, { title = "Time", w = 0.08 }, { title = "Player", w = 0.20 }, { title = "Spell", w = 0.20 }, { title = "Text", w = 0.17 } })
     prev:Add(tbl, 22, 4)
@@ -163,6 +169,7 @@ local function buildCooldowns(view, UI)
         else
             status:SetText("|cff8a8f98Nothing imported yet.|r")
         end
+        clearActive:SetShown(plan ~= nil)
         local can = plan and plan.own and IsInGroup()
         send:SetEnabled(can and true or false); send:SetAlpha(can and 1 or 0.45)
         local list = d.plans
@@ -235,10 +242,10 @@ end
 function Addon.CreateAssignmentsPage(page, UI)
     kit()
     local list = {}
-    if Addon.BuildRaidDataView then list[#list + 1] = { "raiddata", "Assignments" } end
-    list[#list + 1] = { "cooldowns", "Cooldowns" }
-    if AM and AM.BuildPositionsView then list[#list + 1] = { "positions", "Maps" } end
     if Addon.BuildRosterView then list[#list + 1] = { "roster", "Roster" } end
+    if Addon.BuildRaidDataView then list[#list + 1] = { "raiddata", "Assignments", soon = true } end
+    list[#list + 1] = { "cooldowns", "Cooldowns", soon = true }
+    if AM and AM.BuildPositionsView then list[#list + 1] = { "positions", "Maps" } end
     local tabs = K.SubTabs(page, list)
     if Addon.BuildRaidDataView then Addon.BuildRaidDataView(tabs.views.raiddata, UI) end
     buildCooldowns(tabs.views.cooldowns, UI)

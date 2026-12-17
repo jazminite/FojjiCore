@@ -1,5 +1,5 @@
 local Addon = FojjiCoreNS
-if not (Addon and Addon.IsForever) then return end
+if not (Addon and Addon.IsForever and Addon.ForeverModules ~= false) then return end
 local FDJ = Addon.DJ
 local L = FDJ.L
 
@@ -153,6 +153,7 @@ local function yards(d)
 end
 
 local function title()
+    if UnitIsDeadOrGhost and UnitIsDeadOrGhost("player") then return _G.CORPSE or "Corpse" end
     local b = Pins.borrowed
     if b and b.wp and FDJ.WP and FDJ.WP.Describe then
         local label = FDJ.WP.Describe(b.wp)
@@ -264,12 +265,10 @@ local function ownWaypoints(dt)
     wpWait = b and 0.1 or 0.25
     local wp, dx, dy = WP.Pick()
     local wd = distOf(dx, dy)
-    local pd = Pins.HasOwn() and distOf(Pins.Offset()) or nil
     local reach = (b and b.wp == wp) and FAR or NEAR
     local ok = wp and wd and wd <= reach and wd > GONE
-    if ok and pd then
-        if b and b.wp == wp then ok = wd <= pd + 5 else ok = wd + 5 < pd end
-    end
+    -- your own map pin is never taken over by a waypoint: while you have one, it keeps the arrow
+    if ok and Pins.HasOwn() then ok = false end
     if ok then borrow(wp) else release() end
 end
 
@@ -280,13 +279,14 @@ local function tick(dt)
     local dist = nav and C_Navigation.GetDistance and C_Navigation.GetDistance()
     if FDJ.Secret and FDJ.Secret(dist) then dist = nil end
     local clamped = nav and C_Navigation.WasClampedToScreen and C_Navigation.WasClampedToScreen()
+    local dead = UnitIsDeadOrGhost and UnitIsDeadOrGhost("player")
     if type(dist) == "number" and nav and not clamped and dist > GONE and FDJ:Option("worldBeam") then
         want = dist <= (want and FAR or NEAR) and dist > (want and CLOSE or CLOSE + 3)
     else
         want = false
     end
     local before = shown
-    local step = (dt or TICK) / FADE
+    local step = math.min(dt or TICK, 0.1) / FADE
     if want then shown = math.min(1, shown + step) else shown = math.max(0, shown - step) end
     if shown > 0 then
         beam = beam or build()
@@ -295,7 +295,7 @@ local function tick(dt)
             beam:SetPoint("CENTER", nav, "CENTER", 0, 0)
             beam.anchor = nav
         end
-        beam:Tint(Pins.borrowed and BLUE or GOLD)
+        beam:Tint((Pins.borrowed and not dead) and BLUE or GOLD)
         local a1, a2 = beam.title.shownText, beam.dist.shownText
         setText(beam.title, title())
         if type(dist) == "number" then setText(beam.dist, yards(dist)) end

@@ -1,5 +1,5 @@
 local Addon = FojjiCoreNS
-if not (Addon and Addon.IsForever) then return end
+if not (Addon and Addon.IsForever and Addon.ForeverModules ~= false) then return end
 
 Addon.DJ = Addon.DJ or {}
 local FDJ = Addon.DJ
@@ -60,11 +60,11 @@ function FDJ.SyncTheme()
     if not Addon.GetColor then return false end
     local changed = false
     for key, name in pairs(THEME) do
-        local ok, r, g, b = pcall(Addon.GetColor, name)
+        local ok, r, g, b, a = pcall(Addon.GetColor, name)
         if ok and type(r) == "number" and type(g) == "number" and type(b) == "number" then
             local c = FDJ.Colors[key]
-            if c[1] ~= r or c[2] ~= g or c[3] ~= b then
-                c[1], c[2], c[3] = r, g, b
+            if c[1] ~= r or c[2] ~= g or c[3] ~= b or c.a ~= a then
+                c[1], c[2], c[3], c.a = r, g, b, a
                 changed = true
             end
         end
@@ -90,8 +90,17 @@ local function hex(c)
 end
 FDJ.Hex = hex
 
+-- a named colour's code is worked out once, and again only when the theme changes it
+local namedCode = {}
 function FDJ.Paint(color, text)
-    if type(color) == "string" then color = FDJ.Colors[color] end
+    if type(color) == "string" then
+        local c, m = FDJ.Colors[color], namedCode[color]
+        if not (m and m[1] == c[1] and m[2] == c[2] and m[3] == c[3]) then
+            m = { c[1], c[2], c[3], "|cff" .. hex(c) }
+            namedCode[color] = m
+        end
+        return m[4] .. tostring(text) .. "|r"
+    end
     return "|cff" .. hex(color) .. tostring(text) .. "|r"
 end
 
@@ -114,12 +123,13 @@ function FDJ.Hi(text)
     return FDJ.Paint("text", text)
 end
 
-local PRINT_TEXT = { 0.62, 0.86, 0.82 }
-local PRINT_OPEN = "|cff9edbd1"
 function FDJ.PrintAs(label, text)
-    local c = FDJ.Colors
-    local line = ("|T%s:14:14:0:0|t %s %s %s"):format(FDJ.icon, FDJ.Paint(c.accent, label), FDJ.Paint(c.dim, "||"), FDJ.Paint(PRINT_TEXT, (tostring(text):gsub("|r", "|r" .. PRINT_OPEN))))
-    DEFAULT_CHAT_FRAME:AddMessage(line)
+    if Addon.ChatPrefix then
+        local head = (label and label ~= "Dungeon Journal" and label ~= "FojjiCore") and FDJ.Paint(FDJ.Colors.accent, label) .. " " or ""
+        DEFAULT_CHAT_FRAME:AddMessage(Addon.ChatPrefix() .. head .. tostring(text))
+        return
+    end
+    DEFAULT_CHAT_FRAME:AddMessage(tostring(label) .. ": " .. tostring(text))
 end
 
 function FDJ.Print(text)
@@ -161,38 +171,83 @@ function FDJ:Emit(event, ...)
     end
 end
 
-local function offSlash(msg)
-    local cmd = (msg or ""):lower():match("^%s*(%S*)")
-    if cmd == "on" or cmd == "enable" then
-        FDJ:SetEnabled(true)
-    else
-        FDJ.Print("The Dungeon Journal is turned off. |cffffffff/fc dj on|r turns it back on (or /fc -> Journal Settings).")
-    end
-end
-
 hub:SetScript("OnEvent", function(_, event, ...)
     if event == "ADDON_LOADED" and ... == FDJ.addon and FDJ.LoadStore then
         FDJ:LoadStore()
-        if FDJ.db.options.enabled == false then
-            FDJ.off = true
-            hub:UnregisterAllEvents()
-            SLASH_FOJJICOREDJ1 = "/fdj"
-            SlashCmdList.FOJJICOREDJ = offSlash
-            return
-        end
+        FDJ.db.options.enabled = nil
     end
     FDJ:Emit(event, ...)
 end)
 
-local pending = {}
+-- Each key has one timer function, made the first time it's used and kept: events that come many
+-- times a second (bags, quests, pets) no longer make a new one for every wait.
+local pending, runners = {}, {}
 
 function FDJ.Debounce(key, delay, fn)
     if pending[key] then return end
-    pending[key] = true
-    C_Timer.After(delay, function()
-        pending[key] = nil
+    pending[key] = fn
+    local run = runners[key]
+    if not run then
+        run = function()
+            local job = pending[key]
+            pending[key] = nil
+            if job then job() end
+        end
+        runners[key] = run
+    end
+    C_Timer.After(delay, run)
+end
+
+-- Coalesce background scans across a fight, including timers started just before the pull.
+function FDJ.BackgroundScan(key, delay, resumeDelay, fn)
+    local waiting
+    local function run()
+        if FDJ.off then return end
+        if FDJ.InCombat() then waiting = true return end
+        waiting = nil
         fn()
-    end)
+    end
+    local function resume()
+        if not waiting then return end
+        waiting = nil
+        FDJ.Debounce(key, resumeDelay, run)
+    end
+    FDJ:On("PLAYER_REGEN_ENABLED", resume)
+    return function()
+        if FDJ.InCombat() then waiting = true
+        else FDJ.Debounce(key, delay, run) end
+    end
+end
+
+-- Runs queued view updates one per frame, so several windows refreshing for the same quest change
+-- don't all land on the same frame. A job queued twice before it runs only runs once.
+local staggerQueue, staggerJobs = {}, {}
+local staggerFrame = CreateFrame("Frame")
+staggerFrame:Hide()
+staggerFrame:SetScript("OnUpdate", function(self)
+    local key = table.remove(staggerQueue, 1)
+    if key then
+        local fn = staggerJobs[key]
+        staggerJobs[key] = nil
+        if fn then
+            local ok, err = pcall(fn)
+            if not ok and Addon.Report then Addon.Report(err) end
+        end
+    end
+    if #staggerQueue == 0 then self:Hide() end
+end)
+function FDJ.Stagger(key, fn)
+    if not staggerJobs[key] then staggerQueue[#staggerQueue + 1] = key end
+    staggerJobs[key] = fn
+    staggerFrame:Show()
+end
+
+-- Like Debounce, but slower while you're in combat: updates still come through mid-fight,
+-- just at most once every couple of seconds, so there's no pile of work waiting when the fight ends.
+local CALM_COMBAT = 2
+function FDJ.Calm(key, delay, fn)
+    if InCombatLockdown() and delay < CALM_COMBAT then delay = CALM_COMBAT end
+    FDJ.Debounce(key, delay, fn)
 end
 
 local function gamepadUI() return Addon.GamepadUI and Addon.GamepadUI() or false end
@@ -296,8 +351,9 @@ function FDJ.Level()
     return UnitLevel("player") or 1
 end
 
+-- the whole name: first name and, on WoW Forever, surname
 function FDJ.PlayerName()
-    return UnitName("player")
+    return (Addon.FullName and Addon.FullName("player")) or UnitName("player")
 end
 
 function FDJ.RouteTitle(pattern, place)
@@ -342,6 +398,10 @@ end
 
 function FDJ.InCombat()
     return InCombatLockdown and InCombatLockdown() or false
+end
+
+function FDJ.Quiet()
+    return IsInRaid and IsInRaid() or false
 end
 
 function FDJ.GroupChannel()

@@ -1,5 +1,5 @@
 local Addon = FojjiCoreNS
-if not (Addon and Addon.IsForever) then return end
+if not (Addon and Addon.IsForever and Addon.ForeverModules ~= false) then return end
 local FDJ = Addon.DJ
 
 local Runs = {}
@@ -14,6 +14,7 @@ local function run()
 end
 
 function Runs.Killed(boss)
+    if boss.trash then return false end
     local kills = run().kills[boss.dungeon.key]
     return kills and kills[boss.index] ~= nil
 end
@@ -34,35 +35,168 @@ function Runs.Reset(silent)
     if not silent then FDJ.Print(L.RUN_RESET) end
 end
 
+-- Several wings share one instance (Dire Maul, Scarlet Monastery...). A boss
+-- pulled or killed tells us which wing the group is in, so everything that
+-- shows "the dungeon you're in" follows along.
+local function nowIn(d)
+    if not d or not FDJ.char or FDJ.char.lastDungeon == d.key then return end
+    local _, _, _, _, _, _, _, instanceID = GetInstanceInfo()
+    local list = FDJ.ByInstance[instanceID]
+    FDJ.char.lastDungeon = d.key
+    if not list or #list < 2 then return end
+    for _, other in ipairs(list) do
+        if other == d then FDJ:Emit("FDJ_ENTERED", d) return end
+    end
+end
+
 function Runs.Mark(boss)
-    if not boss or Runs.Killed(boss) then return end
+    if not boss or boss.trash then return end
+    nowIn(boss.dungeon)
+    if Runs.Killed(boss) then return end
     local r = run()
     local key = boss.dungeon.key
     r.kills[key] = r.kills[key] or {}
     r.kills[key][boss.index] = time()
     r.last = time()
-    FDJ.char.lastDungeon = key
     FDJ:Emit("FDJ_KILLS")
+end
+
+local function hereBosses()
+    local _, _, _, _, _, _, _, instanceID = GetInstanceInfo()
+    return FDJ.ByInstance[instanceID] or {}
 end
 
 local function bossByName(name)
     if type(name) ~= "string" or FDJ.Secret(name) then return nil end
-    local _, _, _, _, _, _, _, instanceID = GetInstanceInfo()
-    for _, d in ipairs(FDJ.ByInstance[instanceID] or {}) do
+    local function norm(s) return (s:lower():gsub("[^%w]", "")) end
+    local want, loose = norm(name), nil
+    for _, d in ipairs(hereBosses()) do
         for _, boss in ipairs(d.bosses) do
             if boss.n == name then return boss end
+            local have = norm(boss.n)
+            if have ~= "" and (have == want or want:find(have, 1, true) or have:find(want, 1, true)) then loose = loose or boss end
         end
     end
-    return nil
+    return loose
 end
 
-FDJ:On("ENCOUNTER_END", function(_, name, _, _, success)
-    if success == 1 or success == true then Runs.Mark(bossByName(name)) end
+local function bossByNpc(id)
+    if not id then return nil end
+    for _, d in ipairs(hereBosses()) do
+        for _, boss in ipairs(d.bosses) do
+            if boss.npc == id then return boss end
+        end
+    end
+end
+
+local function npcOf(unit)
+    local guid = UnitGUID(unit)
+    if FDJ.Secret(guid) or not guid then return nil end
+    -- only the kind and the creature's number are cut out (this runs for every nameplate and mouseover)
+    local kind, id = guid:match("^(%a+)%-[^%-]*%-[^%-]*%-[^%-]*%-[^%-]*%-([^%-]*)")
+    if kind ~= "Creature" and kind ~= "Vehicle" then return nil end
+    return tonumber(id)
+end
+
+local UNITS = { "boss1", "boss2", "boss3", "boss4", "boss5", "target", "focus" }
+local function bossOnScreen()
+    for _, unit in ipairs(UNITS) do
+        local boss = bossByNpc(npcOf(unit))
+        if boss then return boss end
+    end
+end
+
+-- wings with no boss near the door (Lower and Upper Blackrock Spire) are told apart
+-- by the creatures you target, mouse over or fight
+local wingMobs
+local wingWatch = CreateFrame("Frame")
+local function wingOf(unit)
+    local id = npcOf(unit)
+    if not id then return nil end
+    local boss = bossByNpc(id)
+    if boss then return boss.dungeon end
+    return wingMobs and wingMobs[id]
+end
+wingWatch:SetScript("OnEvent", function(_, event, unit)
+    if event == "NAME_PLATE_UNIT_ADDED" then
+        local fighting = unit and UnitAffectingCombat(unit)
+        if FDJ.Secret(fighting) or not fighting then return end
+    else
+        unit = event == "PLAYER_TARGET_CHANGED" and "target" or "mouseover"
+    end
+    local d = wingOf(unit)
+    if d then nowIn(d) end
 end)
+local function watchWings()
+    local list = hereBosses()
+    wingMobs = nil
+    if #list > 1 then
+        for _, d in ipairs(list) do
+            for _, id in ipairs(d.mobs or {}) do
+                wingMobs = wingMobs or {}
+                wingMobs[id] = d
+            end
+        end
+    end
+    for _, e in ipairs({ "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT", "NAME_PLATE_UNIT_ADDED" }) do
+        if #list > 1 then wingWatch:RegisterEvent(e) else wingWatch:UnregisterEvent(e) end
+    end
+end
+FDJ:On("PLAYER_ENTERING_WORLD", watchWings)
+FDJ:On("ZONE_CHANGED_NEW_AREA", watchWings)
+
+FDJ:On("ENCOUNTER_START", function(_, name)
+    local boss = bossByName(name)
+    if boss and not boss.trash then nowIn(boss.dungeon) end
+end)
+FDJ:On("ENCOUNTER_END", function(_, name, _, _, success)
+    if success == 1 or success == true then Runs.Mark(bossByName(name) or bossOnScreen()) end
+end)
+
+function Runs.MarkName(name) Runs.Mark(bossByName(name)) end
+
+-- the speedrun timer tracks kills by encounter, so its splits also mark bosses killed here
+local srHooked
+local function hookSpeedrun()
+    local SR = FojjiCore and FojjiCore.Speedrun
+    if srHooked or not (SR and SR.Subscribe) then return end
+    srHooked = true
+    SR:Subscribe(function(event, _, name)
+        if event == "FOJJI_CORE_SPEEDRUN_SPLIT" and type(name) == "string" and not FDJ.Secret(name) then Runs.MarkName(name) end
+    end)
+end
+FDJ:On("PLAYER_LOGIN", hookSpeedrun)
 
 FDJ:On("BOSS_KILL", function(_, name)
     Runs.Mark(bossByName(name))
 end)
+
+local lootWatch = CreateFrame("Frame")
+local bossNpcs
+local function watchLoot()
+    local _, kind, _, _, _, _, _, instanceID = GetInstanceInfo()
+    bossNpcs = nil
+    if (kind == "party" or kind == "raid") and GetLootSourceInfo then
+        for _, d in ipairs(FDJ.ByInstance[instanceID] or {}) do
+            for _, boss in ipairs(d.bosses) do
+                if boss.npc and not Runs.Killed(boss) then
+                    bossNpcs = bossNpcs or {}
+                    bossNpcs[boss.npc] = boss
+                end
+            end
+        end
+    end
+    if bossNpcs then lootWatch:RegisterEvent("LOOT_OPENED") else lootWatch:UnregisterEvent("LOOT_OPENED") end
+end
+lootWatch:SetScript("OnEvent", function()
+    local guid = GetLootSourceInfo(1)
+    if type(guid) ~= "string" or FDJ.Secret(guid) then return end
+    local id = tonumber((select(6, strsplit("-", guid))))
+    local boss = id and bossNpcs and bossNpcs[id]
+    if boss then Runs.Mark(boss) end
+end)
+FDJ:On("PLAYER_ENTERING_WORLD", watchLoot)
+FDJ:On("FDJ_KILLS", watchLoot)
 
 FDJ:On("PLAYER_ENTERING_WORLD", function()
     local _, kind, _, _, _, _, _, instanceID = GetInstanceInfo()
@@ -101,14 +235,14 @@ FDJ:On("FDJ_COMM", function(kind)
     if kind == "IR" and next(run().kills) then Runs.Reset(true) end
 end)
 
+-- the journal only adds to and removes from the wishlist; the BiS plan is made in the BiS Manager
 function FDJ.WishHint(itemID)
-    local gear = FDJ.Gear and FDJ.Gear.Accepts(itemID) and not FDJ.char.wishes[itemID]
-    if gear then return Runs.IsWished(itemID) and L.PLAN_HINT_REMOVE or L.PLAN_HINT_ADD end
     return Runs.IsWished(itemID) and L.WISH_HINT_REMOVE or L.WISH_HINT_ADD
 end
 
 function Runs.PaintMark(tex, itemID)
-    local plan = FDJ.Gear and FDJ.Gear.HasItem(itemID)
+    local wished = FDJ.char.wishes[itemID] ~= nil
+    local plan = not wished and FDJ.Gear and FDJ.Gear.HasItem(itemID)
     if plan then
         tex:SetTexture(FDJ.Glyph("fc:mark-plan"))
         tex:SetVertexColor(FDJ.Kit.RGB(FDJ.Colors.accent))
@@ -120,8 +254,7 @@ function Runs.PaintMark(tex, itemID)
 end
 
 function Runs.IsWished(itemID)
-    if FDJ.char.wishes[itemID] ~= nil then return true end
-    return FDJ.Gear and FDJ.Gear.HasItem(itemID) or false
+    return FDJ.char.wishes[itemID] ~= nil
 end
 
 local function owns(itemID)
@@ -135,15 +268,13 @@ end
 Runs.Owns = owns
 
 function Runs.ToggleWish(itemID, charKey)
-    local mine = not charKey or charKey == FDJ.charKey
-    if FDJ.Gear and FDJ.Gear.Accepts(itemID) and mine and not FDJ.char.wishes[itemID] then
-        FDJ.Gear.ToggleItem(itemID)
-        return
-    end
     local owner = charKey and FDJ.db.chars[charKey] or FDJ.char
     owner.wishes = owner.wishes or {}
+    local _, link = C_Item.GetItemInfo(itemID)
+    link = link or FDJ.ItemLabel(itemID)
     if owner.wishes[itemID] then
         owner.wishes[itemID] = nil
+        FDJ.Print(L.WISH_REMOVED:format(link))
     else
         local ok, have = pcall(owns, itemID)
         if owner == FDJ.char and ok and have then
@@ -151,6 +282,7 @@ function Runs.ToggleWish(itemID, charKey)
             return
         end
         owner.wishes[itemID] = time()
+        FDJ.Print(L.WISH_ADDED:format(link))
     end
     FDJ:Emit("FDJ_WISHES")
 end
@@ -188,8 +320,13 @@ function Runs.ClearOwned()
     if removed then FDJ:Emit("FDJ_WISHES") end
 end
 
-FDJ:On("BAG_UPDATE_DELAYED", function() FDJ.Debounce("wishowned", 1, Runs.ClearOwned) end)
-FDJ:On("PLAYER_EQUIPMENT_CHANGED", function() FDJ.Debounce("wishowned", 1, Runs.ClearOwned) end)
+local checkOwned = FDJ.BackgroundScan("wishowned", 1, 3.3, Runs.ClearOwned)
+local function itemsChanged()
+    local wishes = FDJ.char and FDJ.char.wishes
+    if wishes and next(wishes) then checkOwned() end
+end
+FDJ:On("BAG_UPDATE_DELAYED", itemsChanged)
+FDJ:On("PLAYER_EQUIPMENT_CHANGED", itemsChanged)
 
 function Runs.WishSummary()
     local items, dungeons = 0, 0
@@ -229,7 +366,7 @@ local function alert(link, itemID)
         if planOpts.alertBig and RaidNotice_AddMessage and RaidWarningFrame then
             RaidNotice_AddMessage(RaidWarningFrame, text, { r = 0.31, g = 0.82, b = 0.78 })
         end
-        if FDJ.Gear.PlayAlertSound then FDJ.Gear.PlayAlertSound(planOpts.alertSound or "ping") end
+        if FDJ.Gear.PlayAlertSound then FDJ.Gear.PlayAlertSound(planOpts.alertSound or "lsm:fojji Sonic Ring") end
         return
     end
     if RaidNotice_AddMessage and RaidWarningFrame then
@@ -238,16 +375,22 @@ local function alert(link, itemID)
     if PlaySound and SOUNDKIT and SOUNDKIT.RAID_WARNING then PlaySound(SOUNDKIT.RAID_WARNING, "Master") end
 end
 
+-- on the wishlist, or one of your BiS picks: alert() then follows the setting that belongs to it
+-- (before, a pick that wasn't also on the wishlist never got as far as its own alert setting)
+local function wanted(itemID)
+    return Runs.IsWished(itemID) or (FDJ.Gear ~= nil and FDJ.Gear.HasItem ~= nil and FDJ.Gear.HasItem(itemID)) or false
+end
+
 FDJ:On("LOOT_OPENED", function()
     for slot = 1, GetNumLootItems() do
         local link = GetLootSlotLink(slot)
         local itemID = FDJ.ItemFromLink(link)
-        if itemID and Runs.IsWished(itemID) then alert(link, itemID) end
+        if itemID and wanted(itemID) then alert(link, itemID) end
         if GetLootSourceInfo then
-            local sources = { pcall(GetLootSourceInfo, slot) }
-            if sources[1] then
-                for i = 2, #sources, 2 do
-                    local npc = FDJ.NpcFromGUID(sources[i])
+            local ok, g1, _, g2, _, g3, _, g4 = pcall(GetLootSourceInfo, slot)
+            if ok then
+                for _, guid in ipairs({ g1, g2, g3, g4 }) do
+                    local npc = FDJ.NpcFromGUID(guid)
                     if npc and FDJ.NpcBoss[npc] then Runs.Mark(FDJ.NpcBoss[npc]) end
                 end
             end
@@ -258,5 +401,5 @@ end)
 FDJ:On("START_LOOT_ROLL", function(rollID)
     local link = GetLootRollItemLink and GetLootRollItemLink(rollID)
     local itemID = FDJ.ItemFromLink(link)
-    if itemID and Runs.IsWished(itemID) then alert(link, itemID) end
+    if itemID and wanted(itemID) then alert(link, itemID) end
 end)

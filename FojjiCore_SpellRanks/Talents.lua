@@ -1,5 +1,5 @@
 local Addon = FojjiCoreNS
-if not (Addon and Addon.IsForever and Addon.DJ and Addon.DJ.SpellRanks) then return end
+if not (Addon and Addon.IsForever and Addon.ForeverModules ~= false and Addon.DJ and Addon.DJ.SpellRanks) then return end
 local FDJ = Addon.DJ
 local SpellRanks = FDJ.SpellRanks
 local L = FDJ.L
@@ -8,24 +8,44 @@ local Talents = {}
 SpellRanks.Talents = Talents
 
 local function say(text) FDJ.PrintAs("FojjiCore", text) end
-local function store()
-    if not FDJ.char then return nil end
-    FDJ.char.talentTemplates = FDJ.char.talentTemplates or {}
-    return FDJ.char.talentTemplates
-end
 local function classKey()
     local _, class = UnitClass("player")
     return class or "?"
+end
+local function store()
+    if not FDJ.db then return nil end
+    FDJ.db.talentTemplates = FDJ.db.talentTemplates or {}
+    local s = FDJ.db.talentTemplates
+    local old = FDJ.char and FDJ.char.talentTemplates
+    if old then
+        for class, list in pairs(old) do
+            s[class] = s[class] or {}
+            for _, tpl in ipairs(list) do
+                local dupe = false
+                for _, have in ipairs(s[class]) do if have.name == tpl.name then dupe = true break end end
+                if not dupe then s[class][#s[class] + 1] = tpl end
+            end
+        end
+        FDJ.char.talentTemplates = nil
+    end
+    return s
 end
 
 local function secret(v) return FDJ.Secret and FDJ.Secret(v) or false end
 
 local function configID()
-    if not (C_SpecializationInfo and C_SpecializationInfo.GetActiveSpecGroup and C_SpecializationInfo.GetCombatConfigIDForSpecGroup) then return nil end
-    local ok, group = pcall(C_SpecializationInfo.GetActiveSpecGroup)
-    if not ok or not group or secret(group) then return nil end
-    local ok2, id = pcall(C_SpecializationInfo.GetCombatConfigIDForSpecGroup, group)
-    if ok2 and id and not secret(id) then return id end
+    if C_SpecializationInfo and C_SpecializationInfo.GetActiveSpecGroup and C_SpecializationInfo.GetCombatConfigIDForSpecGroup then
+        local ok, group = pcall(C_SpecializationInfo.GetActiveSpecGroup)
+        if ok and not secret(group) and group then
+            local ok2, id = pcall(C_SpecializationInfo.GetCombatConfigIDForSpecGroup, group)
+            if ok2 and not secret(id) and id then return id end
+        end
+    end
+    -- some Forever clients only have C_ClassTalents
+    if C_ClassTalents and C_ClassTalents.GetActiveConfigID then
+        local ok, id = pcall(C_ClassTalents.GetActiveConfigID)
+        if ok and type(id) == "number" and not secret(id) then return id end
+    end
 end
 
 function Talents.Available()
@@ -33,15 +53,38 @@ function Talents.Available()
         and C_Traits.PurchaseRank and C_Traits.CommitConfig and configID() ~= nil or false
 end
 
-local function tabName(t)
-    local markers = FojjiCore and FojjiCore.SpecMarkers and FojjiCore.SpecMarkers[classKey()]
+local function tabName(t, class)
+    local markers = FojjiCore and FojjiCore.SpecMarkers and FojjiCore.SpecMarkers[class or classKey()]
     if markers and markers[t] and markers[t][2] then return markers[t][2] end
-    if not GetTalentTabInfo then return "Tree " .. t end
+    if (class and class ~= classKey()) or not GetTalentTabInfo then return "Tree " .. t end
     local r = { pcall(GetTalentTabInfo, t) }
     if not r[1] then return "Tree " .. t end
     if type(r[2]) == "number" then return tostring(r[3] or ("Tree " .. t)) end
     return tostring(r[2] or ("Tree " .. t))
 end
+
+local classes
+function Talents.Classes()
+    if classes then return classes end
+    classes = {}
+    local specFor = (C_SpecializationInfo and C_SpecializationInfo.GetSpecializationInfoForClassID) or GetSpecializationInfoForClassID
+    local treeFor = C_ClassTalents and C_ClassTalents.GetTraitTreeForSpec
+    if not (specFor and treeFor and GetClassInfo) then return classes end
+    for id = 1, 11 do
+        local name, file = GetClassInfo(id)
+        local okS, spec = pcall(specFor, id, 1)
+        local okT, tree = pcall(treeFor, okS and spec or 0)
+        if name and file and okS and spec and okT and tree then
+            classes[#classes + 1] = { file = file, id = id, name = name, tree = tree }
+        end
+    end
+    table.sort(classes, function(a, b) return a.name < b.name end)
+    return classes
+end
+local function treeOf(class)
+    for _, c in ipairs(Talents.Classes()) do if c.file == class then return c.tree end end
+end
+function Talents.MyClass() return classKey() end
 
 local nameCache = {}
 local function nodeName(cfg, node)
@@ -51,10 +94,10 @@ local function nodeName(cfg, node)
     if hit then return hit[1], hit[2], hit[3], entryID end
     local okE, entry = pcall(C_Traits.GetEntryInfo, cfg, entryID)
     local defID = okE and type(entry) == "table" and entry.definitionID
-    if not defID or secret(defID) then return nil end
+    if secret(defID) or not defID then return nil end
     local okD, def = pcall(C_Traits.GetDefinitionInfo, defID)
     local spellID = okD and type(def) == "table" and def.spellID
-    if not spellID or secret(spellID) then return nil end
+    if secret(spellID) or not spellID then return nil end
     local name = C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(spellID)
     local icon = C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(spellID)
     if name then nameCache[entryID] = { name, icon, spellID } end
@@ -68,9 +111,9 @@ local function steps(values)
     local gaps = {}
     for i = 2, #list do if list[i] - list[i - 1] > 0 then gaps[#gaps + 1] = list[i] - list[i - 1] end end
     table.sort(gaps)
+    local mid = gaps[math.ceil(#gaps / 2)] or 0
     local big = {}
-    local top = gaps[#gaps] or 0
-    for _, g in ipairs(gaps) do if g > top * 0.15 then big[#big + 1] = g end end
+    for _, g in ipairs(gaps) do if g >= mid * 0.2 then big[#big + 1] = g end end
     local slack = (big[math.ceil(#big / 2)] or 0) * 0.4
     local map, step, last = {}, 0, nil
     for _, v in ipairs(list) do
@@ -80,28 +123,65 @@ local function steps(values)
     return map, step
 end
 
-local function readTrees()
+local function readTrees(class)
     local cfg = configID()
     if not cfg or not Talents.Available() then return nil end
-    local ok, config = pcall(C_Traits.GetConfigInfo, cfg)
-    if not ok or type(config) ~= "table" or type(config.treeIDs) ~= "table" then return nil end
+    local mine = not class or class == classKey()
+    local treeIDs
+    if mine then
+        local ok, config = pcall(C_Traits.GetConfigInfo, cfg)
+        if not ok or type(config) ~= "table" or type(config.treeIDs) ~= "table" then return nil end
+        treeIDs = config.treeIDs
+    else
+        local tree = treeOf(class)
+        if not tree then return nil end
+        treeIDs = { tree }
+    end
     local nodes = {}
-    for _, treeID in ipairs(config.treeIDs) do
+    for _, treeID in ipairs(treeIDs) do
         local okT, ids = pcall(C_Traits.GetTreeNodes, treeID)
         for _, nodeID in ipairs(okT and type(ids) == "table" and ids or {}) do
             local okN, node = pcall(C_Traits.GetNodeInfo, cfg, nodeID)
             if okN and type(node) == "table" and node.ID and node.ID ~= 0 and type(node.posX) == "number" and not secret(node.posX) then
                 local rank = math.max(tonumber(node.ranksPurchased) or 0, tonumber(node.activeRank) or 0, tonumber(node.currentRank) or 0)
-                if secret(rank) then rank = 0 end
+                if secret(rank) or not mine then rank = 0 end
                 local name, icon, spellID, entryID = nodeName(cfg, node)
-                nodes[#nodes + 1] = { id = nodeID, x = node.posX, y = node.posY or 0, rank = rank, max = node.maxRanks or 1,
-                    can = node.canPurchaseRank and true or false, name = name or ("#" .. nodeID), icon = icon, treeID = treeID,
+                local need
+                if C_Traits.GetConditionInfo and type(node.conditionIDs) == "table" then
+                    for _, condID in ipairs(node.conditionIDs) do
+                        local okC, cond = pcall(C_Traits.GetConditionInfo, cfg, condID)
+                        local amount = okC and type(cond) == "table" and cond.spentAmountRequired
+                        if type(amount) == "number" and not secret(amount) and amount > 0 then need = math.max(need or 0, amount) end
+                    end
+                end
+                nodes[#nodes + 1] = { id = nodeID, x = node.posX, y = node.posY or 0, rank = rank, max = node.maxRanks or 1, need = need,
+                    can = mine and node.canPurchaseRank and true or false, name = name or ("#" .. nodeID), icon = icon, treeID = treeID,
                     spell = spellID, entry = entryID,
                     edges = type(node.visibleEdges) == "table" and node.visibleEdges or nil }
             end
         end
     end
     if #nodes < 3 then return nil end
+    local near = {}
+    for i, a in ipairs(nodes) do
+        local best
+        for j, b in ipairs(nodes) do
+            if i ~= j then
+                local d = math.max(math.abs(a.x - b.x), math.abs(a.y - b.y))
+                if not best or d < best then best = d end
+            end
+        end
+        near[i] = best or 0
+    end
+    local sorted = {}
+    for i, d in ipairs(near) do sorted[i] = d end
+    table.sort(sorted)
+    local usual = sorted[math.ceil(#sorted / 2)] or 0
+    if usual > 0 then
+        local kept = {}
+        for i, n in ipairs(nodes) do if near[i] <= usual * 3 then kept[#kept + 1] = n end end
+        if #kept >= 3 then nodes = kept end
+    end
     local xs, seen = {}, {}
     for _, n in ipairs(nodes) do if not seen[n.x] then seen[n.x] = true; xs[#xs + 1] = n.x end end
     table.sort(xs)
@@ -111,9 +191,22 @@ local function readTrees()
         for i = 2, #xs do gaps[#gaps + 1] = { at = (xs[i - 1] + xs[i]) / 2, size = xs[i] - xs[i - 1] } end
         table.sort(gaps, function(a, b) return a.size > b.size end)
         cut1, cut2 = math.min(gaps[1].at, gaps[2].at), math.max(gaps[1].at, gaps[2].at)
+        local function sizes(c1, c2)
+            local a, b, c = 0, 0, 0
+            for _, n in ipairs(nodes) do if n.x < c1 then a = a + 1 elseif n.x < c2 then b = b + 1 else c = c + 1 end end
+            return math.min(a, b, c)
+        end
+        local floor, found = #nodes * 0.15, false
+        for i = 1, math.min(#gaps, 6) do
+            for j = i + 1, math.min(#gaps, 6) do
+                local c1, c2 = math.min(gaps[i].at, gaps[j].at), math.max(gaps[i].at, gaps[j].at)
+                if not found and sizes(c1, c2) >= floor then cut1, cut2, found = c1, c2, true end
+            end
+        end
     end
-    local out = { cfg = cfg, trees = {}, byID = {} }
-    for t = 1, 3 do out.trees[t] = { name = tabName(t), points = 0, list = {} } end
+    class = mine and classKey() or class
+    local out = { cfg = cfg, class = class, mine = mine, trees = {}, byID = {} }
+    for t = 1, 3 do out.trees[t] = { name = tabName(t, class), points = 0, list = {} } end
     local ys, xsOf = {}, { {}, {}, {} }
     for _, n in ipairs(nodes) do
         n.tab = n.x < cut1 and 1 or (n.x < cut2 and 2 or 3)
@@ -126,6 +219,7 @@ local function readTrees()
     out.tiers = tiers
     for _, n in ipairs(nodes) do
         n.tier = tierOf[n.y] or 1
+        n.row = n.tier
         n.col = colOf[n.tab][n.x] or 1
         local tree = out.trees[n.tab]
         tree.list[n.id] = n
@@ -136,12 +230,65 @@ local function readTrees()
     for _, n in ipairs(nodes) do
         for _, e in ipairs(n.edges or {}) do
             local to = type(e) == "table" and e.targetNode
-            if to and out.byID[to] then out.needs[to] = n.id end
+            local t = to and out.byID[to]
+            if t then
+                -- a talent always needs the one above it. Some trees list the link from the lower
+                -- talent instead, so the direction is taken from the rows, not from the link.
+                if t.row < n.row then out.needs[n.id] = t.id
+                else out.needs[to] = n.id end
+            end
         end
     end
     return out
 end
 Talents.Read = readTrees
+
+function Talents.DebugNodes(class)
+    local cfg = configID()
+    local tree
+    if class and class ~= classKey() then tree = treeOf(class) end
+    if class ~= classKey() and not tree then FDJ.Print("no tree for " .. tostring(class)) return end
+    local ids
+    if tree then
+        local ok, list = pcall(C_Traits.GetTreeNodes, tree)
+        ids = ok and list or {}
+    else
+        local ok, config = pcall(C_Traits.GetConfigInfo, cfg)
+        local okT, list = pcall(C_Traits.GetTreeNodes, ok and config and config.treeIDs and config.treeIDs[1])
+        ids = okT and list or {}
+    end
+    local n, valid, xs, ys, hidden, samples = 0, 0, {}, {}, 0, {}
+    for _, nodeID in ipairs(ids or {}) do
+        n = n + 1
+        local okN, node = pcall(C_Traits.GetNodeInfo, cfg, nodeID)
+        if okN and type(node) == "table" and node.ID and node.ID ~= 0 then
+            valid = valid + 1
+            xs[tostring(node.posX)] = true
+            ys[tostring(node.posY)] = true
+            if node.isVisible == false then hidden = hidden + 1 end
+            if #samples < 10 then samples[#samples + 1] = ("%s:%s,%s%s"):format(nodeID, tostring(node.posX), tostring(node.posY), node.isVisible == false and "h" or "") end
+        end
+    end
+    local function count(t) local c = 0 for _ in pairs(t) do c = c + 1 end return c end
+    FDJ.Print(("%s tree %s: %d nodes, %d with info, %d distinct x, %d distinct y, %d not visible"):format(tostring(class), tostring(tree or "mine"), n, valid, count(xs), count(ys), hidden))
+    FDJ.Print(table.concat(samples, "  "))
+    local d = readTrees(class)
+    if not d then FDJ.Print("layout: nothing read") return end
+    local per, maxc, rows, sample = { 0, 0, 0 }, 0, {}, {}
+    for id, tal in pairs(d.byID) do
+        per[tal.tab] = per[tal.tab] + 1
+        maxc = math.max(maxc, tal.col or 0)
+        rows[tal.tier or 0] = true
+        if #sample < 8 then sample[#sample + 1] = ("%d:t%d r%s c%s"):format(id, tal.tab, tostring(tal.tier), tostring(tal.col)) end
+    end
+    FDJ.Print(("layout: trees %d/%d/%d, rows %d (%d used), widest column %d"):format(per[1], per[2], per[3], d.tiers or 0, count(rows), maxc))
+    local needs = {}
+    for _, tal in pairs(d.byID) do
+        if tal.need and #needs < 12 then needs[#needs + 1] = ("%s=%d (t%d row%d)"):format(tal.name or "?", tal.need, tal.tab, tal.row or 0) end
+    end
+    FDJ.Print("needs from the game: " .. (#needs > 0 and table.concat(needs, ", ") or "none"))
+    FDJ.Print(table.concat(sample, "  "))
+end
 
 local function unspent(data)
     if data and C_Traits.GetTreeCurrencyInfo then
@@ -155,7 +302,7 @@ local function unspent(data)
     end
     if UnitCharacterPoints then
         local n = UnitCharacterPoints("player")
-        if type(n) == "number" then return n end
+        if type(n) == "number" and not secret(n) then return n end
     end
     return nil
 end
@@ -170,18 +317,20 @@ local function summary(tpl)
 end
 Talents.Summary = summary
 
-function Talents.List()
+function Talents.List(class)
     local s = store()
     if not s then return {} end
-    s[classKey()] = s[classKey()] or {}
-    return s[classKey()]
+    class = class or classKey()
+    s[class] = s[class] or {}
+    return s[class]
 end
 
-function Talents.Add(name, picks)
-    local list = Talents.List()
+function Talents.Add(name, picks, class)
+    class = class or classKey()
+    local list = Talents.List(class)
     name = (name or ""):gsub("^%s+", ""):gsub("%s+$", "")
     if name == "" then name = L.TAL_DEFAULT_NAME:format(#list + 1) end
-    local tpl = { name = name:sub(1, 40), class = classKey(), picks = picks }
+    local tpl = { name = name:sub(1, 40), class = class, picks = picks }
     list[#list + 1] = tpl
     FDJ:Emit("FDJ_TALENTS")
     return tpl
@@ -192,7 +341,7 @@ function Talents.SaveCurrent(name)
     if not data then say(L.TAL_NO_API) return nil end
     local picks = {}
     for _, tal in pairs(data.byID) do
-        if tal.rank > 0 then picks[#picks + 1] = { id = tal.id, rank = tal.rank, tab = tal.tab, tier = tal.tier } end
+        if tal.rank > 0 then picks[#picks + 1] = { id = tal.id, rank = tal.rank, tab = tal.tab, tier = tal.row or tal.tier } end
     end
     if #picks == 0 then say(L.TAL_NOTHING) return nil end
     table.sort(picks, function(a, b)
@@ -203,26 +352,51 @@ function Talents.SaveCurrent(name)
     return Talents.Add(name, picks)
 end
 
+local pendingLevel
 function Talents.Delete(tpl)
-    local list = Talents.List()
+    local list = Talents.List(tpl.class)
     for i, t in ipairs(list) do
         if t == tpl then table.remove(list, i) break end
+    end
+    -- a deleted plan can't be followed any more (the follow is stored by name)
+    if FDJ.char and FDJ.char.talentFollow == tpl.name and (not tpl.class or tpl.class == classKey()) then
+        pendingLevel = nil
+        FDJ.char.talentFollow, FDJ.char.talentFollowConfig = nil, nil
     end
     FDJ:Emit("FDJ_TALENTS")
 end
 
 local busy = false
-local function spend(tpl, quiet)
-    if busy then return end
+local function staged(cfg, automatic)
+    if not C_Traits.ConfigHasStagedChanges then return automatic end
+    local ok, edited = pcall(C_Traits.ConfigHasStagedChanges, cfg)
+    return not ok or secret(edited) or edited ~= false
+end
+
+local function spend(tpl, limit, job)
+    local quiet = job ~= nil
+    if busy or (tpl.class and tpl.class ~= classKey()) then return end
     if InCombatLockdown() then if not quiet then say(L.TAL_COMBAT) end return end
     if not Talents.Available() then say(L.TAL_NO_API) return end
     local data = readTrees()
     if not data then say(L.TAL_NO_API) return end
     local left = unspent(data)
+    if tpl.cfg and tpl.cfg ~= data.cfg then return end
+    if staged(data.cfg, quiet) then
+        if not quiet then say("Apply or undo your talent changes first.") end
+        return
+    end
+    if job then
+        if data.cfg ~= job.cfg or left ~= 1 then return end
+        -- Forever grants one point per level from level 10. Check the previous
+        -- ranks are still spent, even when a refund sent no confirmation event.
+        local ranks = 0
+        for _, tal in pairs(data.byID) do ranks = ranks + tal.rank end
+        if ranks ~= job.level - 10 then return end
+    end
     if left and left <= 0 then if not quiet then say(L.TAL_NO_POINTS) end return end
-    local bought, names, guard = 0, {}, 0
-    while guard < 80 do
-        guard = guard + 1
+    local bought, names = 0, {}
+    while bought < limit do
         if left and left <= 0 then break end
         local pick
         for _, p in ipairs(tpl.picks) do
@@ -231,9 +405,10 @@ local function spend(tpl, quiet)
         end
         if not pick then break end
         local ok, done = pcall(C_Traits.PurchaseRank, data.cfg, pick.id)
-        if not ok or done == false then break end
+        if not ok or secret(done) or done ~= true then break end
         bought = bought + 1
         names[#names + 1] = ("%s %d/%d"):format(pick.name, pick.rank + 1, pick.max)
+        if job or bought == limit then break end
         for _, p in ipairs(tpl.picks) do
             local tal = data.byID[p.id]
             local okN, node = pcall(C_Traits.GetNodeInfo, data.cfg, p.id)
@@ -246,21 +421,38 @@ local function spend(tpl, quiet)
         left = unspent(data)
     end
     if bought == 0 then
-        if not quiet then say(L.TAL_DONE:format(tpl.name)) end
+        -- builds saved before a talent update can point at talents that are gone
+        local gone = 0
+        for _, p in ipairs(tpl.picks) do if not data.byID[p.id] then gone = gone + 1 end end
+        if gone > 0 and left and left > 0 then
+            if not quiet or not tpl.warnedGone then
+                tpl.warnedGone = true
+                say(L.TAL_GONE:format(tpl.name, gone))
+            end
+        elseif not quiet then
+            say(L.TAL_DONE:format(tpl.name))
+        end
         return
     end
     busy = true
     local okC, committed = pcall(C_Traits.CommitConfig, data.cfg)
     C_Timer.After(2, function() busy = false end)
     if not okC or committed == false then
+        -- don't leave the purchases staged: they'd look learned without being learned
+        if C_Traits.RollbackConfig then pcall(C_Traits.RollbackConfig, data.cfg) end
         say(L.TAL_STUCK:format(names[#names]))
         return
     end
-    say(L.TAL_APPLIED:format(bought, tpl.name) .. "  " .. FDJ.Paint("dim", table.concat(names, ", ")))
+    say(L.TAL_APPLIED:format(bought, tpl.name) .. "  " .. FDJ.Paint("dim", table.concat(names, ", ")) .. (job and "  ·  Auto-spend on level-up  /fc talents" or ""))
     FDJ:Emit("FDJ_TALENTS")
 end
 
-function Talents.Apply(tpl, quiet) spend(tpl, quiet) end
+-- A manual purchase cannot exceed the number shown on the Learn button.
+function Talents.Apply(tpl, count)
+    pendingLevel = nil
+    if type(count) ~= "number" or count < 1 or count > 80 or count % 1 ~= 0 then return end
+    spend(tpl, count)
+end
 
 function Talents.Export(tpl)
     local parts = {}
@@ -272,13 +464,13 @@ function Talents.Import(text)
     text = (text or ""):gsub("^%s+", ""):gsub("%s+$", "")
     local class, name, body = text:match("^FCT2~(%u+)~([^~]*)~([%d%.,]+)$")
     if not class then say(L.TAL_BAD_IMPORT) return nil end
-    if class ~= classKey() then say(L.TAL_WRONG_CLASS:format(class:sub(1, 1) .. class:sub(2):lower())) return nil end
+    if not treeOf(class) then say(L.TAL_BAD_IMPORT) return nil end
     local picks = {}
     for a, b, c, d in body:gmatch("(%d+)%.(%d+)%.(%d+)%.(%d+)") do
         picks[#picks + 1] = { id = tonumber(a), rank = tonumber(b), tab = tonumber(c), tier = tonumber(d) }
     end
     if #picks == 0 then say(L.TAL_BAD_IMPORT) return nil end
-    return Talents.Add(name, picks)
+    return Talents.Add(name, picks, class)
 end
 
 function Talents.LiveRank(nodeID)
@@ -290,3 +482,121 @@ function Talents.LiveRank(nodeID)
     if secret(r) then return nil end
     return r
 end
+
+function Talents.Following()
+    local name = FDJ.char and FDJ.char.talentFollow
+    if not name or (FDJ.opt and FDJ.opt.talentTemplates == false) then return nil end
+    if not FDJ.char.talentFollowConfig or FDJ.char.talentFollowConfig ~= configID() then return nil end
+    local match
+    for _, tpl in ipairs(Talents.List(classKey())) do
+        if tpl.name == name then
+            if match then return nil end
+            match = tpl
+        end
+    end
+    return match
+end
+-- how many points of the followed plan aren't learned yet (nil when nothing is followed)
+local leftCache, leftAt, leftTpl
+function Talents.FollowLeft()
+    local now = GetTime()
+    local tpl0 = Talents.Following()
+    if leftAt and now - leftAt < 1 and leftTpl == tpl0 then return leftCache, leftTpl end
+    leftAt, leftTpl = now, tpl0
+    leftCache = Talents._followLeft()
+    return leftCache, leftTpl
+end
+FDJ:On("FDJ_TALENTS", function() leftAt = nil end)
+FDJ:On("TRAIT_CONFIG_UPDATED", function() leftAt = nil end)
+function Talents._followLeft()
+    local tpl = Talents.Following()
+    if not tpl or not Talents.Available() then return nil end
+    local data = readTrees()
+    if not data then return nil end
+    local want = {}
+    for _, p in ipairs(tpl.picks or {}) do
+        if data.byID[p.id] then want[p.id] = math.max(want[p.id] or 0, p.rank) end
+    end
+    local left = 0
+    for id, r in pairs(want) do left = left + math.max(0, r - (data.byID[id].rank or 0)) end
+    return left
+end
+local lastLevel
+local function playerLevel()
+    local n = UnitLevel and UnitLevel("player")
+    if type(n) == "number" and not secret(n) and n > 0 then return n end
+end
+
+function Talents.Follow(tpl)
+    local char = FDJ.char
+    if not char then return end
+    pendingLevel = nil
+    local cfg = tpl and configID()
+    if tpl then
+        if not cfg or not Talents.Available() then say(L.TAL_NO_API) return end
+        local saved
+        for _, t in ipairs(Talents.List(classKey())) do
+            if t.name == tpl.name then
+                if saved then say("Two plans have this name. Rename one before enabling auto-spend.") return end
+                saved = t
+            end
+        end
+        if saved ~= tpl or not tpl.picks or not tpl.picks[1] then return end
+        lastLevel = playerLevel()
+    end
+    char.talentFollow = tpl and tpl.name or nil
+    char.talentFollowConfig = cfg
+    FDJ:Emit("FDJ_TALENTS")
+    if tpl then say("Auto-spend on level-up enabled for " .. tpl.name .. ".") end
+end
+
+local function cancelLevel() pendingLevel = nil end
+FDJ:On("FDJ_TALENTS", cancelLevel)
+FDJ:On("TRAINER_SHOW", cancelLevel)
+FDJ:On("ACTIVE_TALENT_GROUP_CHANGED", cancelLevel)
+FDJ:On("PLAYER_LEAVING_WORLD", function() pendingLevel, lastLevel = nil, nil end)
+FDJ:On("PLAYER_ENTERING_WORLD", function()
+    pendingLevel, lastLevel = nil, playerLevel()
+    -- A name saved without a spec cannot authorise purchases in the current tree.
+    local char = FDJ.char
+    if char and char.talentFollow and not char.talentFollowConfig then Talents.Follow(nil) end
+end)
+FDJ:On("CONFIRM_TALENT_WIPE", function()
+    pendingLevel = nil
+    if FDJ.char and FDJ.char.talentFollow then
+        Talents.Follow(nil)
+        say("Auto-spend off. Your talent plan is still saved.")
+    end
+end)
+FDJ:On("TRAIT_CONFIG_UPDATED", function()
+    local job = pendingLevel
+    if job and (configID() ~= job.cfg or staged(job.cfg, true)) then cancelLevel() end
+end)
+
+-- Only the level event can issue this one-use request. Never queue work on combat exit,
+-- point changes or spec changes. If credit is late, leave the point for the player.
+local function checkLevel(job)
+    if pendingLevel ~= job then return end
+    pendingLevel = nil
+    if FDJ.off or FDJ.char ~= job.char or GetTime() > job.expires or busy or InCombatLockdown() then return end
+    if playerLevel() ~= job.level or configID() ~= job.cfg or Talents.Following() ~= job.tpl then return end
+    if job.tpl.picks ~= job.picks or not Talents.Available() or staged(job.cfg, true) then return end
+    if unspent(job) == 1 then spend(job.tpl, 1, job) end
+end
+
+FDJ:On("PLAYER_LEVEL_UP", function(level)
+    if type(level) ~= "number" or secret(level) or level % 1 ~= 0 then return end
+    local before = lastLevel
+    if before and level <= before then return end
+    pendingLevel = nil
+    if not before or level ~= before + 1 then lastLevel = playerLevel() return end
+    lastLevel = level
+    if level < 10 or busy or FDJ.off then return end
+    local tpl = Talents.Following()
+    if not tpl or not Talents.Available() then return end
+    local cfg = configID()
+    if not cfg or staged(cfg, true) then return end
+    local job = { char = FDJ.char, cfg = cfg, tpl = tpl, picks = tpl.picks, level = level, expires = GetTime() + 3 }
+    pendingLevel = job
+    C_Timer.After(1, function() checkLevel(job) end)
+end)

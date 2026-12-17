@@ -1,5 +1,5 @@
 local Addon = FojjiCoreNS
-if not (Addon and Addon.IsForever) then return end
+if not (Addon and Addon.IsForever and Addon.ForeverModules ~= false) then return end
 local FDJ = Addon.DJ
 
 local Routes = {}
@@ -166,7 +166,11 @@ end
 
 function Routes.Delete(route)
     if not route then return end
+    if not route.id or Routes.Get(route.id) ~= route then return end
     FDJ.db.routes[route.id] = nil
+    if FDJ.WP and FDJ.WP.RemoveWhere(function(wp) return wp.route == route.id end) then
+        FDJ:Emit("FDJ_WAYPOINTS")
+    end
     history[route.id] = nil
     FDJ:Emit("FDJ_ROUTES")
 end
@@ -197,7 +201,10 @@ local function remember(route)
         stack = {}
         history[route.id] = stack
     end
-    stack[#stack + 1] = { points = FDJ.Copy(route.points), strokes = FDJ.Copy(route.strokes), marks = FDJ.Copy(route.marks) }
+    -- a drawn line never changes once made, so a step back shares the lines and copies only their list
+    local strokes = {}
+    for i, s in ipairs(route.strokes) do strokes[i] = s end
+    stack[#stack + 1] = { points = FDJ.Copy(route.points), strokes = strokes, marks = FDJ.Copy(route.marks) }
     if #stack > 60 then table.remove(stack, 1) end
 end
 
@@ -304,7 +311,8 @@ function Routes.AddStroke(route, m, flat, width, colorIndex)
     remember(route)
     local stroke = { m = m, w = width or 2, p = {} }
     if colorIndex and colorIndex ~= route.color then stroke.c = colorIndex end
-    for i, v in ipairs(flat) do stroke.p[i] = FDJ.Clamp(v, 0, 1) end
+    -- five decimals is finer than a pixel on any map, and half the room in the saved file
+    for i, v in ipairs(flat) do stroke.p[i] = math.floor(FDJ.Clamp(v, 0, 1) * 100000 + 0.5) / 100000 end
     route.strokes[#route.strokes + 1] = stroke
     FDJ:Emit("FDJ_ROUTES")
     return #route.strokes
@@ -462,7 +470,8 @@ local function q(v)
     return math.floor(v * 10000 + 0.5)
 end
 
-function Routes.Encode(route)
+-- a route as compact plain data (positions as whole numbers), used for sharing and backups
+function Routes.ToData(route)
     local flat, labels = {}, {}
     for i, p in ipairs(route.points) do
         flat[#flat + 1] = p.m
@@ -480,7 +489,7 @@ function Routes.Encode(route)
     for _, k in ipairs(route.marks) do
         marks[#marks + 1] = { k.m, q(k.x), q(k.y), k.k, k.c or 0, k.label or "", k.s or 2 }
     end
-    return FDJ.Codec.Pack("route", {
+    return {
         v = 2,
         n = route.name,
         s = route.scope,
@@ -491,7 +500,11 @@ function Routes.Encode(route)
         l = labels,
         d = strokes,
         x = marks,
-    })
+    }
+end
+
+function Routes.Encode(route)
+    return FDJ.Codec.Pack("route", Routes.ToData(route))
 end
 
 local function num(v)
@@ -501,6 +514,12 @@ end
 function Routes.Decode(text)
     local data, err = FDJ.Codec.Unpack(text, "route")
     if not data then return nil, err end
+    return Routes.FromData(data)
+end
+
+-- checks and rebuilds a route from Routes.ToData's plain data
+function Routes.FromData(data)
+    if type(data) ~= "table" then return nil, "format" end
     if (data.v ~= 1 and data.v ~= 2) or (data.s ~= "chart" and data.s ~= "world") or type(data.p) ~= "table" then return nil, "format" end
     if #data.p % 3 ~= 0 or #data.p / 3 > MAX_POINTS then return nil, "format" end
     local route = normalize({
@@ -583,7 +602,13 @@ function Routes.Share(route)
         FDJ.Print(L.NOT_IN_GROUP)
         return
     end
-    FDJ.Comm.Send("RT", Routes.Encode(route))
+    if FDJ.Quiet() then
+        FDJ.Print(L.RAID_QUIET)
+        return
+    end
+    local text = Routes.Encode(route)
+    if not text then FDJ.Print(L.EXPORT_LARGE) return end
+    FDJ.Comm.Send("RT", text)
     FDJ.Print(L.ROUTE_SENT:format(FDJ.Hi(route.name)))
 end
 

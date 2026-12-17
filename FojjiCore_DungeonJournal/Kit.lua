@@ -1,7 +1,9 @@
 local Addon = FojjiCoreNS
-if not (Addon and Addon.IsForever) then return end
+if not (Addon and Addon.IsForever and Addon.ForeverModules ~= false) then return end
 local FDJ = Addon.DJ
 
+local UIStyle = Addon.UIKit
+local Style = UIStyle.Style
 local Kit = {}
 FDJ.Kit = Kit
 
@@ -9,7 +11,7 @@ local C = FDJ.Colors
 local L = FDJ.L
 
 local function rgb(color, alpha)
-    return color[1], color[2], color[3], alpha or 1
+    return color[1], color[2], color[3], (alpha or 1) * (color.a or 1)
 end
 Kit.RGB = rgb
 
@@ -37,45 +39,42 @@ end
 
 function Kit.Paint(tex, color, alpha)
     tex:SetColorTexture(rgb(color, alpha))
-    fills[tex] = { color, alpha }
+    local fill = fills[tex]
+    if fill then fill[1], fill[2] = color, alpha else fills[tex] = { color, alpha } end
 end
-
-local EDGES = {
-    { "TOPLEFT", "TOPRIGHT", false },
-    { "BOTTOMLEFT", "BOTTOMRIGHT", false },
-    { "TOPLEFT", "BOTTOMLEFT", true },
-    { "TOPRIGHT", "BOTTOMRIGHT", true },
-}
 
 function Kit.Edge(frame, color, alpha)
     local list = {}
-    for i, spec in ipairs(EDGES) do
+    for i = 1, 4 do
         local tex = frame:CreateTexture(nil, "BORDER")
-        tex:SetPoint(spec[1])
-        tex:SetPoint(spec[2])
-        if spec[3] then tex:SetWidth(1) else tex:SetHeight(1) end
         Kit.Paint(tex, color or C.borderDim, alpha)
         list[i] = tex
     end
+    list[1]:SetPoint("TOPLEFT")
+    list[1]:SetPoint("TOPRIGHT")
+    list[2]:SetPoint("BOTTOMLEFT")
+    list[2]:SetPoint("BOTTOMRIGHT")
+    UIStyle.Edges(list[1], list[2], list[3], list[4])
     frame.edges = list
     return list
 end
 
 function Kit.EdgeColor(frame, color, alpha)
+    if frame.fcRim then frame.fcRim:SetVertexColor(rgb(color, alpha)) return end
     for _, tex in ipairs(frame.edges or {}) do Kit.Paint(tex, color, alpha) end
 end
 
-function Kit.Line(frame, side, color, alpha, inset)
+function Kit.Line(frame, side, color, alpha, inset, weight)
     local tex = frame:CreateTexture(nil, "BORDER")
     inset = inset or 0
     if side == "BOTTOM" or side == "TOP" then
         tex:SetPoint(side .. "LEFT", inset, 0)
         tex:SetPoint(side .. "RIGHT", -inset, 0)
-        tex:SetHeight(1)
+        UIStyle.PixelLine(tex, false, weight)
     else
         tex:SetPoint("TOP" .. side, 0, -inset)
         tex:SetPoint("BOTTOM" .. side, 0, inset)
-        tex:SetWidth(1)
+        UIStyle.PixelLine(tex, true, weight)
     end
     Kit.Paint(tex, color or C.borderDim, alpha)
     if Addon.Native and Addon.Skin and (side == "BOTTOM" or side == "TOP") and (alpha == nil or alpha >= 0.8) then Addon.Skin.Rule(tex) end
@@ -97,18 +96,16 @@ function Kit.Gradient(frame, orientation, color, fromAlpha, toAlpha, layer, sub)
     return tex
 end
 
-local SIZES = { tiny = 10, small = 12, normal = 13, large = 16, huge = 22, title = 15 }
-
+local SIZES = { tiny = Style.type.count, small = Style.type.body, normal = Style.type.section, large = 16, huge = 22, title = Style.type.heading }
 function Kit.SetFont(fs, size)
-    local px = SIZES[size or "normal"] or tonumber(size) or 13
-    if fs:SetFont(FDJ.Font(), px, "") == false then fs:SetFont(STANDARD_TEXT_FONT, px, "") end
+    UIStyle.Type(fs, SIZES[size or "normal"] or tonumber(size) or 13)
 end
+Kit.PixelUnit = UIStyle.PixelUnit
+Kit.Snap = UIStyle.SnapWindow
 
 function Kit.Text(parent, size, color, justify, layer)
     local fs = Addon.Localize(parent:CreateFontString(nil, layer or "OVERLAY"))
-    Kit.SetFont(fs, size)
-    fs:SetShadowColor(0, 0, 0, 0.6)
-    fs:SetShadowOffset(1, -1)
+    UIStyle.Type(fs, SIZES[size or "normal"] or tonumber(size) or 13, Style.shadow)
     color = color or C.text
     fs:SetTextColor(rgb(color))
     texts[fs] = color
@@ -121,10 +118,68 @@ function Kit.Text(parent, size, color, justify, layer)
     return fs
 end
 
+local KIT_ALIAS = { ["fc:icon-font"] = "icon-text" }
+local CRISP_COUNT = 32
+local function lineIcon(name)
+    if type(name) ~= "string" then return nil end
+    local key = KIT_ALIAS[name] or (name:sub(1, 3) == "fc:" and name:sub(4)) or name
+    local t = Addon.UIKit and Addon.UIKit.CRISP_LINE
+    return t and t[key]
+end
+local function crispApply(tex)
+    local c = tex.crisp
+    local ppu = c and UIStyle.PixelsPerUnit(tex)
+    if not ppu or c.ppu == ppu then return end
+    c.ppu = ppu
+    local n = math.max(8, math.min(40, math.floor(c.size * ppu + 0.5)))
+    tex:SetSize(n / ppu, n / ppu)
+    if c.n ~= n then
+        c.n = n
+        tex:SetTexture(FDJ.coreMedia .. "crisp\\line" .. c.sheet .. "-" .. n)
+    end
+    local l, r = c.slot / CRISP_COUNT, (c.slot + 1) / CRISP_COUNT
+    if c.flip then l, r = r, l end
+    tex:SetTexCoord(l, r, 0, 1)
+end
+function Kit.Crisp(tex, name, size, flip)
+    local e = lineIcon(name)
+    local want = size or (tex.crisp and tex.crisp.size) or tex:GetWidth()
+    if not e then
+        if tex.crisp then
+            tex.crisp = nil
+            tex:SetTexCoord(0, 1, 0, 1)
+        end
+        return false
+    end
+    local first = not tex.crisp
+    if flip == nil and tex.crisp then flip = tex.crisp.flip end
+    local c = tex.crisp or {}
+    if c.sheet ~= e[1] then c.n = nil end
+    c.sheet, c.slot, c.size, c.flip, c.ppu = e[1], e[2], want, flip, nil
+    tex.crisp = c
+    if tex.SetSnapToPixelGrid then tex:SetSnapToPixelGrid(true) end
+    if tex.SetTexelSnappingBias then tex:SetTexelSnappingBias(0) end
+    crispApply(tex)
+    local parent = tex:GetParent()
+    if first and not tex.fcCrisp and parent and parent.HookScript then
+        tex.fcCrisp = true
+        UIStyle.ScaleLayout(tex, crispApply)
+        parent:HookScript("OnShow", function() crispApply(tex) end)
+    end
+    return true
+end
+
+function Kit.SetGlyph(tex, name)
+    if not Kit.Crisp(tex, name) then tex:SetTexture(FDJ.Glyph(name), nil, nil, "TRILINEAR") end
+end
+
 function Kit.Glyph(parent, name, size, color, layer)
     local tex = parent:CreateTexture(nil, layer or "ARTWORK")
-    tex:SetTexture(FDJ.Glyph(name))
-    tex:SetSize(size, size)
+    UIStyle.SnapTexture(tex)
+    if not Kit.Crisp(tex, name, size) then
+        tex:SetTexture(FDJ.Glyph(name), nil, nil, "TRILINEAR")
+        tex:SetSize(size, size)
+    end
     tex:SetVertexColor(rgb(color or C.text))
     return tex
 end
@@ -151,7 +206,8 @@ function Kit.Atlas(tex, atlases, fallback)
     if C_Texture and C_Texture.GetAtlasInfo and tex.SetAtlas then
         for _, atlas in ipairs(atlases) do
             if C_Texture.GetAtlasInfo(atlas) then
-                tex:SetAtlas(atlas)
+                -- smooth filtering: these are drawn smaller than their art, which looked jagged
+                if not pcall(tex.SetAtlas, tex, atlas, false, "TRILINEAR") then tex:SetAtlas(atlas) end
                 return true
             end
         end
@@ -160,7 +216,8 @@ function Kit.Atlas(tex, atlases, fallback)
     return false
 end
 
-Kit.PIN_ATLAS = { "Waypoint-MapPin-Minimap-Tracked", "Waypoint-MapPin-Tracked", "Waypoint-MapPin-Untracked" }
+-- the big map-pin art first (the minimap one is tiny and blurs when scaled up)
+Kit.PIN_ATLAS = { "Waypoint-MapPin-Tracked", "Waypoint-MapPin-Minimap-Tracked", "Waypoint-MapPin-Untracked" }
 
 function Kit.PinIcon(parent, size)
     local tex = parent:CreateTexture(nil, "ARTWORK")
@@ -168,6 +225,170 @@ function Kit.PinIcon(parent, size)
     Kit.Atlas(tex, Kit.PIN_ATLAS, "ui-wowpin")
     return tex
 end
+
+-- Pin and waypoint buttons turn into a red cross once their spot is set;
+-- clicking them again removes it.
+local spotButtons = setmetatable({}, { __mode = "k" })
+local spotDriver
+
+local function spotIsSet(kind, m, x, y)
+    if not (m and x and y) then return false end
+    if kind == "pin" then
+        return FDJ.Pins and FDJ.Pins.NativeAt and FDJ.Pins.NativeAt(m, x, y) or false
+    end
+    return FDJ.WP and FDJ.WP.FindAt and FDJ.WP.FindAt(m, x, y) ~= nil or false
+end
+
+-- Any pin/waypoint button: swap its icon for a red cross with a soft red
+-- backing while its spot is set (b.icon is the normal icon).
+function Kit.ShowCancel(b, on)
+    if not b.cancel then
+        b.xbg = b:CreateTexture(nil, "BACKGROUND", nil, 3)
+        b.xbg:SetAllPoints()
+        b.cancel = b:CreateTexture(nil, "ARTWORK", nil, 2)
+        local w, h = b:GetSize()
+        local g = math.floor(math.min(w, h) * 0.62 + 0.5)
+        b.cancel:SetSize(g, g)
+        b.cancel:SetPoint("CENTER")
+        b.cancel:SetTexture(FDJ.Glyph("fc:wp-cancel"), nil, nil, "TRILINEAR")
+    end
+    b.isSet = on and true or false
+    if b.isSet then
+        b.cancel:SetVertexColor(Kit.RGB(C.bad))
+        b.xbg:SetColorTexture(C.bad[1], C.bad[2], C.bad[3], b.hover and 0.26 or 0.13)
+        b.xbg:Show()
+        b.cancel:Show()
+        if b.icon then b.icon:Hide() end
+    else
+        b.xbg:Hide()
+        b.cancel:Hide()
+        if b.icon then b.icon:Show() end
+    end
+end
+
+-- Call from OnEnter/OnLeave so the red backing brightens on hover.
+function Kit.CancelHover(b, hover)
+    b.hover = hover or nil
+    if b.isSet then
+        if b.hl then b.hl:SetColorTexture(Kit.RGB(C.buttonHover, 0)) end
+        Kit.ShowCancel(b, true)
+    end
+end
+
+local function paintSpot(b) Kit.ShowCancel(b, b.isSet) end
+
+local function syncSpot(b)
+    local ok, m, x, y = pcall(b.getSpot)
+    if not ok then m = nil end
+    local on = spotIsSet(b.kind, m, x, y) and true or false
+    if on ~= b.isSet then
+        b.isSet = on
+        paintSpot(b)
+        if b.hover and b:GetScript("OnEnter") then b:GetScript("OnEnter")(b) end
+    end
+end
+
+-- Rows get reused for other spots, so visible buttons look again a few times a
+-- second; the check stops by itself once none of them are on screen.
+local function wakeSpots()
+    if not spotDriver then
+        spotDriver = CreateFrame("Frame")
+        spotDriver.t = 0
+        spotDriver:SetScript("OnUpdate", function(self, dt)
+            self.t = self.t + dt
+            if self.t < 0.3 then return end
+            self.t = 0
+            local any = false
+            for b in pairs(spotButtons) do
+                if b:IsVisible() then
+                    any = true
+                    syncSpot(b)
+                end
+            end
+            if not any then self:Hide() end
+        end)
+    end
+    spotDriver:Show()
+end
+
+function Kit.SyncSpotButtons()
+    for b in pairs(spotButtons) do
+        if b:IsVisible() then syncSpot(b) end
+    end
+end
+FDJ:On("FDJ_WAYPOINTS", function() Kit.SyncSpotButtons() end)
+FDJ:On("FDJ_PINS", function() Kit.SyncSpotButtons() end)
+
+local function spotButton(parent, size, kind, getSpot)
+    local b = FDJ.NewFrame("Button", nil, parent)
+    b:SetSize(size, size)
+    b.kind, b.getSpot = kind, getSpot
+    b.hl = Kit.Fill(b, C.buttonHover, 0, "BACKGROUND", 2)
+    if kind == "pin" then
+        b.icon = Kit.PinIcon(b, math.floor(size * 0.86 + 0.5))
+    else
+        b.icon = b:CreateTexture(nil, "ARTWORK")
+        local g = math.floor(size * 0.68 + 0.5)
+        b.icon:SetSize(g, g)
+        b.icon:SetTexture(FDJ.Glyph("fc:wp-arrow"), nil, nil, "TRILINEAR")
+        b.icon:SetVertexColor(Kit.RGB(C.accent))
+    end
+    b.icon:SetPoint("CENTER")
+    Kit.ShowCancel(b, false)
+    b:SetScript("OnEnter", function(self)
+        self.hover = true
+        if self.isSet then
+            self.hl:SetColorTexture(Kit.RGB(C.buttonHover, 0))
+            paintSpot(self)
+        else
+            self.hl:SetColorTexture(Kit.RGB(C.buttonHover, 1))
+        end
+        local _, _, _, label = getSpot()
+        if self.isSet then
+            Kit.Tip(self, kind == "pin" and "Remove the map pin" or (label and ("Remove the Fojji waypoint for " .. label) or "Remove this Fojji waypoint"))
+        elseif kind == "pin" then
+            Kit.Tip(self, self.tipTitle or (label and ("Set the map pin on " .. label) or "Set the map pin here"), self.tipBody)
+        else
+            Kit.Tip(self, self.tipTitle or (label and ("Add a Fojji waypoint for " .. label) or "Add a Fojji waypoint here"), self.tipBody)
+        end
+    end)
+    b:SetScript("OnLeave", function(self)
+        self.hover = nil
+        self.hl:SetColorTexture(Kit.RGB(C.buttonHover, 0))
+        if self.isSet then paintSpot(self) end
+        Kit.HideTip()
+    end)
+    b:SetScript("OnClick", function(self)
+        local m, x, y, label = getSpot()
+        if not (m and x and y) then return end
+        if spotIsSet(kind, m, x, y) then
+            if kind == "pin" then
+                if FDJ.Pins and FDJ.Pins.ClearOwn then
+                    FDJ.Pins.ClearOwn()
+                    FDJ:Emit("FDJ_PINS")
+                end
+            elseif FDJ.WP then
+                local wp = FDJ.WP.FindAt(m, x, y)
+                if wp then FDJ.WP.Remove(wp) end
+            end
+        elseif kind == "pin" then
+            FDJ.Pins.WaypointAt(m, x, y, label)
+        elseif FDJ.WP then
+            FDJ.WP.Add(m, x, y, label, { focus = true })
+        end
+        syncSpot(self)
+        if self.hover then self:GetScript("OnEnter")(self) end
+    end)
+    b:HookScript("OnShow", function(self)
+        syncSpot(self)
+        wakeSpots()
+    end)
+    spotButtons[b] = true
+    wakeSpots()
+    return b
+end
+function Kit.MapPinButton(parent, size, getSpot) return spotButton(parent, size or 26, "pin", getSpot) end
+function Kit.WaypointButton(parent, size, getSpot) return spotButton(parent, size or 26, "way", getSpot) end
 
 function Kit.Pill(parent)
     local f = FDJ.NewFrame("Frame", nil, parent)
@@ -193,7 +414,14 @@ function Kit.Pill(parent)
     return f
 end
 
+local tipShow
 function Kit.Tip(owner, title, body, anchor)
+    tipShow(owner, title, body, anchor)
+    -- put it back if something hides it straight after it opens (see UIKit.KeepTip)
+    local UK = Addon.UIKit
+    if UK and UK.KeepTip then UK.KeepTip(owner, function(o) tipShow(o, title, body, anchor) end) end
+end
+tipShow = function(owner, title, body, anchor)
     GameTooltip:SetOwner(owner, anchor or "ANCHOR_RIGHT")
     GameTooltip:SetText(Addon.Tr(title), 1, 1, 1)
     if type(body) == "string" then
@@ -211,13 +439,78 @@ function Kit.Tip(owner, title, body, anchor)
     GameTooltip:Show()
 end
 
+-- Journal item tooltips don't open the "Equipped" comparison by themselves: only with Shift (the
+-- game's compare key). If the game is set to always compare, that setting is paused while one of
+-- our item tooltips is up and put back the moment it goes, so tooltips anywhere else (and other
+-- addons) are untouched. Nothing about the tooltip itself is hooked or changed.
+local compareHeld
+local function getCVar(k)
+    if C_CVar and C_CVar.GetCVar then return C_CVar.GetCVar(k) end
+    return GetCVar and GetCVar(k)
+end
+local function setCVar(k, v)
+    if C_CVar and C_CVar.SetCVar then pcall(C_CVar.SetCVar, k, v) elseif SetCVar then pcall(SetCVar, k, v) end
+end
+local function restoreCompare()
+    if compareHeld then
+        compareHeld = nil
+        if FDJ.db then FDJ.db.compareHeld = nil end
+        setCVar("alwaysCompareItems", "1")
+    end
+end
+-- a crash while it was paused: put it back at the next login
+FDJ:On("PLAYER_LOGIN", function()
+    if FDJ.db and FDJ.db.compareHeld then
+        FDJ.db.compareHeld = nil
+        if not InCombatLockdown() then setCVar("alwaysCompareItems", "1") end
+    end
+end)
+local function holdCompare()
+    if compareHeld or InCombatLockdown() then return end
+    if getCVar("alwaysCompareItems") == "1" then
+        compareHeld = true
+        if FDJ.db then FDJ.db.compareHeld = true end
+        setCVar("alwaysCompareItems", "0")
+        if not Kit.compareHooked then
+            Kit.compareHooked = true
+            GameTooltip:HookScript("OnHide", restoreCompare)
+        end
+    end
+end
+-- a /reload with it paused: put it back
+FDJ:On("PLAYER_LOGOUT", restoreCompare)
+
 local function hideTip()
+    -- stop putting a tooltip back (UIKit.KeepTip) once we've been asked to hide it
+    local UK = Addon.UIKit
+    if UK and UK.CancelTip then UK.CancelTip() end
+    -- another frame's tooltip that's still under the mouse is left alone: a window of ours closing
+    -- or redrawing elsewhere shouldn't take away a tooltip the player is reading
+    local owner = GameTooltip:GetOwner()
+    if owner and owner ~= UIParent and owner.IsVisible and owner:IsVisible() and owner.IsMouseOver and owner:IsMouseOver() and not owner.fdjTip then
+        restoreCompare()
+        return
+    end
     GameTooltip:Hide()
+    restoreCompare()
 end
 Kit.HideTip = hideTip
 
+function FDJ.ItemTip(itemID)
+    holdCompare()
+    local _, link = C_Item.GetItemInfo(itemID)
+    if link then GameTooltip:SetHyperlink(link) else GameTooltip:SetItemByID(itemID) end
+end
+
 local Skin = Addon.Skin
 local function native() return Addon.Native and Skin ~= nil end
+
+local INK_DARK = { 0.05, 0.05, 0.07 }
+function Kit.InkOn(c)
+    local function lin(v) return v <= 0.03928 and v / 12.92 or ((v + 0.055) / 1.055) ^ 2.4 end
+    if 0.2126 * lin(c[1]) + 0.7152 * lin(c[2]) + 0.0722 * lin(c[3]) > 0.179 then return INK_DARK end
+    return C.white
+end
 
 local function buttonPaint(self)
     local enabled = self:IsEnabled()
@@ -236,29 +529,35 @@ local function buttonPaint(self)
         end
         return
     end
-    if self.active then
-        self.bg:SetColorTexture(rgb(C.accent, hot and 0.34 or 0.24))
+    if self.menuArrow then UIStyle.FieldState(self, self.menuArrow, hot, enabled) end
+    if self.active or self.fcOpen then
+        local c, k, t = C.accent, C.button, hot and 0.34 or 0.24
+        self.bg:SetColorTexture(k[1] + (c[1] - k[1]) * t, k[2] + (c[2] - k[2]) * t, k[3] + (c[3] - k[3]) * t, k.a or 1)
         Kit.EdgeColor(self, C.accent, 0.85)
-    elseif kind == "primary" then
-        self.bg:SetColorTexture(rgb(C.accent, hot and 0.42 or 0.26))
-        Kit.EdgeColor(self, C.accent, hot and 1 or 0.75)
+    elseif kind == "primary" and enabled then
+        local c, lift = C.accent, hot and 0.2 or 0
+        self.bg:SetColorTexture(c[1] + (1 - c[1]) * lift, c[2] + (1 - c[2]) * lift, c[3] + (1 - c[3]) * lift, 1)
+        Kit.EdgeColor(self, C.accent, 1)
     elseif kind == "flat" then
         self.bg:SetColorTexture(rgb(C.buttonHover, hot and 1 or 0))
         Kit.EdgeColor(self, C.border, 0)
     else
-        self.bg:SetColorTexture(rgb(hot and C.buttonHover or C.button))
+        local base = self.menuArrow and (hot and C.button or C.field) or (hot and C.buttonHover or C.button)
+        self.bg:SetColorTexture(rgb(base, enabled and 1 or 0.55))
         Kit.EdgeColor(self, hot and C.accent or C.border, hot and 0.8 or 1)
     end
+    local solid = kind == "primary" and enabled and not self.active and not self.showy
     if self.label then
-        local tone = not enabled and C.dim or ((self.active or hot or kind == "primary") and C.white) or self.ink or C.text
+        local tone = not enabled and C.dim or (solid and Kit.InkOn(C.accent)) or ((self.active or hot or kind == "primary") and C.white) or self.ink or C.text
         self.label:SetTone(tone)
+        self.label:SetShadowColor(0, 0, 0, solid and 0 or Style.shadow)
     end
     if self.glyph then
         if self.game then
             self.glyph:SetDesaturated(not enabled)
             self.glyph:SetVertexColor(1, 1, 1, enabled and 1 or 0.5)
         elseif not self.keepColor then
-            local tint = not enabled and C.dim or ((self.active or hot) and C.accent) or self.ink or C.tab
+            local tint = not enabled and C.dim or (solid and Kit.InkOn(C.accent)) or ((self.active or hot) and C.accent) or self.ink or C.tab
             self.glyph:SetVertexColor(rgb(tint, enabled and 1 or 0.55))
         end
     end
@@ -282,9 +581,14 @@ local function setActive(self, on)
     buttonPaint(self)
 end
 
+local function setMenuOpen(self, open)
+    self.fcOpen = open
+    buttonPaint(self)
+end
+
 local function setLabel(self, text)
     self.label:SetText(text)
-    if self.autoWidth then self:SetWidth(math.max(self.minWidth or 0, math.ceil(self.label.GetUnboundedStringWidth and self.label:GetUnboundedStringWidth() or self.label:GetStringWidth()) + (self.glyph and 44 or 28))) end
+    if self.autoWidth then self:SetWidth(math.max(self.minWidth or 0, math.ceil(self.label.GetUnboundedStringWidth and self.label:GetUnboundedStringWidth() or self.label:GetStringWidth()) + ((self.glyph or self.kind == "dropdown") and 44 or 28))) end
 end
 
 local function setKind(self, kind)
@@ -301,6 +605,7 @@ local function wire(b, onClick)
     b:SetScript("OnLeave", tipLeave)
     b:SetScript("OnEnable", buttonPaint)
     b:SetScript("OnDisable", buttonPaint)
+    UIStyle.Feedback(b)
     if onClick then b:SetScript("OnClick", onClick) end
     Kit.OnRepaint(function() buttonPaint(b) end)
 end
@@ -308,12 +613,16 @@ end
 function Kit.Button(parent, text, width, height, onClick, kind, glyph)
     local b = FDJ.NewFrame("Button", nil, parent)
     b.kind = kind
-    b.bg = b:CreateTexture(nil, "BACKGROUND")
-    b.bg:SetAllPoints()
-    Kit.Edge(b, C.border)
+    if native() or kind == "flat" or kind == "square" then
+        b.bg = b:CreateTexture(nil, "BACKGROUND")
+        b.bg:SetAllPoints()
+        Kit.Edge(b, C.border)
+    else
+        b.bg, b.fcRim = UIStyle.ControlPlate(b)
+    end
     if glyph then
-        b.glyph = Kit.Glyph(b, glyph, 14, C.tab)
-        b.glyph:SetPoint("LEFT", 10, 0)
+        b.glyph = Kit.Glyph(b, glyph, Style.icon.small, C.tab)
+        b.glyph:SetPoint("LEFT", Style.gap.control, 0)
     end
     b.label = Kit.Text(b, "small", C.text, "CENTER")
     if glyph then
@@ -324,17 +633,21 @@ function Kit.Button(parent, text, width, height, onClick, kind, glyph)
     end
     b.autoWidth = width == nil
     b.minWidth = 40
-    b:SetHeight(height or 26)
-    local list = kind == "dropdown" or glyph == "fc:icon-chevron-down"
+    b:SetHeight(height or Style.height.button)
+    local list = kind == "dropdown"
+    b.kind = b.kind or kind
     if native() and kind ~= "flat" and (list and Skin.Dropdown(b) or (not list and Skin.Button(b))) then
         b.bg:Hide()
         for _, t in ipairs(b.edges or {}) do t:Hide() end
-        if list and b.glyph then
-            b.glyph:Hide()
-            b.label:ClearAllPoints()
-            b.label:SetPoint("LEFT", 10, 0)
-            b.label:SetPoint("RIGHT", -24, 0)
-            b.label:SetJustifyH("LEFT")
+    end
+    if list then
+        b.label:ClearAllPoints()
+        b.label:SetPoint("LEFT", b.nativeDropdown and 10 or 8, 0)
+        b.label:SetPoint("RIGHT", b.nativeDropdown and -26 or -28, 0)
+        b.label:SetJustifyH("LEFT")
+        if not b.nativeDropdown then
+            b.menuArrow = UIStyle.FieldArrow(b)
+            b.SetMenuOpen = setMenuOpen
         end
     end
     b.SetLabel = setLabel
@@ -346,6 +659,121 @@ function Kit.Button(parent, text, width, height, onClick, kind, glyph)
         C_Timer.After(0, function() b:SetLabel(b.label:GetText() or "") end)
     end
     buttonPaint(b)
+    return b
+end
+
+local UI = "Interface\\AddOns\\FojjiCore\\textures\\UI\\"
+local function gradient(t, bottom, top)
+    t:SetTexture("Interface\\Buttons\\WHITE8X8")
+    if t.SetGradient and CreateColor then
+        t:SetGradient("VERTICAL", CreateColor(bottom[1], bottom[2], bottom[3], bottom[4]), CreateColor(top[1], top[2], top[3], top[4]))
+    elseif t.SetGradientAlpha then
+        t:SetGradientAlpha("VERTICAL", bottom[1], bottom[2], bottom[3], bottom[4], top[1], top[2], top[3], top[4])
+    else
+        t:SetColorTexture(top[1], top[2], top[3], top[4])
+    end
+end
+function Kit.Showy(b)
+    if not b or b.showy or b.nativeArt or b.nativeArrow or b.nativeDropdown then return b end
+    b.showy = true
+    buttonPaint(b)
+    local fx = {}
+    b.fx = fx
+    fx.face = b:CreateTexture(nil, "BACKGROUND", nil, 1)
+    fx.face:SetPoint("TOPLEFT", 1, -1)
+    fx.face:SetPoint("BOTTOMRIGHT", -1, 1)
+    fx.hot = b:CreateTexture(nil, "BACKGROUND", nil, 2)
+    fx.hot:SetAllPoints(fx.face)
+    fx.hot:SetAlpha(0)
+    fx.top = b:CreateTexture(nil, "ARTWORK", nil, -1)
+    fx.top:SetPoint("TOPLEFT", 1, -1)
+    fx.top:SetPoint("TOPRIGHT", -1, -1)
+    UIStyle.PixelLine(fx.top)
+    fx.top:SetColorTexture(1, 1, 1, 0.16)
+    fx.glow = b:CreateTexture(nil, "BACKGROUND", nil, -7)
+    fx.glow:SetTexture(UI .. "glow-soft")
+    fx.glow:SetBlendMode("ADD")
+    fx.glow:SetPoint("TOPLEFT", -14, 12)
+    fx.glow:SetPoint("BOTTOMRIGHT", 14, -12)
+    fx.glow:SetAlpha(0)
+    local clip = CreateFrame("Frame", nil, b)
+    clip:SetPoint("TOPLEFT", 1, -1)
+    clip:SetPoint("BOTTOMRIGHT", -1, 1)
+    if clip.SetClipsChildren then clip:SetClipsChildren(true) end
+    local rail = CreateFrame("Frame", nil, clip)
+    rail:SetSize(28, 64)
+    rail:SetPoint("CENTER", clip, "LEFT", -20, 0)
+    fx.shine = rail:CreateTexture(nil, "OVERLAY")
+    fx.shine:SetAllPoints()
+    fx.shine:SetTexture(UI .. "btn-shine")
+    fx.shine:SetBlendMode("ADD")
+    fx.shine:SetAlpha(0)
+    local sweep = rail:CreateAnimationGroup()
+    local move = sweep:CreateAnimation("Translation")
+    move:SetDuration(0.55)
+    if move.SetSmoothing then move:SetSmoothing("IN_OUT") end
+    local fadeIn = sweep:CreateAnimation("Alpha")
+    fadeIn:SetFromAlpha(0) fadeIn:SetToAlpha(1) fadeIn:SetDuration(0.15)
+    fadeIn:SetTarget(fx.shine)
+    local fadeOut = sweep:CreateAnimation("Alpha")
+    fadeOut:SetFromAlpha(1) fadeOut:SetToAlpha(0) fadeOut:SetDuration(0.2) fadeOut:SetStartDelay(0.35)
+    fadeOut:SetTarget(fx.shine)
+    fx.sweep, fx.move = sweep, move
+    local up = b:CreateAnimationGroup()
+    local g1 = up:CreateAnimation("Alpha") g1:SetTarget(fx.glow) g1:SetFromAlpha(0) g1:SetToAlpha(0.55) g1:SetDuration(0.18)
+    local h1 = up:CreateAnimation("Alpha") h1:SetTarget(fx.hot) h1:SetFromAlpha(0) h1:SetToAlpha(1) h1:SetDuration(0.18)
+    if up.SetToFinalAlpha then up:SetToFinalAlpha(true) end
+    local down = b:CreateAnimationGroup()
+    local g2 = down:CreateAnimation("Alpha") g2:SetTarget(fx.glow) g2:SetFromAlpha(0.55) g2:SetToAlpha(0) g2:SetDuration(0.25)
+    local h2 = down:CreateAnimation("Alpha") h2:SetTarget(fx.hot) h2:SetFromAlpha(1) h2:SetToAlpha(0) h2:SetDuration(0.25)
+    if down.SetToFinalAlpha then down:SetToFinalAlpha(true) end
+    local breathe = fx.glow:CreateAnimationGroup()
+    breathe:SetLooping("BOUNCE")
+    local br = breathe:CreateAnimation("Alpha") br:SetFromAlpha(0.55) br:SetToAlpha(0.9) br:SetDuration(0.9)
+    if br.SetSmoothing then br:SetSmoothing("IN_OUT") end
+    up:SetScript("OnFinished", function() if b.hot then fx.glow:SetAlpha(0.55) fx.hot:SetAlpha(1) breathe:Play() end end)
+    fx.up, fx.down, fx.breathe = up, down, breathe
+
+    local function paint()
+        local a = C.accent
+        gradient(fx.face, { a[1] * 0.18, a[2] * 0.18, a[3] * 0.18, 0.97 }, { a[1] * 0.42, a[2] * 0.42, a[3] * 0.42, 0.97 })
+        gradient(fx.hot, { a[1] * 0.30, a[2] * 0.30, a[3] * 0.30, 0.55 }, { a[1] * 0.85, a[2] * 0.85, a[3] * 0.85, 0.55 })
+        fx.glow:SetVertexColor(a[1], a[2], a[3])
+        fx.shine:SetVertexColor(1, 0.96 + 0.04 * a[2], 0.9)
+        if b.bg then b.bg:SetAlpha(0) end
+    end
+    paint()
+    Kit.OnRepaint(paint)
+    b:HookScript("OnSizeChanged", function(self, w) if w and w > 0 then fx.move:SetOffset(w + 40, 0) end end)
+    fx.move:SetOffset((b:GetWidth() or 100) + 40, 0)
+    b:HookScript("OnEnter", function(self)
+        if not self:IsEnabled() then return end
+        down:Stop()
+        up:Play()
+        sweep:Stop()
+        sweep:Play()
+        local ac = C.accent
+        Kit.EdgeColor(self, { ac[1] + (1 - ac[1]) * 0.55, ac[2] + (1 - ac[2]) * 0.55, ac[3] + (1 - ac[3]) * 0.55 }, 1)
+    end)
+    b:HookScript("OnLeave", function(self)
+        breathe:Stop()
+        up:Stop()
+        if (tonumber(fx.hot:GetAlpha()) or 0) > 0 or (tonumber(fx.glow:GetAlpha()) or 0) > 0 then down:Play() end
+        if self.Paint then self:Paint() end
+        if b.bg then b.bg:SetAlpha(0) end
+    end)
+    b:HookScript("OnMouseDown", function(self)
+        if self.label then local p, r, rp, x, y = self.label:GetPoint(1) if p then self.label:SetPoint(p, r, rp, x, y - 1) end end
+        if self.glyph then local p, r, rp, x, y = self.glyph:GetPoint(1) if p then self.glyph:SetPoint(p, r, rp, x, y - 1) end end
+        self.dipped = true
+    end)
+    b:HookScript("OnMouseUp", function(self)
+        if not self.dipped then return end
+        self.dipped = nil
+        if self.label then local p, r, rp, x, y = self.label:GetPoint(1) if p then self.label:SetPoint(p, r, rp, x, y + 1) end end
+        if self.glyph then local p, r, rp, x, y = self.glyph:GetPoint(1) if p then self.glyph:SetPoint(p, r, rp, x, y + 1) end end
+    end)
+    b:HookScript("OnHide", function() breathe:Stop() up:Stop() down:Stop() sweep:Stop() fx.glow:SetAlpha(0) fx.hot:SetAlpha(0) end)
     return b
 end
 
@@ -362,22 +790,26 @@ function Kit.IconButton(parent, icon, size, tip, onClick, kind)
     b.bg:SetAllPoints()
     Kit.Edge(b, C.border, 0)
     b.glyph = b:CreateTexture(nil, "ARTWORK")
+    UIStyle.SnapTexture(b.glyph)
     b.game = isGameIcon(icon)
     if b.game then
         b.glyph:SetPoint("TOPLEFT", 2, -2)
         b.glyph:SetPoint("BOTTOMRIGHT", -2, 2)
         b.glyph:SetTexture(icon)
-        b.glyph:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        UIStyle.Crop(b.glyph)
     else
-        local g = math.floor(size * 0.62 + 0.5)
-        b.glyph:SetSize(g, g)
+        -- 16 on the usual 28: an even margin all round, so the glyph sits on whole pixels
+        local g = size < 22 and math.floor(size * 0.57 + 0.5) or size <= 26 and Style.icon.small or size <= 32 and Style.icon.normal or Style.icon.large
         b.glyph:SetPoint("CENTER")
-        b.glyph:SetTexture(FDJ.Glyph(icon))
+        if not Kit.Crisp(b.glyph, icon, g) then
+            b.glyph:SetSize(g, g)
+            b.glyph:SetTexture(FDJ.Glyph(icon), nil, nil, "TRILINEAR")
+        end
     end
     b.tip = tip
     function b:SetIcon(path)
         if self.nativeArrow then return self:NativeArrow(path) end
-        self.glyph:SetTexture(FDJ.Glyph(path))
+        if not Kit.Crisp(self.glyph, path) then self.glyph:SetTexture(FDJ.Glyph(path), nil, nil, "TRILINEAR") end
     end
     if native() and Skin.ArrowButton(b, icon) then
         b.bg:Hide()
@@ -396,10 +828,6 @@ function Kit.Check(parent, text, getter, setter, tip)
     local track = FDJ.NewFrame("Frame", nil, b)
     track:SetSize(26, 14)
     track:SetPoint("LEFT", 0, 0)
-    track.bg = Kit.Fill(track, C.field)
-    Kit.Edge(track, C.border)
-    local knob = track:CreateTexture(nil, "ARTWORK")
-    knob:SetSize(8, 8)
     local label = Kit.Text(b, "small", C.tab)
     label:SetPoint("LEFT", track, "RIGHT", 8, 0)
     label:SetText(text)
@@ -411,23 +839,16 @@ function Kit.Check(parent, text, getter, setter, tip)
         box:SetPoint("LEFT", -3, 0)
         label:ClearAllPoints()
         label:SetPoint("LEFT", box, "RIGHT", 4, 1)
+    else
+        UIStyle.SwitchTrack(track)
     end
     function b:Sync()
         local on = getter() and true or false
         if box then box:Set(on, self.hot) return end
-        knob:ClearAllPoints()
-        if on then
-            track.bg:SetColorTexture(rgb(C.accent, 0.85))
-            Kit.EdgeColor(track, C.accent)
-            knob:SetColorTexture(1, 1, 1, 1)
-            knob:SetPoint("RIGHT", -3, 0)
-        else
-            track.bg:SetColorTexture(rgb(C.field))
-            Kit.EdgeColor(track, C.border)
-            knob:SetColorTexture(rgb(C.muted))
-            knob:SetPoint("LEFT", 3, 0)
-        end
+        UIStyle.PaintSwitch(track, on and 1 or 0, self.hot, self:IsEnabled())
     end
+    b:SetScript("OnEnable", b.Sync)
+    b:SetScript("OnDisable", b.Sync)
     b:SetScript("OnClick", function(self)
         setter(not getter())
         self:Sync()
@@ -435,13 +856,13 @@ function Kit.Check(parent, text, getter, setter, tip)
     b:SetScript("OnEnter", function(self)
         label:SetTone(C.white)
         self.hot = true
-        if box then self:Sync() end
+        self:Sync()
         if self.tip then Kit.Tip(self, text, self.tip) end
     end)
     b:SetScript("OnLeave", function(self)
         label:SetTone(C.tab)
         self.hot = false
-        if box then self:Sync() end
+        self:Sync()
         hideTip()
     end)
     Kit.OnRepaint(function() b:Sync() end)
@@ -451,11 +872,11 @@ end
 
 function Kit.Input(parent, width, height, placeholder, onChange, onEnter, glyph)
     local e = FDJ.NewFrame("EditBox", nil, parent)
-    e:SetSize(width or 140, height or 26)
+    e:SetSize(width or 140, height or Style.height.field)
     e:SetAutoFocus(false)
     Kit.SetFont(e, "small")
     e:SetTextColor(0.95, 0.96, 0.98)
-    e:SetTextInsets(glyph and 28 or 9, 9, 0, 0)
+    e:SetTextInsets(glyph and 28 or 8, 8, 0, 0)
     e:SetMaxLetters(120)
     local fill = Kit.Fill(e, C.field)
     Kit.Edge(e, C.borderDim)
@@ -464,11 +885,11 @@ function Kit.Input(parent, width, height, placeholder, onChange, onEnter, glyph)
         for _, t in ipairs(e.edges or {}) do t:Hide() end
     end
     if glyph then
-        e.icon = Kit.Glyph(e, glyph, 13, C.dim)
-        e.icon:SetPoint("LEFT", 9, 0)
+        e.icon = Kit.Glyph(e, glyph, Style.icon.small, C.dim)
+        e.icon:SetPoint("LEFT", Style.gap.control, 0)
     end
     local hint = Kit.Text(e, "small", C.dim)
-    hint:SetPoint("LEFT", glyph and 28 or 10, 0)
+    hint:SetPoint("LEFT", glyph and 28 or 8, 0)
     hint:SetPoint("RIGHT", -9, 0)
     hint:SetText(placeholder or "")
     local function sync(self)
@@ -609,227 +1030,21 @@ function Kit.Row(parent, height)
 end
 
 function Kit.Section(parent, text)
-    local fs = Kit.Text(parent, "tiny", C.muted)
-    fs:SetText(text:upper())
+    local fs = Kit.Text(parent, "normal", C.accent)
+    fs:SetText(text)
     return fs
 end
 
-local menu
-
-local function buildMenu()
-    local blocker = FDJ.NewFrame("Button", nil, UIParent)
-    blocker:SetFrameStrata("FULLSCREEN_DIALOG")
-    blocker:SetAllPoints(UIParent)
-    blocker:RegisterForClicks("AnyUp")
-    blocker:Hide()
-    local box = FDJ.NewFrame("Frame", nil, blocker)
-    box:SetFrameStrata("FULLSCREEN_DIALOG")
-    box:SetClampedToScreen(true)
-    box:EnableMouse(true)
-    Kit.Fill(box, C.panel, 0.99)
-    Kit.Edge(box, C.border)
-    if native() then Skin.Panel(box) end
-    menu = { blocker = blocker, box = box, rows = {} }
-    blocker:SetScript("OnClick", function() blocker:Hide() end)
-    local function scrollTo(offset)
-        menu.offset = FDJ.Clamp(math.floor(offset + 0.5), 0, math.max(0, #menu.items - menu.visible))
-        menu.Paint()
-    end
-    box:SetScript("OnMouseWheel", function(_, delta) scrollTo((menu.offset or 0) - delta * 2) end)
-    box:EnableMouseWheel(true)
-    local track = FDJ.NewFrame("Button", nil, box)
-    track:SetWidth(8)
-    track:SetPoint("TOPRIGHT", -2, -4)
-    track:SetPoint("BOTTOMRIGHT", -2, 4)
-    track.bg = Kit.Fill(track, C.white, 0.05)
-    local thumb = FDJ.NewFrame("Button", nil, track)
-    thumb:SetWidth(8)
-    thumb.tex = Kit.Fill(thumb, C.muted, 0.55)
-    if native() then
-        thumb.tex:SetTexture("Interface\\Buttons\\UI-ScrollBar-Knob")
-        thumb.tex:SetTexCoord(0.2, 0.8, 0.125, 0.875)
-        thumb.tex:SetVertexColor(1, 1, 1, 1)
-        thumb.tex.SetColorTexture = function() end
-        fills[thumb.tex] = nil
-        track.bg:SetColorTexture(0, 0, 0, 0.4)
-    end
-    local function fromCursor(grab)
-        local _, y = GetCursorPosition()
-        y = y / track:GetEffectiveScale()
-        local top, h = track:GetTop(), track:GetHeight()
-        if not top or not h or h <= 0 then return end
-        local room = h - thumb:GetHeight()
-        local pos = FDJ.Clamp(top - y - (grab or thumb:GetHeight() / 2), 0, math.max(1, room))
-        scrollTo(pos / math.max(1, room) * math.max(0, #menu.items - menu.visible))
-    end
-    local function stopDrag()
-        thumb:SetScript("OnUpdate", nil)
-        thumb.tex:SetColorTexture(rgb(C.muted, 0.55))
-    end
-    thumb:SetScript("OnMouseDown", function(self)
-        local _, y = GetCursorPosition()
-        local grab = (self:GetTop() or 0) - y / track:GetEffectiveScale()
-        self.tex:SetColorTexture(rgb(C.accent, 0.9))
-        self:SetScript("OnUpdate", function()
-            if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then stopDrag() return end
-            fromCursor(grab)
-        end)
-    end)
-    thumb:SetScript("OnMouseUp", stopDrag)
-    thumb:SetScript("OnEnter", function(self) self.tex:SetColorTexture(rgb(C.text, 0.7)) end)
-    thumb:SetScript("OnLeave", function(self) if not self:GetScript("OnUpdate") then self.tex:SetColorTexture(rgb(C.muted, 0.55)) end end)
-    track:SetScript("OnClick", function() fromCursor() end)
-    box.track, box.thumb = track, thumb
-end
-
-local ROW = 24
-
-local function menuRow(i)
-    local row = menu.rows[i]
-    if row then return row end
-    row = FDJ.NewFrame("Button", nil, menu.box)
-    row:SetHeight(ROW)
-    row.hl = Kit.Fill(row, C.accent, 0.16, "BACKGROUND")
-    if native() then
-        row.hl:SetTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
-        row.hl:SetBlendMode("ADD")
-        row.hl:SetVertexColor(1, 1, 1, 1)
-        row.hl:SetAlpha(1)
-        fills[row.hl] = nil
-    end
-    row.hl:Hide()
-    row.mark = row:CreateTexture(nil, "ARTWORK")
-    row.mark:SetPoint("TOPLEFT")
-    row.mark:SetPoint("BOTTOMLEFT")
-    row.mark:SetWidth(2)
-    row.text = Kit.Text(row, "small", C.text)
-    row.text:SetPoint("LEFT", 12, 0)
-    row.text:SetPoint("RIGHT", -10, 0)
-    row.del = FDJ.NewFrame("Button", nil, row)
-    row.del:SetSize(16, 16)
-    row.del:SetPoint("RIGHT", -6, 0)
-    row.del.glyph = Kit.Glyph(row.del, "ui-close", 10, C.bad)
-    row.del.glyph:SetAlpha(0.75)
-    row.del.glyph:SetPoint("CENTER")
-    row.del:SetScript("OnEnter", function(self)
-        self.glyph:SetAlpha(1)
-        local item = row.item
-        if item and item.deleteTip then Kit.Tip(self, item.deleteTip) end
-    end)
-    row.del:SetScript("OnLeave", function(self)
-        self.glyph:SetAlpha(0.75)
-        hideTip()
-    end)
-    row.del:SetScript("OnClick", function()
-        local item = row.item
-        if not (item and item.onDelete) then return end
-        menu.blocker:Hide()
-        item.onDelete()
-    end)
-    row.del:Hide()
-    row:SetScript("OnEnter", function(self)
-        if self.item and not self.item.title and not self.item.disabled then self.hl:Show() end
-        if self.item and self.item.tip then Kit.Tip(self, self.item.text, self.item.tip) end
-    end)
-    row:SetScript("OnLeave", function(self)
-        self.hl:Hide()
-        hideTip()
-    end)
-    row:SetScript("OnClick", function(self)
-        local item = self.item
-        if not item or item.title or item.disabled then return end
-        menu.blocker:Hide()
-        if item.onClick then item.onClick() end
-    end)
-    menu.rows[i] = row
-    return row
-end
-
-function Kit.Menu(anchor, items, width)
-    if menu and menu.blocker:IsShown() and menu.anchor == anchor then Kit.CloseMenu() return end
-    if not menu then buildMenu() end
-    menu.items = items
-    menu.offset = 0
-    menu.visible = math.min(#items, 16)
-    local box = menu.box
-    local w = width or 200
-    for _, item in ipairs(items) do
-        menu.measure = menu.measure or Kit.Text(box, "small")
-        menu.measure:SetText(item.text or "")
-        w = math.max(w, menu.measure:GetStringWidth() + 36 + (item.onDelete and 20 or 0))
-    end
-    w = math.min(w, 380)
-    box:SetSize(w, menu.visible * ROW + 8)
-    box:ClearAllPoints()
-    box:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -3)
-    local scrolls = #items > menu.visible
-    if scrolls then w = w + 10 end
-    box:SetWidth(w)
-    for i = 1, menu.visible do
-        local row = menuRow(i)
-        row:ClearAllPoints()
-        row:SetPoint("TOPLEFT", 1, -4 - (i - 1) * ROW)
-        row:SetPoint("TOPRIGHT", scrolls and -12 or -1, -4 - (i - 1) * ROW)
-        row:Show()
-    end
-    for i = menu.visible + 1, #menu.rows do menu.rows[i]:Hide() end
-    box.track:SetShown(scrolls)
-    if scrolls then
-        local th = math.max(18, (box:GetHeight() - 8) * menu.visible / #items)
-        box.thumb:SetHeight(th)
-    end
-    function menu.Paint()
-        if scrolls then
-            local room = box.track:GetHeight() - box.thumb:GetHeight()
-            local most = math.max(1, #items - menu.visible)
-            box.thumb:ClearAllPoints()
-            box.thumb:SetPoint("TOPLEFT", box.track, "TOPLEFT", 0, -math.floor(room * (menu.offset or 0) / most + 0.5))
-        end
-        for i = 1, menu.visible do
-            local row, item = menu.rows[i], items[i + menu.offset]
-            row.item = item
-            row.hl:Hide()
-            if item then
-                row.text:SetText(item.title and (item.text or ""):upper() or item.text or "")
-                Kit.SetFont(row.text, item.title and "tiny" or "small")
-                local color = item.title and C.muted or (item.disabled and C.dim) or item.color or (item.checked and C.white) or C.text
-                if native() and item.title then color = { 1, 0.82, 0 } end
-                row.text:SetTextColor(rgb(color))
-                if native() then
-                    if not row.tick then
-                        row.tick = row:CreateTexture(nil, "ARTWORK")
-                        row.tick:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
-                        row.tick:SetSize(18, 18)
-                        row.tick:SetPoint("LEFT", 2, 0)
-                    end
-                    row.mark:Hide()
-                    row.tick:SetShown(item.checked and true or false)
-                    row.text:SetPoint("LEFT", item.title and 8 or 20, 0)
-                else
-                    row.mark:SetColorTexture(rgb(C.accent))
-                    row.mark:SetShown(item.checked and true or false)
-                end
-                row.del:SetShown(item.onDelete and true or false)
-                row.text:SetPoint("RIGHT", item.onDelete and -26 or -10, 0)
-            end
-        end
-    end
-    menu.Paint()
-    menu.blocker:Show()
-    menu.anchor = anchor
-    if anchor.HookScript and not anchor.menuCloses then
-        anchor.menuCloses = true
-        anchor:HookScript("OnHide", function(self)
-            if menu.anchor == self then Kit.CloseMenu() end
-        end)
-    end
+-- every menu here is the addon's shared one
+function Kit.Menu(anchor, items, width, style)
+    local Menu = Addon.OptionsMenu
+    if not (Menu and Menu.Open) then return end
+    Menu.Open(anchor, items, { width = width or 200, maxRows = 16, bare = true })
 end
 
 function Kit.CloseMenu()
-    if menu then
-        menu.anchor = nil
-        menu.blocker:Hide()
-    end
+    local Menu = Addon.OptionsMenu
+    if Menu and Menu.Close then Menu.Close() end
 end
 
 local function closeButton(parent, onClick)
@@ -839,12 +1054,14 @@ local function closeButton(parent, onClick)
     b.bg:SetPoint("TOPLEFT", 3, -3)
     b.bg:SetPoint("BOTTOMRIGHT", -3, 3)
     b.bg:SetColorTexture(rgb(C.bad, 0))
-    local x = Kit.Glyph(b, "ui-close", 12, C.muted)
+    local idle = native() and C.tab or C.muted
+    local x = Kit.Glyph(b, "ui-close", 12, idle)
     x:SetPoint("CENTER")
     b.glyph = x
     local function fit(self)
-        local size = math.floor(math.min(self:GetWidth(), self:GetHeight()) * 0.46 + 0.5)
-        x:SetSize(size, size)
+        -- the same weight and colour as the icon buttons beside it
+        local size = math.floor(math.min(self:GetWidth(), self:GetHeight()) * (native() and 0.56 or 0.46) + 0.5)
+        if not Kit.Crisp(x, "ui-close", size) then x:SetSize(size, size) end
     end
     b:SetScript("OnSizeChanged", fit)
     fit(b)
@@ -854,17 +1071,10 @@ local function closeButton(parent, onClick)
     end)
     b:SetScript("OnLeave", function()
         b.bg:SetColorTexture(rgb(C.bad, 0))
-        x:SetVertexColor(rgb(C.muted))
+        x:SetVertexColor(rgb(idle))
     end)
     b:SetScript("OnClick", onClick)
-    if native() then
-        b.bg:Hide()
-        x:Hide()
-        Skin.CloseButton(b)
-        b:SetScript("OnEnter", nil)
-        b:SetScript("OnLeave", nil)
-        b:SetScript("OnSizeChanged", nil)
-    end
+    -- the plain X in every look: the game's big red close button only belongs on full windows
     return b
 end
 Kit.CloseButton = closeButton
@@ -877,6 +1087,7 @@ local function dragStep()
     if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then
         dragging = nil
         dragDriver:SetScript("OnUpdate", nil)
+        Kit.Snap(f)
         if f.OnMoved then f:OnMoved() end
         return
     end
@@ -887,7 +1098,9 @@ local function dragStep()
     local sh = UIParent:GetHeight() * UIParent:GetEffectiveScale() / scale
     local w = f:GetWidth()
     x = math.max(60 - w, math.min(sw - 60, x))
-    y = math.max(40, math.min(sh, y))
+    y = math.max(40, math.min(sh - (f.nativeRoof or 0), y))
+    local u = Kit.PixelUnit(f)
+    x, y = math.floor(x / u + 0.5) * u, math.floor(y / u + 0.5) * u
     f:ClearAllPoints()
     f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x, y)
 end
@@ -908,6 +1121,7 @@ function Kit.EndDrag()
         local f = dragging
         dragging = nil
         dragDriver:SetScript("OnUpdate", nil)
+        Kit.Snap(f)
         if f.OnMoved then f:OnMoved() end
     end
 end
@@ -916,6 +1130,7 @@ function Kit.Window(name, title, width, height, parent)
     local f = FDJ.NewFrame("Frame", name, parent or UIParent)
     f:SetSize(width, height)
     f:SetPoint("CENTER")
+    f:HookScript("OnShow", function(self) C_Timer.After(0, function() if self:IsShown() and not dragging then Kit.Snap(self) end end) end)
     f:SetFrameStrata("HIGH")
     f:SetToplevel(true)
     f:EnableMouse(true)
@@ -924,6 +1139,7 @@ function Kit.Window(name, title, width, height, parent)
     f:SetScript("OnDragStart", function(self) Kit.BeginDrag(self) end)
     f:SetScript("OnDragStop", function() Kit.EndDrag() end)
     f:Hide()
+    UIStyle.Shade(f)
     Kit.Fill(f, C.frame, 0.98)
     Kit.Edge(f, C.border)
     local head = FDJ.NewFrame("Frame", nil, f)
@@ -938,7 +1154,7 @@ function Kit.Window(name, title, width, height, parent)
     head:SetScript("OnDragStop", function() Kit.EndDrag() end)
     f.head = head
     f.title = Kit.Text(head, "title", C.white)
-    f.title:SetPoint("LEFT", 14, 0)
+    f.title:SetPoint("LEFT", Style.gap.group, 0)
     f.title:SetText(title)
     f.close = closeButton(head, function() f:Hide() end)
     f.close:SetPoint("RIGHT", -6, 0)
@@ -950,7 +1166,24 @@ function Kit.Window(name, title, width, height, parent)
         f.title.SetText = function(fs, text) setText(fs, text) Skin.SetTitle(f, text) end
     end
     FDJ.EscapeCloses(name)
+    if Addon.FreeWindow and name then Addon.FreeWindow(f, name, nil, { keepClamp = true }) end
     return f
+end
+
+-- Adds a minimise button beside the close button (see Addon.MiniBar).
+function Kit.Minimizable(f, title)
+    if f.mini or not Addon.MiniBar then return end
+    local go = Addon.MiniBar(f, title or function() return f.title:GetText() end)
+    local onChrome = f.close:GetWidth() <= 1 or f.head:GetAlpha() == 0
+    local b = Kit.IconButton(onChrome and f or f.head, "fc:icon-minus", onChrome and 22 or 26, "Minimise", go)
+    if onChrome then
+        b:SetPoint("TOPRIGHT", -30, -3)
+        b:SetFrameLevel(f:GetFrameLevel() + 40)
+    else
+        b:SetPoint("RIGHT", f.close, "LEFT", -2, 0)
+    end
+    f.mini = b
+    return b
 end
 
 function Kit.Resizable(f, minW, minH, onResized)
@@ -966,35 +1199,53 @@ function Kit.Resizable(f, minW, minH, onResized)
     local function stop()
         if not grip:GetScript("OnUpdate") then return end
         grip:SetScript("OnUpdate", nil)
-        f:StopMovingOrSizing()
         grip.tex:SetVertexColor(rgb(C.dim))
         if onResized then onResized(f) end
     end
-    f:SetResizable(true)
-    if f.SetResizeBounds then
-        f:SetResizeBounds(minW, minH, maxW, maxH)
-    else
-        if f.SetMinResize then f:SetMinResize(minW, minH) end
-        if f.SetMaxResize then f:SetMaxResize(maxW, maxH) end
-    end
+    if f.SetUserPlaced then pcall(f.SetUserPlaced, f, false) end
+    if f.SetDontSavePosition then pcall(f.SetDontSavePosition, f, true) end
     grip:SetScript("OnMouseDown", function(_, button)
         if button ~= "LeftButton" then return end
         local left, top, bottom = f:GetLeft(), f:GetTop(), f:GetBottom()
         if not left then return end
+        local up = grip.corner == "TOPRIGHT"
+        local scale = f:GetEffectiveScale()
+        local cx, cy = GetCursorPosition()
+        local sx, sy, sw, sh = cx / scale, cy / scale, f:GetWidth(), f:GetHeight()
         f:ClearAllPoints()
-        if grip.corner == "TOPRIGHT" then
-            f:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", left, bottom)
-            f:StartSizing("TOPRIGHT")
-        else
-            f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
-            f:StartSizing("BOTTOMRIGHT")
-        end
+        if up then f:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", left, bottom)
+        else f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top) end
         grip:SetScript("OnUpdate", function()
-            if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then stop() end
+            if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then stop() return end
+            local k = f:GetEffectiveScale()
+            local x, y = GetCursorPosition()
+            x, y = x / k, y / k
+            local screenW = UIParent:GetWidth() * UIParent:GetEffectiveScale() / k
+            local screenH = UIParent:GetHeight() * UIParent:GetEffectiveScale() / k
+            local roomW = math.max(minW, screenW - left)
+            local roomH = math.max(minH, up and (screenH - bottom) or top)
+            local w = math.max(minW, math.min(maxW, roomW, sw + (x - sx)))
+            local h = math.max(minH, math.min(maxH, roomH, sh + (up and (y - sy) or (sy - y))))
+            f:SetSize(math.floor(w + 0.5), math.floor(h + 0.5))
         end)
     end)
     grip:SetScript("OnMouseUp", stop)
     f:HookScript("OnHide", stop)
+    f:HookScript("OnShow", function()
+        local left, top = f:GetLeft(), f:GetTop()
+        if not left or not f:IsMovable() then return end
+        local k = f:GetEffectiveScale()
+        local screenW = UIParent:GetWidth() * UIParent:GetEffectiveScale() / k
+        local screenH = UIParent:GetHeight() * UIParent:GetEffectiveScale() / k
+        local w, h = math.min(f:GetWidth(), screenW), math.min(f:GetHeight(), screenH)
+        local x = math.max(60 - w, math.min(screenW - 60, left))
+        local y = math.max(40, math.min(screenH, top))
+        if w == f:GetWidth() and h == f:GetHeight() and x == left and y == top then return end
+        f:SetSize(w, h)
+        f:ClearAllPoints()
+        f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x, y)
+        if onResized then onResized(f) end
+    end)
     f.grip = grip
     return grip
 end
@@ -1275,6 +1526,7 @@ function Kit.Toast(text, actions, lifetime)
     end
     local x = closeButton(t, dismiss)
     x:SetPoint("TOPRIGHT", -3, -3)
+    t.Dismiss = function() if t:IsShown() then dismiss() end end
     local prev
     for i = #(actions or {}), 1, -1 do
         local action = actions[i]
@@ -1299,7 +1551,7 @@ function Kit.Tabs(parent, defs, onSelect)
     local prev
     for _, def in ipairs(defs) do
         local b = FDJ.NewFrame("Button", nil, parent)
-        b:SetHeight(32)
+        b:SetHeight(Style.height.tab)
         b.label = Kit.Text(b, "normal", C.tab, "CENTER")
         b.label:SetPoint("CENTER", 0, 1)
         b.label:SetText(def[2])
@@ -1307,7 +1559,7 @@ function Kit.Tabs(parent, defs, onSelect)
         b.bar = b:CreateTexture(nil, "ARTWORK")
         b.bar:SetPoint("BOTTOMLEFT", 8, 0)
         b.bar:SetPoint("BOTTOMRIGHT", -8, 0)
-        b.bar:SetHeight(2)
+        UIStyle.PixelLine(b.bar, false, 2)
         b.key = def[1]
         local skinned = native() and Skin.Tab(b)
         if skinned then
@@ -1329,7 +1581,7 @@ function Kit.Tabs(parent, defs, onSelect)
         end
         b:SetScript("OnEnter", function(self) self.hot = true self:Paint() end)
         b:SetScript("OnLeave", function(self) self.hot = false self:Paint() end)
-        if prev then b:SetPoint("LEFT", prev, "RIGHT", skinned and -4 or 2, 0) end
+        if prev then b:SetPoint("LEFT", prev, "RIGHT", 2, 0) end
         b:SetScript("OnClick", function() bar:Select(def[1]) end)
         bar.buttons[def[1]] = b
         bar.first = bar.first or b
@@ -1346,10 +1598,11 @@ end
 
 function Kit.Segmented(parent, defs, onSelect)
     local g = FDJ.NewFrame("Frame", nil, parent)
-    g:SetHeight(26)
+    g:SetHeight(Style.height.button)
     local fill = Kit.Fill(g, C.field)
     Kit.Edge(g, C.borderDim)
-    local skinned = native()
+    -- option rows stay flat in every look (the game's red buttons are for actions, not picks)
+    local skinned = false
     if skinned then
         fill:Hide()
         for _, t in ipairs(g.edges or {}) do t:Hide() end
@@ -1368,16 +1621,11 @@ function Kit.Segmented(parent, defs, onSelect)
         b:SetScript("OnEnter", function(self) if g.value ~= self.key then self.t:SetTone(C.white) end end)
         b:SetScript("OnLeave", function() g:Paint() end)
         if skinned then b:HookScript("OnMouseUp", function() g:Paint() end) end
+        UIStyle.Feedback(b)
         g.buttons[i] = b
     end
-    function g:Layout()
-        local w = (self:GetWidth() - 2) / #self.buttons
-        for i, b in ipairs(self.buttons) do
-            b:ClearAllPoints()
-            b:SetPoint("TOPLEFT", 1 + (i - 1) * w, -1)
-            b:SetSize(w, self:GetHeight() - 2)
-        end
-    end
+    g.Layout = UIStyle.LayoutSegments
+    UIStyle.ScaleLayout(g, g.Layout)
     function g:Paint()
         for _, b in ipairs(self.buttons) do
             local on = b.key == self.value
@@ -1388,7 +1636,7 @@ function Kit.Segmented(parent, defs, onSelect)
                 Skin.ButtonText(b.t, true, on)
             else
                 b.bg:SetColorTexture(rgb(C.accent, on and 0.3 or 0))
-                b.t:SetTone(on and C.white or C.muted)
+                b.t:SetTone(on and C.white or (native() and C.tab or C.muted))
             end
         end
     end
@@ -1397,7 +1645,8 @@ function Kit.Segmented(parent, defs, onSelect)
         self:Paint()
         if not quiet and onSelect then onSelect(key) end
     end
-    g:SetScript("OnSizeChanged", function(self) self:Layout() end)
+    g:SetScript("OnSizeChanged", g.Layout)
+    g:HookScript("OnShow", g.Layout)
     Kit.OnRepaint(function() g:Paint() end)
     return g
 end
@@ -1433,18 +1682,33 @@ function Kit.Badge(parent, color)
     return f
 end
 
+-- the game's difficulty colour for a level against yours, when it has one
+function Kit.Difficulty(level)
+    if level and GetQuestDifficultyColor then
+        local c = GetQuestDifficultyColor(level)
+        if c then return { c.r, c.g, c.b } end
+    end
+end
+
 function Kit.Portrait(parent, size)
     local holder = FDJ.NewFrame("Frame", nil, parent)
     holder:SetSize(size, size)
     local ring = holder:CreateTexture(nil, "BACKGROUND")
     ring:SetAllPoints()
-    ring:SetTexture(FDJ.Glyph("ui-dot"))
+    ring:SetTexture(FDJ.Glyph("ui-disc"), "CLAMP", "CLAMP", "TRILINEAR")
     ring:SetVertexColor(rgb(C.border))
     local face = holder:CreateTexture(nil, "ARTWORK")
     face:SetPoint("TOPLEFT", 2, -2)
     face:SetPoint("BOTTOMRIGHT", -2, 2)
     holder.face = face
     holder.ring = ring
+    -- one smooth round cut for every face, creature portrait or icon, so all pins share the same clean edge
+    if face.AddMaskTexture and holder.CreateMaskTexture then
+        holder.mask = holder:CreateMaskTexture()
+        holder.mask:SetTexture(FDJ.Glyph("ui-discmask"), "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+        holder.mask:SetAllPoints(face)
+        face:AddMaskTexture(holder.mask)
+    end
     function holder:SetCreature(display, icon)
         local ok = false
         if display and SetPortraitTextureFromCreatureDisplayID then
@@ -1458,7 +1722,7 @@ function Kit.Portrait(parent, size)
         face:SetTexCoord(0, 1, 0, 1)
         if not (SetPortraitToTexture and pcall(SetPortraitToTexture, face, icon)) then
             face:SetTexture(icon)
-            face:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+            Addon.UIKit.Crop(face)
         end
     end
     return holder
@@ -1468,12 +1732,15 @@ function Kit.ItemIcon(parent, size)
     local b = FDJ.NewFrame("Button", nil, parent)
     b:SetSize(size, size)
     b.icon = b:CreateTexture(nil, "ARTWORK")
-    b.icon:SetPoint("TOPLEFT", 1, -1)
-    b.icon:SetPoint("BOTTOMRIGHT", -1, 1)
-    b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
     Kit.Edge(b, C.borderDim)
+    UIStyle.InsetIcon(b.icon, b.edges)
     function b:SetItem(itemID)
         self.itemID = itemID
+        if not itemID then
+            self.icon:SetTexture(134400)
+            Kit.EdgeColor(self, C.borderDim)
+            return
+        end
         self.icon:SetTexture(C_Item.GetItemIconByID(itemID) or 134400)
         local _, _, quality = C_Item.GetItemInfo(itemID)
         local qc = quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality]
@@ -1482,12 +1749,18 @@ function Kit.ItemIcon(parent, size)
     b:SetScript("OnEnter", function(self)
         if not self.itemID then return end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetItemByID(self.itemID)
+        FDJ.ItemTip(self.itemID)
         GameTooltip:Show()
     end)
     b:SetScript("OnLeave", hideTip)
-    b:SetScript("OnClick", function(self)
-        if self.itemID and IsModifiedClick() then
+    b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    b:SetScript("OnClick", function(self, button)
+        if not self.itemID then return end
+        if button == "RightButton" then
+            if IsControlKeyDown() then FDJ.PreviewItem(self.itemID) end
+            return
+        end
+        if IsModifiedClick() then
             local _, link = C_Item.GetItemInfo(self.itemID)
             if link then HandleModifiedItemClick(link) end
         end
@@ -1495,14 +1768,37 @@ function Kit.ItemIcon(parent, size)
     return b
 end
 
+function FDJ.PreviewItem(itemID)
+    local _, link = C_Item.GetItemInfo(itemID)
+    link = link or ("item:" .. itemID)
+    local f = _G.DressUpFrame
+    if f then
+        if not f:IsShown() then
+            if DressUpFrame_Show then pcall(DressUpFrame_Show, f) elseif ShowUIPanel then ShowUIPanel(f) else f:Show() end
+        end
+        local scene = f.ModelScene
+        local actor = scene and scene.GetPlayerActor and scene:GetPlayerActor()
+        if actor and actor.TryOn then
+            local ok = pcall(actor.TryOn, actor, link)
+            if ok then return true end
+        end
+        local model = _G.DressUpModel or f.DressUpModel
+        if model and model.TryOn then
+            local ok = pcall(model.TryOn, model, link)
+            if ok then return true end
+        end
+    end
+    if DressUpItemLink then return DressUpItemLink(link) ~= false end
+    if DressUpLink then return DressUpLink(link) ~= false end
+    return false
+end
+
 function Kit.SpellIcon(parent, size)
     local b = FDJ.NewFrame("Button", nil, parent)
     b:SetSize(size, size)
     b.icon = b:CreateTexture(nil, "ARTWORK")
-    b.icon:SetPoint("TOPLEFT", 1, -1)
-    b.icon:SetPoint("BOTTOMRIGHT", -1, 1)
-    b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
     Kit.Edge(b, C.shadow, 0.9)
+    UIStyle.InsetIcon(b.icon, b.edges)
     function b:SetSpell(spell)
         self.spell = spell
         self.icon:SetTexture(C_Spell.GetSpellTexture(spell) or 134400)
@@ -1525,9 +1821,7 @@ end
 
 function Kit.MarkText(b)
     b.text = Addon.Localize(b:CreateFontString(nil, "OVERLAY"))
-    if b.text:SetFont(FDJ.Font(), 15, "OUTLINE") == false then b.text:SetFont(STANDARD_TEXT_FONT, 15, "OUTLINE") end
-    b.text:SetShadowColor(0, 0, 0, 0.9)
-    b.text:SetShadowOffset(1, -1)
+    UIStyle.Type(b.text, Style.type.heading, Style.artShadow, nil, "OUTLINE")
     b.text:SetPoint("CENTER")
     b.text:Hide()
 end
