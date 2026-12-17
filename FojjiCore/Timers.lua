@@ -1,3 +1,4 @@
+local _, Addon = ...
 if WOW_PROJECT_ID == WOW_PROJECT_MAINLINE then
     return
 end
@@ -13,9 +14,9 @@ C_ChatInfo.RegisterAddonMessagePrefix("D5")
 
 local function printTimerMessage(cmd,playerName,duration)
     if cmd == "BREAK" and duration ~= 0 then
-        print(string.format("%s started a break timer for %d minutes!", playerName, duration / 60))
+        Addon.Print(string.format("%s started a break timer for %d minutes!", playerName, duration / 60))
     elseif cmd == "BREAK_CANCEL" then
-        print(string.format("%s cancelled the break timer!", playerName))
+        Addon.Print(string.format("%s cancelled the break timer!", playerName))
     end
 end
 
@@ -51,14 +52,21 @@ local frame = CreateFrame("Frame")
 frame:RegisterEvent("CHAT_MSG_ADDON")
 
 frame:SetScript("OnEvent", function(self,event,...)
-    local prefix,content = ...
+    local prefix,content,channel,sender = ...
 
-    if prefix ~= ADDON_MESSAGE_PREFIX then
+    if prefix ~= ADDON_MESSAGE_PREFIX or type(content) ~= "string" or type(sender) ~= "string" then
         return
     end
+    local mine = UnitIsUnit and UnitIsUnit(Ambiguate and Ambiguate(sender, "none") or sender, "player")
+    if not mine then
+        if channel ~= "RAID" and channel ~= "PARTY" then return end
+        if not (UnitIsGroupLeader(sender) or UnitIsGroupAssistant(sender)) then return end
+    end
+    local playerName = Ambiguate and Ambiguate(sender, "short") or sender
 
-    local cmd,timeValue,playerName = strsplit(":", content)
-    local duration = tonumber(timeValue or "0")
+    local cmd,timeValue = strsplit(":", content)
+    local duration = tonumber(timeValue or "0") or 0
+    if duration < 0 or duration > 3600 then return end
 
     if cmd == "BREAK" or cmd == "BREAK_CANCEL" then
         printTimerMessage(cmd,playerName,duration)
@@ -69,7 +77,7 @@ SLASH_FOJJIPULL1 = "/pull"
 
 SlashCmdList["FOJJIPULL"] = function(msg)
     if IsInGroup() and not (UnitIsGroupAssistant("player") or UnitIsGroupLeader("player")) then
-        print("You do not have permission.")
+        Addon.Print("You do not have permission.")
         return
     end
 
@@ -83,7 +91,7 @@ SlashCmdList["FOJJIPULL"] = function(msg)
     if duration and duration > 0 then
         SlashCmdList.COUNTDOWN(tostring(duration))
     else
-        print("Invalid pull time specified.")
+        Addon.Print("Invalid pull time specified.")
     end
 end
 
@@ -91,7 +99,7 @@ SLASH_FOJJIBREAK1 = "/break"
 
 SlashCmdList["FOJJIBREAK"] = function(msg)
     if IsInGroup() and not (UnitIsGroupAssistant("player") or UnitIsGroupLeader("player")) then
-        print("You do not have permission.")
+        Addon.Print("You do not have permission.")
         return
     end
 
@@ -105,6 +113,6 @@ SlashCmdList["FOJJIBREAK"] = function(msg)
     if duration and duration > 0 then
         sendBreakMessage("BREAK",duration * 60)
     else
-        print("Invalid break time specified.")
+        Addon.Print("Invalid break time specified.")
     end
 end

@@ -1,0 +1,16 @@
+## Interface: 16001
+## AllowLoadGameType: camelot
+## Title: |cff66b3ffFojji|r|cffff4444Core|r: Codex
+## Notes: Loot tables for dungeons, reputations, honour, vendors, world bosses and sets, with costs and standing.
+## Author: Fojji
+## Version: 4.1.25
+## X-Curse-Project-ID: 899951
+## Dependencies: FojjiCore, FojjiCore_DungeonJournal
+## Group: FojjiCore
+## IconTexture: Interface\AddOns\FojjiCore\textures\FojjiIcons\F_icon_lightblue.png
+
+Codex.lua
+Data.lua
+Raids.lua
+Sources.lua
+Checked.lua

@@ -1,5 +1,5 @@
 local Addon = FojjiCoreNS
-if not (Addon and Addon.IsForever) then return end
+if not (Addon and Addon.IsForever and Addon.ForeverModules ~= false) then return end
 local FDJ = Addon.DJ
 
 local Codec = {}
@@ -160,18 +160,26 @@ local function deflate(raw)
     return nil
 end
 
-local function inflate(packed)
-    local api = C_EncodingUtil
-    if not (api and api.DecompressString and Enum and Enum.CompressionMethod) then return nil end
-    local ok, raw = pcall(api.DecompressString, packed, Enum.CompressionMethod.Deflate)
-    if ok and type(raw) == "string" then return raw end
-    return nil
+-- one size limit per kind, used for exports, plain imports and compressed imports alike.
+-- A backup has to hold every route someone has drawn, so it gets far more room than one route.
+local LIMIT = { route = 1536 * 1024, backup = 8 * 1024 * 1024 }
+local DEFAULT_LIMIT = 512 * 1024
+function Codec.Limit(kind) return LIMIT[kind] or DEFAULT_LIMIT end
+local function inflate(packed, max)
+    if not (Addon and Addon.Inflate) then return nil end
+    local raw, why = Addon.Inflate(packed, max)
+    if not raw and #packed > 6 then
+        local cmf, flg = packed:byte(1, 2)
+        if cmf % 16 == 8 and (cmf * 256 + flg) % 31 == 0 then raw, why = Addon.Inflate(packed:sub(3), max) end
+    end
+    return raw, why
 end
 
 local HEAD = "FDJ"
 
 function Codec.Pack(kind, value)
     local raw = Codec.Serialize(value)
+    if #raw > Codec.Limit(kind) then return nil, "large" end
     local mode = "p"
     local packed = deflate(raw)
     if packed then
@@ -183,7 +191,12 @@ end
 
 function Codec.Unpack(text, expectedKind)
     if type(text) ~= "string" then return nil, "empty" end
+    -- read the kind from the header first, so the size check happens before any decoding
+    local kindAhead = text:sub(1, 64):match("^%s*%w+%.(%w+)%.")
+    local max = Codec.Limit(expectedKind or kindAhead)
+    if #text > max * 2 then return nil, "large" end
     text = text:gsub("%s+", "")
+    if #text > math.ceil(max * 4 / 3) + 64 then return nil, "large" end
     local head, kind, mode, digest, body = text:match("^(%w+)%.(%w+)%.(%a)%.(%x+)%.([%w%-_]+)$")
     if head ~= HEAD then return nil, "format" end
     if expectedKind and kind ~= expectedKind then return nil, "kind" end
@@ -191,11 +204,13 @@ function Codec.Unpack(text, expectedKind)
     local raw = Codec.FromText(body)
     if not raw then return nil, "damaged" end
     if mode == "z" then
-        raw = inflate(raw)
-        if not raw then return nil, "unsupported" end
+        local why
+        raw, why = inflate(raw, max)
+        if not raw then return nil, (why == "too big" or why == "input too big") and "large" or "unsupported" end
     elseif mode ~= "p" then
         return nil, "unsupported"
     end
+    if #raw > max then return nil, "large" end
     local value = Codec.Deserialize(raw)
     if value == nil then return nil, "damaged" end
     return value, kind

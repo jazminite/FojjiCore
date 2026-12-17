@@ -3,12 +3,15 @@
 ## Title: |cff66b3ffFojji|r|cffff4444Core|r: Dungeon Journal
 ## Notes: Dungeon bosses, loot, maps, quests, routes and the Cozy Sleeping Bag guide.
 ## Author: Fojji
-## Version: 3.5.4
+## Version: 4.1.25
+## X-Curse-Project-ID: 899951
 ## Dependencies: FojjiCore
 ## Group: FojjiCore
 ## X-Credits: City of Dalaran boss positions from Naowh Forever: Dungeon Journal, by Naowh.
 ## X-Credits-2: Minimap herb & ore icons inspired by NodeSight's discovery, by Krelock (its herb and ore icon list helped fill ours).
 ## X-Credits-3: Dungeon maps drawn by Santiago Reyes (@SR433_20 on X).
+## X-Credits-4: Quest starters, drop sources, quest XP and boss loot from QuestieDB, by the Questie team.
+## X-Credits-5: Skyborne leyline and convergence locations from Skyborne Leyline & Convergence Marker, by tr0tsky (MIT licence).
 ## IconTexture: Interface\AddOns\FojjiCore\textures\FojjiIcons\F_icon_lightblue.png
 
 Init.lua
@@ -16,13 +19,21 @@ Locale.lua
 Codec.lua
 Data\Charts.lua
 Data\Dungeons.lua
+Data\Raids.lua
 Data\Entrances.lua
 Data\Themes.lua
 Data\Quests.lua
 Data\Chains.lua
+Data\QuestInfo.lua
 Data\Items.lua
 Data\Givers.lua
+Data\QuestStarts.lua
+Data\Skyborne.lua
+Data\Ferries.lua
 Data\Guides.lua
+Data\Tier05.lua
+Data\BloodOfHeroes.lua
+Data\Books.lua
 Store.lua
 Lookup.lua
 Comm.lua
@@ -40,12 +51,20 @@ QuestList.lua
 PartyGrid.lua
 BossList.lua
 RouteList.lua
+Clears.lua
+ClearBoard.lua
 Journal.lua
 WorldLayer.lua
 Waypoints.lua
+SkyPage.lua
+Ferry.lua
 Nodes.lua
 InstanceMap.lua
 Dock.lua
 Pocket.lua
 Guide.lua
+Tier05.lua
 Extras.lua
+Levelling.lua
+GoldRate.lua
+QuestItems.lua

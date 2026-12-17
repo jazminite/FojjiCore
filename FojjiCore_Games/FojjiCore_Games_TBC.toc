@@ -1,0 +1,65 @@
+## Interface: 20506
+## Title: |cff66b3ffFojji|r|cffff4444Core|r: Games
+## Notes: A games menu with arcade, multiplayer, classic and daily games: Chess, Deathroll, the Daily Word, Jewelcrafter, Starfall, Siegebreaker, Darkmoon Solitaire, Goblin Minefield, Krillion and more, with other FojjiCore players.
+## Author: Fojji
+## Version: 4.1.25
+## X-Curse-Project-ID: 899951
+## Dependencies: FojjiCore
+## OptionalDeps: FojjiCore_DungeonJournal
+## Group: FojjiCore
+## IconTexture: Interface\AddOns\FojjiCore\textures\FojjiIcons\F_icon_lightblue.png
+## X-Credits: Chess pieces: the cburnett set by Colin M.L. Burnett (BSD licence).
+## X-Credits-2: Daily Word guess list from the SCOWL / Hunspell en_US dictionary by Kevin Atkinson.
+## X-Credits-3: Chess engine and bot strengths from Chess Craft by the Chess Craft contributors (MIT licence).
+
+Base\Init.lua
+Base\Kit.lua
+Base\Comm.lua
+Games.lua
+GamesUI.lua
+Duel.lua
+Scores.lua
+Party.lua
+Deathroll.lua
+Engine\Tables.lua
+Engine\Board.lua
+Engine\Eval.lua
+Engine\Search.lua
+Engine\Book.lua
+ChessBosses.lua
+Chess.lua
+DailyWordData.lua
+DailyWord.lua
+Jewel.lua
+Starfall.lua
+Siegebreaker.lua
+Cards.lua
+Solitaire.lua
+Minesweeper.lua
+KrillionData.lua
+Krillion.lua
+HiLo.lua
+Sudoku.lua
+Wyrm.lua
+Runestack.lua
+Totems.lua
+Reversi.lua
+Draughts.lua
+Broadside.lua
+Gryphon.lua
+RunnerSim.lua
+RunnerMeta.lua
+RunnerArt.lua
+RunnerHero.lua
+Runner.lua
+FreeCell.lua
+WordforgeData.lua
+Wordforge.lua
+WordforgeUI.lua
+SkillCheckRounds.lua
+SkillCheckMore.lua
+SkillCheck.lua
+SketchWords.lua
+SketchCanvas.lua
+Sketch.lua
+Hub.lua

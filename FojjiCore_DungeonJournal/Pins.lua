@@ -1,5 +1,5 @@
 local Addon = FojjiCoreNS
-if not (Addon and Addon.IsForever) then return end
+if not (Addon and Addon.IsForever and Addon.ForeverModules ~= false) then return end
 local FDJ = Addon.DJ
 
 local Pins = {}
@@ -56,6 +56,17 @@ function Pins.Native()
     local m, x, y = Pins.RawNative()
     if not m or Pins.IsBorrowed(m, x, y) then return nil end
     return m, x, y
+end
+
+-- True when the game's map pin is (close to) this spot, even if it was set on
+-- another map level.
+function Pins.NativeAt(m, x, y)
+    local nm, nx, ny = Pins.Native()
+    if not nm then return false end
+    if nm == m then return same(nx, x) and same(ny, y) or false end
+    local c1, x1, y1 = worldOf(nm, nx, ny)
+    local c2, x2, y2 = worldOf(m, x, y)
+    return (c1 and c1 == c2 and (x1 - x2) ^ 2 + (y1 - y2) ^ 2 < 4) or false
 end
 
 function Pins.ClearOwn()
@@ -271,25 +282,27 @@ function Pins.PlanPickup(d)
     local lowest
     for _, qid in ipairs(Quests.ForDungeon(d)) do
         local code = Quests.Status(qid)
-        if code == "open" or code == "chain" or code == "low" then
+        local step = (code == "chain" or code == "low") and Quests.Step(qid)
+        local start = Book[step and step.qid or qid]
+        local inside = start and start.item and not start.drop and (start.at == d.name or start.at == FDJ.DungeonTitle(d))
+        if inside then
+        elseif code == "open" or code == "chain" or code == "low" then
             left = left + 1
             local spot = Quests.Spot(qid)
             if not spot then
                 missing = missing + 1
             elseif code == "low" then
-                local req = Book[qid] and Book[qid].req or 0
+                local req = Quests.NeedLevel(qid)
                 if not lowest or req < lowest then lowest = req end
-                later[#later + 1] = { m = spot.m, x = spot.x, y = spot.y, label = Quests.Title(qid) .. " (" .. L.LEVEL .. " " .. req .. ")" }
+                later[#later + 1] = { m = spot.m, x = spot.x, y = spot.y, label = Quests.Title(qid) .. " (" .. L.LEVEL .. " " .. req .. ")", by = Quests.Start(qid).name }
             else
-                ready[#ready + 1] = { m = spot.m, x = spot.x, y = spot.y, label = Quests.Title(qid) }
+                ready[#ready + 1] = { m = spot.m, x = spot.x, y = spot.y, label = Quests.Title(qid), by = Quests.Start(qid).name }
             end
         end
     end
     local stops = ready
-    if #stops == 0 and #later > 0 then
-        stops = later
-        say(L.PLAN_LOW:format(lowest or 0))
-    end
+    for _, stop in ipairs(later) do stops[#stops + 1] = stop end
+    if #ready == 0 and #later > 0 then say(L.PLAN_LOW:format(lowest or 0)) end
     if #stops == 0 then
         say(left == 0 and L.PLAN_NONE_LEFT or L.PLAN_EMPTY)
         return nil
@@ -298,7 +311,7 @@ function Pins.PlanPickup(d)
     for _, stop in ipairs(stops) do
         local hit
         for _, m in ipairs(merged) do
-            if m.m == stop.m and math.abs(m.x - stop.x) < 0.01 and math.abs(m.y - stop.y) < 0.01 then hit = m end
+            if m.m == stop.m and math.abs(m.x - stop.x) < 0.002 and math.abs(m.y - stop.y) < 0.002 then hit = m end
         end
         if hit then
             hit.label = hit.label .. " + " .. stop.label
@@ -322,7 +335,7 @@ function Pins.PlanPickup(d)
     WP.RemoveWhere(function(wp) return wp.pickup == d.key end)
     local added = 0
     for i, stop in ipairs(ordered) do
-        if WP.Add(stop.m, stop.x, stop.y, FDJ.Clip(stop.label, 80), { quiet = true, pickup = d.key, stop = i }) then added = added + 1 end
+        if WP.Add(stop.m, stop.x, stop.y, FDJ.Clip(stop.label, 80), { quiet = true, pickup = d.key, stop = i, by = stop.by }) then added = added + 1 end
     end
     if added == 0 then
         FDJ:Emit("FDJ_WAYPOINTS")
@@ -373,7 +386,7 @@ function FDJ.WaypointIcon(tex)
     if tex.SetAtlas and C_Texture and C_Texture.GetAtlasInfo then
         for _, atlas in ipairs(PIN_ATLAS) do
             if C_Texture.GetAtlasInfo(atlas) then
-                tex:SetAtlas(atlas)
+                if not pcall(tex.SetAtlas, tex, atlas, false, "TRILINEAR") then tex:SetAtlas(atlas) end
                 tex:SetDesaturated(true)
                 tex:SetVertexColor(0.70, 0.93, 1.00)
                 if not tex.lift then
@@ -382,7 +395,7 @@ function FDJ.WaypointIcon(tex)
                     tex.lift:SetAllPoints(tex)
                     tex.lift:SetBlendMode("ADD")
                 end
-                tex.lift:SetAtlas(atlas)
+                if not pcall(tex.lift.SetAtlas, tex.lift, atlas, false, "TRILINEAR") then tex.lift:SetAtlas(atlas) end
                 tex.lift:SetDesaturated(true)
                 tex.lift:SetVertexColor(0.30, 0.55, 0.75)
                 tex.lift:Show()
@@ -448,7 +461,7 @@ function Pins.NewTracker(kind)
     f:SetSize(CARD_W, CARD_H)
     f:SetFrameStrata("MEDIUM")
     f:SetMovable(true)
-    f:SetClampedToScreen(true)
+    Addon.FreeWindow(f, kind.name or ("FojjiCorePin" .. tostring(kind.key or "")))
     f:RegisterForDrag("LeftButton")
     local bg = Kit.Fill(f, C.frame, 0.94)
     local edges = Kit.Edge(f, C.border)
@@ -489,7 +502,7 @@ function Pins.NewTracker(kind)
 
     f.label = Kit.Text(f, "small", C.white)
     f.label:SetPoint("TOPLEFT", dial, "TOPRIGHT", 10, -2)
-    f.label:SetPoint("RIGHT", -22, 0)
+    f.label:SetPoint("RIGHT", -44, 0)
     f.label:SetWordWrap(false)
     f.dist = Kit.Text(f, "huge", C.white)
     f.dist:SetPoint("TOPLEFT", f.label, "BOTTOMLEFT", 0, -3)
@@ -585,6 +598,7 @@ function Pins.NewTracker(kind)
         f.dist:ClearAllPoints()
         f.eta:ClearAllPoints()
         if c then
+            put(f.me, "")
             f:SetSize(196, 72)
             dial:SetScale(0.86)
             dial:SetPoint("LEFT", f, "LEFT", 4, 0)
@@ -592,7 +606,7 @@ function Pins.NewTracker(kind)
             f.eta:SetPoint("TOPLEFT", f.dist, "BOTTOMLEFT", 1, -1)
             size.icon:SetTexture(FDJ.Glyph("fc:chevron-down"))
         else
-            f:SetSize(CARD_W, CARD_H)
+            f:SetSize(f.fitW or CARD_W, CARD_H)
             dial:SetScale(1)
             dial:SetPoint("LEFT", 8, 0)
             f.dist:SetPoint("TOPLEFT", f.label, "BOTTOMLEFT", 0, -3)
@@ -639,11 +653,14 @@ function Pins.NewTracker(kind)
             else
                 dx, dy = kind.offset(self)
             end
-            local m = C_Map.GetBestMapForUnit("player")
-            local pos = m and C_Map.GetPlayerMapPosition(m, "player")
-            local px, py
-            if pos then px, py = FDJ.XY(pos) end
-            put(self.me, px and L.ARROW_YOU:format(px * 100, py * 100) or "")
+            -- your own position is only written on the full card: the small one doesn't show it
+            if not self.compact then
+                local m = C_Map.GetBestMapForUnit("player")
+                local pos = m and C_Map.GetPlayerMapPosition(m, "player")
+                local px, py
+                if pos then px, py = FDJ.XY(pos) end
+                put(self.me, px and L.ARROW_YOU:format(px * 100, py * 100) or "")
+            end
             if not dx then
                 self.arrow:Show()
                 self.arrow:SetAlpha(0.25)
@@ -674,8 +691,10 @@ function Pins.NewTracker(kind)
                     tone(self.dist, C.white)
                     local speed, run = 0, 7
                     if GetUnitSpeed then speed, run = GetUnitSpeed("player") end
-                    if FDJ.Secret(speed) or type(speed) ~= "number" then speed = 0 end
-                    if FDJ.Secret(run) or type(run) ~= "number" then run = 7 end
+                    -- in combat the game hides speeds: keep using the last ones it showed, so the
+                    -- time doesn't jump when a fight starts
+                    if FDJ.Secret(speed) or type(speed) ~= "number" then speed = FDJ.lastSpeed or 0 else FDJ.lastSpeed = speed end
+                    if FDJ.Secret(run) or type(run) ~= "number" then run = FDJ.lastRun or 7 else FDJ.lastRun = run end
                     speed = math.max(speed or 0, run or 7, 7)
                     local eta = yards / speed
                     if self.etaShown and math.abs(eta - self.etaShown) < self.etaShown * 0.5 then
@@ -746,6 +765,20 @@ local function buildArrow()
     return Pins.NewTracker(MAP)
 end
 
+function Pins.RegisterMover(kind, label, order)
+    local M = Addon.Movers
+    if not M then return end
+    M.Register({
+        id = kind.posKey, label = label, w = 230, h = 64, order = order,
+        icon = FDJ.Glyph("fc:wp-arrow"),
+        default = { "CENTER", "CENTER", kind.home and kind.home[1] or 475, kind.home and kind.home[2] or 180 },
+        get = function() return FDJ.db and FDJ.db.window and FDJ.db.window[kind.posKey] end,
+        set = function(v) if FDJ.db then FDJ.db.window[kind.posKey] = v end end,
+        apply = function() local f = _G[kind.name] if f then placeArrow(f, kind.posKey, kind.home) end end,
+    })
+end
+Pins.RegisterMover(MAP, "Map pin arrow", 40)
+
 function Pins.Preview(f, label, sub)
     f.preview = GetTime()
     f:SyncSteps()
@@ -761,6 +794,14 @@ function Pins.SetTarget(f, label, sub)
     f.subText = sub
     f.subShown = nil
     f.etaShown = nil
+    local function w(fs, text)
+        if text then fs:SetText(text) end
+        return math.ceil(fs.GetUnboundedStringWidth and fs:GetUnboundedStringWidth() or fs:GetStringWidth() or 0)
+    end
+    local left = 8 + DIAL + 10
+    local need = math.max(left + w(f.label) + 46, left + w(f.sub, sub or "") + 12)
+    f.fitW = math.max(CARD_W, math.min(360, need))
+    if not f.compact then f:SetWidth(f.fitW) end
 end
 
 function Pins.PreviewArrow()
@@ -778,8 +819,12 @@ function Pins.UpdateArrow()
     end
     arrow = arrow or buildArrow()
     local m, x, y = Pins.Native()
-    Pins.SetTarget(arrow, Pins.label or (Pins.active and Pins.active.qid and Quests.Title(Pins.active.qid)) or L.ARROW_TITLE,
-        m and ("%.1f, %.1f  %s"):format(x * 100, y * 100, FDJ.MapName(m) or "") or "")
+    local qid = Pins.active and Pins.active.qid
+    local st = qid and not Pins.label and Quests.Start(qid)
+    local who = st and (st.kind == "item" and L.START_LOOT:format(st.name or "?") or st.kind == "object" and L.START_CLICK:format(st.name or "?") or st.name)
+    local where = m and ("%.1f, %.1f  %s"):format(x * 100, y * 100, FDJ.MapName(m) or "") or ""
+    Pins.SetTarget(arrow, Pins.label or (qid and Quests.Title(qid)) or L.ARROW_TITLE,
+        who and (who .. "  ·  " .. where) or where)
     arrow:SyncSteps()
     arrow:Show()
 end

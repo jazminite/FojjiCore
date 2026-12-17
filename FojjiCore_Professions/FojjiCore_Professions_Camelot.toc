@@ -1,0 +1,31 @@
+## Interface: 16001
+## AllowLoadGameType: camelot
+## Title: |cff66b3ffFojji|r|cffff4444Core|r: Professions
+## Notes: Profession guide, levelling routes, trainers, auction prices and crafting profit.
+## Author: Fojji
+## Version: 4.1.25
+## X-Curse-Project-ID: 899951
+## Dependencies: FojjiCore
+## Group: FojjiCore
+## IconTexture: Interface\AddOns\FojjiCore\textures\FojjiIcons\F_icon_lightblue.png
+
+Data\Recipes.lua
+Data\Items.lua
+Data\Trainers.lua
+Data\Guides.lua
+Data\Favor.lua
+Data\Specs.lua
+Auctions.lua
+Recipes.lua
+ProfessionsUI.lua
+Guide.lua
+Advice.lua
+GuideUI.lua
+AdviceUI.lua
+Tracker.lua
+FavorUI.lua
+GuildRecipes.lua
+GuildMats.lua
+GuildMatsUI.lua
+Cooldowns.lua
+Specs.lua

@@ -1,0 +1,23 @@
+## Interface: 16001
+## AllowLoadGameType: camelot
+## Title: |cff66b3ffFojji|r|cffff4444Core|r: BiS Manager
+## Notes: Plan the gear you want for every slot, and see where it comes from.
+## Author: Fojji
+## Version: 4.1.25
+## X-Curse-Project-ID: 899951
+## Dependencies: FojjiCore, FojjiCore_DungeonJournal
+## Group: FojjiCore
+## IconTexture: Interface\AddOns\FojjiCore\textures\FojjiIcons\F_icon_lightblue.png
+
+Gear.lua
+GearStats.lua
+EnchantData.lua
+Enchants.lua
+GearPreRaid.lua
+Vendors.lua
+VendorCosts.lua
+WorldDrops.lua
+SimsSets.lua
+GearSuggest.lua
+Stage.lua
+Board.lua

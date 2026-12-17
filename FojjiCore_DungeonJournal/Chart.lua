@@ -1,5 +1,5 @@
 local Addon = FojjiCoreNS
-if not (Addon and Addon.IsForever) then return end
+if not (Addon and Addon.IsForever and Addon.ForeverModules ~= false) then return end
 local FDJ = Addon.DJ
 
 local Kit = FDJ.Kit
@@ -187,6 +187,36 @@ function Chart:SetFloor(index)
     if self.onFloor then self.onFloor(index) end
 end
 
+-- Ways between levels: the ones we ship plus any you marked yourself
+-- (Shift + right-click on a dungeon map). Yours are kept per dungeon.
+local function ownLinks(d, make)
+    local db = FDJ.db
+    if not (db and d and d.key) then return nil end
+    if make then db.links = db.links or {} db.links[d.key] = db.links[d.key] or {} end
+    return db.links and db.links[d.key]
+end
+local function eachLink(d, fn)
+    for _, link in ipairs(d and d.links or {}) do fn(link, false) end
+    for i, link in ipairs(ownLinks(d) or {}) do fn(link, i) end
+end
+
+-- The level a right-click steps back to: the nearest earlier level this one
+-- is joined to, or simply the one before it when no joins are known.
+function Chart:FloorAbove()
+    local d, here = self.dungeon, self.floor
+    if not d or not here or self.worldMap then return nil end
+    local ent = FDJ.Entrance and FDJ.Entrance(d)
+    local root = ent and ent.f or 1
+    if here == root then return nil end
+    local up, any
+    eachLink(d, function(link)
+        any = true
+        local other = link.f == here and link.to or link.to == here and link.f or nil
+        if other and other < here and (not up or other < up) then up = other end
+    end)
+    return up or (any and root) or (here > 1 and here - 1) or root
+end
+
 function Chart:FloorOfChart(chartID)
     for i, f in ipairs(self.dungeon and self.dungeon.floors or {}) do
         if f[1] == chartID then return i end
@@ -295,6 +325,8 @@ function Chart:DrawTiles()
         end
         local col, row = (i - 1) % cols, math.floor((i - 1) / cols)
         tex:SetTexture(file, nil, nil, "TRILINEAR")
+        -- the first tile is shared with the one-picture maps, which crop it; undo that here
+        tex:SetTexCoord(0, 1, 0, 1)
         tex:SetSize(size + 0.5, size + 0.5)
         tex:ClearAllPoints()
         tex:SetPoint("TOPLEFT", self.art, "TOPLEFT", (col - sx) * size, -(row - sy) * size)
@@ -332,14 +364,14 @@ end
 
 local function placeAt(frame, parent, x, y, cw, ch)
     frame:ClearAllPoints()
-    frame:SetPoint("CENTER", parent, "TOPLEFT", x * cw, -y * ch)
+    frame:SetPoint("CENTER", parent, "TOPLEFT", math.floor(x * cw + 0.5), -math.floor(y * ch + 0.5))
 end
 
 function Chart:MakeBossPin()
     local pin = CreateFrame("Button", nil, self.canvas)
-    pin:SetSize(30, 30)
+    pin:SetSize(32, 32)
     pin:SetFrameLevel(self.ink:GetFrameLevel() + 4)
-    pin.portrait = Kit.Portrait(pin, 30)
+    pin.portrait = Kit.Portrait(pin, 32)
     pin.portrait:SetAllPoints()
     pin.portrait:EnableMouse(false)
     local badge = CreateFrame("Frame", nil, pin)
@@ -352,9 +384,8 @@ function Chart:MakeBossPin()
     badge.text:SetPoint("CENTER", 0, 0)
     pin.badge = badge
     pin.level = pin:CreateFontString(nil, "OVERLAY")
-    pin.level:SetFont(FDJ.Font(), 10, "OUTLINE")
+    Addon.UIKit.Type(pin.level, 10, Addon.UIKit.Style.artShadow, nil, "OUTLINE")
     pin.level:SetShadowColor(0, 0, 0, 1)
-    pin.level:SetShadowOffset(1, -1)
     pin.level:SetPoint("BOTTOM", pin, "TOP", 0, 2)
     pin.check = pin:CreateTexture(nil, "OVERLAY")
     pin.check:SetSize(16, 16)
@@ -422,10 +453,9 @@ end
 
 local function outlined(parent, size, color)
     local fs = Addon.Localize(parent:CreateFontString(nil, "OVERLAY"))
-    fs:SetFont(FDJ.Font(), size, "OUTLINE")
+    Addon.UIKit.Type(fs, size, Addon.UIKit.Style.artShadow, nil, "OUTLINE")
     fs:SetTextColor(color[1], color[2], color[3])
     fs:SetShadowColor(0, 0, 0, 1)
-    fs:SetShadowOffset(1, -1)
     return fs
 end
 
@@ -446,59 +476,100 @@ end
 
 function Chart:MakeLink()
     local b = CreateFrame("Button", nil, self.canvas)
-    b:SetSize(22, 22)
+    b:SetSize(16, 16)
     b:SetFrameLevel(self.ink:GetFrameLevel() + 3)
     b.icon = b:CreateTexture(nil, "OVERLAY")
     b.icon:SetAllPoints()
     b.icon:SetTexture(FDJ.Glyph("fc:icon-chevron-down"))
     b.icon:SetVertexColor(0.45, 1, 0.45)
-    b.label = outlined(b, 12, { 0.45, 1, 0.45 })
+    b.label = outlined(b, 11, { 1, 1, 1 })
     b.label:SetPoint("LEFT", b, "RIGHT", 3, 0)
+    b.label:Hide()
     b.hl = b:CreateTexture(nil, "BACKGROUND")
-    b.hl:SetPoint("TOPLEFT", -3, 1)
-    b.hl:SetPoint("BOTTOMRIGHT", b.label, "BOTTOMRIGHT", 5, -4)
-    b.hl:SetColorTexture(0, 0, 0, 0.6)
+    b.hl:SetPoint("TOPLEFT", b.label, "TOPLEFT", -4, 3)
+    b.hl:SetPoint("BOTTOMRIGHT", b.label, "BOTTOMRIGHT", 4, -3)
+    b.hl:SetColorTexture(0, 0, 0, 0.75)
     b.hl:Hide()
-    b:SetScript("OnClick", function(self2) if self2.to then self:SetFloor(self2.to) end end)
+    b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    b:SetScript("OnClick", function(self2, button)
+        if button == "RightButton" then
+            if IsShiftKeyDown and IsShiftKeyDown() and self2.fx then self:LinkMenu(self2.fx, self2.fy) end
+            return
+        end
+        if self2.to then self:SetFloor(self2.to) end
+    end)
     b:SetScript("OnEnter", function(self2)
-        self2.label:SetTextColor(1, 1, 1)
         self2.icon:SetVertexColor(1, 1, 1)
+        self2:SetFrameLevel(self.ink:GetFrameLevel() + 6)
+        self2.label:Show()
         self2.hl:Show()
     end)
     b:SetScript("OnLeave", function(self2)
-        self2.label:SetTextColor(0.45, 1, 0.45)
         self2.icon:SetVertexColor(0.45, 1, 0.45)
+        self2:SetFrameLevel(self.ink:GetFrameLevel() + 3)
+        self2.label:Hide()
         self2.hl:Hide()
     end)
-    function b:FitLabel()
-        self:SetHitRectInsets(-4, -(self.label:GetStringWidth() + 8), -4, -4)
+    -- the name only shows on hover, on whichever side has room
+    function b:FitLabel(right)
+        self.label:ClearAllPoints()
+        if right then self.label:SetPoint("RIGHT", self, "LEFT", -3, 0)
+        else self.label:SetPoint("LEFT", self, "RIGHT", 3, 0) end
+        self:SetHitRectInsets(-4, -4, -4, -4)
     end
     return b
 end
 
 function Chart:DrawEntrance(cw, ch)
     local d = self.dungeon
-    local ent = d and FDJ.Entrance and FDJ.Entrance(d)
-    if not self.entrance then self.entrance = self:MakeEntrance() end
-    local e = self.entrance
-    if ent and (ent.f or 1) == self.floor and ent.at then
-        e.label:ClearAllPoints()
-        if ent.side == "left" then
-            e.label:SetPoint("RIGHT", e, "LEFT", -3, 0)
-        elseif ent.side == "top" then
-            e.label:SetPoint("BOTTOM", e, "TOP", 0, 1)
-        else
-            e.label:SetPoint("LEFT", e, "RIGHT", 3, 0)
+    self.entrancePins = self.entrancePins or Kit.Pool(function() return self:MakeEntrance() end)
+    self.entrancePins:Reset()
+    for _, ent in ipairs(d and FDJ.DungeonDoors and FDJ.DungeonDoors(d) or {}) do
+        if (ent.f or 1) == self.floor and ent.at then
+            local e = self.entrancePins:Get()
+            e.label:ClearAllPoints()
+            -- the word goes on the first side where it doesn't sit on a boss
+            local px, py = ent.at[1] / 100 * cw, ent.at[2] / 100 * ch
+            local lw = (e.label:GetStringWidth() or 60) + 4
+            local function clear(side)
+                local x1, x2, y1, y2
+                if side == "left" then x1, x2, y1, y2 = px - 15 - lw, px - 15, py - 9, py + 9
+                elseif side == "top" then x1, x2, y1, y2 = px - lw / 2, px + lw / 2, py - 31, py - 13
+                elseif side == "bottom" then x1, x2, y1, y2 = px - lw / 2, px + lw / 2, py + 13, py + 31
+                else x1, x2, y1, y2 = px + 15, px + 15 + lw, py - 9, py + 9 end
+                if x1 < 0 or x2 > cw or y1 < 0 or y2 > ch then return false end
+                for _, boss in ipairs(d.bosses or {}) do
+                    if boss.at and (boss.f or 1) == self.floor then
+                        -- a boss pin with its level above it
+                        local bx, by = boss.at[1] / 100 * cw, boss.at[2] / 100 * ch
+                        if x2 > bx - 24 and x1 < bx + 26 and y2 > by - 32 and y1 < by + 20 then return false end
+                    end
+                end
+                return true
+            end
+            local side = ent.side or "right"
+            if not clear(side) then
+                for _, try in ipairs({ "right", "left", "top", "bottom" }) do
+                    if clear(try) then side = try break end
+                end
+            end
+            if side == "left" then
+                e.label:SetPoint("RIGHT", e, "LEFT", -3, 0)
+            elseif side == "top" then
+                e.label:SetPoint("BOTTOM", e, "TOP", 0, 1)
+            elseif side == "bottom" then
+                e.label:SetPoint("TOP", e, "BOTTOM", 0, -1)
+            else
+                e.label:SetPoint("LEFT", e, "RIGHT", 3, 0)
+            end
+            placeAt(e, self.canvas, ent.at[1] / 100, ent.at[2] / 100, cw, ch)
+            e:SetAlpha(self:Editing() and 0.4 or 1)
+            e:Show()
         end
-        placeAt(e, self.canvas, ent.at[1] / 100, ent.at[2] / 100, cw, ch)
-        e:SetAlpha(self:Editing() and 0.4 or 1)
-        e:Show()
-    else
-        e:Hide()
     end
     self.linkPins = self.linkPins or Kit.Pool(function() return self:MakeLink() end)
     self.linkPins:Reset()
-    for _, link in ipairs(d and d.links or {}) do
+    eachLink(d, function(link)
         if link.f == self.floor and d.floors[link.to] then
             local b = self.linkPins:Get()
             b.to = link.to
@@ -510,10 +581,102 @@ function Chart:DrawEntrance(cw, ch)
             else
                 b.label:SetText(where)
             end
-            b:FitLabel()
+            b:FitLabel(link.at[1] > 60)
+            b.label:Hide()
+            b.hl:Hide()
+            b.icon:SetVertexColor(0.45, 1, 0.45)
             b:EnableMouse(not self:Editing())
-            placeAt(b, self.canvas, link.at[1] / 100, link.at[2] / 100, cw, ch)
+            b.fx, b.fy = link.at[1] / 100, link.at[2] / 100
+            placeAt(b, self.canvas, b.fx, b.fy, cw, ch)
             b:Show()
+        end
+    end)
+end
+
+-- Shift + right-click on a dungeon map: mark the way to another level at that spot,
+-- or take one of your own markers away again.
+function Chart:LinkMenu(fx, fy)
+    local d = self.dungeon
+    if not d or not FDJ.db then return false end
+    local here = self.floor
+    local items = {}
+    local px, py = math.floor(fx * 1000 + 0.5) / 10, math.floor(fy * 1000 + 0.5) / 10
+    local marked = FDJ.MyEntrances(d)
+    items[#items + 1] = { text = L.MAP_MARK_ENTRANCE or "Entrance is here", onClick = function()
+        local list = FDJ.MyEntrances(d, true)
+        list[#list + 1] = { f = here, x = px, y = py }
+        self:Draw()
+    end }
+    for i, e in ipairs(marked or {}) do
+        if e.f == here and math.abs(e.x / 100 - fx) < 0.03 and math.abs(e.y / 100 - fy) < 0.045 then
+            items[#items + 1] = { text = L.MAP_UNMARK_ENTRANCE or "Remove this entrance", color = C.bad, onClick = function()
+                table.remove(marked, i)
+                if #marked == 0 then FDJ.db.entrances[d.key] = nil end
+                self:Draw()
+            end }
+            break
+        end
+    end
+    if #d.floors > 1 then items[#items + 1] = { text = L.MAP_MARK_WAY or "Mark the way to...", title = true } end
+    for i = 1, #d.floors do
+        if i ~= here then
+            items[#items + 1] = { text = FDJ.FloorLabel(d, i), onClick = function()
+                local list = ownLinks(d, true)
+                list[#list + 1] = { f = here, to = i, at = { math.floor(fx * 1000 + 0.5) / 10, math.floor(fy * 1000 + 0.5) / 10 } }
+                self:Draw()
+            end }
+        end
+    end
+    local mine = ownLinks(d)
+    for i, link in ipairs(mine or {}) do
+        if link.f == here and math.abs(link.at[1] / 100 - fx) < 0.03 and math.abs(link.at[2] / 100 - fy) < 0.045 then
+            items[#items + 1] = { text = L.MAP_UNMARK_WAY or "Remove this marker", color = C.bad, onClick = function()
+                table.remove(mine, i)
+                self:Draw()
+            end }
+            break
+        end
+    end
+    if (mine and #mine > 0) or (marked and #marked > 0) then
+        items[#items + 1] = { text = L.MAP_COPY_WAYS or "Copy my markers", onClick = function()
+            local out = {}
+            for _, e in ipairs(marked or {}) do
+                out[#out + 1] = ("%s: %s, %.1f, %.1f = entrance"):format(FDJ.DungeonTitle(d), FDJ.FloorLabel(d, e.f), e.x, e.y)
+            end
+            for _, link in ipairs(mine or {}) do
+                out[#out + 1] = ("%s: %s, %.1f, %.1f -> %s"):format(FDJ.DungeonTitle(d), FDJ.FloorLabel(d, link.f), link.at[1], link.at[2], FDJ.FloorLabel(d, link.to))
+            end
+            Kit.TextWindow(L.MAP_COPY_WAYS or "Copy my markers", table.concat(out, "\n"))
+        end }
+    end
+    if not self.linkAnchor then
+        self.linkAnchor = CreateFrame("Frame", nil, self.canvas)
+        self.linkAnchor:SetSize(1, 1)
+    end
+    placeAt(self.linkAnchor, self.canvas, fx, fy, self.canvas:GetWidth(), self.canvas:GetHeight())
+    Kit.Menu(self.linkAnchor, items, 190)
+    return true
+end
+
+function Chart:DrawLabels(cw, ch)
+    local d = self.dungeon
+    self.labelPins = self.labelPins or Kit.Pool(function()
+        local f = CreateFrame("Frame", nil, self.canvas)
+        f:SetSize(1, 1)
+        f:SetFrameLevel(self.ink:GetFrameLevel() + 3)
+        f.text = outlined(f, 13, { 1, 0.55, 0.3 })
+        f.text:SetPoint("CENTER")
+        return f
+    end)
+    self.labelPins:Reset()
+    local faction = FDJ.Faction()
+    for _, spot in ipairs(d and d.labels or {}) do
+        if (spot.f or 1) == self.floor and spot.at and (not spot.side or spot.side == faction) then
+            local f = self.labelPins:Get()
+            f.text:SetText(spot.n)
+            f:SetAlpha(self:Editing() and 0.4 or 1)
+            placeAt(f, self.canvas, spot.at[1] / 100, spot.at[2] / 100, cw, ch)
+            f:Show()
         end
     end
 end
@@ -560,7 +723,7 @@ function Chart:MakeHandle()
                 local p = route.points[btn.index]
                 Kit.Prompt(L.LABEL_STOP:format(btn.index), p and p.label or "", function(text) Routes.Label(route, btn.index, text) end)
             else
-                self.selected = (self.selected == btn.index) and nil or btn.index
+                if self.selected == btn.index then self.selected = nil else self.selected = btn.index end
                 self:Draw()
             end
         elseif btn.leadsTo or btn.comesFrom then
@@ -735,6 +898,7 @@ function Chart:Draw()
     self:Hud()
     self:DrawBosses(cw, ch)
     self:DrawEntrance(cw, ch)
+    self:DrawLabels(cw, ch)
     self:DrawRoute(cw, ch)
     self:DrawLive()
 end
@@ -812,8 +976,15 @@ function Chart:PressEnd(button)
         if self.onMapClick(button, mx, my, self:Editing()) then return end
     end
     if not self:Editing() then
+        if button == "RightButton" and IsShiftKeyDown and IsShiftKeyDown() and not self.worldMap then
+            local fx, fy = cursorIn(self.canvas)
+            if fx >= 0 and fx <= 1 and fy >= 0 and fy <= 1 and self:LinkMenu(fx, fy) then return end
+        end
         if button == "RightButton" then
-            if self.onRightClick then
+            local up = self.zoom <= 1 and self:FloorAbove()
+            if up then
+                self:SetFloor(up)
+            elseif self.onRightClick then
                 if self.zoom > 1 then self:ResetView() end
                 self.onRightClick()
             elseif self.zoom > 1 then self:ResetView() end

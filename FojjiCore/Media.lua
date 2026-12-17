@@ -112,3 +112,4 @@ LSM:Register("statusbar", "fojjiBlank", [[Interface\Addons\FojjiCore\statusbar\f
 LSM:Register("statusbar", "fojjiFlat", [[Interface\Addons\FojjiCore\statusbar\fojjiFlat.tga]])
 LSM:Register("statusbar", "fojjiKUI", [[Interface\Addons\FojjiCore\statusbar\fojjiKUI.tga]])
 LSM:Register("statusbar", "fojjiMelli", [[Interface\Addons\FojjiCore\statusbar\Melli.tga]])
+LSM:Register("statusbar", "FojjiForever", [[Interface\Addons\FojjiCore\statusbar\FojjiForever.tga]])

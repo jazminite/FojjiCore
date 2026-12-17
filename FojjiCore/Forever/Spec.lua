@@ -77,14 +77,12 @@ local function fire(event, auraEvent, ...)
     if api and api.ScanEvents then pcall(api.ScanEvents, auraEvent, ...) end
 end
 
+local activeConfig
 local function learnedFromTraits()
-    if not (C_SpecializationInfo and C_SpecializationInfo.GetActiveSpecGroup and C_SpecializationInfo.GetCombatConfigIDForSpecGroup
-        and C_Traits and C_Traits.GetConfigInfo and C_Traits.GetTreeNodes and C_Traits.GetNodeInfo
+    if not (C_Traits and C_Traits.GetConfigInfo and C_Traits.GetTreeNodes and C_Traits.GetNodeInfo
         and C_Traits.GetEntryInfo and C_Traits.GetDefinitionInfo) then return nil end
-    local ok, group = pcall(C_SpecializationInfo.GetActiveSpecGroup)
-    if not ok or not group or secret(group) then return nil end
-    local ok2, configID = pcall(C_SpecializationInfo.GetCombatConfigIDForSpecGroup, group)
-    if not ok2 or not configID or secret(configID) then return nil end
+    local configID = activeConfig()
+    if not configID then return nil end
     local ok3, config = pcall(C_Traits.GetConfigInfo, configID)
     if not ok3 or type(config) ~= "table" or type(config.treeIDs) ~= "table" then return nil end
     local learned, any = {}, false
@@ -92,8 +90,12 @@ local function learnedFromTraits()
         local okT, nodes = pcall(C_Traits.GetTreeNodes, treeID)
         for _, nodeID in ipairs(okT and type(nodes) == "table" and nodes or {}) do
             local okN, node = pcall(C_Traits.GetNodeInfo, configID, nodeID)
-            local rank = okN and type(node) == "table" and (node.ranksPurchased or node.activeRank)
-            if rank and not secret(rank) and rank > 0 then
+            local rank
+            if okN and type(node) == "table" then
+                local a1, a2 = node.ranksPurchased, node.activeRank
+                if not (secret(a1) or secret(a2)) then rank = math.max(tonumber(a1) or 0, tonumber(a2) or 0) end
+            end
+            if not secret(rank) and rank and rank > 0 then
                 local entries = {}
                 if type(node.entryIDs) == "table" then
                     for _, id in ipairs(node.entryIDs) do entries[#entries + 1] = id end
@@ -102,10 +104,10 @@ local function learnedFromTraits()
                 for _, entryID in ipairs(entries) do
                     local okE, entry = pcall(C_Traits.GetEntryInfo, configID, entryID)
                     local defID = okE and type(entry) == "table" and entry.definitionID
-                    if defID and not secret(defID) then
+                    if not secret(defID) and defID then
                         local okD, def = pcall(C_Traits.GetDefinitionInfo, defID)
                         local spellID = okD and type(def) == "table" and def.spellID
-                        if spellID and not secret(spellID) then
+                        if not secret(spellID) and spellID then
                             learned[spellID] = true
                             any = true
                         end
@@ -147,13 +149,26 @@ local function resolve(class, learned)
     return { class = class, key = keys[1], name = specName(class, keys[1]), keys = keys, depth = best }
 end
 
-local function columnPoints()
-    if not (C_SpecializationInfo and C_SpecializationInfo.GetActiveSpecGroup and C_SpecializationInfo.GetCombatConfigIDForSpecGroup
-        and C_Traits and C_Traits.GetConfigInfo and C_Traits.GetTreeNodes and C_Traits.GetNodeInfo) then return nil end
-    local ok, group = pcall(C_SpecializationInfo.GetActiveSpecGroup)
-    if not ok or not group or secret(group) then return nil end
-    local ok2, configID = pcall(C_SpecializationInfo.GetCombatConfigIDForSpecGroup, group)
-    if not ok2 or not configID or secret(configID) then return nil end
+-- the talent loadout in use. Some Forever clients don't have C_SpecializationInfo at all,
+-- so C_ClassTalents is asked as well.
+function activeConfig()
+    if C_SpecializationInfo and C_SpecializationInfo.GetActiveSpecGroup and C_SpecializationInfo.GetCombatConfigIDForSpecGroup then
+        local ok, group = pcall(C_SpecializationInfo.GetActiveSpecGroup)
+        if ok and not secret(group) and group then
+            local ok2, id = pcall(C_SpecializationInfo.GetCombatConfigIDForSpecGroup, group)
+            if ok2 and not secret(id) and id then return id end
+        end
+    end
+    if C_ClassTalents and C_ClassTalents.GetActiveConfigID then
+        local ok, id = pcall(C_ClassTalents.GetActiveConfigID)
+        if ok and type(id) == "number" and not secret(id) then return id end
+    end
+end
+
+local function columnPoints(report)
+    if not (C_Traits and C_Traits.GetConfigInfo and C_Traits.GetTreeNodes and C_Traits.GetNodeInfo) then return nil end
+    local configID = activeConfig()
+    if not configID then return nil end
     local ok3, config = pcall(C_Traits.GetConfigInfo, configID)
     if not ok3 or type(config) ~= "table" or type(config.treeIDs) ~= "table" then return nil end
     local nodes = {}
@@ -161,10 +176,11 @@ local function columnPoints()
         local okT, ids = pcall(C_Traits.GetTreeNodes, treeID)
         for _, nodeID in ipairs(okT and type(ids) == "table" and ids or {}) do
             local okN, node = pcall(C_Traits.GetNodeInfo, configID, nodeID)
-            if okN and type(node) == "table" and node.ID and node.ID ~= 0 then
-                local x, rank = node.posX, node.activeRank or 0
-                if type(x) == "number" and not secret(x) and not secret(rank) then
-                    nodes[#nodes + 1] = { x = x, rank = rank }
+            if okN and type(node) == "table" and not secret(node.ID) and node.ID and node.ID ~= 0 then
+                local x = node.posX
+                local a1, a2 = node.ranksPurchased, node.activeRank
+                if not (secret(x) or secret(a1) or secret(a2)) and type(x) == "number" then
+                    nodes[#nodes + 1] = { x = x, rank = math.max(tonumber(a1) or 0, tonumber(a2) or 0) }
                 end
             end
         end
@@ -176,37 +192,30 @@ local function columnPoints()
     end
     table.sort(xs)
     if #xs < 3 then return nil end
-    local gaps = {}
-    for i = 2, #xs do gaps[#gaps + 1] = { at = (xs[i - 1] + xs[i]) / 2, size = xs[i] - xs[i - 1] } end
-    table.sort(gaps, function(a, b) return a.size > b.size end)
-    local cut1, cut2 = math.min(gaps[1].at, gaps[2].at), math.max(gaps[1].at, gaps[2].at)
+    local step
+    for i = 2, #xs do
+        local g = xs[i] - xs[i - 1]
+        if g > 0 and (not step or g < step) then step = g end
+    end
+    if not step then return nil end
+    local band, bandOf = 1, {}
+    bandOf[xs[1]] = 1
+    for i = 2, #xs do
+        if xs[i] - xs[i - 1] > step * 2 then band = band + 1 end
+        bandOf[xs[i]] = band
+    end
+    if band ~= 3 then return nil end
     local points = { 0, 0, 0 }
     for _, n in ipairs(nodes) do
-        local i = n.x < cut1 and 1 or (n.x < cut2 and 2 or 3)
-        points[i] = points[i] + n.rank
+        local b = bandOf[n.x]
+        points[b] = points[b] + n.rank
     end
+    if report then report(configID, config.treeIDs[1], #nodes, step) end
     if points[1] + points[2] + points[3] == 0 then return nil end
     return points
 end
 
-local function tabPoints()
-    if not (GetNumTalentTabs and GetTalentTabInfo) then return columnPoints() end
-    local okN, n = pcall(GetNumTalentTabs)
-    if not okN or type(n) ~= "number" or secret(n) or n < 1 then return nil end
-    local points, any = {}, false
-    for i = 1, n do
-        local r = { pcall(GetTalentTabInfo, i) }
-        if r[1] then
-            local spent = type(r[2]) == "number" and r[6] or r[4]
-            if type(spent) == "number" and not secret(spent) then
-                points[i] = spent
-                if spent > 0 then any = true end
-            end
-        end
-    end
-    if any then return points end
-    return columnPoints()
-end
+local tabPoints = columnPoints
 
 local SPEC_POINTS = 21
 function FojjiCore.SpecFromPoints(class, points)
@@ -249,7 +258,7 @@ end
 local function refresh()
     if InCombatLockdown and InCombatLockdown() then return false end
     local _, class = UnitClass("player")
-    if not class or secret(class) then return false end
+    if secret(class) or not class then return false end
     dirty = false
     local spec
     if Addon.IsRetail then
@@ -262,7 +271,9 @@ local function refresh()
             spec = { class = class, key = key, name = name, keys = { key }, depth = 0 }
         end
     else
-        spec = FojjiCore.SpecFromPoints(class, tabPoints()) or guess(class)
+        -- points first; when they can't be read, the deepest talent you know decides
+        -- (Adrenaline Rush means Combat), and only then the tree with the most points
+        spec = FojjiCore.SpecFromPoints(class, tabPoints()) or resolve(class, learnedFromTraits()) or guess(class)
     end
     local before = mine and mine.key
     mine = spec
@@ -278,11 +289,11 @@ FojjiCore.GroupSpecs = others
 
 local function myRealm()
     local r = GetNormalizedRealmName and GetNormalizedRealmName()
-    return (r and not secret(r)) and r or nil
+    return (not secret(r) and r) and r or nil
 end
 
 local function fullName(name, realm)
-    if not name or secret(name) then return nil end
+    if secret(name) or not name then return nil end
     if name:find("-", 1, true) then return name end
     realm = realm and realm ~= "" and realm or myRealm()
     return realm and (name .. "-" .. realm) or name
@@ -330,6 +341,7 @@ end
 FojjiCore.Spec = FojjiCore.GetSpecKey
 
 local PREFIX = "FJSPEC"
+local asked = {}
 local send = C_ChatInfo and (C_ChatInfo.SendAddonMessage or C_ChatInfo.SendAddonMessageLogged)
 if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then C_ChatInfo.RegisterAddonMessagePrefix(PREFIX) end
 
@@ -366,19 +378,35 @@ function FojjiCore.RequestSpec(a, b)
     end
     local name = nameOf(who)
     if not name or isMe(who) then return false end
+    asked[fullName(name) or name] = GetTime()
     sendMsg("Q", "WHISPER", name)
     return true
 end
 
 local lastAnswer = 0
+local whisperAnswered = {}
+local GROUP_CHANNELS = { PARTY = true, RAID = true, INSTANCE_CHAT = true }
+local function inGroup(name)
+    name = Ambiguate and type(name) == "string" and Ambiguate(name, "none") or name
+    return (UnitInParty and UnitInParty(name)) or (UnitInRaid and UnitInRaid(name)) or false
+end
 local comm = CreateFrame("Frame")
 comm:RegisterEvent("CHAT_MSG_ADDON")
 comm:SetScript("OnEvent", function(_, _, prefix, msg, channel, sender)
     if (issecretvalue and issecretvalue(prefix)) or prefix ~= PREFIX or type(msg) ~= "string" or secret(sender) then return end
+    if secret(channel) or type(channel) ~= "string" or #msg > 250 then return end
     local name = fullName(sender)
     if not name or name == fullName(UnitName("player")) then return end
+    if not GROUP_CHANNELS[channel] then
+        if channel ~= "WHISPER" then return end
+        local wasAsked = asked[name] and GetTime() - asked[name] < 30
+        if not (inGroup(sender) or (msg ~= "Q" and wasAsked)) then return end
+        if msg ~= "Q" then asked[name] = nil end
+    end
     if msg == "Q" then
         if channel == "WHISPER" then
+            if GetTime() - (whisperAnswered[name] or -10) < 5 then return end
+            whisperAnswered[name] = GetTime()
             sendMsg(myMessage(), "WHISPER", name)
         elseif GetTime() - lastAnswer > 3 then
             lastAnswer = GetTime()
@@ -388,6 +416,7 @@ comm:SetScript("OnEvent", function(_, _, prefix, msg, channel, sender)
     end
     local kind, class, key, depth, keys = strsplit("\t", msg)
     if kind ~= "S" then return end
+    if (class and #class > 20) or (key and #key > 40) or (keys and #keys > 200) then return end
     local entry = nil
     if key and key ~= "" then
         local list = {}
@@ -400,7 +429,7 @@ end)
 
 local watcher = CreateFrame("Frame")
 local wasGrouped = false
-for _, event in ipairs({ "PLAYER_LOGIN", "PLAYER_TALENT_UPDATE", "TRAIT_CONFIG_UPDATED", "ACTIVE_TALENT_GROUP_CHANGED",
+for _, event in ipairs({ "PLAYER_LOGIN", "PLAYER_TALENT_UPDATE", "TRAIT_CONFIG_UPDATED", "ACTIVE_TALENT_GROUP_CHANGED", "ACTIVE_COMBAT_CONFIG_CHANGED",
     "PLAYER_SPECIALIZATION_CHANGED", "SPELLS_CHANGED", "PLAYER_REGEN_ENABLED", "GROUP_ROSTER_UPDATE", "CHARACTER_POINTS_CHANGED" }) do
     pcall(watcher.RegisterEvent, watcher, event)
 end
@@ -428,8 +457,12 @@ watcher:SetScript("OnEvent", function(_, event)
     end
     if event == "PLAYER_REGEN_ENABLED" then
         if talentsMoved then
-            talentsMoved = false
-            soon()
+            C_Timer.After(3, function()
+                if talentsMoved and not (InCombatLockdown and InCombatLockdown()) then
+                    talentsMoved = false
+                    soon()
+                end
+            end)
         end
         return
     end
@@ -446,12 +479,18 @@ watcher:SetScript("OnEvent", function(_, event)
 end)
 
 function FojjiCore.SpecReport()
-    local say = function(t) print("|cff66b3ffFojjiCore|r " .. t) end
+    local say = function(t) Addon.Print(t) end
     local _, class = UnitClass("player")
     local learned = learnedFromTraits()
     local n = 0
     for _ in pairs(learned or {}) do n = n + 1 end
     say("class " .. tostring(class) .. ", talents read: " .. (learned and (n .. " learned (talent tree)") or "talent tree unavailable, checking marker spells"))
+    local banded = false
+    columnPoints(function(cfg, tree, n, step)
+        banded = true
+        say(("trait config %s, tree %s, %d nodes, column step %s: three bands found"):format(tostring(cfg), tostring(tree), n, tostring(step)))
+    end)
+    if not banded then say("trait tree: not read as three bands (not loaded yet, or a different layout)") end
     local pts = tabPoints()
     if pts then
         local spec = FojjiCore.SpecFromPoints(class, pts)
@@ -461,7 +500,7 @@ function FojjiCore.SpecReport()
         local names = {}
         for spellID in pairs(learned) do
             local name = C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(spellID)
-            names[#names + 1] = (name and not secret(name) and name or "?") .. " " .. spellID
+            names[#names + 1] = (not secret(name) and name and name or "?") .. " " .. spellID
         end
         table.sort(names)
         say("  learned: " .. table.concat(names, ", "))

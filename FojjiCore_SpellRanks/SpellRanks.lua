@@ -1,5 +1,5 @@
 local Addon = FojjiCoreNS
-if not (Addon and Addon.IsForever) then return end
+if not (Addon and Addon.IsForever and Addon.ForeverModules ~= false) then return end
 local FDJ = Addon.DJ
 
 local Kit = FDJ.Kit
@@ -47,11 +47,19 @@ end
 
 local function store()
     if not FDJ.db then return nil end
+    if FDJ.db.spellsUsedCleared ~= 2 then
+        for _, c in pairs(FDJ.db.chars or {}) do
+            if type(c) == "table" then c.spellsUsed, c.freshSpells, c.petRanks = nil, nil, nil end
+        end
+        FDJ.db.spellsUsedCleared = 2
+    end
     FDJ.db.spells = FDJ.db.spells or {}
-    if FDJ.db.spellsVersion ~= 2 then
+    -- 4: trainer lists from before the Forever launch talent update are out of date
+    if FDJ.db.spellsVersion ~= 4 then
         wipe(FDJ.db.spells)
         FDJ.db.spellsScanned = {}
-        FDJ.db.spellsVersion = 2
+        FDJ.db.spellsScannedBy = {}
+        FDJ.db.spellsVersion = 4
     end
     local key = classKey()
     FDJ.db.spells[key] = FDJ.db.spells[key] or {}
@@ -69,7 +77,7 @@ local function keyOf(name, sub)
 end
 
 function SpellRanks.Off()
-    return FDJ.opt and FDJ.opt.spellsOff == true
+    return false
 end
 
 function SpellRanks.Enabled()
@@ -78,17 +86,25 @@ function SpellRanks.Enabled()
     return value == nil or value == true
 end
 
+local function lastClassTab()
+    local n = GetNumTalentTabs and tonumber((GetNumTalentTabs())) or 3
+    -- some Forever clients answer with a single placeholder tab; every class here has three trees
+    if not n or n < 3 then n = 3 end
+    return 1 + n
+end
+SpellRanks.LastClassTab = lastClassTab
+
 local function eachKnown(fn)
     if C_SpellBook and C_SpellBook.GetNumSpellBookSkillLines and C_SpellBook.GetSpellBookItemInfo then
         local bank = Enum and Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player or 0
-        for t = 2, C_SpellBook.GetNumSpellBookSkillLines() do
+        for t = 2, math.min(C_SpellBook.GetNumSpellBookSkillLines() or 0, lastClassTab()) do
             local line = C_SpellBook.GetSpellBookSkillLineInfo(t)
             if line and not line.offSpecID and not line.shouldHide then
                 local first = (line.itemIndexOffset or 0) + 1
                 for i = first, first + (line.numSpellBookItems or 0) - 1 do
                     local item = C_SpellBook.GetSpellBookItemInfo(i, bank)
                     if item and item.name and not item.isPassive and not item.isOffSpec then
-                        fn(item.name, item.subName, item.iconID, item.spellID or item.actionID)
+                        fn(item.name, item.subName, item.iconID, item.spellID or item.actionID, nil, item.itemType)
                     end
                 end
             end
@@ -112,7 +128,7 @@ local function eachKnown(fn)
     end
     if GetNumSpellTabs and GetSpellTabInfo and GetSpellBookItemName then
         local book = BOOKTYPE_SPELL or "spell"
-        for t = 2, GetNumSpellTabs() do
+        for t = 2, math.min(GetNumSpellTabs(), lastClassTab()) do
             local _, _, offset, count = GetSpellTabInfo(t)
             for i = (offset or 0) + 1, (offset or 0) + (count or 0) do
                 local name, sub = GetSpellBookItemName(i, book)
@@ -130,6 +146,7 @@ local function bump() gen = gen + 1 end
 SpellRanks.Bump = bump
 local knownCache, knownGen
 
+local baseline
 local function knownRanks()
     if knownCache and knownGen == gen then return knownCache end
     local known = {}
@@ -138,8 +155,11 @@ local function knownRanks()
         petRanks = {}
         FDJ.char.petRanks = petRanks
     end
+    local base = baseline() or {}
+    local function classOwned(key) return base[key] and not base[key].pet end
     eachKnown(function(name, sub, icon, id, isPet)
         local key = keyOf(name, sub)
+        if isPet and classOwned(key) then return end
         local rank = rankOf(sub) or 1
         if isPet and petRanks and rank > (petRanks[key] or 0) then petRanks[key] = rank end
         local entry = known[key]
@@ -152,13 +172,17 @@ local function knownRanks()
         entry.icon = entry.icon or icon
     end)
     for key, rank in pairs(petRanks or {}) do
-        local entry = known[key]
-        if not entry then
-            entry = { name = key, rank = 0, ids = {} }
-            known[key] = entry
+        if classOwned(key) then
+            petRanks[key] = nil
+        else
+            local entry = known[key]
+            if not entry then
+                entry = { name = key, rank = 0, ids = {} }
+                known[key] = entry
+            end
+            entry.pet = true
+            if rank > entry.rank then entry.rank = rank end
         end
-        entry.pet = true
-        if rank > entry.rank then entry.rank = rank end
     end
     knownCache, knownGen = known, gen
     return known
@@ -197,16 +221,44 @@ local PROF_IDS = { 7620, 7731, 7732, 18248, 2550, 3102, 3413, 18260, 3273, 3274,
     3100, 3538, 9785, 7411, 7412, 7413, 13920, 13262, 4036, 4037, 4038, 12656, 2108, 3104, 3811, 10662, 3908,
     3909, 3910, 12180, 818 }
 local profNames
+local profSpells, profAt = {}, -10
+local function professionSpells()
+    if GetTime() - profAt < 3 then return profSpells end
+    profAt = GetTime()
+    profSpells = {}
+    if not (GetProfessions and GetProfessionInfo) then return profSpells end
+    local bank = Enum and Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player
+    for _, index in pairs({ GetProfessions() }) do
+        local ok, pname, _, _, _, count, offset = pcall(GetProfessionInfo, index)
+        if ok then
+            if type(pname) == "string" then profSpells[pname] = true end
+            for slot = (tonumber(offset) or 0) + 1, (tonumber(offset) or 0) + (tonumber(count) or 0) do
+                local n, sid
+                if C_SpellBook and C_SpellBook.GetSpellBookItemInfo and bank then
+                    local item = C_SpellBook.GetSpellBookItemInfo(slot, bank)
+                    if type(item) == "table" then n, sid = item.name, item.spellID or item.actionID end
+                elseif GetSpellBookItemName then
+                    n = GetSpellBookItemName(slot, BOOKTYPE_SPELL or "spell")
+                end
+                if type(n) == "string" then profSpells[n] = true end
+                if type(sid) == "number" then profSpells[sid] = true end
+            end
+        end
+    end
+    return profSpells
+end
 local function isProfession(name, id)
     if not profNames then
         profNames = {}
         for _, pid in ipairs(PROF_IDS) do local n = spellName(pid) if n then profNames[n] = true end end
     end
     if name and profNames[name] then return true end
+    local ps = professionSpells()
+    if (name and ps[name]) or (id and ps[id]) then return true end
     if id and C_SpellBook and C_SpellBook.FindSpellBookSlotForSpell and C_SpellBook.GetSpellBookItemInfo then
         local ok, slot, bank = pcall(C_SpellBook.FindSpellBookSlotForSpell, id)
         local info = ok and slot and C_SpellBook.GetSpellBookItemInfo(slot, bank)
-        if type(info) == "table" and info.skillLineIndex == 1 then return true end
+        if type(info) == "table" and info.skillLineIndex and (info.skillLineIndex == 1 or info.skillLineIndex > lastClassTab()) then return true end
     end
     return false
 end
@@ -232,7 +284,7 @@ local function allowed(row, faction, race)
     return true
 end
 
-local function baseline()
+function baseline()
     local class = classKey()
     if built[class] then return built[class] end
     local rows = FDJ.SpellBase and FDJ.SpellBase[class]
@@ -253,6 +305,7 @@ local function baseline()
                     groups[key] = g
                 end
                 g.list[#g.list + 1] = { id = row[1], lv = row[2], cost = row[3], rank = rankOf(sub), talent = row[5] ~= nil }
+                if row[4] or row[6] then g.limited = true end
             else
                 complete = false
             end
@@ -265,9 +318,12 @@ local function baseline()
             return a.id < b.id
         end)
         local offset = g.list[1].talent and 1 or 0
-        local entry = { name = g.name, sub = g.sub, ranks = {}, talent = g.list[1].talent or nil }
+        local entry = { name = g.name, sub = g.sub, ranks = {}, talent = g.list[1].talent or nil, limited = g.limited }
+        local explicit = true
+        for _, s in ipairs(g.list) do if not s.rank then explicit = false end end
+        entry.explicit = explicit
         for n, s in ipairs(g.list) do
-            local rank = s.rank or (n + offset)
+            local rank = explicit and s.rank or (n + offset)
             entry.ranks[rank] = { lv = s.lv, cost = s.cost, id = s.id }
             entry.icon = entry.icon or spellIcon(s.id)
             if FDJ.PetSpellIDs and FDJ.PetSpellIDs[s.id] then entry.pet = true end
@@ -286,14 +342,67 @@ local function isPetEntry(entry, base)
     return false
 end
 
+local overlaid = setmetatable({}, { __mode = "k" })
 local function merged()
     local data = store() or {}
     local base = baseline() or {}
     local out = {}
-    for key, entry in pairs(base) do out[key] = entry end
-    for key, entry in pairs(data) do
-        entry.pet = isPetEntry(entry, base[key]) or nil
+    -- once a trainer has been read for this class, built-in spells it no longer teaches are left out
+    -- (spells removed for launch). Talent, pet and race or faction spells are kept unless the scan was
+    -- made by a character of the same race and faction.
+    local by = FDJ.db and FDJ.db.spellsScannedBy and FDJ.db.spellsScannedBy[classKey()]
+    local sameKind = by and by.race == (UnitRace and select(3, UnitRace("player"))) and by.faction == (FDJ.Faction() or ""):sub(1, 1)
+    local trusted = by and next(data) ~= nil
+    for key, entry in pairs(base) do
+        if not entry.pet then entry.classSpell = true end
+        local first
+        for _, info in pairs(entry.ranks or {}) do
+            if type(info.lv) == "number" and (not first or info.lv < first) then first = info.lv end
+        end
+        local covered = by and type(by.top) == "number" and first and first <= by.top
+        local gone = trusted and covered and not data[key] and not entry.talent and not entry.pet and (not entry.limited or sameKind)
+        if gone then entry = nil end
+      if entry then
+        -- what a trainer actually showed wins over the built-in list: new ranks and changed levels
+        local seen = data[key]
+        local hit = overlaid[entry]
+        if hit and hit.seen == seen then
+            entry = hit.copy
+        elseif seen and type(seen.ranks) == "table" and next(seen.ranks) then
+            local base0 = entry
+            local copy = {}
+            for k, v in pairs(entry) do copy[k] = v end
+            copy.ranks = {}
+            local byID = {}
+            for r, info in pairs(entry.ranks) do
+                copy.ranks[r] = info
+                if info.id then byID[info.id] = r end
+            end
+            for r, info in pairs(seen.ranks) do
+                local at = info.id and byID[info.id]
+                if at then
+                    local old = copy.ranks[at]
+                    copy.ranks[at] = { lv = (info.lv and info.lv > 0) and info.lv or old.lv, cost = info.cost or old.cost, id = old.id }
+                elseif entry.explicit and not copy.ranks[r] then
+                    copy.ranks[r] = { lv = info.lv, cost = info.cost, id = info.id }
+                end
+            end
+            overlaid[base0] = { seen = seen, copy = copy }
+            entry = copy
+        end
         out[key] = entry
+      end
+    end
+    for key, entry in pairs(data) do
+        if not base[key] then
+            entry.pet = isPetEntry(entry, nil) or nil
+            -- a trainer that only lists rank 2 and up is selling upgrades to a talent (Ice Lance and the like):
+            -- treat it like the built-in talent spells, shown only once you know the spell
+            if not entry.pet and type(entry.ranks) == "table" and not entry.ranks[1] and next(entry.ranks) then
+                entry.talent = true
+            end
+            out[key] = entry
+        end
     end
     return out
 end
@@ -349,7 +458,6 @@ local function scanTrainer()
             end
             table.insert(groups[key], svc)
         end
-        local used = {}
         for _, key in ipairs(order) do
             local list = groups[key]
             local explicit = true
@@ -363,22 +471,27 @@ local function scanTrainer()
                 local rank = explicit and rankOf(svc.sub) or n
                 entry.ranks[rank] = { lv = svc.level or 0, cost = svc.cost, id = svc.id }
                 entry.icon = entry.icon or svc.icon
-                if svc.kind == "used" and rank > (used[key] or 0) then used[key] = rank end
                 found = found + 1
             end
             data[key] = entry
         end
-        local previous = FDJ.char.spellsUsed or {}
-        for key, rank in pairs(used) do
-            if rank > (previous[key] or 0) then previous[key] = rank end
-        end
-        FDJ.char.spellsUsed = previous
         local base, pets = baseline() or {}, 0
         for _, svc in ipairs(services) do
             local b = base[keyOf(svc.name, svc.sub)]
             if (svc.id and FDJ.PetSpellIDs and FDJ.PetSpellIDs[svc.id]) or (b and b.pet) then pets = pets + 1 end
         end
-        rememberTrainer(pets * 2 > #services)
+        local petTrainer = pets * 2 > #services
+        rememberTrainer(petTrainer)
+        if not petTrainer then
+            FDJ.db.spellsScannedBy = FDJ.db.spellsScannedBy or {}
+            -- the highest level the trainer listed: a trainer that hides what you can't learn yet says
+            -- nothing about spells above it
+            local top = 0
+            for _, svc in ipairs(services) do
+                if type(svc.level) == "number" and svc.level > top then top = svc.level end
+            end
+            FDJ.db.spellsScannedBy[classKey()] = { race = UnitRace and select(3, UnitRace("player")), faction = (FDJ.Faction() or ""):sub(1, 1), top = top }
+        end
     end
     if canFilter then
         for kind, value in pairs(saved) do
@@ -429,8 +542,6 @@ end
 
 local function haveRank(key, entry, known)
     local have = known[key] and known[key].rank or 0
-    local learned = FDJ.char and FDJ.char.spellsUsed and FDJ.char.spellsUsed[key]
-    if learned and learned > have then have = learned end
     for rank, info in pairs(entry.ranks or {}) do
         if rank > have and info.id and isKnownID(info.id) then have = rank end
     end
@@ -452,7 +563,7 @@ local function collect(level)
     local sums = { now = 0, upto = 0, nowCount = 0, uptoCount = 0, pets = false }
     for key, entry in pairs(data) do
         seen[key] = true
-        local isPet = entry.pet or (known[key] and known[key].pet) or false
+        local isPet = entry.pet or (not entry.classSpell and known[key] and known[key].pet) or false
         if isPet then sums.pets = true end
         if wanted(isPet) and not (entry.talent and not known[key]) and (isPet or not isPassive(entry)) then
             local have = haveRank(key, entry, known)
@@ -469,19 +580,10 @@ local function collect(level)
                     end
                 end
             end
-            local pick, pickLevel
-            if mode == "next" then
-                for rank, info in pairs(entry.ranks or {}) do
-                    if rank > have and (not pick or rank < pick) then pick, pickLevel = rank, info.lv end
-                end
-            else
-                for rank, info in pairs(entry.ranks or {}) do
-                    if (info.lv or 0) <= level and (not pick or rank > pick) then pick, pickLevel = rank, info.lv end
-                end
-            end
-            if pick then
-                local maxRank = 0
-                for rank in pairs(entry.ranks) do if rank > maxRank then maxRank = rank end end
+            local maxRank = 0
+            for rank in pairs(entry.ranks or {}) do if rank > maxRank then maxRank = rank end end
+            local ids = known[key] and known[key].ids or {}
+            local function row(pick, pickLevel)
                 local state
                 if have >= pick then
                     state = "known"
@@ -490,7 +592,6 @@ local function collect(level)
                 else
                     state = "later"
                 end
-                local ids = known[key] and known[key].ids or {}
                 list[#list + 1] = {
                     name = entry.name, sub = entry.sub, icon = entry.icon or (known[key] and known[key].icon),
                     rank = pick, maxRank = maxRank, lv = pickLevel or 0, state = state,
@@ -498,6 +599,17 @@ local function collect(level)
                     id = (entry.ranks[pick] and entry.ranks[pick].id) or ids[pick],
                     ranks = entry.ranks, ids = ids, have = have, pet = isPet,
                 }
+            end
+            if mode == "next" then
+                for rank, info in pairs(entry.ranks or {}) do
+                    if rank > have then row(rank, info.lv) end
+                end
+            else
+                local pick, pickLevel
+                for rank, info in pairs(entry.ranks or {}) do
+                    if (info.lv or 0) <= level and (not pick or rank > pick) then pick, pickLevel = rank, info.lv end
+                end
+                if pick then row(pick, pickLevel) end
             end
         end
     end
@@ -513,7 +625,8 @@ local function collect(level)
         if mode == "next" and a.state ~= b.state then return order[a.state] < order[b.state] end
         local la, lb = a.lv or 999, b.lv or 999
         if la ~= lb then return la < lb end
-        return a.name < b.name
+        if a.name ~= b.name then return a.name < b.name end
+        return (a.rank or 0) < (b.rank or 0)
     end)
     return list, next(data) ~= nil, sums
 end
@@ -523,7 +636,7 @@ function SpellRanks.NewAt(level)
     local known = knownRanks()
     local out, cost = {}, 0
     for key, entry in pairs(data) do
-        local isPet = entry.pet or (known[key] and known[key].pet) or false
+        local isPet = entry.pet or (not entry.classSpell and known[key] and known[key].pet) or false
         if not (entry.talent and not known[key]) and (isPet or not isPassive(entry)) then
             local have = haveRank(key, entry, known)
             for rank, info in pairs(entry.ranks or {}) do
@@ -603,7 +716,41 @@ local function rankFromID(id, key, known, data)
     return 1
 end
 
-function SpellRanks.Outdated()
+local function faces(id, into)
+    local function add(x)
+        if type(x) == "number" and x > 0 and not (issecretvalue and issecretvalue(x)) then
+            local n = spellName(x)
+            if n then into[n] = true end
+        end
+    end
+    add(id)
+    if C_Spell and C_Spell.GetOverrideSpell then add(C_Spell.GetOverrideSpell(id)) end
+    if FindSpellOverrideByID then add(FindSpellOverrideByID(id)) end
+    if FindBaseSpellByID then add(FindBaseSpellByID(id)) end
+end
+local function buttonFor(id)
+    if type(id) ~= "number" or not (C_ActionBar and C_ActionBar.FindSpellActionButtons) then return false end
+    local function on(x)
+        if type(x) ~= "number" or x <= 0 then return false end
+        local ok, list = pcall(C_ActionBar.FindSpellActionButtons, x)
+        return ok and type(list) == "table" and #list > 0
+    end
+    if on(id) then return true end
+    if FindBaseSpellByID and on(FindBaseSpellByID(id)) then return true end
+    if C_Spell and C_Spell.GetOverrideSpell and on(C_Spell.GetOverrideSpell(id)) then return true end
+    return false
+end
+
+-- The gamepad layout and newer bars can use slots above 180.
+local BAR_SLOTS = 216
+local barSlots = { kind = {}, id = {}, sub = {} }
+local function readSlot(slot)
+    local kind, id, sub = GetActionInfo(slot)
+    if issecretvalue and (issecretvalue(kind) or issecretvalue(id) or issecretvalue(sub)) then return end
+    return kind, id, sub
+end
+
+function SpellRanks.Outdated(snapshot)
     if not GetActionInfo then return {}, {} end
     local data = merged()
     local known = knownRanks()
@@ -618,9 +765,26 @@ function SpellRanks.Outdated()
         end
         return byName[name:lower()] or name
     end
-    for slot = 1, 180 do
+    local barNames = {}
+    SpellRanks.barNames = barNames
+    for slot = 1, BAR_SLOTS do
         local what, id, sub
-        if not hiddenSlot(slot) then what, id, sub = GetActionInfo(slot) end
+        if not hiddenSlot(slot) then
+            if snapshot == barSlots then
+                what, id, sub = barSlots.kind[slot], barSlots.id[slot], barSlots.sub[slot]
+            else
+                what, id, sub = readSlot(slot)
+            end
+        end
+        if what == "spell" and type(id) == "number" then faces(id, barNames) end
+        if what == "flyout" and type(id) == "number" and GetFlyoutInfo then
+            local fname, _, n, known = GetFlyoutInfo(id)
+            if type(fname) == "string" then barNames[fname] = true end
+            for i = 1, tonumber(n) or 0 do
+                local sid = GetFlyoutSlotInfo and GetFlyoutSlotInfo(id, i)
+                if type(sid) == "number" then faces(sid, barNames) end
+            end
+        end
         local macroIndex
         if what == "macro" then
             local text = GetActionText and GetActionText(slot)
@@ -658,6 +822,22 @@ function SpellRanks.Outdated()
                     onBars[key] = b
                 end
                 if m.rank > b.rank then b.rank, b.slot = m.rank, slot end
+            end
+        end
+    end
+    -- the stance bar (paladin auras, warrior stances, druid forms, rogue stealth...) always casts the
+    -- best rank you know, so its spells count as on your bars and never as out of date
+    if GetNumShapeshiftForms and GetShapeshiftFormInfo then
+        for i = 1, GetNumShapeshiftForms() or 0 do
+            local _, _, _, id = GetShapeshiftFormInfo(i)
+            if type(id) == "number" and not (issecretvalue and issecretvalue(id)) then
+                faces(id, barNames)
+                local name = spellName(id)
+                if name then
+                    local key = keyOf(name, spellSub(id))
+                    local b = onBars[key]
+                    if not b then onBars[key] = { rank = AUTO_RANK, slot = 0, stance = true } end
+                end
             end
         end
     end
@@ -722,7 +902,7 @@ function SpellRanks.ClassSpells()
     local ignore = FDJ.char and FDJ.char.barsIgnore or {}
     local byName, out = {}, {}
     for key, entry in pairs(data) do
-        local isPet = entry.pet or (known[key] and known[key].pet)
+        local isPet = entry.pet or (not entry.classSpell and known[key] and known[key].pet)
         if entry.name and not isPet and not isPassive(entry) then
             local item = byName[entry.name]
             if not item then
@@ -736,7 +916,17 @@ function SpellRanks.ClassSpells()
     end
     for name, id in pairs(ignore) do
         if not byName[name] then
+            byName[name] = true
             out[#out + 1] = { name = name, icon = type(id) == "number" and spellIcon(id) or nil, known = true }
+        end
+    end
+    -- spells that aren't trained (Teleport: Moonglade, quest and item spells) can be reminded about too,
+    -- so they're listed here as well, to be switched off
+    local ok, missing = pcall(SpellRanks.Missing)
+    for _, m in ipairs(ok and missing or {}) do
+        if m.name and not byName[m.name] then
+            byName[m.name] = true
+            out[#out + 1] = { name = m.name, icon = m.icon, known = true }
         end
     end
     for _, item in ipairs(out) do item.ignored = ignore[item.name] and true or false end
@@ -756,13 +946,14 @@ function SpellRanks.IgnoredList()
     return out
 end
 
-function SpellRanks.Missing()
-    local out, onBars, data, known = SpellRanks.Outdated()
+function SpellRanks.Missing(snapshot)
+    local out, onBars, data, known = SpellRanks.Outdated(snapshot)
     onBars = onBars or {}
     data = data or merged()
     known = known or knownRanks()
     local barred = {}
     for key in pairs(onBars) do barred[(key:match("^([^|]+)")) or key] = true end
+    for n in pairs(SpellRanks.barNames or {}) do barred[n] = true end
     local ignore = FDJ.char and FDJ.char.barsIgnore or {}
     for i = #out, 1, -1 do
         if ignore[out[i].name] then table.remove(out, i) end
@@ -771,11 +962,12 @@ function SpellRanks.Missing()
     for _, item in ipairs(out) do seen[item.name] = true end
     local function add(name, id, rank, icon)
         if seen[name] or barred[name] or ignore[name] then return end
+        if buttonFor(id) then return end
         seen[name] = true
         out[#out + 1] = { name = name, onBar = 0, have = rank or 1, id = id, icon = icon or (id and spellIcon(id)), fresh = true }
     end
     for key, entry in pairs(data) do
-        local isPet = entry.pet or (known[key] and known[key].pet)
+        local isPet = entry.pet or (not entry.classSpell and known[key] and known[key].pet)
         if not isPet and not isPassive(entry) then
             local have = haveRank(key, entry, known)
             if have > 0 then
@@ -785,10 +977,17 @@ function SpellRanks.Missing()
             end
         end
     end
+    eachKnown(function(name, sub, icon, id, isPet, itemType)
+        if isPet or not name or data[keyOf(name, sub)] or data[name] then return end
+        local SPELL = Enum and Enum.SpellBookItemType and Enum.SpellBookItemType.Spell
+        if itemType and SPELL and itemType ~= SPELL then return end
+        if type(id) == "number" and C_Spell and C_Spell.IsSpellPassive and C_Spell.IsSpellPassive(id) then return end
+        add(name, id, rankOf(sub) or 1, icon)
+    end)
     local fresh = freshList()
     if fresh then
         for name, id in pairs(fresh) do
-            if barred[name] then fresh[name] = nil else add(name, id, rankOf(spellSub(id)) or 1) end
+            if barred[name] or (type(id) == "number" and not isKnownID(id)) then fresh[name] = nil else add(name, id, rankOf(spellSub(id)) or 1) end
         end
     end
     for i = #out, 1, -1 do
@@ -801,8 +1000,15 @@ function SpellRanks.Missing()
     return out
 end
 
-local NEW_SPELLS = { "Frost Blast", "Salvation", "Mass Salvation", "Revoke", "Mana Tide Totem", "Seal of Fury", "Shred" }
+local NEW_SPELLS = { "Ferocious Bite", "Lacerate", "Primal Bite", "Voice of Truth", "Binding Heal", "Salvation", "Mass Salvation", "Revoke" }
+local finding
 function SpellRanks.FindSpells(text)
+    if text and text:lower() == "stop" then
+        if finding then SpellRanks.findCancel = true end
+        return
+    end
+    if finding then return end
+    finding = true
     local want, order = {}, {}
     local names = {}
     for n in ((text and text ~= "") and text or table.concat(NEW_SPELLS, ",")):gmatch("[^,]+") do
@@ -810,20 +1016,31 @@ function SpellRanks.FindSpells(text)
         if n ~= "" then want[n:lower()] = n names[#names + 1] = n end
     end
     say(("Looking for %s ..."):format(table.concat(names, ", ")))
-    local found, id, LAST, STEP = {}, 1, 2000000, 40000
+    local found, id, LAST = {}, 1, 2000000
     local ticker
     ticker = C_Timer.NewTicker(0.01, function()
-        local stop = math.min(LAST, id + STEP)
-        for i = id, stop do
+        if SpellRanks.findCancel then
+            SpellRanks.findCancel = nil
+            ticker:Cancel()
+            finding = nil
+            say("Spell search stopped.")
+            return
+        end
+        if InCombatLockdown() then return end
+        local start = debugprofilestop()
+        local i = id
+        while i <= LAST and debugprofilestop() - start < 4 do
             local n = spellName(i)
             if n and want[n:lower()] then
                 found[#found + 1] = i
                 if C_Spell and C_Spell.RequestLoadSpellData then pcall(C_Spell.RequestLoadSpellData, i) end
             end
+            i = i + 1
         end
-        id = stop + 1
+        id = i
         if id > LAST then
             ticker:Cancel()
+            finding = nil
             C_Timer.After(3, function()
                 local lines = {}
                 for _, i in ipairs(found) do
@@ -837,6 +1054,26 @@ function SpellRanks.FindSpells(text)
             end)
         end
     end)
+end
+
+function SpellRanks.CheckData(query)
+    local rows = FDJ.SpellBase and FDJ.SpellBase[classKey()] or {}
+    local faction = (FDJ.Faction() or ""):sub(1, 1)
+    local race = UnitRace and select(3, UnitRace("player"))
+    local missing, shown = {}, 0
+    query = query and query:lower()
+    for _, row in ipairs(rows) do
+        local name = spellName(row[1])
+        if not name then missing[#missing + 1] = tostring(row[1]) .. "@" .. tostring(row[2]) end
+        if query and name and name:lower() == query then
+            shown = shown + 1
+            say(("%s (%d): level %s, rank %s, allowed %s, known %s, passive %s"):format(name, row[1], tostring(row[2]),
+                tostring(rankOf(spellSub(row[1]))), tostring(allowed(row, faction, race)), tostring(isKnownID(row[1])),
+                tostring(C_Spell and C_Spell.IsSpellPassive and C_Spell.IsSpellPassive(row[1]) or false)))
+        end
+    end
+    say(("%s: %d trainer rows, %d the game doesn't know: %s"):format(classKey(), #rows, #missing, table.concat(missing, " ")))
+    if query and shown == 0 then say(("No trainer row is called '%s'."):format(query)) end
 end
 
 function SpellRanks.Explain(query)
@@ -892,12 +1129,12 @@ local function getOpener()
     if opener ~= nil then return opener or nil end
     local ok, b = pcall(CreateFrame, "Button", "FojjiCoreSpellsOpener", UIParent, "SecureActionButtonTemplate")
     if not ok or not b then opener = false return nil end
-    b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    b:RegisterForClicks("AnyUp", "AnyDown")
     b:RegisterForDrag("LeftButton")
     b:SetAttribute("type1", "click")
     b:Hide()
     function b:Detach()
-        if InCombatLockdown() then return end
+        if InCombatLockdown() or not (self.visual or self:IsShown()) then return end
         self.dragging = nil
         self.visual = nil
         self:Hide()
@@ -915,7 +1152,8 @@ local function getOpener()
         self:Detach()
         call(v, "OnLeave")
     end)
-    b:HookScript("OnClick", function(self, button)
+    b:HookScript("OnClick", function(self, button, down)
+        if down then return end
         local v = self.visual
         if v and v.openerClick then v.openerClick(v, button) end
     end)
@@ -1180,16 +1418,7 @@ local function trainerTip(owner, pet)
     GameTooltip:Show()
 end
 
-local COIN = "|TInterface\\MoneyFrame\\UI-%sIcon:11:11:1:0|t"
-coins = function(amount)
-    amount = math.floor(tonumber(amount) or 0)
-    local gold, silver, copper = math.floor(amount / 10000), math.floor(amount / 100) % 100, amount % 100
-    local parts = {}
-    if gold > 0 then parts[#parts + 1] = gold .. COIN:format("Gold") end
-    if silver > 0 then parts[#parts + 1] = silver .. COIN:format("Silver") end
-    if copper > 0 or #parts == 0 then parts[#parts + 1] = copper .. COIN:format("Copper") end
-    return table.concat(parts, " ")
-end
+coins = function(amount) return Addon.Money(math.floor(tonumber(amount) or 0), 11) end
 
 local function rankLabel(item)
     if item.sub then return item.sub end
@@ -1206,7 +1435,7 @@ local function makeRow()
     row.icon = row:CreateTexture(nil, "ARTWORK")
     row.icon:SetSize(22, 22)
     row.icon:SetPoint("LEFT", 30, 0)
-    row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    Addon.UIKit.Crop(row.icon)
     row.mark = Kit.Text(row, "tiny", C.good, "RIGHT")
     row.mark:SetPoint("RIGHT", -6, 0)
     row.name = Kit.Text(row, "normal", GOLD)
@@ -1372,11 +1601,16 @@ local function makeTrainerCard(parent)
     f.tp = f:CreateTexture(nil, "ARTWORK")
     f.tp:SetSize(26, 26)
     f.tp:SetPoint("TOPLEFT", 9, -8)
-    f.tp:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    Addon.UIKit.Crop(f.tp)
     f.pin = Kit.PinIcon(f, 24)
     f.pin:SetPoint("TOPRIGHT", -6, -8)
+    f.way = Kit.WaypointButton(f, 22, function()
+        local wm = f.wm
+        if wm then return wm[3], wm[4] / 100, wm[5] / 100, masterName(wm) end
+    end)
+    f.way:SetPoint("RIGHT", f.pin, "LEFT", -2, 0)
     f.dist = Kit.Text(f, "small", C.muted, "RIGHT")
-    f.dist:SetPoint("RIGHT", f.pin, "LEFT", -4, 0)
+    f.dist:SetPoint("RIGHT", f.way, "LEFT", -4, 0)
     f.near = Kit.Text(f, "tiny", C.good, "RIGHT")
     f.near:SetPoint("TOPRIGHT", f.dist, "BOTTOMRIGHT", 0, -2)
     f.name = Kit.Text(f, "normal", C.white)
@@ -1410,7 +1644,7 @@ local function cardItem(f, i)
     it.icon = it:CreateTexture(nil, "ARTWORK")
     it.icon:SetSize(16, 16)
     it.icon:SetPoint("LEFT")
-    it.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    Addon.UIKit.Crop(it.icon)
     it.tag = Kit.Text(it, "tiny", C.good, "RIGHT")
     it.tag:SetPoint("RIGHT", -2, 0)
     it.tick = it:CreateTexture(nil, "ARTWORK")
@@ -1462,7 +1696,7 @@ local function refreshWeapons()
     costText:SetText(#learn == 1 and L.WEAPON_OPEN_ONE or (#learn > 0 and L.WEAPON_OPEN:format(#learn) or L.WEAPON_ALL_KNOWN))
     costText:SetPoint("RIGHT", foot, "RIGHT", -1, 0)
     costText:SetTone(#learn > 0 and C.text or C.dim)
-    trainerButton:Hide()
+    trainerButton:Hide() trainerButton.way:Hide()
     trainerButton.share:Hide()
     hint:SetText(L.WEAPON_HINT)
     hint:SetTone(C.dim)
@@ -1569,7 +1803,7 @@ local function refreshWeapons()
                 it.icon = it:CreateTexture(nil, "ARTWORK")
                 it.icon:SetSize(16, 16)
                 it.icon:SetPoint("LEFT", 4, 0)
-                it.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+                Addon.UIKit.Crop(it.icon)
                 it.icon:SetDesaturated(true)
                 it.name = Kit.Text(it, "small", C.muted)
                 it.name:SetPoint("LEFT", it.icon, "RIGHT", 5, 0)
@@ -1598,7 +1832,7 @@ function SpellRanks.Refresh()
     if mode == "weapons" then return refreshWeapons() end
     if weaponView then weaponView:Hide() end
     costText:SetPoint("RIGHT", trainerButton, "LEFT", -26, 0)
-    trainerButton:Show()
+    trainerButton:Show() trainerButton.way:Show()
     trainerButton:Paint()
     local playerLevel = FDJ.Level()
     viewLevel = math.max(1, math.min(viewLevel or playerLevel, 60))
@@ -1681,6 +1915,7 @@ local function build()
     panel = CreateFrame("Frame", "FojjiCoreSpellRanks", UIParent)
     panel:SetWidth(WIDTH)
     panel:SetFrameStrata("HIGH")
+    if Addon.UIKit and Addon.UIKit.AboveSettings then Addon.UIKit.AboveSettings(panel) end
     panel:EnableMouse(true)
     Kit.Fill(panel, C.frame, 0.97)
     Kit.Edge(panel, C.border)
@@ -1805,7 +2040,12 @@ local function build()
         if FDJ.Pins and FDJ.Pins.Share then FDJ.Pins.Share(nil, IsShiftKeyDown()) end
     end)
     trainerButton.share.tipBody = L.SHARE_PIN_TIP
-    trainerButton.share:SetPoint("RIGHT", trainerButton, "LEFT", -2, 0)
+    trainerButton.way = Kit.WaypointButton(foot, 20, function()
+        local spot = SpellRanks.NearestTrainer(kind == "pet")
+        if spot then return spot.m, spot.x, spot.y, kind == "pet" and L.SPELL_PET_TRAINER or L.SPELL_TRAINER end
+    end)
+    trainerButton.way:SetPoint("RIGHT", trainerButton, "LEFT", -2, 0)
+    trainerButton.share:SetPoint("RIGHT", trainerButton.way, "LEFT", -2, 0)
     function trainerButton:Paint()
         local on = SpellRanks.TrainerPinned()
         self.on:SetColorTexture(RGB(C.amber, on and 0.28 or 0))
@@ -1953,7 +2193,7 @@ local function hideToast()
     toast:Hide()
 end
 local TOAST_ICON = 38
-local TOAST_LIFE = 20
+local TOAST_LIFE = 10
 
 local function saveToastSpot()
     local point, _, rel, x, y = toast:GetPoint(1)
@@ -1991,7 +2231,7 @@ local function makeToastIcon(i)
         mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
         b.icon:AddMaskTexture(mask)
     else
-        b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        Addon.UIKit.Crop(b.icon)
     end
     b.ring = b:CreateTexture(nil, "OVERLAY")
     b.ring:SetAllPoints()
@@ -2055,7 +2295,7 @@ end
 local function buildToast()
     toast = CreateFrame("Button", "FojjiCoreSpellToast", UIParent)
     toast:SetFrameStrata("MEDIUM")
-    toast:SetClampedToScreen(true)
+    Addon.FreeWindow(toast)
     toast:SetMovable(true)
     toast:RegisterForDrag("LeftButton")
     toast:RegisterForClicks("RightButtonUp")
@@ -2080,20 +2320,30 @@ local function buildToast()
     local pin = Kit.PinIcon(toast.pin, 14)
     pin:SetPoint("CENTER")
     pin:SetAlpha(0.55)
+    toast.pin.icon = pin
+    local function syncPin()
+        if Kit.ShowCancel then Kit.ShowCancel(toast.pin, SpellRanks.TrainerPinned()) end
+    end
     toast.pin:SetScript("OnEnter", function(self)
         toast.hold = true
         pin:SetAlpha(1)
+        if Kit.CancelHover then Kit.CancelHover(self, true) end
         trainerTip(self, false)
     end)
-    toast.pin:SetScript("OnLeave", function()
+    toast.pin:SetScript("OnLeave", function(self)
         toast.hold = false
         pin:SetAlpha(0.55)
+        if Kit.CancelHover then Kit.CancelHover(self, false) end
         Kit.HideTip()
     end)
     toast.pin:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-    toast.pin:SetScript("OnClick", function(_, button)
+    toast.pin:SetScript("OnClick", function(self, button)
         if button == "RightButton" then SpellRanks.ClearTrainer() else SpellRanks.ToggleTrainer(false) end
+        syncPin()
+        if self:IsMouseOver() then trainerTip(self, false) end
     end)
+    toast:HookScript("OnShow", syncPin)
+    FDJ:On("FDJ_PINS", function() if toast:IsShown() then syncPin() end end)
     local close = CreateFrame("Button", nil, toast)
     close:SetSize(16, 16)
     close:SetPoint("TOPRIGHT", -4, -5)
@@ -2142,13 +2392,18 @@ local function buildToast()
         tick = tick + elapsed
         if tick < 0.1 then return end
         elapsed, tick = tick, 0
-        if self.sticky or self.hold or self:IsMouseOver() then
+        if self:IsMouseOver() or (self.hold and GetCursorInfo()) then
             self.left = math.max(self.left, 2)
             if self.out:IsPlaying() then self.out:Stop() self:SetAlpha(1) end
             return
         end
+        self.hold = false
         self.left = self.left - elapsed
-        if self.left <= 0 and not self.out:IsPlaying() then self.out:Play() end
+        if self.left <= 0 and not self.out:IsPlaying() then
+            -- a reminder that fades on its own comes back later; only closing it dismisses the list
+            if self.kind == "bars" and not self.sticky and SpellRanks.DismissBars then SpellRanks.DismissBars() end
+            self.out:Play()
+        end
     end)
     toast:Hide()
 end
@@ -2240,23 +2495,25 @@ local function hideBars()
     if toast and toast:IsShown() and toast.kind == "bars" then hideToast() end
 end
 
-local slotBuf = {}
-local function slotsSig()
-    wipe(slotBuf)
-    slotBuf[1] = GetBonusBarOffset and GetBonusBarOffset() or 0
-    slotBuf[2] = gen
-    slotBuf[3] = FDJ.char and FDJ.char.freshSpells and next(FDJ.char.freshSpells) and 1 or 0
-    for slot = 1, 180 do
-        local what, id = GetActionInfo(slot)
-        if what then
-            slotBuf[#slotBuf + 1] = slot
-            slotBuf[#slotBuf + 1] = what
-            slotBuf[#slotBuf + 1] = id or 0
+-- One bounded snapshot serves both change detection and the rank check.
+-- Do not look up the same slots again or build a new signature string.
+local lastList
+local function readBars()
+    local b = barSlots
+    local offset = GetBonusBarOffset and GetBonusBarOffset() or 0
+    local fresh = FDJ.char and FDJ.char.freshSpells and next(FDJ.char.freshSpells) ~= nil
+    local forms = GetNumShapeshiftForms and GetNumShapeshiftForms() or 0
+    local changed = b.gen ~= gen or b.offset ~= offset or b.fresh ~= fresh or b.forms ~= forms
+    b.gen, b.offset, b.fresh, b.forms = gen, offset, fresh, forms
+    for slot = 1, BAR_SLOTS do
+        local kind, id, sub = readSlot(slot)
+        if b.kind[slot] ~= kind or b.id[slot] ~= id or b.sub[slot] ~= sub then
+            b.kind[slot], b.id[slot], b.sub[slot] = kind, id, sub
+            changed = true
         end
     end
-    return table.concat(slotBuf, ":")
+    return changed
 end
-local lastSig, lastList
 
 local missingSince, retryPending = {}, false
 local BAR_GRACE = 5
@@ -2291,19 +2548,23 @@ local function settled(list, force)
     return ready
 end
 
+local waitCombat, manualCheck
+local function inCombat()
+    return InCombatLockdown() or UnitAffectingCombat("player")
+end
+
 local function syncBars(force)
     if SpellRanks.Off() or (not force and (not (FDJ.opt and FDJ.opt.spellBars ~= false) or FDJ.off)) then
         hideBars()
         return false
     end
-    local sig = GetActionInfo and slotsSig()
-    local list
-    if sig and sig == lastSig and lastList and not force then
-        list = lastList
-    else
-        list = SpellRanks.Missing()
-        lastSig, lastList = sig, list
+    if inCombat() then waitCombat = true; return end
+    local list = lastList
+    lastList = nil
+    if not GetActionInfo or readBars() or not list or force then
+        list = SpellRanks.Missing(barSlots)
     end
+    lastList = list
     if #list == 0 then
         wipe(missingSince)
         dismissed = nil
@@ -2349,33 +2610,26 @@ function SpellRanks.DismissBars()
     dismissed = #list > 0 and barsSig(list) or nil
 end
 
-local waitCombat
-local function inCombat()
-    return InCombatLockdown() or UnitAffectingCombat("player")
-end
-
 local function safeSync()
     if inCombat() then
         waitCombat = true
         return
+    end
+    if manualCheck then
+        manualCheck = nil
+        return SpellRanks.CheckBars()
     end
     local ok, err = pcall(syncBars)
     if not ok then say("|cffff5555bar check failed:|r " .. tostring(err)) end
 end
 SpellRanks.SafeSync = safeSync
 
-FDJ:On("PLAYER_REGEN_ENABLED", function()
-    if waitCombat then
-        waitCombat = nil
-        FDJ.Debounce("spellbars", 3, safeSync)
-    end
-end)
-
 function SpellRanks.CheckBars()
     if inCombat() then
-        waitCombat = true
+        waitCombat, manualCheck = true, true
         return
     end
+    manualCheck = nil
     dismissed = nil
     wipe(announced)
     local ok, shown = pcall(syncBars, true)
@@ -2397,12 +2651,33 @@ FDJ:On("TRAINER_SHOW", function() C_Timer.After(0.1, scanTrainer) end)
 FDJ:On("TRAINER_UPDATE", function()
     if not scanning then FDJ.Debounce("spellscan", 0.3, scanTrainer) end
 end)
-FDJ:On("SPELLS_CHANGED", function()
-    if panel and panel:IsShown() and not inCombat() then FDJ.Debounce("spellranks", 0.3, SpellRanks.Refresh) end
+local function refreshVisible()
+    if not panel or not panel:IsVisible() then return end
+    if inCombat() then stale = true; return end
+    SpellRanks.Refresh()
+end
+local function refreshSoon(delay)
+    if panel and panel:IsVisible() and not inCombat() then
+        FDJ.Debounce("spellranks", delay, refreshVisible)
+    end
+end
+FDJ:On("PLAYER_REGEN_ENABLED", function()
+    if stale then refreshSoon(1) end
+    if waitCombat then
+        waitCombat = nil
+        FDJ.Debounce("spellbars", 3, safeSync)
+    end
 end)
-FDJ:On("PET_BAR_UPDATE", function() FDJ.Debounce("spellranks", 0.3, SpellRanks.Refresh) end)
+
+FDJ:On("PET_BAR_UPDATE", function()
+    bump()
+    refreshSoon(0.3)
+end)
 FDJ:On("UNIT_PET", function(unit)
-    if unit == "player" then FDJ.Debounce("spellranks", 0.5, SpellRanks.Refresh) end
+    if unit ~= "player" then return end
+    stale = true
+    bump()
+    refreshSoon(0.5)
 end)
 local function learned(id)
     C_Timer.After(0.5, function() pcall(SpellRanks.NoteLearned, id) end)
@@ -2410,11 +2685,11 @@ end
 
 FDJ:On("LEARNED_SPELL_IN_TAB", function(id)
     learned(id)
-    FDJ.Debounce("spellranks", 0.3, SpellRanks.Refresh)
+    refreshSoon(0.3)
     FDJ.Debounce("spellbars", 1.5, safeSync)
 end)
 FDJ:On("PLAYER_LEVEL_UP", function(level)
-    FDJ.Debounce("spellranks", 0.5, SpellRanks.Refresh)
+    refreshSoon(0.5)
     level = tonumber(level)
     if level then C_Timer.After(2.5, function() levelToast(level) end) end
 end)
@@ -2422,34 +2697,38 @@ FDJ:On("LEARNED_SPELL_IN_SKILL_LINE", function(id)
     learned(id)
     FDJ.Debounce("spellbars", 1.5, safeSync)
 end)
+local function barsChanged(delay)
+    if not FDJ.opt or FDJ.opt.spellBars == false then return end
+    if inCombat() then waitCombat = true; return end
+    FDJ.Debounce("spellbars", delay, safeSync)
+end
 FDJ:On("SPELLS_CHANGED", function()
-    if inCombat() then return end
     bump()
-    FDJ.Debounce("spellbars", 1.5, safeSync)
+    refreshSoon(0.3)
+    barsChanged(1.5)
 end)
 FDJ:On("SPELL_TEXT_UPDATE", function()
-    if not inCombat() then FDJ.Debounce("spelltext", 2, bump) end
+    if not inCombat() then FDJ.Debounce("spelltext", 2, function() wipe(built) bump() end) end
 end)
-for _, event in ipairs({ "LEARNED_SPELL_IN_TAB", "LEARNED_SPELL_IN_SKILL_LINE", "UNIT_PET", "PET_BAR_UPDATE" }) do
+for _, event in ipairs({ "LEARNED_SPELL_IN_TAB", "LEARNED_SPELL_IN_SKILL_LINE" }) do
     FDJ:On(event, bump)
 end
 FDJ:On("PLAYER_ENTERING_WORLD", function() C_Timer.After(4, safeSync) end)
 FDJ:On("UPDATE_MACROS", function()
     wipe(macroCache)
     bump()
-    if not inCombat() then FDJ.Debounce("spellbars", 0.5, safeSync) end
+    barsChanged(0.5)
 end)
 FDJ:On("ACTIONBAR_SLOT_CHANGED", function(slot)
-    if inCombat() then return end
-    if panel and panel:IsShown() then FDJ.Debounce("spellranks", 0.4, SpellRanks.Refresh) end
-    FDJ.Debounce("spellbars", 0.3, safeSync)
+    refreshSoon(0.4)
+    barsChanged(0.3)
 end)
 for _, event in ipairs({ "SPELLS_CHANGED", "LEARNED_SPELL_IN_TAB", "LEARNED_SPELL_IN_SKILL_LINE", "PLAYER_LEVEL_UP",
-    "PET_BAR_UPDATE", "UNIT_PET", "ACTIONBAR_SLOT_CHANGED", "PLAYER_MONEY", "TRAINER_SHOW", "TRAINER_UPDATE", "TRAINER_CLOSED" }) do
+    "PET_BAR_UPDATE", "ACTIONBAR_SLOT_CHANGED", "UPDATE_SHAPESHIFT_FORMS", "PLAYER_MONEY", "TRAINER_SHOW", "TRAINER_UPDATE", "TRAINER_CLOSED" }) do
     FDJ:On(event, function() stale = true end)
 end
 FDJ:On("PLAYER_MONEY", function()
-    if panel and panel:IsShown() then FDJ.Debounce("spellranks", 0.4, SpellRanks.Refresh) end
+    refreshSoon(0.4)
 end)
 
 local talentCard, talentHidden
@@ -2503,7 +2782,7 @@ end
 local function buildCard(spec)
     local f = CreateFrame("Button", spec.name, UIParent)
     f:SetFrameStrata("MEDIUM")
-    f:SetClampedToScreen(true)
+    Addon.FreeWindow(f)
     f:SetMovable(true)
     f:RegisterForDrag("LeftButton")
     f:RegisterForClicks("LeftButtonUp")
@@ -2541,7 +2820,7 @@ local function buildCard(spec)
         mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
         b.icon:AddMaskTexture(mask)
     else
-        b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        Addon.UIKit.Crop(b.icon)
     end
     b.ring = b:CreateTexture(nil, "OVERLAY")
     b.ring:SetAllPoints()
@@ -2567,12 +2846,22 @@ local function buildCard(spec)
         f:Hide()
     end)
     f:SetScript("OnClick", spec.onClick)
-    f:SetScript("OnDragStart", f.StartMoving)
-    f:SetScript("OnDragStop", function(self)
+    local function stop(self)
+        if not self.moving then return end
+        self.moving = nil
+        self:SetScript("OnUpdate", nil)
         self:StopMovingOrSizing()
         local point, _, rel, x, y = self:GetPoint(1)
         if FDJ.db then FDJ.db.window[spec.posKey] = { point, rel, x, y } end
+    end
+    f:SetScript("OnDragStart", function(self)
+        if not IsMouseButtonDown("LeftButton") then return end
+        self.moving = true
+        self:StartMoving()
+        self:SetScript("OnUpdate", function(me) if not IsMouseButtonDown("LeftButton") then stop(me) end end)
     end)
+    f:SetScript("OnDragStop", stop)
+    f:HookScript("OnHide", stop)
     f:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:SetText(spec.tip, 1, 1, 1)
@@ -2667,10 +2956,13 @@ for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "CHARACTER_POINTS_CHANGED",
     FDJ:On(event, talentsChanged)
 end
 FDJ:On("PLAYER_REGEN_ENABLED", function()
-    if talentsWaiting then
-        talentsWaiting = nil
-        talentsChanged()
-    end
+    if not talentsWaiting then return end
+    C_Timer.After(6, function()
+        if talentsWaiting and not InCombatLockdown() then
+            talentsWaiting = nil
+            talentsChanged()
+        end
+    end)
 end)
 FDJ:On("PLAYER_LEVEL_UP", function()
     lastLevelUp = GetTime()
@@ -2700,174 +2992,112 @@ Addon.SpellQoL = {
 
 function Addon.CreateSpellRanksPage(page, UI)
     FDJ.SyncTheme()
-    local COLW = 300
-    local scroll = UI.Scroll(page)
-    scroll:SetPoint("TOPLEFT", 0, -50)
-    scroll:SetPoint("BOTTOMRIGHT", -18, 0)
-    local body = CreateFrame("Frame", nil, scroll)
-    body:SetSize(640, 600)
-    scroll:SetScrollChild(body)
-    scroll:SetScript("OnSizeChanged", function(_, width) body:SetWidth(width) end)
+    local K = Addon.UIKit
+    local g = K.Grid(page, -54, UI)
+    local function on(key) return function() return not FDJ.opt or FDJ.opt[key] ~= false end end
+    local function set(key) return function(value)
+        if FDJ.opt then FDJ.opt[key] = value and true or false end
+        if key == "spellBars" and SpellRanks.SyncBars then pcall(SpellRanks.SyncBars) end
+        if key == "talentReminder" then SpellRanks.UpdateTalents() end
+        if key == "talentTemplates" and SpellRanks.Talents and SpellRanks.Talents.Panel then SpellRanks.Talents.Panel.Apply() end
+    end end
+    g:Section(L.SR_SEC_RANKS)
+    g:Toggle(L.OPT_SPELL_RANKS, function() return not FDJ.opt or FDJ.opt.spellRanks ~= false end, function(v) SpellRanks.SetEnabled(v, true) end)
+    if g.Gate then g:Gate() end
+    g:Toggle(L.OPT_SPELL_TOAST, on("spellToast"), set("spellToast"))
 
-    local y = 0
-    local function Section(title)
-        y = y + 12
-        local label = UI.Text(body, title, 12, "accent")
-        label:SetPoint("TOPLEFT", 0, -y)
-        local line = UI.Texture(body, "ARTWORK", "borderDim")
-        line:SetPoint("TOPLEFT", 0, -(y + 17))
-        line:SetPoint("TOPRIGHT", 0, -(y + 17))
-        line:SetHeight(1)
-        y = y + 26
-    end
-    local function Note(text, height)
-        local t = UI.Text(body, text, 10, "dim")
-        t:SetPoint("TOPLEFT", 0, -y)
-        t:SetWidth(COLW * 2)
-        t:SetJustifyH("LEFT")
-        t:SetWordWrap(true)
-        t:SetHeight(height or 28)
-        y = y + (height or 28) + 8
-        return t
-    end
+    g:Section(L.SR_SEC_TALENTS)
+    g:Toggle(L.OPT_TALENT_REMINDER, on("talentReminder"), set("talentReminder"))
+    g:Toggle(L.OPT_TALENT_TEMPLATES, on("talentTemplates"), set("talentTemplates"))
 
-    local function option(key, text)
-        local b = UI.Checkbox(body, text, function(value)
-            if FDJ.opt then FDJ.opt[key] = value and true or false end
-            if key == "spellBars" and SpellRanks.SyncBars then pcall(SpellRanks.SyncBars) end
-            if key == "talentReminder" then SpellRanks.UpdateTalents() end
-            if key == "talentTemplates" and SpellRanks.Talents and SpellRanks.Talents.Panel then SpellRanks.Talents.Panel.Apply() end
-        end)
-        b:SetWidth(COLW * 2)
-        b:SetPoint("TOPLEFT", 0, -y)
-        y = y + 30
-        return b
-    end
-    local function buttons(...)
-        local x = 0
-        for _, def in ipairs({ ... }) do
-            local btn = UI.Button(body, def[1], 200)
-            btn:SetPoint("TOPLEFT", x, -y)
-            btn:SetScript("OnClick", def[2])
-            if def.secure then SpellRanks.SecureOpen(btn, def.secure, def.after) end
-            x = x + 210
-        end
-        y = y + 40
-    end
-
-    Section(L.SR_TITLE)
-    local offBox = UI.Checkbox(body, L.SR_OPT_DISABLE, function(value)
-        if FDJ.opt then FDJ.opt.spellsOff = value and true or nil end
-        if value then
-            if panel then panel:Hide() tab:Hide() end
-            if talentCard then talentCard:Hide() end
-            hideToast()
-        elseif host and host:IsShown() then
-            attach(host)
-        end
-        pcall(SpellRanks.SyncBars)
-        SpellRanks.UpdateTalents()
-        FDJ:Emit("FDJ_OPTION", "spellRanks")
-    end)
-    offBox:SetWidth(COLW * 2)
-    offBox:SetPoint("TOPLEFT", 0, -y)
-    y = y + 34
-
-    Section(L.SR_SEC_RANKS)
-    local box = UI.Checkbox(body, L.OPT_SPELL_RANKS, function(value) SpellRanks.SetEnabled(value, true) end)
-    box:SetWidth(COLW * 2)
-    box:SetPoint("TOPLEFT", 0, -y)
-    y = y + 30
-    local toastBox = option("spellToast", L.OPT_SPELL_TOAST)
-    local function closeCore()
-        local core = _G.FojjiCoreOptionsFrame
-        if core and core:IsShown() then core:Hide() end
-    end
-    buttons({ L.SPELL_OPEN_BOOK, secure = "book", after = closeCore, function()
-        if InCombatLockdown() or SpellRanks.HasOpener("book") then return end
-        closeCore()
-        if FDJ.GamepadUI() then return end
-        local util = _G.PlayerSpellsUtil
-        if util and util.OpenToSpellBookTab then util.OpenToSpellBookTab()
-        elseif util and util.ToggleSpellBookFrame then util.ToggleSpellBookFrame()
-        elseif ToggleSpellBook then ToggleSpellBook(BOOKTYPE_SPELL or "spell")
-        elseif TogglePlayerSpellsFrame then TogglePlayerSpellsFrame() end
-    end }, { L.SPELL_TOAST_PREVIEW, function()
-        local level = FDJ.Level()
-        local list, cost = SpellRanks.NewAt(level)
-        if #list == 0 then list, cost = SpellRanks.NewAt(level + (level % 2 == 0 and 2 or 1)) end
-        local items = {}
-        for _, item in ipairs(list) do items[#items + 1] = item end
-        if #items == 0 then
-            for _, id in ipairs({ 133, 116, 6673, 1126, 172 }) do
-                local name = C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id)
-                if name then items[#items + 1] = { name = name, id = id, icon = C_Spell.GetSpellTexture(id) } end
-            end
-        end
-        SpellRanks.ShowToast(#items == 1 and L.SPELL_TOAST_ONE or L.SPELL_TOAST_MANY, L.LEVEL .. " " .. level .. (cost > 0 and ("  ·  " .. coins(cost)) or ""), items, true)
-    end })
-
-    Section(L.SR_SEC_TALENTS)
-    local talentBox = option("talentReminder", L.OPT_TALENT_REMINDER)
-    local templatesBox = option("talentTemplates", L.OPT_TALENT_TEMPLATES)
-    local talentPanel = SpellRanks.Talents and SpellRanks.Talents.Panel
-    if talentPanel then
-        buttons({ L.TALENT_PREVIEW, function() SpellRanks.UpdateTalents(true) end },
-            { L.TAL_SECTION, function() talentPanel.Toggle() end })
-    else
-        buttons({ L.TALENT_PREVIEW, function() SpellRanks.UpdateTalents(true) end })
-    end
-
-    Section(L.SR_SEC_BARS)
-    local barsBox = option("spellBars", L.OPT_SPELL_BARS)
-    buttons({ L.SPELL_BARS_CHECK, function() SpellRanks.CheckBars() end })
-    Note(L.SPELL_REMIND_NOTE, 14)
-    local listTop = y
-    local emptyNote = UI.Text(body, L.SPELL_REMIND_EMPTY, 10, "dim")
-    emptyNote:SetPoint("TOPLEFT", 0, -listTop)
-    local spellRows = {}
+    g:Section(L.SR_SEC_BARS)
+    g:Toggle(L.OPT_SPELL_BARS, on("spellBars"), set("spellBars"), "The spells it checks are listed below.")
+    if g.Gate then g:Gate() end
+    local list = CreateFrame("Frame")
+    g:Wide(list, 40)
+    local listItem = g.items[#g.items]
+    local empty = K.T(list, 12, "dim")
+    empty:SetPoint("TOPLEFT", 16, -10)
+    empty:SetText(L.SPELL_REMIND_EMPTY)
+    local rows = {}
     local function spellRow(i)
-        local row = spellRows[i]
-        if row then return row end
-        row = UI.Checkbox(body, "", function(value)
-            if not row.spell then return end
-            if value then SpellRanks.Unignore(row.spell) else SpellRanks.Ignore(row.spell, nil, true) end
+        local r = rows[i]
+        if r then return r end
+        r = CreateFrame("Button", nil, list)
+        r:SetHeight(32)
+        r.bg = K.solid(r:CreateTexture(nil, "BACKGROUND"), "panel", 0.85)
+        r.bg:SetAllPoints()
+        r.icon = r:CreateTexture(nil, "ARTWORK")
+        r.icon:SetSize(20, 20)
+        r.icon:SetPoint("LEFT", 14, 0)
+        Addon.UIKit.Crop(r.icon)
+        r.label = K.T(r, 13, "text")
+        r.label:SetPoint("LEFT", r.icon, "RIGHT", 10, 0)
+        r.sw = K.Switch(r, function(value)
+            if not r.spell then return end
+            if value then SpellRanks.Unignore(r.spell) else SpellRanks.Ignore(r.spell, nil, true) end
         end)
-        row:SetWidth(COLW - 10)
-        spellRows[i] = row
-        return row
+        r.sw:SetPoint("RIGHT", -14, 0)
+        r:SetScript("OnClick", function() r.sw:Click() end)
+        rows[i] = r
+        return r
     end
-    local function layoutIgnored()
-        local list = SpellRanks.ClassSpells()
-        emptyNote:SetShown(#list == 0)
-        local half = math.ceil(#list / 2)
-        for i, item in ipairs(list) do
-            local row = spellRow(i)
-            row.spell = item.name
-            local icon = item.icon and ("|T" .. item.icon .. ":16:16:0:0:64:64:5:59:5:59|t  ") or ""
-            row.label:SetText(icon .. (item.known and item.name or ("|cff808080" .. item.name .. "|r")))
-            row:SetChecked(not item.ignored)
-            local col, line = (i <= half) and 0 or 1, (i <= half) and (i - 1) or (i - half - 1)
-            row:ClearAllPoints()
-            row:SetPoint("TOPLEFT", col * COLW, -(listTop + line * 26))
-            row:Show()
+    local function layoutSpells()
+        local spells = SpellRanks.ClassSpells()
+        empty:SetShown(#spells == 0)
+        local w = list:GetWidth() or 600
+        local cols = w >= 760 and 2 or 1
+        local colW = cols == 2 and math.floor((w - 8) / 2) or w
+        for i, item in ipairs(spells) do
+            local r = spellRow(i)
+            r.spell = item.name
+            r.icon:SetTexture(item.icon or 134400)
+            r.icon:SetDesaturated(not item.known)
+            r.label:SetText(item.known and item.name or ("|cff808080" .. item.name .. "|r"))
+            r.sw:SetValue(not item.ignored)
+            local col, line = (i - 1) % cols, math.floor((i - 1) / cols)
+            r:ClearAllPoints()
+            r:SetPoint("TOPLEFT", col * (colW + 8), -line * 36)
+            r:SetWidth(colW)
+            r:Show()
         end
-        for i = #list + 1, #spellRows do spellRows[i]:Hide() end
-        body:SetHeight(listTop + math.max(half, 1) * 26 + 30)
+        for i = #spells + 1, #rows do rows[i]:Hide() end
+        local h = math.max(40, math.ceil(#spells / cols) * 36)
+        if listItem.h ~= h then listItem.h = h g:Layout() end
+        list:SetHeight(h)
     end
+    list:SetScript("OnSizeChanged", function() if page:IsVisible() then layoutSpells() end end)
 
     local function refresh()
-        offBox:SetChecked(SpellRanks.Off())
-        box:SetChecked(not FDJ.opt or FDJ.opt.spellRanks ~= false)
-        toastBox:SetChecked(not FDJ.opt or FDJ.opt.spellToast ~= false)
-        barsBox:SetChecked(not FDJ.opt or FDJ.opt.spellBars ~= false)
-        talentBox:SetChecked(not FDJ.opt or FDJ.opt.talentReminder ~= false)
-        templatesBox:SetChecked(not FDJ.opt or FDJ.opt.talentTemplates ~= false)
-        layoutIgnored()
+        g:Refresh()
+        layoutSpells()
     end
     page:HookScript("OnShow", refresh)
     FDJ:On("FDJ_OPTION", function(key)
         if (key == "spellRanks" or key == "barsIgnore") and page:IsVisible() then refresh() end
     end)
     refresh()
+end
+
+if Addon.Movers then
+    Addon.Movers.Register({
+        id = "spellToast", label = "New spells and action bar popup", w = 236, h = 92, order = 10,
+        icon = "Interface\\Icons\\INV_Misc_Book_09",
+        default = { "CENTER", "CENTER", 200, 0 },
+        hidden = function() return FDJ.opt and FDJ.opt.spellToast == false end,
+        off = function() FDJ:SetOption("spellToast", false) end, where = "Spells & Talents",
+        get = function() return FDJ.db and FDJ.db.window.spellToast end,
+        set = function(v) if FDJ.db then FDJ.db.window.spellToast, FDJ.db.window.spellToastV = v, 8 end end,
+        apply = function() if toast then placeToast() end end,
+    })
+    Addon.Movers.Register({
+        id = "talentCard", label = "Talent reminder", w = 176, h = 92, order = 20,
+        icon = function() return talentIcon() end,
+        default = { "CENTER", "CENTER", 200, -110 },
+        hidden = function() return FDJ.opt and FDJ.opt.talentReminder == false end,
+        off = function() FDJ:SetOption("talentReminder", false) end, where = "Spells & Talents",
+        get = function() return FDJ.db and FDJ.db.window.talentCard end,
+        set = function(v) if FDJ.db then FDJ.db.window.talentCard, FDJ.db.window.talentCardV = v, 2 end end,
+        apply = function() if talentCard then placeTalentCard(talentCard) end end,
+    })
 end

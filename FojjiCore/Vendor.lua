@@ -5,13 +5,20 @@ Addon.Vendor = Vendor
 
 local function db() return FojjiCoreDB or {} end
 function Vendor.SellOn() return db().autoSell == true end
-function Vendor.RepairOn() return db().autoRepair == true end
-function Vendor.GuildOn() return db().autoRepairGuild ~= false end
-
-local function coins(amount)
-    if GetCoinTextureString then return GetCoinTextureString(amount) end
-    return tostring(amount)
+function Vendor.RepairOn() return db().autoRepair ~= false end
+function Vendor.RepairLevel() return tonumber(db().autoRepairLevel) or 10 end
+function Vendor.RepairNow() return Vendor.RepairOn() and (UnitLevel("player") or 1) >= Vendor.RepairLevel() end
+function Vendor.GuildOn() return db().autoRepairGuild == true end
+-- repairing gear in your bags too: on by default at max level, off while levelling, unless you set it
+function Vendor.BagsOn()
+    local v = db().autoRepairBags
+    if v ~= nil then return v == true end
+    local cap = GetMaxPlayerLevel and GetMaxPlayerLevel() or 60
+    return (UnitLevel("player") or 1) >= cap
 end
+function Vendor.SetBags(on) if FojjiCoreDB then FojjiCoreDB.autoRepairBags = on and true or false end end
+
+local function coins(amount) return Addon.Money(math.floor(tonumber(amount) or 0), 0, true) end
 
 local function sellGreys()
     local C = C_Container
@@ -34,18 +41,61 @@ local function sellGreys()
     return count, total
 end
 
-local function repair()
-    if not (CanMerchantRepair and CanMerchantRepair() and GetRepairAllCost and RepairAllItems) then return 0 end
-    local cost, needed = GetRepairAllCost()
-    if not needed or not cost or cost <= 0 then return 0 end
-    if Vendor.GuildOn() and IsInGuild and IsInGuild() and CanGuildBankRepair and CanGuildBankRepair()
-        and (not GetGuildBankWithdrawMoney or GetGuildBankWithdrawMoney() == -1 or GetGuildBankWithdrawMoney() >= cost) then
-        RepairAllItems(true)
-        return cost, true
+-- what one equipped piece costs to repair (nil if the game won't say)
+local function slotCost(slot)
+    if C_TooltipInfo and C_TooltipInfo.GetInventoryItem then
+        local ok, data = pcall(C_TooltipInfo.GetInventoryItem, "player", slot)
+        if ok and type(data) == "table" and type(data.repairCost) == "number" then return data.repairCost end
     end
-    if GetMoney() < cost then return -cost end
-    RepairAllItems()
-    return cost
+    return nil
+end
+
+-- the equipped pieces that are damaged, and what they cost together (nil when a cost can't be read)
+local function damagedGear()
+    local slots, total = {}, 0
+    for slot = 1, 19 do
+        local cur, max = GetInventoryItemDurability(slot)
+        if cur and max and cur < max then
+            slots[#slots + 1] = slot
+            local c = slotCost(slot)
+            if total and c then total = total + c else total = nil end
+        end
+    end
+    return slots, total
+end
+
+-- What you're wearing is repaired, and gear in your bags too when that's on (Vendor.BagsOn).
+local function repair()
+    if not (CanMerchantRepair and CanMerchantRepair() and GetRepairAllCost and RepairAllItems and GetInventoryItemDurability) then return 0 end
+    local all, needed = GetRepairAllCost()
+    if not needed or not all or all <= 0 then return 0 end
+    local bags = Vendor.BagsOn()
+    local slots, cost = damagedGear()
+    if #slots == 0 and not bags then return 0 end
+    -- everything, or nothing damaged in the bags: one Repair All does it (and can use the guild bank)
+    if bags or (cost and cost >= all) then
+        if Vendor.GuildOn() and IsInGuild and IsInGuild() and CanGuildBankRepair and CanGuildBankRepair()
+            and (not GetGuildBankWithdrawMoney or GetGuildBankWithdrawMoney() == -1 or GetGuildBankWithdrawMoney() >= all) then
+            RepairAllItems(true)
+            return all, true
+        end
+        if GetMoney() < all then return -all end
+        RepairAllItems()
+        return all
+    end
+    -- otherwise piece by piece with the repair cursor (paid from your own gold)
+    if not (ShowRepairCursor and HideRepairCursor and InRepairMode and PickupInventoryItem) then return 0 end
+    if CursorHasItem and CursorHasItem() then return 0 end
+    if cost and GetMoney() < cost then return -cost end
+    ShowRepairCursor()
+    if not InRepairMode() then HideRepairCursor() return 0 end
+    for _, slot in ipairs(slots) do
+        if not InRepairMode() then break end
+        PickupInventoryItem(slot)
+    end
+    HideRepairCursor()
+    if CursorHasItem and CursorHasItem() then ClearCursor() end
+    return cost or 0, nil, not cost
 end
 
 function Vendor.OnMerchant()
@@ -54,9 +104,10 @@ function Vendor.OnMerchant()
         local count, total = sellGreys()
         if count > 0 then parts[#parts + 1] = ("sold %d grey item%s for %s"):format(count, count == 1 and "" or "s", coins(total)) end
     end
-    if Vendor.RepairOn() then
-        local cost, guild = repair()
-        if cost > 0 then parts[#parts + 1] = ("repaired for %s%s"):format(coins(cost), guild and " (guild bank)" or "")
+    if Vendor.RepairNow() then
+        local cost, guild, unknown = repair()
+        if unknown then parts[#parts + 1] = "repaired your gear"
+        elseif cost > 0 then parts[#parts + 1] = ("repaired for %s%s"):format(coins(cost), guild and " (guild bank)" or "")
         elseif cost < 0 then parts[#parts + 1] = ("not enough gold to repair (%s)"):format(coins(-cost)) end
     end
     if #parts > 0 and Addon.Print then
@@ -69,16 +120,17 @@ local watch = CreateFrame("Frame")
 watch:RegisterEvent("MERCHANT_SHOW")
 watch:SetScript("OnEvent", Vendor.OnMerchant)
 
-function Vendor.ShotOn() return db().capScreenshot == true end
+function Vendor.ShotOn() return db().capScreenshot ~= false end
 local ding = CreateFrame("Frame")
 ding:RegisterEvent("PLAYER_LEVEL_UP")
 ding:SetScript("OnEvent", function(_, _, level)
     if not Vendor.ShotOn() or not Screenshot then return end
     local cap = (GetMaxPlayerLevel and GetMaxPlayerLevel()) or 60
-    if tonumber(level) and tonumber(level) >= cap then C_Timer.After(1.2, Screenshot) end
+    -- wrapped: some clients hand Screenshot over as something C_Timer won't take as a callback
+    if tonumber(level) and tonumber(level) >= cap then C_Timer.After(1.2, function() pcall(Screenshot) end) end
 end)
 
-function Vendor.SparkleOn() return db().lootSparkles ~= false end
+function Vendor.SparkleOn() return db().lootSparkles == true end
 local SPARKLE = {
     graphicsOutlineMode = "0", raidGraphicsOutlineMode = "0",
     OutlineEngineMode = "0", RAIDOutlineEngineMode = "0",
@@ -110,6 +162,7 @@ local function applySparkle()
         end
     elseif d.sparkleBackup then
         for name, old in pairs(d.sparkleBackup) do
+            tries[name] = nil
             if old ~= false and cvar(name) ~= old then setCvar(name, old) end
         end
         d.sparkleBackup = nil
@@ -118,15 +171,14 @@ end
 Vendor.ApplySparkle = applySparkle
 local sparkle = CreateFrame("Frame")
 sparkle:RegisterEvent("PLAYER_LOGIN")
-sparkle:RegisterEvent("CVAR_UPDATE")
 sparkle:RegisterEvent("PLAYER_REGEN_ENABLED")
 local waiting = false
 sparkle:SetScript("OnEvent", function(_, event, name)
     if event == "PLAYER_REGEN_ENABLED" then
-        if pending then applySparkle() end
+        if pending then C_Timer.After(4.8, function() if pending and not InCombatLockdown() then applySparkle() end end) end
         return
     end
-    if not Vendor.SparkleOn() then return end
+    if not Vendor.SparkleOn() and not db().sparkleBackup then return end
     if event == "CVAR_UPDATE" and (writing or not (type(name) == "string" and SPARKLE[name])) then return end
     if waiting then return end
     waiting = true
@@ -149,7 +201,16 @@ local function alreadySays(tooltip)
     return false
 end
 
+local stateByLink, stateCount, currentLink = {}, 0, nil
+local cacheWipe = CreateFrame("Frame")
+pcall(cacheWipe.RegisterEvent, cacheWipe, "TRANSMOG_COLLECTION_UPDATED")
+cacheWipe:SetScript("OnEvent", function() wipe(stateByLink) stateCount = 0 end)
 local function addLine(tooltip, state)
+    if currentLink and stateByLink[currentLink] == nil then
+        if stateCount > 600 then wipe(stateByLink) stateCount = 0 end
+        stateByLink[currentLink] = state
+        stateCount = stateCount + 1
+    end
     if state == "known" then
         tooltip:AddLine("|TInterface\\RaidFrame\\ReadyCheck-Ready:12:12|t " .. KNOWN, 0.45, 0.85, 0.45)
     elseif state == "other" then
@@ -169,9 +230,16 @@ local function transmogLine(tooltip)
     if not link or (issecretvalue and issecretvalue(link)) then return end
     local itemID = tonumber(link:match("item:(%d+)"))
     if not itemID then return end
+    currentLink = link
     if C_Item and C_Item.IsDressableItemByID then
         local okD, dress = pcall(C_Item.IsDressableItemByID, itemID)
         if okD and not dress then return end
+    end
+    -- the answer for this link is remembered until the collection changes
+    local cachedState = stateByLink[link]
+    if cachedState ~= nil then
+        if cachedState and not alreadySays(tooltip) then addLine(tooltip, cachedState) end
+        return
     end
     if alreadySays(tooltip) then return end
     local appearanceID, sourceID
@@ -203,150 +271,10 @@ end
 if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and Enum.TooltipDataType then
     TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tooltip) pcall(transmogLine, tooltip) end)
 end
-
-function Vendor.KillsOn() return db().killsTip == true end
-
-local learned, levelSeen = {}, {}
-
-local function zeroDiff(pl)
-    if pl <= 7 then return 5 elseif pl <= 9 then return 6 elseif pl <= 11 then return 7 elseif pl <= 15 then return 8
-    elseif pl <= 19 then return 9 elseif pl <= 29 then return 11 elseif pl <= 39 then return 12 elseif pl <= 44 then return 13
-    elseif pl <= 49 then return 14 elseif pl <= 54 then return 15 elseif pl <= 59 then return 16 end
-    return 17
+if Addon.Tooltips and C_TransmogCollection then
+    Addon.Tooltips.Register({ key = "transmog", group = "Items", order = 20, label = "Transmog Collection Status",
+        get = function() return Vendor.TransmogOn() end, set = function(on) FojjiCoreDB.transmogTip = on and true or false end })
 end
-
-local function greyLevel(pl)
-    if pl <= 5 then return 0 elseif pl <= 39 then return pl - 5 - math.floor(pl / 10)
-    elseif pl <= 59 then return pl - 1 - math.floor(pl / 5) end
-    return pl - 9
-end
-
-local function curveXP(pl, ml, elite)
-    if ml <= greyLevel(pl) then return 0 end
-    local base = pl * 5 + 45
-    local xp
-    if ml >= pl then xp = base * (1 + 0.05 * math.min(ml - pl, 4))
-    else xp = base * (1 - (pl - ml) / zeroDiff(pl)) end
-    if elite then xp = xp * 2 end
-    return math.max(0, xp)
-end
-
-local function ratio() return tonumber(FojjiCoreDB and FojjiCoreDB.xpRatio) or 1 end
-
-local function killsLine(tooltip)
-    if not Vendor.KillsOn() or tooltip ~= GameTooltip or tooltip.fcKills then return end
-    local _, unit = tooltip:GetUnit()
-    if type(unit) ~= "string" or (issecretvalue and issecretvalue(unit)) then unit = "mouseover" end
-    if not UnitExists(unit) or UnitIsPlayer(unit) or not UnitCanAttack("player", unit) or UnitIsDead(unit) then return end
-    local pl = UnitLevel("player") or 1
-    local cap = (GetMaxPlayerLevel and GetMaxPlayerLevel()) or 60
-    if pl >= cap then return end
-    local ml = UnitLevel(unit)
-    local name = UnitName(unit)
-    if issecretvalue and (issecretvalue(ml) or issecretvalue(name)) then return end
-    if not ml or ml < 1 or not name then return end
-    levelSeen[name] = ml
-    local need = (UnitXPMax("player") or 0) - (UnitXP("player") or 0)
-    if need <= 0 then return end
-    local class = UnitClassification(unit)
-    local seen = learned[name]
-    local each, exact
-    if seen and seen.pl == pl then
-        each, exact = seen.xp, true
-    else
-        each = curveXP(pl, ml, class == "elite" or class == "rareelite" or class == "worldboss") * ratio()
-    end
-    if each <= 0 then return end
-    local n = math.ceil(need / each)
-    tooltip.fcKills = true
-    tooltip:AddLine((exact and "%d kills to level" or "~%d kills to level"):format(n), 0.65, 0.65, 0.68)
-    tooltip:Show()
-end
-
-if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and Enum.TooltipDataType then
-    TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Unit, function(tooltip) pcall(killsLine, tooltip) end)
-end
-if GameTooltip and GameTooltip.HookScript then
-    pcall(GameTooltip.HookScript, GameTooltip, "OnTooltipSetUnit", function(tooltip) pcall(killsLine, tooltip) end)
-    GameTooltip:HookScript("OnTooltipCleared", function(tooltip) tooltip.fcKills = nil end)
-end
-
-local function ours(f)
-    for _ = 1, 25 do
-        if not f then return false end
-        local n = f.GetName and f:GetName()
-        if type(n) == "string" and n:find("^FojjiCore") then return true end
-        f = f.GetParent and f:GetParent()
-    end
-    return false
-end
-
-local function compareRight(tip)
-    if not tip or (tip.IsForbidden and tip:IsForbidden()) or not tip:IsShown() then return end
-    local list = tip.shoppingTooltips or { ShoppingTooltip1, ShoppingTooltip2 }
-    local a, b = list[1], list[2]
-    if not a or not a:IsShown() or not tip:GetRight() or not a:GetTop() or not tip:GetTop() then return end
-    if not ours(tip:GetOwner()) then return end
-    local bOn = b and b:IsShown() and b:GetTop() and true
-    local scale = a:GetEffectiveScale() / tip:GetEffectiveScale()
-    local width = (a:GetWidth() + (bOn and b:GetWidth() or 0)) * scale
-    local screen = GetScreenWidth() * UIParent:GetEffectiveScale() / tip:GetEffectiveScale()
-    local over = tip:GetRight() + width - screen
-    if over > 0 then
-        local left, top = tip:GetLeft() - over, tip:GetTop()
-        tip:ClearAllPoints()
-        tip:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", math.max(0, left), top)
-    end
-    local ay = a:GetTop() * scale - tip:GetTop()
-    local by = bOn and (b:GetTop() - a:GetTop())
-    a:ClearAllPoints()
-    a:SetPoint("TOPLEFT", tip, "TOPRIGHT", 0, ay / scale)
-    if bOn then
-        b:ClearAllPoints()
-        b:SetPoint("TOPLEFT", a, "TOPRIGHT", 0, by)
-    end
-end
-local function later(tip) if C_Timer and C_Timer.After then C_Timer.After(0, function() pcall(compareRight, tip) end) end end
-if TooltipComparisonManager and TooltipComparisonManager.AnchorShoppingTooltips then
-    hooksecurefunc(TooltipComparisonManager, "AnchorShoppingTooltips", function(self) pcall(compareRight, self.tooltip or GameTooltip) end)
-end
-if GameTooltip_ShowCompareItem then
-    hooksecurefunc("GameTooltip_ShowCompareItem", function(tip) pcall(compareRight, tip or GameTooltip) end)
-end
-if ShoppingTooltip1 and ShoppingTooltip1.HookScript then
-    ShoppingTooltip1:HookScript("OnShow", function() later(GameTooltip) end)
-end
-
-local function gainPattern(fmt)
-    if type(fmt) ~= "string" then return nil end
-    local p = fmt:gsub("([%(%)%.%+%-%*%?%[%]%^%$])", "%%%1"):gsub("%%s", "(.+)"):gsub("%%d", "(%%d+)")
-    return "^" .. p
-end
-local XP_GAIN = gainPattern(COMBATLOG_XPGAIN_FIRSTPERSON)
-local XP_BONUS = "%+(%d+)"
-
-local gain = CreateFrame("Frame")
-gain:RegisterEvent("CHAT_MSG_COMBAT_XP_GAIN")
-gain:SetScript("OnEvent", function(_, _, text)
-    if not Vendor.KillsOn() or not XP_GAIN or type(text) ~= "string" or (issecretvalue and issecretvalue(text)) then return end
-    local name, xp = text:match(XP_GAIN)
-    xp = tonumber(xp)
-    if not name or not xp then return end
-    local bonus = tonumber(text:match(XP_BONUS, #name + 10))
-    if bonus and bonus < xp then xp = xp - bonus end
-    local pl = UnitLevel("player") or 1
-    learned[name] = { xp = xp, pl = pl }
-    local ml = levelSeen[name]
-    if ml then
-        local guess = curveXP(pl, ml, false)
-        if guess > 0 and xp > 0 then
-            local r = xp / guess
-            if r > 0.3 and r < 5 then
-                FojjiCoreDB.xpRatio = (ratio() * 4 + r) / 5
-            end
-        end
-    end
-end)
 
 function Vendor.PartyOn() return db().partyHelper == true end
 
@@ -361,6 +289,8 @@ end
 
 local function plain(name)
     if type(name) ~= "string" or (issecretvalue and issecretvalue(name)) then return nil end
+    -- WoW Forever has no realm to cut off: the whole name is the character
+    if Addon.IsForever then return (name:gsub("%s", "")):lower() end
     return (name:gsub("%-.*$", "")):lower()
 end
 
@@ -417,7 +347,7 @@ end
 function Vendor.InviteListed()
     local here = {}
     for _, m in ipairs(members()) do here[m.key] = true end
-    local me = plain(UnitName("player"))
+    local me = plain((Addon.FullName and Addon.FullName("player")) or UnitName("player"))
     local invite = (C_PartyInfo and C_PartyInfo.InviteUnit) or InviteUnit
     for _, name in ipairs(Vendor.PartyNames()) do
         local key = plain(name)
@@ -431,9 +361,9 @@ local function buildHelper()
     local K = Addon.UIKit
     if helper or not K then return end
     local f = CreateFrame("Frame", "FojjiCorePartyHelper", UIParent)
-    f:SetSize(162, 30)
+    f:SetSize(6 + 18 + 6 + 64 + 4 + 62 + 6, 30)
     f:SetFrameStrata("MEDIUM")
-    f:SetClampedToScreen(true)
+    Addon.FreeWindow(f)
     f:SetMovable(true)
     f:EnableMouse(true)
     f:RegisterForDrag("LeftButton")
@@ -501,7 +431,6 @@ local function inGuild(name, guid)
     return false
 end
 
--- Credit: approach from Leatrix Plus (auto accept party invites).
 local function closeInvitePopup()
     for i = 1, tonumber(STATICPOPUP_NUMDIALOGS) or 4 do
         local popup = _G["StaticPopup" .. i]
@@ -523,7 +452,7 @@ local invites = CreateFrame("Frame")
 invites:RegisterEvent("PARTY_INVITE_REQUEST")
 invites:RegisterEvent("PLAYER_LOGIN")
 invites:SetScript("OnEvent", function(_, event, name, ...)
-    if not Vendor.GuildInviteOn() then return end
+    if not Vendor.GuildInviteOn() or db().levUseRaid == true then return end
     if event == "PLAYER_LOGIN" then
         local ask = (C_GuildInfo and C_GuildInfo.GuildRoster) or GuildRoster
         if ask and IsInGuild and IsInGuild() then pcall(ask) end
@@ -534,3 +463,62 @@ invites:SetScript("OnEvent", function(_, event, name, ...)
     if not (inGuild(name, guid) and AcceptGroup) then return end
     Vendor.AcceptInvite()
 end)
+
+function Vendor.KeywordOn() return db().levInvite == true end
+function Vendor.KeywordWords() return db().levInviteWords or "inv" end
+function Vendor.KeywordGuildOnly() return db().levInviteGuild ~= false end
+function Vendor.RaidKeywordOn()
+    local RL = Addon.RaidLead
+    local d = RL and RL.DB and RL.DB()
+    return d and d.invite and d.invite.keywordOn == true or false
+end
+
+-- "Use Raid Invites" on the Adventuring page: Raid Management's invite settings do the work and
+-- the group ones here stand down. Until it has been set either way, the old rule holds: Raid
+-- Management's keyword invites win whenever they are on.
+function Vendor.UseRaidInvites()
+    if not Addon.RaidLead then return false end
+    local v = db().levUseRaid
+    if v ~= nil then return v == true end
+    return Vendor.RaidKeywordOn()
+end
+function Vendor.SetUseRaidInvites(on) FojjiCoreDB.levUseRaid = on and true or false end
+
+local keyword = CreateFrame("Frame")
+local function keywordWatch()
+    if Vendor.KeywordOn() then keyword:RegisterEvent("CHAT_MSG_WHISPER") else keyword:UnregisterAllEvents() end
+end
+keyword:SetScript("OnEvent", function(_, _, text, sender)
+    if not Vendor.KeywordOn() or Vendor.UseRaidInvites() then return end
+    if type(text) ~= "string" or type(sender) ~= "string" or (issecretvalue and (issecretvalue(text) or issecretvalue(sender))) then return end
+    if IsInRaid() then return end
+    if IsInGroup() and not (UnitIsGroupLeader and UnitIsGroupLeader("player")) then return end
+    if (GetNumGroupMembers() or 0) >= 5 then return end
+    text = text:lower():gsub("^%s+", ""):gsub("%s+$", "")
+    for word in Vendor.KeywordWords():gmatch("[^,]+") do
+        if text == word:lower():gsub("^%s+", ""):gsub("%s+$", "") then
+            local name = Addon.IsForever and sender or (strsplit("-", sender))
+            if Vendor.KeywordGuildOnly() and not inGuild(sender) then return end
+            if UnitInParty(name) then return end
+            local inviteUnit = (C_PartyInfo and C_PartyInfo.InviteUnit) or InviteUnit
+            if inviteUnit then pcall(inviteUnit, name) end
+            return
+        end
+    end
+end)
+function Vendor.SetKeyword(on)
+    FojjiCoreDB.levInvite = on and true or nil
+    keywordWatch()
+end
+function Vendor.SetKeywordWords(v)
+    v = tostring(v or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    FojjiCoreDB.levInviteWords = v ~= "" and v or nil
+end
+function Vendor.SetKeywordGuildOnly(on) if on then FojjiCoreDB.levInviteGuild = nil else FojjiCoreDB.levInviteGuild = false end end
+keyword:RegisterEvent("PLAYER_LOGIN")
+keyword:SetScript("OnEvent", (function(handler)
+    return function(self, event, ...)
+        if event == "PLAYER_LOGIN" then self:UnregisterEvent("PLAYER_LOGIN") keywordWatch() return end
+        handler(self, event, ...)
+    end
+end)(keyword:GetScript("OnEvent")))

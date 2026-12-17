@@ -1,5 +1,5 @@
 local Addon = FojjiCoreNS
-if not (Addon and Addon.IsForever) then return end
+if not (Addon and Addon.IsForever and Addon.ForeverModules ~= false) then return end
 local FDJ = Addon.DJ
 local Pins = FDJ.Pins
 local L = FDJ.L
@@ -186,7 +186,8 @@ local function newPin()
     return pin
 end
 
-local function placeOne(pin, dx, dy, radius, facing)
+-- yards east and south of the player to a spot on the minimap, as parts of its half width
+local function project(dx, dy, radius, facing)
     local ex, ny = dx, -dy
     if facing then
         local c, s = math.cos(facing), math.sin(facing)
@@ -207,6 +208,10 @@ local function placeOne(pin, dx, dy, radius, facing)
             edge = true
         end
     end
+    return px, py, edge
+end
+local function placeOne(pin, dx, dy, radius, facing)
+    local px, py, edge = project(dx, dy, radius, facing)
     pin:ClearAllPoints()
     pin:SetPoint("CENTER", Minimap, "CENTER", px * Minimap:GetWidth() / 2, py * Minimap:GetHeight() / 2)
     pin:SetAlpha(edge and 0.7 or 1)
@@ -238,7 +243,7 @@ local function place()
             pin.target = m and nativeTarget or nil
             if pin.kind ~= "native" then
                 pin.kind = "native"
-                if not (pin.icon.SetAtlas and C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo("Waypoint-MapPin-Untracked") and pin.icon:SetAtlas("Waypoint-MapPin-Untracked") ~= false) then
+                if not (pin.icon.SetAtlas and C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo("Waypoint-MapPin-Untracked") and (pcall(pin.icon.SetAtlas, pin.icon, "Waypoint-MapPin-Untracked", false, "TRILINEAR") or pin.icon:SetAtlas("Waypoint-MapPin-Untracked") ~= false)) then
                     pin.icon:SetTexture(FDJ.Glyph("fc:pin"))
                     pin.icon:SetVertexColor(FDJ.Kit.RGB(C.accent))
                 else
@@ -274,6 +279,26 @@ local function refreshShape()
     square = shape ~= nil and shape ~= "ROUND"
 end
 
+-- for other minimap icons: Way.MinimapView() once, then Way.MinimapPlace for each
+function Way.MinimapView(fresh)
+    if fresh == "zone" then checkIndoors() end
+    if fresh then refreshShape() end
+    local zoom = Minimap:GetZoom() or 0
+    local list = (minimapIndoors() and SIZE.indoor or SIZE.outdoor)
+    local facing
+    if rotate and GetPlayerFacing then
+        facing = GetPlayerFacing()
+        if FDJ.Secret(facing) then facing = nil end
+    end
+    return (list[zoom] or list[0]) / 2, facing
+end
+function Way.MinimapPlace(pin, dx, dy, radius, facing)
+    local px, py, edge = project(dx, dy, radius, facing)
+    pin:ClearAllPoints()
+    pin:SetPoint("CENTER", Minimap, "CENTER", px * Minimap:GetWidth() / 2, py * Minimap:GetHeight() / 2)
+    return edge
+end
+
 local function minimapSpot()
     local zoom = Minimap:GetZoom() or 0
     local list = (minimapIndoors() and SIZE.indoor or SIZE.outdoor)
@@ -287,7 +312,7 @@ local function minimapSpot()
     refreshShape()
     if rotate and GetPlayerFacing then
         local facing = GetPlayerFacing()
-        if facing and not FDJ.Secret(facing) then
+        if not FDJ.Secret(facing) and facing then
             local c, sn = math.cos(facing), math.sin(facing)
             ex, ny = ex * c - ny * sn, ny * c + ex * sn
         end
@@ -337,6 +362,7 @@ function Way.UpdateMinimap()
     end
     if not driver then
         driver = CreateFrame("Frame")
+        driver:Hide()
         local acc = 1
         local lx, ly, lf, lz, li, lw
         driver:SetScript("OnUpdate", Guard(function(_, dt)

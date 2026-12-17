@@ -1,10 +1,10 @@
 local _, Addon = ...
-local ForeverAuras = Addon.AuraAPI
+local ForeverAuras = Addon.AuraAPI or Addon.NoAuras
 local ForeverAurasSaved = Addon.AuraSaved
 local SharedMedia = LibStub("LibSharedMedia-3.0")
 
 FojjiCore = FojjiCore or {}
-FojjiCore_Version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata("FojjiCore", "Version")) or (GetAddOnMetadata and GetAddOnMetadata("FojjiCore", "Version")) or "3.5.4"
+FojjiCore_Version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata("FojjiCore", "Version")) or (GetAddOnMetadata and GetAddOnMetadata("FojjiCore", "Version")) or "4.1.25"
 
 FojjiCore.fontPatchGroups = {
 
@@ -54,6 +54,7 @@ FojjiCore.fontPatchGroups = {
     "Fojji - Hyjal Raiding Pack [Forever]",
     "Fojji - The Venomous Abyss [Forever]",
     "Fojji - Raid Demo [Forever]",
+    "Fojji - Raid Pack Demo [Forever]",
     "Fojji - Raid Pack Anchors [Forever]",
     "Fojji - [Forever] Hyjal Summit",
     "Fojji - [Forever] Hyjal",
@@ -82,6 +83,7 @@ FojjiCore.fontPatchGroups = {
     "Fojji - [T6] Raid Leader",
     "Fojji - Karazhan [TBC]",
     "Fojji - Karazhan [TBC][Raid Frames]",
+    "Fojji - Zul'Aman",
     "Fojji - Raid Pack Anchors [Classic]",
 
     "Fojji - Dungeon Pack [TBC][P1]",
@@ -186,6 +188,15 @@ function FojjiCore:GetVoiceLineFile(text)
     return getVoicePackFile(text)
 end
 
+function FojjiCore.TTSUsesDialog()
+    return true
+end
+
+local function speechVolume(DB)
+    if FojjiCore.TTSUsesDialog() then return 100 end
+    return DB.ttsVolume
+end
+
 function FojjiCore:ApplyTTSSettings()
     local DB = FojjiCoreDB
 
@@ -193,46 +204,177 @@ function FojjiCore:ApplyTTSSettings()
         return
     end
 
-    _G.FJITTS_SFX_VOLUME = DB.ttsVolume
+    _G.FJITTS_SFX_VOLUME = speechVolume(DB)
     _G.FJITTS_SFX_RATE = DB.ttsRate
     _G.FJITTS_SFX_VOICEID = DB.ttsVoiceID
 end
 
+local dialogKey = "Sound_EnableDialog"
+local speechEvents = CreateFrame("Frame")
+local hold, issuing
+
+local function setDialog(value)
+    if not (GetCVar and SetCVar) then return false end
+    if GetCVar(dialogKey) == value then return true end
+    return pcall(SetCVar, dialogKey, value) and GetCVar(dialogKey) == value
+end
+
+local function forgetHold()
+    if hold and hold.timer then hold.timer:Cancel() end
+    hold = nil
+    speechEvents:UnregisterEvent("CVAR_UPDATE")
+    speechEvents:UnregisterEvent("PLAYER_REGEN_ENABLED")
+    if FojjiCoreDB then FojjiCoreDB.ttsDialogRestore = nil end
+end
+
+local function restoreDialog()
+    if not (FojjiCoreDB and FojjiCoreDB.ttsDialogRestore) then return end
+    if setDialog("0") then
+        forgetHold()
+    else
+        speechEvents:RegisterEvent("PLAYER_REGEN_ENABLED")
+    end
+end
+
+-- The two sound panels show the player's choice even while an alert is playing.
+function FojjiCore.DialogueEnabled()
+    return not (FojjiCoreDB and FojjiCoreDB.ttsDialogRestore) and GetCVar(dialogKey) == "1"
+end
+
+function FojjiCore.SetDialogueEnabled(on)
+    if setDialog(on and "1" or "0") then forgetHold() end
+end
+
+local function restoreAfter(seconds)
+    if hold.timer then hold.timer:Cancel() end
+    hold.timer = C_Timer.NewTimer(seconds, function()
+        hold.timer = nil
+        restoreDialog()
+    end)
+end
+
+local function beginSpeech(db)
+    if not (GetCVar and FojjiCore.TTSUsesDialog()) then return end
+    if GetCVar(dialogKey) == "0" then
+        if hold then forgetHold() end
+        if not setDialog("1") then return end
+        db.ttsDialogRestore = true
+        speechEvents:RegisterEvent("CVAR_UPDATE")
+        hold = { ids = {}, pending = 0, unnamed = 0 }
+    end
+    if not hold then return end
+    speechEvents:UnregisterEvent("PLAYER_REGEN_ENABLED")
+    hold.pending = hold.pending + 1
+    hold.unnamed = hold.unnamed + 1
+    restoreAfter(8)
+    return hold
+end
+
+local function endSpeech(id)
+    if not hold or hold.pending == 0 then return end
+    if id and hold.ids[id] then
+        hold.ids[id] = nil
+    elseif hold.unnamed > 0 then
+        hold.unnamed = hold.unnamed - 1
+    else
+        return
+    end
+    hold.pending = hold.pending - 1
+    if hold.pending == 0 then restoreAfter(1.5) end
+end
+
+local function publicID(id)
+    if type(id) == "number" and not (issecretvalue and issecretvalue(id)) then return id end
+end
+
+speechEvents:RegisterEvent("PLAYER_LOGIN")
+speechEvents:RegisterEvent("PLAYER_LOGOUT")
+pcall(speechEvents.RegisterEvent, speechEvents, "VOICE_CHAT_TTS_SPEAK_TEXT_UPDATE")
+pcall(speechEvents.RegisterEvent, speechEvents, "VOICE_CHAT_TTS_PLAYBACK_FINISHED")
+pcall(speechEvents.RegisterEvent, speechEvents, "VOICE_CHAT_TTS_PLAYBACK_FAILED")
+speechEvents:SetScript("OnEvent", function(_, event, first, second)
+    if event == "PLAYER_LOGIN" then
+        if not hold then restoreDialog() end
+    elseif event == "PLAYER_LOGOUT" or event == "PLAYER_REGEN_ENABLED" then
+        restoreDialog()
+    elseif event == "CVAR_UPDATE" then
+        if hold and type(first) == "string" and not (issecretvalue and issecretvalue(first)) and first:lower() == "sound_enabledialog" and GetCVar(dialogKey) == "0" then
+            forgetHold()
+        end
+    elseif event == "VOICE_CHAT_TTS_SPEAK_TEXT_UPDATE" then
+        -- Some clients supply an utterance ID synchronously inside SpeakText.
+        if issuing and hold and not issuing.id and hold.unnamed > 0 then
+            local id = publicID(second)
+            if id and not hold.ids[id] then
+                issuing.id = id
+                hold.ids[id] = true
+                hold.unnamed = hold.unnamed - 1
+            end
+        end
+    elseif hold then
+        endSpeech(publicID(first))
+    end
+end)
+
+local lastMuteNote
+local function noteMuted()
+    if not (GetCVar and FojjiCore.TTSUsesDialog()) then return end
+    local why
+    if GetCVar("Sound_EnableAllSound") == "0" then why = "Game sound is off"
+    elseif (tonumber(GetCVar("Sound_MasterVolume")) or 1) <= 0 then why = "Master volume is at zero"
+    elseif GetCVar("Sound_EnableDialog") == "0" then why = "Dialogue sound is off in the game's sound settings (or Audio & Voices)"
+    elseif (tonumber(GetCVar("Sound_DialogVolume")) or 1) <= 0 then why = "Dialogue volume is at zero" end
+    if not why or (lastMuteNote and GetTime() - lastMuteNote < 60) then return end
+    lastMuteNote = GetTime()
+    print("|cff66b3ffFojjiCore|r: " .. why .. ", so text-to-speech is silent.")
+end
+
+FojjiCore.SpokenWords = {
+    { "debuff", "D buff" },
+}
+
+local spokenPatterns
+local function spokenText(text)
+    if type(text) ~= "string" then return text end
+    if not spokenPatterns then
+        spokenPatterns = {}
+        for i, word in ipairs(FojjiCore.SpokenWords) do
+            local from = word[1]:gsub("%p", "%%%0")
+            from = from:gsub("%a", function(c) return "[" .. c:upper() .. c:lower() .. "]" end)
+            spokenPatterns[i] = { "%f[%a]" .. from, word[2] }
+        end
+    end
+    for _, p in ipairs(spokenPatterns) do
+        text = text:gsub(p[1], function() return p[2] end)
+    end
+    return text
+end
+
 function FojjiCore:Speak(text)
     local DB = FojjiCoreDB
-
-    if not DB or DB.disableTTS or not text or text == "" then
-        return false
-    end
+    if not DB or DB.disableTTS or not text or text == "" then return false end
 
     if DB.ttsVoiceType == "custom" then
         local file = getVoicePackFile(text)
-
-        if file then
-            local willPlay = PlaySoundFile(file,getSoundChannel())
-
-            if willPlay then
-                return true
-            end
-        end
-
-        local voiceID = DB.ttsVoiceID or getFirstVoiceID()
-
-        if not voiceID then
-            return false
-        end
-
-        C_VoiceChat.SpeakText(voiceID,text,DB.ttsRate,DB.ttsVolume,true)
-        return true
+        if file and PlaySoundFile(file, getSoundChannel()) then return true end
     end
 
-    local voiceID = DB.ttsVoiceID or getFirstVoiceID()
+    if not (C_VoiceChat and C_VoiceChat.SpeakText) then return false end
+    local voiceID = DB.ttsVoiceID or (C_VoiceChat.GetTtsVoices and getFirstVoiceID())
+    if not voiceID then return false end
 
-    if not voiceID then
+    local line = spokenText(text)
+    local session = beginSpeech(DB)
+    noteMuted()
+    local previous = issuing
+    issuing = session and {}
+    local ok, result = pcall(C_VoiceChat.SpeakText, voiceID, line, DB.ttsRate, speechVolume(DB), true)
+    local request = issuing
+    issuing = previous
+    if not ok or result == false then
+        if session and hold == session then endSpeech(request.id) end
         return false
     end
-
-    C_VoiceChat.SpeakText(voiceID,text,DB.ttsRate,DB.ttsVolume,true)
     return true
 end
 
@@ -273,20 +415,30 @@ local function auraKey(name)
     return key, (key:gsub("%[forever%]$", ""))
 end
 
-function FojjiCore:FindAuraName(name)
-    if ForeverAuras.GetData(name) then return name end
-    local want, base = auraKey(name)
+-- every saved display by its normalised name, built once and kept for the rest of this frame
+-- (pages ask about a hundred names in a row; scanning thousands of displays each time hitched)
+local auraIdx
+local function auraIndex()
+    if auraIdx then return auraIdx end
     local displays = ForeverAurasSaved and ForeverAurasSaved.displays
     if not displays then return nil end
-    local loose
+    auraIdx = { exact = {}, base = {} }
     for id in pairs(displays) do
         if type(id) == "string" then
-            local key, idBase = auraKey(id)
-            if key == want then return id end
-            if not loose and idBase == base then loose = id end
+            local k, b = auraKey(id)
+            auraIdx.exact[k] = auraIdx.exact[k] or id
+            auraIdx.base[b] = auraIdx.base[b] or id
         end
     end
-    return loose
+    C_Timer.After(0, function() auraIdx = nil end)
+    return auraIdx
+end
+function FojjiCore:FindAuraName(name)
+    if ForeverAuras.GetData(name) then return name end
+    local idx = auraIndex()
+    if not idx then return nil end
+    local want, base = auraKey(name)
+    return idx.exact[want] or idx.base[base]
 end
 
 local function patchOne(id, fontName)
@@ -562,16 +714,44 @@ local function anchorSample(id)
     return first
 end
 
-local function anchorLabel(id)
-    if id == "Fojji Anchors - Core [Class]" then return "Main Bar" end
-    return (id:gsub("^Fojji Anchors %- ", ""):gsub("%s*%[Class%]", ""))
+-- A remembered size is kept as one short line, "w h x y sw sh sx sy" ("-" for a number not known),
+-- rather than a table of eight fields: there is one for every aura on the anchors. Older saves hold
+-- tables, which are read as they are and rewritten the first time the store is opened.
+local function num(v)
+    if not v then return "-" end
+    local t = ("%.2f"):format(v)
+    if t:find(".", 1, true) then t = t:gsub("0+$", ""):gsub("%.$", "") end
+    return t
 end
-
+local function recPack(rec)
+    return table.concat({ num(rec.w), num(rec.h), num(rec.x), num(rec.y), num(rec.sw), num(rec.sh), num(rec.sx), num(rec.sy) }, " ")
+end
+local function recRead(v)
+    if type(v) == "table" then return v end
+    if type(v) ~= "string" then return nil end
+    local w, h, x, y, sw, sh, sx, sy = v:match("^(%S+) (%S+) (%S+) (%S+) (%S+) (%S+) (%S+) (%S+)$")
+    if not w then return nil end
+    w, h = tonumber(w), tonumber(h)
+    if not (w and h) then return nil end
+    return { w = w, h = h, x = tonumber(x), y = tonumber(y), sw = tonumber(sw), sh = tonumber(sh), sx = tonumber(sx), sy = tonumber(sy) }
+end
+local sizesPacked = false
 local function sizeStore()
     local DB = FojjiCoreDB
     if not DB then return nil end
     DB.anchorSizes = DB.anchorSizes or {}
-    return DB.anchorSizes
+    local store = DB.anchorSizes
+    if not sizesPacked then
+        sizesPacked = true
+        for id, rec in pairs(store) do
+            if type(rec) == "table" then
+                store[id] = (tonumber(rec.w) and tonumber(rec.h)) and recPack(rec) or nil
+            elseif type(rec) ~= "string" then
+                store[id] = nil
+            end
+        end
+    end
+    return store
 end
 
 local function resizeOne(data, kind, base, sample, store, changed)
@@ -579,11 +759,10 @@ local function resizeOne(data, kind, base, sample, store, changed)
     local w, h = tonumber(data.width), tonumber(data.height)
     if not w or not h then return end
     local x, y = tonumber(data.xOffset) or 0, tonumber(data.yOffset) or 0
-    local rec = store[data.id]
+    local rec = recRead(store[data.id])
     local function moved(a, b) return math.abs(a - (b or 1e9)) > 0.05 end
     if not rec or moved(w, rec.sw) or moved(h, rec.sh) or moved(x, rec.sx or x) or moved(y, rec.sy or y) then
         rec = { w = w, h = h, x = x, y = y }
-        store[data.id] = rec
     end
     local sw, sh = tonumber(sample.width), tonumber(sample.height)
     local nw, nh = sw, sh
@@ -593,6 +772,7 @@ local function resizeOne(data, kind, base, sample, store, changed)
     end
     local nx, ny = rec.x or x, rec.y or y
     rec.sw, rec.sh, rec.sx, rec.sy = nw, nh, nx, ny
+    store[data.id] = recPack(rec)
     if moved(nw, w) or moved(nh, h) or moved(nx, x) or moved(ny, y) then
         data.width, data.height, data.xOffset, data.yOffset = nw, nh, nx, ny
         changed[#changed + 1] = data
@@ -730,13 +910,145 @@ local function retextUnder(id, changes, changed, depth)
     if touched then changed[#changed + 1] = data end
 end
 
+local DYN_TO_DIR = { RIGHT = "RIGHT", LEFT = "LEFT", UP = "UP", DOWN = "DOWN", HORIZONTAL = "CENTER_HORIZONTAL", VERTICAL = "CENTER_VERTICAL" }
+local DIR_TO_DYN = { RIGHT = "RIGHT", LEFT = "LEFT", UP = "UP", DOWN = "DOWN", CENTER_HORIZONTAL = "HORIZONTAL", CENTER_VERTICAL = "VERTICAL" }
+local DYN_SELF = {
+    RIGHT = { LEFT = "TOPLEFT", RIGHT = "BOTTOMLEFT", CENTER = "LEFT" },
+    LEFT = { LEFT = "TOPRIGHT", RIGHT = "BOTTOMRIGHT", CENTER = "RIGHT" },
+    UP = { LEFT = "BOTTOMLEFT", RIGHT = "BOTTOMRIGHT", CENTER = "BOTTOM" },
+    DOWN = { LEFT = "TOPLEFT", RIGHT = "TOPRIGHT", CENTER = "TOP" },
+    HORIZONTAL = { LEFT = "TOP", RIGHT = "BOTTOM", CENTER = "CENTER" },
+    VERTICAL = { LEFT = "LEFT", RIGHT = "RIGHT", CENTER = "CENTER" },
+}
+
+local function growthOf(data)
+    if not data then return nil end
+    if data.regionType == "dynamicgroup" then return DYN_TO_DIR[data.grow or "DOWN"] end
+    if data.regionType == "group" and data.blizzardFlow and not data.blizzardFlowGrid then
+        local g = data.blizzardFlowGrowth or "RIGHT"
+        return DIR_TO_DYN[g] and g or nil
+    end
+end
+
+local function setGrowth(data, dir)
+    if data.regionType == "dynamicgroup" then
+        local grow = DIR_TO_DYN[dir]
+        if not grow or data.grow == grow then return false end
+        data.grow = grow
+        data.selfPoint = DYN_SELF[grow][data.align or "CENTER"] or "CENTER"
+        return true
+    elseif data.regionType == "group" and data.blizzardFlow and not data.blizzardFlowGrid then
+        if (data.blizzardFlowGrowth or "RIGHT") == dir then return false end
+        data.blizzardFlowGrowth = dir
+        return true
+    end
+    return false
+end
+
+local function anchorTargets(displays, db)
+    local linked, singles, moved = {}, {}, {}
+    local sizes = db and db.anchorSizeSync ~= false
+    if sizes then db.anchorGrow = db.anchorGrow or {} end
+    for id, data in pairs(displays) do
+        if isAnchorId(id) then
+            if sizes and isClassAnchor(id) then
+                local dir = growthOf(ForeverAuras.GetData(id))
+                if dir then
+                    local last = db.anchorGrow[id]
+                    if last and last ~= dir then moved[id] = dir end
+                    db.anchorGrow[id] = dir
+                end
+            end
+        elseif data.controlledChildren then
+            if frameTarget(data) then linked[#linked + 1] = id end
+        elseif sizes and followFlag(data) then
+            singles[#singles + 1] = id
+        end
+    end
+    return linked, singles, moved
+end
+
+local function syncGrowth(linked, moved)
+    if not next(moved) then return 0 end
+    local count = 0
+    for _, id in ipairs(linked) do
+        local data = ForeverAuras.GetData(id)
+        local target = data and anchorTarget(data)
+        local dir = target and moved[target]
+        if dir and setGrowth(data, dir) then
+            count = count + 1
+            pcall(ForeverAuras.Add, data, true)
+            if data.regionType == "group" then
+                for _, child in ipairs(data.controlledChildren) do
+                    local c = ForeverAuras.GetData(child)
+                    if c then pcall(ForeverAuras.Add, c, true) end
+                end
+            end
+        end
+    end
+    return count
+end
+
+local function scaleOf(data, depth)
+    local s = 1
+    while data and depth < 10 do
+        depth = depth + 1
+        if data.controlledChildren then
+            local v = tonumber(data.scale)
+            if v and v > 0 and v <= 10 then s = s * v end
+        end
+        data = data.parent and ForeverAuras.GetData(data.parent)
+    end
+    return s
+end
+
+local function followScale(linked)
+    local count, touched = 0, {}
+    for pass = 1, 2 do
+        if pass == 2 and count == 0 then break end
+        for _, id in ipairs(linked) do
+            local data = ForeverAurasSaved.displays[id]
+            local target = data and frameTarget(data)
+            local on = target and data.anchorFrameParent == false and anchorFor(data)
+            local base = on and ForeverAuras.GetData(target)
+            if base and isAnchorId(on) then
+                local parent = data.parent and ForeverAuras.GetData(data.parent)
+                local want = scaleOf(base, 0) / (parent and scaleOf(parent, 0) or 1)
+                want = math.floor(want * 1000 + 0.5) / 1000
+                if math.abs((tonumber(data.scale) or 1) - want) > 0.001 then
+                    data.scale = want
+                    local region = ForeverAuras.GetRegion and ForeverAuras.GetRegion(id)
+                    if region and region.SetScale then region:SetScale(want) end
+                    if not touched[id] then touched[id] = true count = count + 1 end
+                end
+            end
+        end
+    end
+    return count
+end
+
+local pendingSync
 function FojjiCore:SyncAnchorSizes(quiet, force)
     if not ForeverAuras or not ForeverAurasSaved or not ForeverAurasSaved.displays then return 0 end
     local DB = FojjiCoreDB
-    if DB and DB.anchorSizeSync == false then return 0 end
     if InCombatLockdown() then
         self.anchorSyncAfterCombat = true
         return 0
+    end
+    self.anchorSyncAfterCombat = nil
+    if pendingSync then pendingSync:Cancel() pendingSync = nil end
+    if not DB or (DB.anchorSizeSync == false and DB.anchorScaleSync ~= true) then return 0 end
+    local linked, singles, moved = anchorTargets(ForeverAurasSaved.displays, DB)
+    local scaled = DB.anchorScaleSync == true and followScale(linked) or 0
+    if scaled > 0 and not quiet then
+        Addon.Print(string.format("Anchor scale passed on to |cff66b3ff%d|r group%s on your anchors.", scaled, scaled == 1 and "" or "s"))
+    end
+    if DB and DB.anchorSizeSync == false then return scaled end
+    self.anchorSyncing = true
+    local grown = syncGrowth(linked, moved)
+    self.anchorSyncing = nil
+    if grown > 0 and not quiet then
+        Addon.Print(string.format("Grow direction passed on to |cff66b3ff%d|r group%s on your anchors.", grown, grown == 1 and "" or "s"))
     end
     local store = sizeStore()
     if not store then return 0 end
@@ -758,10 +1070,7 @@ function FojjiCore:SyncAnchorSizes(quiet, force)
         if s == nil then
             local sample, mixed = anchorSample(target)
             if mixed then
-                if not quiet and not warned[target] then
-                    warned[target] = true
-                    Addon.Print(string.format("|cff66b3ff%s|r anchors are different sizes. Set them all to the same size and the auras on it will follow.", anchorLabel(target)))
-                end
+                warned[target] = true
             elseif sample then
                 warned[target] = nil
             end
@@ -771,16 +1080,21 @@ function FojjiCore:SyncAnchorSizes(quiet, force)
         return s or nil
     end
 
-    for id, data in pairs(ForeverAurasSaved.displays) do
-        local target = anchorTarget(data)
-        if target and isClassAnchor(target) and not isAnchorId(id) and data.controlledChildren
+    for _, id in ipairs(linked) do
+        local data = ForeverAurasSaved.displays[id]
+        local target = data and anchorTarget(data)
+        if target and isClassAnchor(target)
             and target ~= "Fojji Anchors - Proc Textures [Class]" then
             local sample = sampleOf(target)
             local base = ANCHOR_BASE[target]
             if sample and SIZED[sample.regionType] and not base then
                 local key = "@" .. target
-                store[key] = store[key] or { w = tonumber(sample.width), h = tonumber(sample.height) }
-                base = { store[key].w, store[key].h }
+                local kept = recRead(store[key])
+                if not kept then
+                    kept = { w = tonumber(sample.width), h = tonumber(sample.height) }
+                    store[key] = recPack(kept)
+                end
+                base = { kept.w, kept.h }
             end
             local before = #changed
             if sample and base and SIZED[sample.regionType] and resized(target, sample) then
@@ -791,7 +1105,11 @@ function FojjiCore:SyncAnchorSizes(quiet, force)
             end
             if next(texts[target]) then retextUnder(id, texts[target], changed, 0) end
             if #changed > before then groups[#groups + 1] = data end
-        elseif not data.controlledChildren and not isAnchorId(id) and followFlag(data) then
+        end
+    end
+    for _, id in ipairs(singles) do
+        local data = ForeverAurasSaved.displays[id]
+        if data then
             local on = anchorFor(data)
             local sample = on and not isClassAnchor(on) and sampleOf(on)
             if sample and resized(on, sample) then
@@ -805,6 +1123,10 @@ function FojjiCore:SyncAnchorSizes(quiet, force)
 
     for target, snap in pairs(freshSnaps) do snaps[target] = snap end
     for target, now in pairs(freshSeen) do seen[target] = now end
+    -- sizes remembered for auras that are no longer there are dropped
+    for id in pairs(store) do
+        if type(id) ~= "string" or (id:sub(1, 1) ~= "@" and not ForeverAurasSaved.displays[id]) then store[id] = nil end
+    end
 
     local added = {}
     self.anchorSyncing = true
@@ -838,26 +1160,29 @@ function FojjiCore:SyncAnchorSizes(quiet, force)
     if not quiet and count > 0 then
         Addon.Print(string.format("Auras matched to your anchors (|cff66b3ff%d|r aura%s).", count, count == 1 and "" or "s"))
     end
-    return count
+    return count + scaled
 end
 
 do
-    local pending
     local function later()
-        pending = nil
+        pendingSync = nil
         FojjiCore:SyncAnchorSizes()
     end
     local function queue()
-        if pending then return end
-        pending = true
-        C_Timer.After(0.4, later)
+        local db = FojjiCoreDB
+        if db and db.anchorSizeSync == false and db.anchorScaleSync ~= true then return end
+        if InCombatLockdown() then
+            FojjiCore.anchorSyncAfterCombat = true
+        elseif not pendingSync then
+            pendingSync = C_Timer.NewTimer(0.4, later)
+        end
     end
     FojjiCore.QueueAnchorSync = queue
 
     if ForeverAuras and ForeverAuras.Add then
         hooksecurefunc(ForeverAuras, "Add", function(data)
             if not data or FojjiCore.anchorSyncing then return end
-            if isAnchorId(data.id) and (SIZED[data.regionType] or data.regionType == "text") then
+            if isAnchorId(data.id) and (SIZED[data.regionType] or data.regionType == "text" or data.controlledChildren) then
                 queue()
             elseif followFlag(data) ~= nil then
                 queue()
@@ -875,8 +1200,8 @@ do
             self:UnregisterEvent("PLAYER_ENTERING_WORLD")
             C_Timer.After(2, function() FojjiCore:SyncAnchorSizes(true) end)
         elseif FojjiCore.anchorSyncAfterCombat then
-            FojjiCore.anchorSyncAfterCombat = nil
-            queue()
+            if pendingSync then pendingSync:Cancel() end
+            pendingSync = C_Timer.NewTimer(4.6, later)
         end
     end)
 end

@@ -1,7 +1,9 @@
+local _, Addon = ...
+local WeakAuras = Addon.AuraAPI or Addon.NoAuras
 local SharedMedia = LibStub("LibSharedMedia-3.0")
 
 FojjiCore = FojjiCore or {}
-FojjiCore_Version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata("FojjiCore", "Version")) or (GetAddOnMetadata and GetAddOnMetadata("FojjiCore", "Version")) or "3.5.4"
+FojjiCore_Version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata("FojjiCore", "Version")) or (GetAddOnMetadata and GetAddOnMetadata("FojjiCore", "Version")) or "4.1.25"
 
 FojjiCore.fontPatchGroups = {
 
@@ -25,6 +27,7 @@ FojjiCore.fontPatchGroups = {
     "Fojji - [T6] Raid Leader",
     "Fojji - Karazhan [TBC]",
     "Fojji - Karazhan [TBC][Raid Frames]",
+    "Fojji - Zul'Aman",
     "Fojji - Raid Pack Anchors [Classic]",
 
     "Fojji - Dungeon Pack [TBC][P1]",
@@ -124,6 +127,15 @@ local function getVoicePackFile(text)
     return pack and pack[text]
 end
 
+function FojjiCore.TTSUsesDialog()
+    return (tonumber((select(4, GetBuildInfo()))) or 0) >= 120000
+end
+
+local function speechVolume(DB)
+    if FojjiCore.TTSUsesDialog() then return 100 end
+    return DB.ttsVolume
+end
+
 function FojjiCore:ApplyTTSSettings()
     local DB = FojjiCoreDB
 
@@ -131,9 +143,30 @@ function FojjiCore:ApplyTTSSettings()
         return
     end
 
-    _G.FJITTS_SFX_VOLUME = DB.ttsVolume
+    _G.FJITTS_SFX_VOLUME = speechVolume(DB)
     _G.FJITTS_SFX_RATE = DB.ttsRate
     _G.FJITTS_SFX_VOICEID = DB.ttsVoiceID
+end
+
+FojjiCore.SpokenWords = {
+    { "debuff", "D buff" },
+}
+
+local spokenPatterns
+local function spokenText(text)
+    if type(text) ~= "string" then return text end
+    if not spokenPatterns then
+        spokenPatterns = {}
+        for i, word in ipairs(FojjiCore.SpokenWords) do
+            local from = word[1]:gsub("%p", "%%%0")
+            from = from:gsub("%a", function(c) return "[" .. c:upper() .. c:lower() .. "]" end)
+            spokenPatterns[i] = { "%f[%a]" .. from, word[2] }
+        end
+    end
+    for _, p in ipairs(spokenPatterns) do
+        text = text:gsub(p[1], function() return p[2] end)
+    end
+    return text
 end
 
 function FojjiCore:Speak(text)
@@ -160,7 +193,7 @@ function FojjiCore:Speak(text)
             return false
         end
 
-        C_VoiceChat.SpeakText(voiceID,text,DB.ttsRate,DB.ttsVolume,true)
+        C_VoiceChat.SpeakText(voiceID,spokenText(text),DB.ttsRate,speechVolume(DB),true)
         return true
     end
 
@@ -170,7 +203,7 @@ function FojjiCore:Speak(text)
         return false
     end
 
-    C_VoiceChat.SpeakText(voiceID,text,DB.ttsRate,DB.ttsVolume,true)
+    C_VoiceChat.SpeakText(voiceID,spokenText(text),DB.ttsRate,speechVolume(DB),true)
     return true
 end
 
@@ -266,11 +299,9 @@ function FojjiCore:PatchFontForGroup(groupName,fontName,isRecursive)
     end
 
     if not isRecursive then
-        local icon = "|TInterface\\AddOns\\FojjiCore\\textures\\FojjiBlue.tga:12:12|t"
-        local prefix = string.format("%s |cff66ccffFojji|cffff4444Core|r",icon)
 
-        print(string.format("%s Fonts patched for group: |cffddeeff%s|r",prefix,groupName))
-        print(string.format("%s |cff99ccffType /reload to apply font changes.|r",prefix))
+        Addon.Print(string.format("Fonts patched for group: |cffddeeff%s|r",groupName))
+        Addon.Print("|cff99ccffType /reload to apply font changes.|r")
     end
 end
 
@@ -290,14 +321,11 @@ function FojjiCore:PatchFontForAll(fontName)
         end
     end
 
-    local icon = "|TInterface\\AddOns\\FojjiCore\\textures\\FojjiBlue.tga:12:12|t"
-    local prefix = string.format("%s |cff66ccffFojji|cffff4444Core|r",icon)
-
     if patched > 0 then
-        print(string.format("%s Applied |cffddeeff%s|r to %d Fojji WeakAura pack%s.",prefix,fontName,patched,patched == 1 and "" or "s"))
-        print(string.format("%s |cff99ccffType /reload to apply font changes.|r",prefix))
+        Addon.Print(string.format("Applied |cffddeeff%s|r to %d Fojji WeakAura pack%s.",fontName,patched,patched == 1 and "" or "s"))
+        Addon.Print("|cff99ccffType /reload to apply font changes.|r")
     else
-        print(string.format("%s No supported Fojji WeakAura packs were found.",prefix))
+        Addon.Print("No supported Fojji WeakAura packs were found.")
     end
 end
 

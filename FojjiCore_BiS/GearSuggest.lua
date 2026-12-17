@@ -1,5 +1,5 @@
 local Addon = FojjiCoreNS
-if not (Addon and Addon.IsForever) then return end
+if not (Addon and Addon.IsForever and Addon.ForeverModules ~= false) then return end
 local FDJ = Addon.DJ
 
 local L = FDJ.L
@@ -7,6 +7,104 @@ local Gear = FDJ.Gear
 
 local Advisor = {}
 Gear.Advisor = Advisor
+
+local tierSlots = { "head", "shoulder", "chest", "hands", "legs", "feet" }
+local craftSlots = { "legs", "hands", "shoulder", "feet" }
+local tierByItem, craftedTier, raidGear, unverified = {}, {}, {}, {}
+local tierSlotsById = {}
+Gear.TierSlotById = tierSlotsById
+Gear.TierByItem, Gear.RaidGear = tierByItem, raidGear
+Gear.TierSlots = {}
+for _, slot in ipairs(tierSlots) do Gear.TierSlots[slot] = true end
+for _, tier in ipairs(FDJ.RaidTier) do
+    for i, id in ipairs(tier[3]) do
+        tierByItem[id], tierSlotsById[id], raidGear[id] = tier, tierSlots[i], true
+    end
+    for i, id in ipairs(tier.crafted) do
+        tierByItem[id], tierSlotsById[id], craftedTier[id] = tier, craftSlots[i], true
+    end
+end
+for _, raid in ipairs(FDJ.Raids) do
+    for _, boss in ipairs(raid.lootRows or raid.bosses) do
+        for _, id in ipairs(boss.loot) do
+            raidGear[id] = true
+            if boss.unverified then unverified[id] = true end
+        end
+    end
+end
+
+local staffClasses = { PRIEST = true, SHAMAN = true, DRUID = true }
+local function staff(id) return id == 266151 or id == 266152 or id == 266153 end
+function Gear.AllowedForClass(id, c)
+    local tier = tierByItem[id]
+    if tier then return tier.class == c end
+    return not staff(id) or staffClasses[c] == true
+end
+
+-- Each token family is listed in Warden, Sentinel, Harbinger order.
+local tokens = {
+    head     = { 279031, 279032, 279033, "The Eyes of the Spire", "Upper Blackrock Spire" },
+    shoulder = { 279028, 279029, 279030, "The Weight of the World", "Stratholme" },
+    chest    = { 279024, 279025, 279026, "Heart of Flesh, Heart of Stone", "The Shaper's Terrace" },
+    hands    = { 279034, 279035, 279036, "Blood Pact", "Dire Maul West" },
+    legs     = { 279037, 279038, 279039, "A Kingly Tribute", "Dire Maul North" },
+    feet     = { 279040, 279041, 279042, "The Path of Frost", "Scholomance" },
+}
+Gear.TierTokens = {}
+for _, t in pairs(tokens) do
+    for i = 1, 3 do Gear.TierTokens[t[i]] = true end
+end
+local family = {
+    DRUID = 1, MAGE = 1, HUNTER = 1,
+    PRIEST = 2, PALADIN = 2, ROGUE = 2,
+    WARLOCK = 3, WARRIOR = 3, SHAMAN = 3,
+}
+local profession = {
+    MAGE = "Tailoring", PRIEST = "Tailoring", WARLOCK = "Tailoring",
+    PALADIN = "Blacksmithing", WARRIOR = "Blacksmithing",
+}
+function Gear.TierToken(id)
+    local tier = tierByItem[id]
+    if tier and not craftedTier[id] then return tokens[tierSlotsById[id]][family[tier.class]] end
+end
+
+function Gear.TierSource(id)
+    local tier = tierByItem[id]
+    if not tier then return end
+    if craftedTier[id] then return "Crafted tier", nil, profession[tier.class] or "Leatherworking" end
+    local t = tokens[tierSlotsById[id]]
+    local token = t[family[tier.class]]
+    local boss = Gear.Source(token)
+    return "Tier 1 token", boss and boss.dungeon, Gear.ItemNames[token], boss and boss.n, t[4], t[5]
+end
+
+function Gear.SpecialRoute(id)
+    local tier = tierByItem[id]
+    if tier then
+        local _, d, what, boss, quest, zone = Gear.TierSource(id)
+        if craftedTier[id] then
+            local cost = tierSlotsById[id] == "legs" and "8" or "6"
+            return { steps = {
+                { what .. " 300", tier[1] },
+                { "Crafted tier limit", "One piece, or two with the Rousing Seed Pod" },
+                { "Aisarra Nightmeadow  ·  Mount Hyjal", cost .. " Malleable Essence of Nature or 1 Seal of Armorcrafting" },
+            } }
+        end
+        return { dungeon = d, steps = {
+            { what, d and (FDJ.DungeonTitle(d) .. "  ·  " .. boss) or "Boss unconfirmed" },
+            { "Loren Ravenlock", "Mount Hyjal" },
+            { quest, zone },
+        } }
+    end
+    if id == 266152 or id == 266153 then
+        local steps = {
+            { "Twisted Bough of the World Tree", "Nythus the Dreambound  ·  Mount Hyjal" },
+            { "Elune's Light", "Bough of the World Tree" },
+        }
+        if id == 266153 then steps[3] = { "The Wild King", "Taldramir, the Whispering Wood" } end
+        return { dungeon = FDJ.RaidByKey.raid_hyjal, steps = steps }
+    end
+end
 
 local ARMOR_TIER = { cloth = 1, leather = 2, mail = 3, plate = 4 }
 local CLASS_ARMOR = {
@@ -23,7 +121,7 @@ local WIELDS = {
     WARRIOR = "axe greataxe mace maul sword greatsword polearm staff fist dagger bow gun crossbow thrown",
     PALADIN = "axe greataxe mace maul sword greatsword polearm",
     HUNTER = "axe greataxe sword greatsword polearm staff fist dagger bow gun crossbow",
-    ROGUE = "mace sword fist dagger bow gun crossbow thrown",
+    ROGUE = "axe mace sword fist dagger bow gun crossbow thrown",
     PRIEST = "mace staff dagger wand",
     SHAMAN = "axe greataxe mace maul staff fist dagger",
     MAGE = "sword staff dagger wand",
@@ -32,7 +130,7 @@ local WIELDS = {
 }
 local OFFHAND_ARMOR = { WARRIOR = { 6 }, PALADIN = { 6, 7 }, SHAMAN = { 6, 9 }, DRUID = { 8 } }
 
-local OFFHAND_FROM = { ROGUE = 1, WARRIOR = 20, HUNTER = 20 }
+local OFFHAND_FROM = Gear.DUAL_WIELD
 
 local canWield = {}
 for c, kinds in pairs(WIELDS) do
@@ -55,6 +153,7 @@ end
 function Advisor.CanWear(itemID, c, level)
     c = c or class()
     level = level or FDJ.Level()
+    if tierByItem[itemID] or staff(itemID) then return Gear.AllowedForClass(itemID, c) end
     local _, _, _, loc, _, classID, subID = C_Item.GetItemInfoInstant(itemID)
     if not loc or loc == "" then return false end
     if classID == 2 then
@@ -105,7 +204,7 @@ end
 Advisor.Blocked = redLine
 
 local function reachable(itemID, req)
-    local at = req or 0
+    local at = tierByItem[itemID] and math.max(60, req or 0) or (req or 0)
     local boss = Gear.Source(itemID)
     local low
     for _, src in ipairs(FDJ.LootSources[itemID] or {}) do
@@ -121,13 +220,21 @@ local function reachable(itemID, req)
 end
 Advisor.Reachable = reachable
 
-local function dpsFactor(groupKey, c, weights)
-    if c == "HUNTER" then return groupKey == "ranged" and 1 or 0 end
-    if groupKey == "mainhand" then return 1 end
-    if groupKey == "ranged" then return 0 end
-    if groupKey == "offhand" then return (weights.DPS or 0) >= 5 and 0.5 or 0 end
-    return 1
+-- what a point of weapon DPS is worth in this slot: the main weapon in full, the off hand and a
+-- hunter's melee weapon by their own weights (weights from before those existed count the off
+-- hand at half for classes that live off weapon damage)
+local SLOT_OF = { mainhand = 16, offhand = 17, ranged = 18 }
+local function dpsWorth(groupKey, c, weights)
+    local slot = SLOT_OF[groupKey]
+    if not slot then return weights.DPS or 0 end
+    local stat = Gear.Measure.DpsStat(slot, c)
+    if not stat then return 0 end
+    if stat == "DPS_OFF" and weights.DPS_OFF == nil then
+        return (weights.DPS or 0) >= 5 and (weights.DPS * 0.5) or 0
+    end
+    return weights[stat] or 0
 end
+Advisor.DpsWorth = dpsWorth
 
 function Advisor.Rate(itemID, weights, c, level, groupKey)
     local name, link, _, ilvl, req = C_Item.GetItemInfo(itemID)
@@ -140,8 +247,8 @@ function Advisor.Rate(itemID, weights, c, level, groupKey)
     local worth = Gear.Measure.Value(item.stats, weights)
     if worth <= 0 and not item.stats.DPS then return false end
     local score = (ilvl or 0) * 0.05 + worth
-    if item.stats.DPS and weights.DPS then
-        score = score - item.stats.DPS * weights.DPS * (1 - dpsFactor(groupKey, c, weights))
+    if item.stats.DPS then
+        score = score - item.stats.DPS * (weights.DPS or 0) + item.stats.DPS * dpsWorth(groupKey, c, weights)
     end
     local _, _, _, _, _, wClass, wSub = C_Item.GetItemInfoInstant(itemID)
     if groupKey == "ranged" and wClass == 2 and wSub == 19 and item.stats.DPS and not weights.DPS then
@@ -163,48 +270,305 @@ function Advisor.Rate(itemID, weights, c, level, groupKey)
     return score, ilvl or 0, reachable(itemID, req)
 end
 
-local pending, failed = {}, {}
+local pending, failed, outstanding = {}, {}, 0
+local function settled(id)
+    if pending[id] then
+        pending[id] = nil
+        outstanding = outstanding - 1
+    end
+end
+-- The last batch can lose replies after the board has closed. Retire the
+-- requests without a catalogue rescan, and still allow late successes.
+local expireRequests
+expireRequests = FDJ.BackgroundScan("bisExpiry", 10, 3, function()
+    local now = GetTime()
+    for id, at in pairs(pending) do
+        if now - at > 8 then
+            settled(id)
+            failed[id] = true
+        end
+    end
+    if outstanding > 0 then expireRequests() end
+end)
 local function want(itemID)
     if C_Item.GetItemInfo(itemID) then return true end
     if failed[itemID] then return nil end
     local asked = pending[itemID]
     if not asked then
         pending[itemID] = GetTime()
+        outstanding = outstanding + 1
+        if outstanding == 1 then expireRequests() end
         C_Item.RequestLoadItemDataByID(itemID)
         return false
     end
     if GetTime() - asked > 8 then
-        pending[itemID] = nil
+        settled(itemID)
         failed[itemID] = true
         return nil
     end
     return false
 end
 
-local pools = {}
-function Advisor.Pool(group, c, level)
-    local cacheKey = tostring(c) .. ":" .. tostring(level) .. ":" .. group.key
-    if pools[cacheKey] then return pools[cacheKey] end
-    local out = {}
-    local seen = {}
-    local function consider(itemID)
-        if seen[itemID] then return end
-        seen[itemID] = true
-        local g = Gear.SlotFor(itemID)
-        if g == group and Advisor.CanWear(itemID, c, level) then out[#out + 1] = itemID end
+-- A recipe can drop in more than one raid. Follow the journal's current sources.
+function Gear.RaidRecipeDrop(book)
+    local sources = book and FDJ.LootSources[book]
+    if not sources then return end
+    local names = {}
+    for _, src in ipairs(sources) do
+        local boss = src.boss
+        local d = boss and boss.dungeon
+        if d and d.raid and not (boss.reward or boss.uncertain or boss.unverified) then
+            names[#names + 1] = FDJ.DungeonTitle(d) .. "  ·  " .. boss.n
+        end
     end
-    for itemID in pairs(FDJ.LootSources) do consider(itemID) end
+    if #names > 0 then return table.concat(names, " / ") end
+end
+
+-- gear you can craft (from the Professions data): offered too, with the profession and skill it needs
+local crafted
+function Gear.Crafted()
+    if crafted then return crafted end
+    crafted = {}
+    local D = Addon.ProfessionData
+    if not (D and D.recipes and D.profs) then return crafted end
+    local names = {}
+    for _, p in ipairs(D.profs) do names[p.slug] = p.name end
+    for slug, list in pairs(D.recipes) do
+        for _, rec in ipairs(list) do
+            local id = rec.i
+            if id and not crafted[id] then
+                local _, _, _, loc = C_Item.GetItemInfoInstant(id)
+                if loc and loc ~= "" and loc ~= "INVTYPE_NON_EQUIP_IGNORE" and loc ~= "INVTYPE_BAG" then
+                    local skill = rec.k and rec.k[1]
+                    crafted[id] = true
+                    Gear.ItemSource = Gear.ItemSource or {}
+                    local raid = Gear.RaidRecipeDrop(rec.b)
+                    local had = Gear.ItemSource[id]
+                    if raid and had and had[1] == "craft" then
+                        had[3] = raid
+                    elseif not had then
+                        -- where the recipe comes from, when the data says
+                        local where = ""
+                        local src = rec.src and rec.src[1]
+                        if raid then
+                            where = raid
+                        elseif rec.m == "t" then
+                            where = "Taught by " .. (names[slug] or slug) .. " trainers"
+                        elseif src and src[1] == "vendor" then
+                            where = "Sold by " .. (src[3] or "a vendor") .. (src[4] and (", " .. src[4]) or "")
+                        elseif src and src[1] == "drop" then
+                            where = "Drops from " .. (src[3] or "a mob") .. (src[4] and (", " .. src[4]) or "")
+                        elseif src and src[1] == "quest" then
+                            where = "Quest: " .. (src[3] or "?")
+                        elseif src and src[1] == "world" then
+                            where = "World drop"
+                        end
+                        Gear.ItemSource[id] = { "craft", (names[slug] or slug) .. (skill and (" (" .. skill .. ")") or ""), where }
+                    end
+                end
+            end
+        end
+    end
+    return crafted
+end
+
+-- What a vendor item costs (Gear.VendorCost: item = { copper, { currency, amount, ... }, { item, count, ... } }),
+-- as text: "120 Tarnished Undermine Real", or with compact set, the amounts and icons only.
+local CURRENCY_NAMES = { [3469] = "Tarnished Undermine Real", [1792] = "Honor Points" }
+local function icon(file) return file and ("|T" .. file .. ":0|t") or "" end
+function Gear.CostText(itemID, compact)
+    local c = Gear.VendorCost and Gear.VendorCost[itemID]
+    if not c then return nil end
+    local parts = {}
+    local copper = c[1] or 0
+    if copper > 0 then
+        local AH = Addon.Auctions
+        parts[#parts + 1] = (AH and AH.Money and AH.Money(copper)) or (GetCoinTextureString and GetCoinTextureString(copper)) or tostring(copper)
+    end
+    local cur = c[2] or {}
+    for i = 1, #cur, 2 do
+        local id, amt = cur[i], cur[i + 1]
+        local info
+        if C_CurrencyInfo and C_CurrencyInfo.GetCurrencyInfo then
+            local ok, r = pcall(C_CurrencyInfo.GetCurrencyInfo, id)
+            if ok and type(r) == "table" then info = r end
+        end
+        local name = info and info.name or CURRENCY_NAMES[id] or ("Currency " .. id)
+        local ic = info and info.iconFileID
+        parts[#parts + 1] = compact and (amt .. " " .. icon(ic)) or (amt .. " " .. (ic and (icon(ic) .. " ") or "") .. name)
+    end
+    local items = c[3] or {}
+    for i = 1, #items, 2 do
+        local id, n = items[i], items[i + 1]
+        local ic = C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(id)
+        local name = (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id)) or (Gear.ItemNames and Gear.ItemNames[id])
+        if not name and C_Item and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(id) end
+        parts[#parts + 1] = compact and (n .. " " .. icon(ic)) or (n .. " " .. (ic and (icon(ic) .. " ") or "") .. (name or ("item " .. id)))
+    end
+    if #parts == 0 then return nil end
+    return table.concat(parts, compact and "  " or ", ")
+end
+
+-- gear sold by quartermasters, PvP officers, reputation vendors and Pix Xizzix: offered when one of
+-- its vendors serves your faction, with who sells it and where
+local vendored
+local PVP_TITLES = { "Supply Officer", "Armor Quartermaster", "Weapons Quartermaster", "Accessories Quartermaster" }
+function Gear.Vendored()
+    if vendored then return vendored end
+    vendored = {}
+    local side = UnitFactionGroup and UnitFactionGroup("player")
+    local mine = side == "Alliance" and "A" or (side == "Horde" and "H") or nil
+    local V, items = Gear.Vendors or {}, Gear.VendorItems or {}
+    local function zone(id)
+        local ok, n = pcall(function() return C_Map and C_Map.GetAreaInfo and C_Map.GetAreaInfo(id) end)
+        return ok and type(n) == "string" and n or nil
+    end
+    for id, list in pairs(items) do
+        local pick
+        for _, npc in ipairs(list) do
+            local v = V[npc]
+            if v and (not mine or (v[4] or "AH"):find(mine, 1, true)) then pick = v break end
+        end
+        if pick then
+            vendored[id] = true
+            Gear.ItemSource = Gear.ItemSource or {}
+            if not Gear.ItemSource[id] then
+                local title, where = pick[2] or "", zone(pick[3])
+                local pvp = false
+                for _, t in ipairs(PVP_TITLES) do if title:find(t, 1, true) then pvp = true end end
+                local name = pick[1] .. (pick[1] == "Pix Xizzix" and " (Undermine)" or "")
+                local detail = (title ~= "" and title or "") .. (where and ((title ~= "" and ", " or "") .. where) or "")
+                Gear.ItemSource[id] = { pvp and "pvp" or "vendor", name, detail }
+            end
+        end
+    end
+    return vendored
+end
+
+-- dungeon loot the Journal has on no boss (trash drops, summoned bosses, the tribute chest):
+-- offered too, with the dungeon it comes from
+local extras
+function Gear.Extras()
+    if extras then return extras end
+    extras = {}
+    Gear.ItemSource = Gear.ItemSource or {}
+    for _, row in ipairs(Gear.DungeonExtras or {}) do
+        for _, id in ipairs(row[4]) do
+            if not (FDJ.LootSources and FDJ.LootSources[id]) then
+                extras[id] = true
+                local had = Gear.ItemSource[id]
+                if not had or had[1] == "world" then Gear.ItemSource[id] = { row[1], row[2], row[3] } end
+            end
+        end
+    end
+    return extras
+end
+
+-- BoE world drops: only when nothing else gives the item (so a dungeon drop keeps its boss)
+local worlded
+function Gear.WorldDropped()
+    if worlded then return worlded end
+    worlded = {}
+    Gear.ItemSource = Gear.ItemSource or {}
+    local quests = Gear.QuestRewards and Gear.QuestRewards() or {}
+    local function zone(id)
+        local ok, n = pcall(function() return id and C_Map and C_Map.GetAreaInfo and C_Map.GetAreaInfo(id) end)
+        return ok and type(n) == "string" and n or nil
+    end
+    for id, f in pairs(Gear.FishingCatches or {}) do
+        if not Gear.ItemSource[id] then Gear.ItemSource[id] = { "fishing", f[1], f[2] } end
+        worlded[id] = true
+    end
+    for id, by in pairs(Gear.WorldDrops or {}) do
+        local had = Gear.ItemSource[id]
+        if had and had[1] == "world" then
+            worlded[id] = true
+        elseif not (FDJ.LootSources and FDJ.LootSources[id]) and not quests[id] and not had
+            and not (Gear.Tier05 and Gear.Tier05[id]) then
+            worlded[id] = true
+            local where = ""
+            if type(by) == "table" and by[1] then
+                local z = zone(by[2])
+                where = L.PLAN_SRC_DROPS_FROM:format(by[1]) .. (z and (", " .. z) or "")
+            end
+            Gear.ItemSource[id] = { "world", L.PLAN_SRC_SHORT_world .. " (BoE)", where }
+        end
+    end
+    return worlded
+end
+
+-- Opening a plan needs every slot. Classify each item once for this class and
+-- level, keeping source order within each slot and a small set of recent pools.
+local pools, recent = {}, {}
+function Advisor.Pool(group, c, level)
+    local cacheKey = tostring(c) .. ":" .. tostring(level)
+    if pools[cacheKey] then return pools[cacheKey][group.key] end
+    local bySlot, offhand = {}
+    for _, g in ipairs(Gear.GROUPS) do
+        bySlot[g.key] = {}
+        if g.key == "offhand" then offhand = g end
+    end
+    local seen = {}
+    local function consider(itemID, trusted)
+        if seen[itemID] then return end
+        -- Season of Discovery items (numbered 200000-249999) that aren't on Forever
+        if not trusted and itemID >= 200000 and itemID < 250000 and not (Gear.SodRangeOnForever and Gear.SodRangeOnForever[itemID]) then return end
+        seen[itemID] = true
+        local slot = Gear.SlotFor(itemID)
+        if not slot or not Advisor.CanWear(itemID, c, level) then return end
+        local list = bySlot[slot.key]
+        list[#list + 1] = itemID
+        -- Only one-handed weapons can also belong to a second slot.
+        if slot.key == "mainhand" and Gear.Fits(itemID, offhand, c, level) then
+            bySlot.offhand[#bySlot.offhand + 1] = itemID
+        end
+    end
+    for itemID in pairs(FDJ.LootSources) do consider(itemID, true) end
     for itemID in pairs(Gear.QuestRewards()) do consider(itemID) end
-    pools[cacheKey] = out
+    -- Tier 0.5: Forever's own pieces in place of the original set
+    local fresh = Gear.Tier05Forever or {}
+    local haveFresh = next(fresh) ~= nil
+    for itemID, owner in pairs(Gear.Tier05 or {}) do
+        if owner == c and (fresh[itemID] or not haveFresh) then consider(itemID, fresh[itemID]) end
+    end
+    for id, tier in pairs(tierByItem) do
+        if tier.class == c then consider(id, true) end
+    end
+    for itemID in pairs(Gear.Crafted()) do consider(itemID) end
+    for itemID in pairs(Gear.Vendored()) do consider(itemID) end
+    for itemID in pairs(Gear.Extras()) do consider(itemID) end
+    for itemID in pairs(Gear.WorldDropped()) do consider(itemID) end
+    if #recent >= 12 then pools[table.remove(recent, 1)] = nil end
+    recent[#recent + 1] = cacheKey
+    pools[cacheKey] = bySlot
+    return bySlot[group.key]
+end
+
+-- The manual picker includes proc items and off-spec gear even when the scoring
+-- rules have no value for them. Automatic suggestions still use the ranked pool.
+local raidChoices = {}
+function Advisor.RaidOptions(group, c, level, tierOnly)
+    if level < 60 then return {} end
+    local key = c .. ":" .. group.key .. (tierOnly and ":tier" or "")
+    if raidChoices[key] then return raidChoices[key] end
+    local out = {}
+    for _, id in ipairs(Advisor.Pool(group, c, 60)) do
+        if tierByItem[id] or (not tierOnly and raidGear[id]) then out[#out + 1] = id end
+    end
+    table.sort(out)
+    raidChoices[key] = out
     return out
 end
 
-local ranked, stale = {}, false
+-- Keep up to four complete sets of slot rankings. Changing the target
+-- level repeatedly should not retain every list until the next gear event.
+local ranked, rankKeys, stale = {}, {}, false
+local RANK_LIMIT = 4 * #Gear.GROUPS
 function Advisor.ForgetRanked() stale = true end
 
 function Advisor.Contenders(group, opts)
     opts = opts or {}
-    if stale then wipe(ranked); stale = false end
+    if stale then wipe(ranked); wipe(rankKeys); stale = false end
     local c, level = opts.class or class(), opts.level or FDJ.Level()
     local reach = opts.reach or 0
     local weights = opts.weights or Gear.Measure.StatValues(c, opts.spec)
@@ -215,7 +579,11 @@ function Advisor.Contenders(group, opts)
     local hit = ranked[key]
     if hit then return hit[1], 0, hit[2] end
     local list, waiting, nextLevel = Advisor.RankSlot(group, c, level, reach, weights, opts.any)
-    if waiting == 0 then ranked[key] = { list, nextLevel } end
+    if waiting == 0 then
+        if #rankKeys >= RANK_LIMIT then ranked[table.remove(rankKeys, 1)] = nil end
+        rankKeys[#rankKeys + 1] = key
+        ranked[key] = { list, nextLevel }
+    end
     return list, waiting, nextLevel
 end
 
@@ -252,18 +620,22 @@ function Advisor.RankSlot(group, c, level, reach, weights, any)
 end
 
 function Advisor.Loading()
-    local n = 0
-    for id in pairs(pending) do
-        if C_Item.GetItemInfo(id) then pending[id] = nil else n = n + 1 end
+    -- Explicit status checks also reconcile requests with no arrival event.
+    local now = GetTime()
+    for id, at in pairs(pending) do
+        if C_Item.GetItemInfo(id) then
+            settled(id)
+        elseif now - at > 8 then
+            settled(id)
+            failed[id] = true
+        end
     end
-    return n
+    return outstanding
 end
 
 local FOREVER_ITEM = 200000
 local FOREVER_EDGE = 1.05
 local FOREVER_MIN_REQ, FOREVER_MIN_ILVL = 55, 58
-
-local FACTION_TWIN = { [12543] = 12545, [12545] = 12543 }
 
 local otherSide
 local function otherFactionOnly(itemID)
@@ -276,8 +648,26 @@ local function otherFactionOnly(itemID)
             end
         end
     end
+    if Gear.OtherSideOnly and Gear.OtherSideOnly(itemID) then return true end
     return otherSide[itemID] and not (Gear.QuestFor and Gear.QuestFor(itemID))
 end
+
+-- a guide's pick whose spell damage is only for schools this spec doesn't cast (Fire and Frost
+-- damage for an Arcane mage) is left out of its suggestions
+local function offSchool(id, weights)
+    if not ((weights.SP or 0) > 0) then return false end
+    local item = Gear.Measure.Item(id)
+    if not (item and item.stats) or (item.stats.SP or 0) > 0 then return false end
+    local has, useful = false, false
+    for k in pairs(item.stats) do
+        if k:find("^SP_") and not k:find("_VS_", 1, true) then
+            has = true
+            if (weights[k] or 0) > 0 then useful = true end
+        end
+    end
+    return has and not useful
+end
+Advisor.OffSchool = offSchool
 
 function Advisor.Curated(group, opts)
     opts = opts or {}
@@ -289,7 +679,7 @@ function Advisor.Curated(group, opts)
     local weights = opts.weights or Gear.Measure.StatValues(c, spec)
     local out, waiting = {}, 0
     for _, id in ipairs(ids) do
-        if C_Item.GetItemInfoInstant(id) and Gear.SlotFor(id) == group and Advisor.CanWear(id, c, level)
+        if C_Item.GetItemInfoInstant(id) and Gear.Fits(id, group, c, level) and Advisor.CanWear(id, c, level)
             and not otherFactionOnly(id) then
             local ready
             if opts.instant then
@@ -309,7 +699,7 @@ function Advisor.Curated(group, opts)
             end
             if ready == "later" then
                 out[#out + 1] = { id = id, score = 0, curated = true }
-            elseif ready then
+            elseif ready and not offSchool(id, weights) then
                 local score = Advisor.Rate(id, weights, c, level, group.key)
                 out[#out + 1] = { id = id, score = score or 0, curated = true }
             elseif ready == false then
@@ -359,6 +749,7 @@ function Advisor.PresetName(p)
 end
 
 function Advisor.HasRaidLoot()
+    if FDJ.Raids and #FDJ.Raids > 0 then return true end
     for _, d in ipairs(FDJ.Dungeons or {}) do
         if d.raid then return true end
     end
@@ -382,11 +773,18 @@ function Advisor.Assemble(replace, done, opts)
         for k, v in pairs(w) do parts[#parts + 1] = k .. "=" .. v end
         table.sort(parts)
         cacheKey = table.concat({ c, spec, level, UnitFactionGroup("player") or "", FojjiCore_Version or "",
-            opts.raid and "raid" or "", table.concat(parts, ",") }, "|")
+            opts.raid and "raid" or "", "tier1.1", table.concat(parts, ",") }, "|")
     end
     local function cacheStore()
         if not FDJ.db then return end
         FDJ.db.templateCache = FDJ.db.templateCache or {}
+        -- what an older version worked out is never read again (the version is part of the key), and
+        -- the rest is only kept to save working it out twice: both are let go rather than left to pile up
+        local cache, tag, held = FDJ.db.templateCache, "|" .. tostring(FojjiCore_Version or "") .. "|", 0
+        for k in pairs(cache) do
+            if type(k) ~= "string" or (tag ~= "||" and not k:find(tag, 1, true)) then cache[k] = nil else held = held + 1 end
+        end
+        if held >= 80 then wipe(cache) end
         local saved = {}
         for g, list in pairs(results) do
             local ids = {}
@@ -406,7 +804,7 @@ function Advisor.Assemble(replace, done, opts)
             if g.key == "mainhand" then mhGroup = g elseif g.key == "offhand" then ohGroup = g end
         end
         local tank = Gear.Measure.Role and Gear.Measure.Role(class(), Gear.SpecOf and Gear.SpecOf()) == "tank"
-        if tank and mhGroup and ohGroup then
+        if tank and (class() == "WARRIOR" or class() == "PALADIN") and mhGroup and ohGroup and not listed[mhGroup] then
             local one, shield = {}, {}
             for _, e in ipairs(results[mhGroup]) do
                 local _, _, _, loc = C_Item.GetItemInfoInstant(e.id)
@@ -474,6 +872,8 @@ function Advisor.Assemble(replace, done, opts)
                 local picks = {}
                 for i = 1, math.min(#list, Gear.SlotCount(g)) do picks[i] = list[i].id end
                 s[g.key] = picks
+                local all, at = Gear.Lists()
+                if all[at] and all[at].slotPos then all[at].slotPos[g.key] = nil end
                 if #picks > 0 then filled = filled + 1 end
             end
         end
@@ -489,7 +889,7 @@ function Advisor.Assemble(replace, done, opts)
             local list = {}
             for _, id in ipairs(fixed[g.key] or {}) do
                 local use = id
-                if otherFactionOnly(id) then use = FACTION_TWIN[id] end
+                if otherFactionOnly(id) then use = Gear.FactionTwin[id] end
                 if use then
                     want(use)
                     list[#list + 1] = { id = use, score = 0 }
@@ -536,6 +936,12 @@ function Advisor.Assemble(replace, done, opts)
                 return
             end
             local list, w = Advisor.Contenders(g, { level = level })
+            -- Crafted tier has a per-character equip limit. Leave those choices to the picker.
+            local available = {}
+            for _, e in ipairs(list) do
+                if not unverified[e.id] and not craftedTier[e.id] and (opts.raid or not raidGear[e.id]) then available[#available + 1] = e end
+            end
+            list = available
             if level >= 60 and not opts.raid then
                 local curated, cw = Advisor.Curated(g, { level = level })
                 if curated and #curated > 0 then
@@ -556,22 +962,136 @@ function Advisor.Assemble(replace, done, opts)
     pass()
 end
 
+-- ask the game for every item the planner might offer, a few at a time, so opening a slot finds
+-- them ready instead of filling in (and re-sorting) a moment later
+local warmed = {}
+function Advisor.Warm(c, level, board)
+    c, level = c or class(), level or FDJ.Level()
+    local key = tostring(c) .. ":" .. tostring(level)
+    if board then board.bisWarmKey = key end
+    if InCombatLockdown() or warmed[key] == true then return end
+    -- A page and a popout may both be looking at the same class.
+    if warmed[key] then
+        warmed[key][board or true] = true
+        return
+    end
+    local watchers = { [board or true] = true }
+    warmed[key] = watchers
+    local slot, at = 1, 1
+    local function batch()
+        local visible
+        for owner in pairs(watchers) do
+            if owner == true or (owner.bisWarmKey == key and owner:IsVisible()) then
+                visible = true
+                break
+            end
+        end
+        if not visible or InCombatLockdown() then warmed[key] = nil return end
+        local left = 60
+        while left > 0 and Gear.GROUPS[slot] do
+            local ids = Advisor.Pool(Gear.GROUPS[slot], c, level)
+            local stop = math.min(#ids, at + left - 1)
+            for i = at, stop do want(ids[i]) end
+            left = left - (stop - at + 1)
+            at = stop + 1
+            if at > #ids then slot, at = slot + 1, 1 end
+        end
+        if not Gear.GROUPS[slot] then warmed[key] = true return end
+        C_Timer.After(0.05, batch)
+    end
+    batch()
+end
+
 local arrived = {}
+local function notifyItems()
+    local keys = arrived
+    arrived = {}
+    FDJ:Emit("FDJ_GEAR_ITEMS", keys)
+end
 FDJ:On("GET_ITEM_INFO_RECEIVED", function(itemID, success)
-    if not pending[itemID] then return end
-    pending[itemID] = nil
-    if success == false then failed[itemID] = true end
+    if issecretvalue and (issecretvalue(itemID) or issecretvalue(success)) then return end
+    -- Late successes are useful. Repeated negative responses for a known
+    -- missing item must not keep invalidating all ranked lists.
+    if not pending[itemID] and not (success and failed[itemID]) then return end
+    settled(itemID)
+    if success and C_Item.GetItemInfo(itemID) then failed[itemID] = nil else failed[itemID] = true end
     stale = true
     local g = Gear.SlotFor(itemID)
     if g then arrived[g.key] = true end
-    local busy = Advisor.Loading() > 20
-    FDJ.Debounce("bisitems", busy and 1.2 or 0.3, function()
-        local keys = arrived
-        arrived = {}
-        FDJ:Emit("FDJ_GEAR_ITEMS", keys)
-    end)
+    if g and g.key == "mainhand" then arrived.offhand = true end
+    -- Never query every pending item on each individual reply.
+    FDJ.Debounce("bisitems", outstanding > 20 and 1.2 or 0.3, notifyItems)
 end)
 FDJ:On("SKILL_LINES_CHANGED", function() wipe(blocked); stale = true end)
 FDJ:On("PLAYER_LEVEL_UP", function() wipe(blocked); stale = true end)
 FDJ:On("FDJ_GEAR_WEIGHTS", function() stale = true end)
 FDJ:On("PLAYER_EQUIPMENT_CHANGED", function() stale = true end)
+
+-- A check of the pre-raid lists: for every class and spec at level 60, the items the planner rates
+-- higher than the best one on that slot's list but that the list doesn't have. done(text) gets one
+-- line per find, or an empty string when the lists hold up.
+local SPEC_CLASS = {}
+for c, map in pairs(Gear.PreRaidRole or {}) do
+    for spec, key in pairs(map) do
+        if spec ~= "any" and not SPEC_CLASS[key] then SPEC_CLASS[key] = { c, spec } end
+    end
+end
+function Advisor.Audit(done)
+    local jobs = {}
+    local keys = {}
+    for key in pairs(SPEC_CLASS) do keys[#keys + 1] = key end
+    table.sort(keys)
+    for _, key in ipairs(keys) do
+        local lists = Gear.PreRaid and Gear.PreRaid[key]
+        if lists then
+            for _, g in ipairs(Gear.GROUPS) do
+                if not g.optional and lists[g.key] and #lists[g.key] > 0 then jobs[#jobs + 1] = { key = key, g = g } end
+            end
+        end
+    end
+    local lines, i, rounds = {}, 0, 0
+    local again = {}
+    local function nameOf(id) return C_Item.GetItemInfo(id) or (Gear.ItemNames and Gear.ItemNames[id]) or ("item " .. id) end
+    local function step()
+        i = i + 1
+        local job = jobs[i]
+        if not job then
+            if #again > 0 and rounds < 20 then
+                rounds = rounds + 1
+                jobs, again, i = again, {}, 0
+                C_Timer.After(1, step)
+                return
+            end
+            done(table.concat(lines, "\n"), #again)
+            return
+        end
+        local c, spec = SPEC_CLASS[job.key][1], SPEC_CLASS[job.key][2]
+        local weights = Gear.Measure.StatValues(c, spec)
+        local listed, best, waiting = {}, nil, 0
+        for _, id in ipairs(Gear.PreRaid[job.key][job.g.key]) do
+            listed[id] = true
+            local ready = want(id)
+            if ready then
+                local s = Advisor.Rate(id, weights, c, 60, job.g.key)
+                if s and (not best or s > best) then best = s end
+            elseif ready == false then
+                waiting = waiting + 1
+            end
+        end
+        local list, w = Advisor.Contenders(job.g, { class = c, level = 60, weights = weights })
+        if waiting + (w or 0) > 0 then
+            again[#again + 1] = job
+        elseif best then
+            local found = 0
+            for _, e in ipairs(list) do
+                if e.score <= best or found >= 3 then break end
+                if not listed[e.id] and not otherFactionOnly(e.id) then
+                    found = found + 1
+                    lines[#lines + 1] = ("%s %s: %s (%d) %.1f, list best %.1f"):format(job.key, job.g.key, nameOf(e.id), e.id, e.score, best)
+                end
+            end
+        end
+        C_Timer.After(0, step)
+    end
+    step()
+end

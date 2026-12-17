@@ -1,7 +1,7 @@
 local Addon = FojjiCoreNS
 if not (Addon and (Addon.IsForever or WOW_PROJECT_ID == WOW_PROJECT_MAINLINE)) then return end
-if not Addon.ForeverClient then return end
-local AuraAPI = Addon.AuraAPI or ForeverAuras or WeakAuras
+if not Addon.AuraAPI then return end
+local AuraAPI = Addon.AuraAPI or ForeverAuras or WeakAuras or {}
 
 FojjiCore = FojjiCore or {}
 local RP = FojjiCore.RaidPacks or {}
@@ -31,46 +31,62 @@ RP.FIELDS = {
     pwSoundFile = "",
     ttsPrewarnText = "",
     alert = false,
-    style = "bar",
+    style = "special",
     alertText = "",
     tts = false,
     castAudio = 1,
     castSoundFile = "",
     ttsText = "",
     roleOnly = true,
+    loadRole = "",
+    loadClass = "",
+    loadSpec = "",
+    icon = "",
+    textColor = false,
+    ringColor = false,
+    ringBg = true,
+    pwTextColor = false,
+    pwRingColor = false,
+    pwRingBg = true,
+    soundDelay = 0,
     tauntText = "",
     circle = false,
     active = false,
     cast = false,
-    castStyle = "castbar",
+    castStyle = "bar",
     castText = "",
+    castColor = false,
+    alpha = 1,
+    pwAlpha = 1,
+    timerAlpha = 1,
+    displayTime = 0,
+    sounds = {},
+    who = true,
     endAudio = false,
     endAudioMode = 1,
     endSoundFile = "",
     endTtsText = "",
 }
 
-RP.LOOKS = {
-    alert = {
-        { key = "bar", name = "Bar" },
-        { key = "text", name = "Text" },
-        { key = "icon", name = "Icon" },
-        { key = "largeicon", name = "Large icon" },
-    },
-    prewarn = {
-        { key = "text", name = "Text" },
-        { key = "circle", name = "Circle" },
-        { key = "bar", name = "Bar" },
-        { key = "icon", name = "Icon" },
-        { key = "largeicon", name = "Large icon" },
-    },
-    cast = {
-        { key = "castbar", name = "Cast bar" },
-        { key = "bar", name = "Bar" },
-        { key = "icon", name = "Icon" },
-        { key = "largeicon", name = "Large icon" },
-    },
+local LOOK_SET = {
+    { key = "text", name = "Text", anchor = "Fojji Anchors - Text [Vertical]" },
+    { key = "icon", name = "Icon", anchor = "Fojji Anchors - Icons" },
+    { key = "largeicon", name = "Large icon", anchor = "Fojji Anchors - Large Icons" },
+    { key = "barlarge", name = "Large bar", anchor = "Fojji Anchors - Progress Bars [Center]" },
+    { key = "bar", name = "Bar", anchor = "Fojji Anchors - Progress Bars [Center]" },
+    { key = "barsmall", name = "Small bar", anchor = "Fojji Anchors - Progress Bars [Center]" },
+    { key = "special", name = "Special bar", anchor = "Fojji Anchors - Special Alerts" },
+    { key = "circle", name = "Circle", anchor = "Fojji Anchors - Circles" },
+    { key = "list", name = "List", anchor = "Fojji Anchors - Lists" },
 }
+local function lookSet()
+    local t = {}
+    for i, look in ipairs(LOOK_SET) do t[i] = { key = look.key, name = look.name, anchor = look.anchor } end
+    return t
+end
+RP.LOOKS = { alert = lookSet(), prewarn = lookSet(), cast = lookSet() }
+RP.LOOKS.prewarn[1].anchor = "Fojji Anchors - Special Warnings"
+table.insert(RP.LOOKS.prewarn, 2, { key = "soon", name = "Text, no countdown", anchor = "Fojji Anchors - Special Warnings" })
 
 RP.LOOK_FIELDS = {
     style = "alert",
@@ -79,25 +95,54 @@ RP.LOOK_FIELDS = {
 }
 
 RP.OLD_LOOKS = {
+    alert = { "special", "text", "special,text" },
+    prewarn = { "text", "circle", "text,circle", "special" },
+    cast = { "special", "bar" },
+}
+RP.RENAMED_LOOKS = {
+    alert = { bar = "special" },
+    prewarn = { bar = "special" },
+    cast = { bar = "special", castbar = "bar" },
+}
+local LEGACY_NUMBERS = {
     alert = { "bar", "text", "bar,text" },
     prewarn = { "text", "circle", "text,circle", "bar" },
     cast = { "bar", "castbar" },
 }
+RP.LEGACY_LOOKS = {
+    alert = { special = true, text = true, icon = true, largeicon = true },
+    prewarn = { text = true, circle = true, special = true, icon = true, largeicon = true },
+    cast = { bar = true, special = true, icon = true, largeicon = true },
+}
+local TO_LEGACY = {
+    alert = { special = "bar" },
+    prewarn = { special = "bar" },
+    cast = { special = "bar", bar = "castbar" },
+}
 
 RP.GLOBAL_FIELDS = {
     emphasizeAll = false,
-    showUnknown = true,
-    autoDiscover = true,
-    demoLength = 90,
+    emphasizeAllAt = 10,
+    timerShowFrom = 0,
     debuffSounds = true,
     soundChannel = "Master",
-    barColorMode = 2,
+    barColorMode = 1,
     barColor = { 0.247, 0.565, 1.00 },
     typeColors = false,
     emphColorMode = 2,
     emphColor = { 1.00, 0.275, 0.333 },
     autoGossip = true,
     skipCinematics = true,
+    showDebuffs = true,
+    showImportantDebuffs = true,
+    showTankDebuffs = true,
+    showCoTankDebuffs = true,
+}
+RP.DEBUFF_SWITCHES = {
+    { field = "showDebuffs", name = "Show debuffs", id = "DB:[%s][All] Debuffs" },
+    { field = "showImportantDebuffs", name = "Show important debuffs", id = "DB:[%s][All] Important Debuffs" },
+    { field = "showTankDebuffs", name = "Show tank debuffs", id = "DB:[%s][Tank] Tank Debuffs" },
+    { field = "showCoTankDebuffs", name = "Show co-tank debuffs", id = "DB:[%s][Tank] Co-Tank Debuffs" },
 }
 
 RP.TYPES = {
@@ -115,6 +160,7 @@ RP.DEBUFF_FIELDS = {
     enabled = true,
     sound = "cue:Debuff",
     text = "",
+    when = "apply",
 }
 
 local function store(pack)
@@ -127,7 +173,6 @@ local function store(pack)
     end
     s.overrides = s.overrides or {}
     s.global = s.global or {}
-    s.discovered = s.discovered or {}
     if (s.looks or 0) < 2 then
         local function parts(v)
             local t = {}
@@ -137,7 +182,7 @@ local function store(pack)
         for _, o in pairs(s.overrides) do
             if type(o) == "table" then
                 for field, moment in pairs(RP.LOOK_FIELDS) do
-                    if type(o[field]) == "number" then o[field] = RP:NormalizeLook(moment, o[field]) end
+                    if type(o[field]) == "number" then o[field] = LEGACY_NUMBERS[moment][o[field]] or LEGACY_NUMBERS[moment][1] end
                 end
                 if (s.looks or 0) >= 1 then
                     for field in pairs(RP.LOOK_FIELDS) do
@@ -152,6 +197,31 @@ local function store(pack)
             end
         end
         s.looks = 2
+    end
+    if s.looks < 3 then
+        local function rename(moment, v)
+            if type(v) == "number" then v = LEGACY_NUMBERS[moment][v] end
+            if type(v) ~= "string" then return v end
+            local out, seen = {}, {}
+            for part in v:gmatch("[^,%s]+") do
+                part = RP.RENAMED_LOOKS[moment][part] or part
+                if not seen[part] then seen[part] = true; out[#out + 1] = part end
+            end
+            return table.concat(out, ",")
+        end
+        for _, o in pairs(s.overrides) do
+            if type(o) == "table" then
+                for field, moment in pairs(RP.LOOK_FIELDS) do
+                    if o[field] ~= nil then o[field] = rename(moment, o[field]) end
+                end
+                for _, v in ipairs(type(o.variants) == "table" and o.variants or {}) do
+                    for field, moment in pairs(RP.LOOK_FIELDS) do
+                        if type(v.set) == "table" and v.set[field] ~= nil then v.set[field] = rename(moment, v.set[field]) end
+                    end
+                end
+            end
+        end
+        s.looks = 3
     end
     return s
 end
@@ -194,14 +264,96 @@ local function ensurePack(pack, info)
         p.root = info.root or p.root
         p.eventPrefix = info.eventPrefix or p.eventPrefix or "WA_FJI"
         p.instance = info.instance or p.instance
+        if info.loadLeadership ~= nil then p.loadLeadership = info.loadLeadership == true end
         if info.globals then p.globalDefaults = info.globals end
         if info.gossip then p.gossip = info.gossip end
+        if info.packIcon then p.icon = info.packIcon end
+        if type(info.ownLayout) == "table" then
+            p.ownLayout = {}
+            for _, id in ipairs(info.ownLayout) do if type(id) == "string" then p.ownLayout[id] = true end end
+        end
+        if type(info.looks) == "table" then
+            local sets = {}
+            for _, moment in ipairs({ "alert", "prewarn", "cast" }) do
+                local list = info.looks[moment] or info.looks
+                local set = {}
+                for _, key in ipairs(list) do if type(key) == "string" then set[key] = true end end
+                sets[moment] = set
+            end
+            p.looks = sets
+        end
+        if type(info.renames) == "table" then
+            local s = store(pack)
+            for old, new in pairs(info.renames) do
+                if type(old) == "string" and type(new) == "string" and old ~= new then
+                    if s.overrides[old] ~= nil and s.overrides[new] == nil then
+                        s.overrides[new] = s.overrides[old]
+                        s.overrides[old] = nil
+                    end
+                    if s.castTimes and s.castTimes[old] ~= nil and s.castTimes[new] == nil then
+                        s.castTimes[new] = s.castTimes[old]
+                        s.castTimes[old] = nil
+                    end
+                    for _, map in pairs(s.durationMap or {}) do
+                        for seconds, key in pairs(map) do
+                            if key == old then map[seconds] = new end
+                        end
+                    end
+                end
+            end
+        end
+        p.customScan = nil
+        if RP.QueueLoadSwitches then RP:QueueLoadSwitches() end
     end
     return p
 end
 
-function RP:GetLooks(moment)
-    return self.LOOKS[moment] or {}
+function RP:GetLooks(moment, pack)
+    local all = self.LOOKS[moment] or {}
+    local p = pack and self.packs[pack]
+    if not p then return all end
+    local can = p.looks and p.looks[moment] or (not p.looks and self.LEGACY_LOOKS[moment])
+    if not can then return all end
+    local out = {}
+    for _, look in ipairs(all) do
+        if can[look.key] or look.custom then out[#out + 1] = look end
+    end
+    return out
+end
+
+function RP:IsLegacyLooks(pack)
+    local p = self.packs[pack]
+    return p ~= nil and p.looks == nil
+end
+
+function RP:OfferedLook(pack, moment, value)
+    local p = self.packs[pack]
+    local can = p and p.looks and p.looks[moment]
+    if not can or type(value) ~= "string" then return value end
+    local custom = {}
+    for _, look in ipairs(self.LOOKS[moment] or {}) do if look.custom then custom[look.key] = true end end
+    local out = {}
+    for part in value:gmatch("[^,%s]+") do
+        if can[part] or custom[part] then out[#out + 1] = part end
+    end
+    if #out == 0 then return nil end
+    return table.concat(out, ",")
+end
+
+local function toLegacy(moment, value)
+    if type(value) ~= "string" then return value end
+    local map = TO_LEGACY[moment]
+    local out = {}
+    for part in value:gmatch("[^,%s]+") do out[#out + 1] = map[part] or part end
+    return table.concat(out, ",")
+end
+
+local function fromLegacy(moment, value)
+    if type(value) == "number" then value = LEGACY_NUMBERS[moment][value] end
+    if type(value) ~= "string" then return value end
+    local out = {}
+    for part in value:gmatch("[^,%s]+") do out[#out + 1] = RP.RENAMED_LOOKS[moment][part] or part end
+    return table.concat(out, ",")
 end
 
 function RP:RegisterLook(moment, key, name)
@@ -220,6 +372,9 @@ end
 function RP:NormalizeLook(moment, value)
     if type(value) == "number" then
         value = self.OLD_LOOKS[moment] and self.OLD_LOOKS[moment][value]
+    end
+    if type(value) == "string" and value:find("castbar", 1, true) then
+        value = value:gsub("castbar", "bar")
     end
     if type(value) ~= "string" or value == "" then
         return self.FIELDS[(moment == "alert" and "style") or (moment == "prewarn" and "pwStyle") or "castStyle"]
@@ -256,7 +411,7 @@ function RP:LookName(moment, value)
     return table.concat(names, " + ")
 end
 
-local function normalizeDefaults(defaults)
+local function normalizeDefaults(defaults, legacy)
     local d = {}
     for field, fallback in pairs(RP.FIELDS) do
         local v = defaults and defaults[field]
@@ -264,6 +419,7 @@ local function normalizeDefaults(defaults)
         d[field] = copy(v)
     end
     for field, moment in pairs(RP.LOOK_FIELDS) do
+        if legacy and defaults and defaults[field] ~= nil then d[field] = fromLegacy(moment, defaults[field]) end
         d[field] = RP:NormalizeLook(moment, d[field])
     end
     return d
@@ -360,6 +516,7 @@ function RP:RegisterBoss(pack, info)
     boss.icon = info.bossIcon or boss.icon
     boss.matchName = info.matchName
     boss.dynamic = info.dynamic
+    boss.hasDemo = info.hasDemo
     boss.durationMap = info.durationMap
     boss.mapID = info.mapID or boss.mapID
     boss.mapX, boss.mapY = info.mapX or boss.mapX, info.mapY or boss.mapY
@@ -384,8 +541,20 @@ function RP:RegisterBoss(pack, info)
             fields = ab.fields,
             castTime = ab.castTime or (s.castTimes and s.castTimes[ab.key]),
             kind = ab.kind, discovered = ab.discovered, duration = ab.duration,
-            defaults = normalizeDefaults(ab.defaults),
+            channel = ab.channel and true or nil,
+            alertDur = tonumber(ab.alertDur),
+            defaults = normalizeDefaults(ab.defaults, p.looks == nil),
         }
+        for _, field in ipairs({ "castColor", "pwTextColor", "pwRingColor" }) do
+            local own = ab[field]
+            if type(own) == "table" and own[1] and not (ab.defaults and ab.defaults[field] ~= nil) then entry.defaults[field] = copy(own) end
+        end
+        if type(ab.pwRingBg) == "boolean" and not (ab.defaults and ab.defaults.pwRingBg ~= nil) then entry.defaults.pwRingBg = ab.pwRingBg end
+        if p.loadLeadership == nil and type(entry.defaults.loadRole) == "string" then
+            for role in entry.defaults.loadRole:gmatch("[^,]+") do
+                if role == "LEADER" or role == "ASSIST" then p.loadLeadership = true break end
+            end
+        end
         p.abilities[ab.key] = entry
         boss.abilities[#boss.abilities + 1] = ab.key
         local o = s.overrides[ab.key]
@@ -402,43 +571,14 @@ function RP:RegisterBoss(pack, info)
         end
     end
 
-    local disc = s.discovered[info.boss]
-    if disc then
-        for key, d in pairs(disc) do
-            if not p.abilities[key] then
-                p.abilities[key] = {
-                    key = key, boss = info.boss, name = d.name, spellID = d.spellID, icon = d.icon, rev = 1,
-                    discovered = true, duration = d.duration, defaults = normalizeDefaults(d.defaults),
-                }
-                boss.abilities[#boss.abilities + 1] = key
-            end
-        end
-    end
-
     if reset > 0 and Addon.Print then
         Addon.Print(("%s updated: %d ability setting%s reset to the new defaults."):format(p.name or pack, reset, reset == 1 and "" or "s"))
     end
+    -- aura sounds that arrived before this boss was known are attached now
+    local held = p.auraSounds and p.auraSounds[info.boss]
+    if held and not boss.soundsAttached then RP:RegisterDebuffs(pack, info.boss, held) end
     if not info.restoring then notify("register", pack) end
     return true
-end
-
-function RP:Discover(pack, bossKey, key, info)
-    local p = ensurePack(pack)
-    local boss = p.bosses[bossKey]
-    if not boss or p.abilities[key] then return end
-    local defaults = normalizeDefaults(info and info.defaults)
-    p.abilities[key] = {
-        key = key, boss = bossKey, name = info and info.name or key, spellID = info and info.spellID,
-        icon = info and info.icon, rev = 1, discovered = true, duration = info and info.duration, defaults = defaults,
-    }
-    boss.abilities[#boss.abilities + 1] = key
-    local s = store(pack)
-    s.discovered[bossKey] = s.discovered[bossKey] or {}
-    s.discovered[bossKey][key] = {
-        name = info and info.name, spellID = info and info.spellID, icon = info and info.icon, duration = info and info.duration,
-        defaults = info and info.defaults, first = date and date("%Y-%m-%d") or nil,
-    }
-    notify("discover", pack)
 end
 
 local function entryOf(p, key)
@@ -446,17 +586,46 @@ local function entryOf(p, key)
     return p.abilities[key] or (p.debuffs and p.debuffs[key])
 end
 
-function RP:Get(pack, key, field)
+RP.MASTER_FIELDS = { timer = true, emphasize = true, ttsCountdown = true, active = true, prewarn = true, ttsPrewarn = true,
+    alert = true, cast = true, tts = true, endAudio = true, circle = true }
+
+function RP:IsOff(pack, key)
     local s = FojjiCoreDB and FojjiCoreDB.raidPacks and FojjiCoreDB.raidPacks[pack]
     local o = s and s.overrides and s.overrides[key]
-    if o and o[field] ~= nil then
-        local moment = RP.LOOK_FIELDS[field]
-        if moment and type(o[field]) == "number" then return RP:NormalizeLook(moment, o[field]) end
-        return o[field]
+    return o ~= nil and o.off == true
+end
+
+function RP:SetOff(pack, key, off)
+    self:Set(pack, key, "off", off and true or nil)
+end
+
+function RP:Get(pack, key, field, raw, stored)
+    local s = FojjiCoreDB and FojjiCoreDB.raidPacks and FojjiCoreDB.raidPacks[pack]
+    local o = s and s.overrides and s.overrides[key]
+    if not stored and o and o.off == true and RP.MASTER_FIELDS[field] then return false end
+    if field == "emphasizeAt" and not raw and not stored and self:GetGlobal(pack, "emphasizeAll") and not self:Get(pack, key, "emphasize") then
+        return self:GetGlobal(pack, "emphasizeAllAt")
     end
-    local ab = entryOf(self.packs[pack], key)
-    if ab then return ab.defaults[field] end
-    return nil
+    local v
+    if o and o[field] ~= nil then
+        v = o[field]
+        local moment = RP.LOOK_FIELDS[field]
+        if moment and type(v) == "number" then v = RP:NormalizeLook(moment, v) end
+    else
+        local ab = entryOf(self.packs[pack], key)
+        if ab then v = ab.defaults[field] end
+    end
+    local moment = RP.LOOK_FIELDS[field]
+    if moment and type(v) == "string" then
+        local kept = self:OfferedLook(pack, moment, v)
+        if kept == nil then
+            local ab = entryOf(self.packs[pack], key)
+            kept = ab and self:OfferedLook(pack, moment, ab.defaults[field]) or nil
+        end
+        v = kept or ""
+    end
+    if moment and not raw and self:IsLegacyLooks(pack) then v = toLegacy(moment, v) end
+    return v
 end
 
 function RP:SetCastTime(pack, key, seconds)
@@ -493,11 +662,30 @@ function RP:GetGlobalDefault(pack, field)
     return RP.GLOBAL_FIELDS[field]
 end
 
+local function allValue(field)
+    local all = FojjiCoreDB and FojjiCoreDB.raidPacksAll
+    if type(all) ~= "table" then return nil end
+    return all[field]
+end
+
+function RP:GetAllGlobal(field)
+    local v = allValue(field)
+    if v ~= nil then return v, true end
+    return RP.GLOBAL_FIELDS[field], false
+end
+
 function RP:GetGlobal(pack, field)
     local s = FojjiCoreDB and FojjiCoreDB.raidPacks and FojjiCoreDB.raidPacks[pack]
     local v = s and s.global and s.global[field]
     if v ~= nil then return v end
+    v = allValue(field)
+    if v ~= nil then return v end
     return self:GetGlobalDefault(pack, field)
+end
+
+function RP:IsGlobalSet(pack, field)
+    local s = FojjiCoreDB and FojjiCoreDB.raidPacks and FojjiCoreDB.raidPacks[pack]
+    return s ~= nil and s.global ~= nil and s.global[field] ~= nil
 end
 
 function RP:GetName(pack, key)
@@ -652,10 +840,14 @@ function RP:GetVariantValue(pack, key, index, field)
     local v = self:GetVariants(pack, key)[index]
     if v and v.set[field] ~= nil then
         local moment = RP.LOOK_FIELDS[field]
-        if moment then return RP:NormalizeLook(moment, v.set[field]) end
+        if moment then
+            local look = RP:OfferedLook(pack, moment, RP:NormalizeLook(moment, v.set[field]))
+            if look ~= nil then return look end
+            return self:Get(pack, key, field, true, true)
+        end
         return v.set[field]
     end
-    return self:Get(pack, key, field)
+    return self:Get(pack, key, field, true, true)
 end
 
 function RP:IsVariantSet(pack, key, index, field)
@@ -669,7 +861,7 @@ function RP:SetVariantField(pack, key, index, field, value)
     local v = self:GetVariants(pack, key)[index]
     if not v then return end
     if RP.LOOK_FIELDS[field] then value = RP:NormalizeLook(RP.LOOK_FIELDS[field], value) end
-    if value == nil or deepEqual(value, self:Get(pack, key, field)) then
+    if value == nil or deepEqual(value, self:Get(pack, key, field, true, true)) then
         v.set[field] = nil
     else
         v.set[field] = copy(value)
@@ -677,12 +869,18 @@ function RP:SetVariantField(pack, key, index, field, value)
     notify("set", pack)
 end
 
-function RP:GetFor(pack, key, field, count)
+function RP:GetFor(pack, key, field, count, raw)
     if not count then return nil end
+    if RP.MASTER_FIELDS[field] and self:IsOff(pack, key) then return false end
     for _, v in ipairs(self:GetVariants(pack, key)) do
         if v.set[field] ~= nil and self:CastsMatch(v.casts, count) then
             local moment = RP.LOOK_FIELDS[field]
-            if moment then return RP:NormalizeLook(moment, v.set[field]) end
+            if moment then
+                local look = RP:OfferedLook(pack, moment, RP:NormalizeLook(moment, v.set[field]))
+                if look == nil then return nil end
+                if not raw and self:IsLegacyLooks(pack) then look = toLegacy(moment, look) end
+                return look
+            end
             return v.set[field]
         end
     end
@@ -691,8 +889,37 @@ end
 
 function RP:SetGlobal(pack, field, value)
     local s = store(pack)
-    if deepEqual(self:GetGlobalDefault(pack, field), value) then s.global[field] = nil else s.global[field] = copy(value) end
+    local inherited = allValue(field)
+    if inherited == nil then inherited = self:GetGlobalDefault(pack, field) end
+    if deepEqual(inherited, value) then s.global[field] = nil else s.global[field] = copy(value) end
+    for _, sw in ipairs(RP.DEBUFF_SWITCHES) do
+        if sw.field == field then self:SetAuraNever(sw.id:format(pack), not value) end
+    end
     notify("set", pack)
+end
+
+function RP:ApplyDebuffSwitches(pack)
+    for _, sw in ipairs(RP.DEBUFF_SWITCHES) do
+        self:SetAuraNever(sw.id:format(pack), self:GetGlobal(pack, sw.field) == false)
+    end
+end
+
+function RP:SetAllGlobal(field, value)
+    FojjiCoreDB = FojjiCoreDB or {}
+    FojjiCoreDB.raidPacksAll = type(FojjiCoreDB.raidPacksAll) == "table" and FojjiCoreDB.raidPacksAll or {}
+    if value == nil then FojjiCoreDB.raidPacksAll[field] = nil else FojjiCoreDB.raidPacksAll[field] = copy(value) end
+    for _, sw in ipairs(RP.DEBUFF_SWITCHES) do
+        if sw.field == field then
+            for pack in pairs(self.packs) do self:SetAuraNever(sw.id:format(pack), self:GetGlobal(pack, field) == false) end
+        end
+    end
+    notify("set")
+end
+
+function RP:ResetAllGlobals()
+    if FojjiCoreDB then FojjiCoreDB.raidPacksAll = {} end
+    for pack in pairs(self.packs) do self:ApplyDebuffSwitches(pack) end
+    notify("set")
 end
 
 function RP:IsCustomized(pack, key, field)
@@ -700,7 +927,11 @@ function RP:IsCustomized(pack, key, field)
     local o = s and s.overrides and s.overrides[key]
     if not o then return false end
     if field then return o[field] ~= nil end
-    for k in pairs(o) do if k ~= "rev" then return true end end
+    local p = self.packs[pack]
+    local debuff = p and p.debuffs and p.debuffs[key]
+    for k in pairs(o) do
+        if k ~= "rev" and (not debuff or RP.DEBUFF_FIELDS[k] ~= nil) then return true end
+    end
     return false
 end
 
@@ -731,8 +962,11 @@ end
 
 function RP:ResetPack(pack)
     local s = store(pack)
+    for id in pairs(s.customOff or {}) do self:SetAuraNever(id, false) end
+    s.customOff = nil
     s.overrides = {}
     s.global = {}
+    self:ApplyDebuffSwitches(pack)
     notify("reset", pack)
     notify("debuff", pack)
 end
@@ -740,11 +974,6 @@ end
 function RP:ForgetDiscovered(pack, bossKey)
     local s = store(pack)
     local p = self.packs[pack]
-    for key in pairs(s.discovered[bossKey] or {}) do
-        s.overrides[key] = nil
-        if p and p.abilities[key] then p.abilities[key] = nil end
-    end
-    s.discovered[bossKey] = nil
     if p and p.bosses[bossKey] then
         local keep = {}
         for _, key in ipairs(p.bosses[bossKey].abilities) do
@@ -777,7 +1006,10 @@ function RP:GetBosses(pack)
     local p = self.packs[pack]
     local list = {}
     if not p then return list end
-    for _, key in ipairs(p.bossOrder) do list[#list + 1] = p.bosses[key] end
+    for _, key in ipairs(p.bossOrder) do
+        local boss = p.bosses[key]
+        if boss and not (#p.bossOrder > 1 and (boss.name or ""):find("Training Dummy", 1, true)) then list[#list + 1] = boss end
+    end
     return list
 end
 
@@ -793,24 +1025,109 @@ function RP:GetAbilities(pack, bossKey)
 end
 
 local MARKER = "rp:RegisterBoss(PACK"
+local SOUNDS_MARKER = "rp:RegisterAuraSounds(PACK"
+
+-- Pack discovery still runs each pack's setup code. This limits what that code can reach (Lua
+-- libraries, game query functions, read-only C_ tables, constants and FojjiCore's registration
+-- calls; no other globals, saved variables or aura API). It is not a security sandbox: a query
+-- function can still do work and the code isn't time-limited. Declarative pack metadata replaces it.
+local QUERY = { "^Get%u", "^Is%u", "^Has%u", "^Can%u", "^Unit%u", "^Find%u", "^Does%u" }
+local function isQuery(name)
+    if type(name) ~= "string" then return false end
+    for _, pat in ipairs(QUERY) do if name:find(pat) then return true end end
+    return false
+end
+local readOnlyCache = {}
+local function readOnly(ns, anyFunction)
+    if readOnlyCache[ns] then return readOnlyCache[ns] end
+    local proxy = setmetatable({}, {
+        __index = function(_, k)
+            local v = ns[k]
+            if type(v) == "function" then return (anyFunction or isQuery(k)) and v or nil end
+            if type(v) == "table" then return readOnly(v, anyFunction) end
+            return v
+        end,
+        __newindex = function() end,
+    })
+    readOnlyCache[ns] = proxy
+    return proxy
+end
+local SAFE = {
+    "pairs", "ipairs", "next", "select", "type", "tostring", "tonumber", "unpack", "error", "pcall", "xpcall", "assert",
+    "rawget", "rawequal", "rawlen", "setmetatable", "getmetatable", "string", "table", "math", "bit",
+    "format", "strsplit", "strtrim", "strjoin", "strlower", "strupper", "strfind", "strmatch", "strsub", "strlen", "gsub", "tinsert",
+    "tremove", "wipe", "floor", "ceil", "max", "min", "abs", "sqrt", "random", "time", "date", "debugprofilestop", "issecretvalue",
+    "tContains", "CopyTable", "Mixin", "CreateFromMixins", "tInvert", "strrep", "strbyte", "strchar", "strrev", "tostringall",
+}
+local safeLibs = {}
+for _, k in ipairs(SAFE) do
+    local v = _G[k]
+    -- the Lua libraries (string, table, math, bit) keep all their functions
+    if type(v) == "table" then safeLibs[k] = readOnly(v, true) else safeLibs[k] = v end
+end
 
 local function sandboxEnv(id, data)
-    local env = setmetatable({}, { __index = _G })
+    local rpProxy = {
+        Get = function(_, ...) return RP:Get(...) end,
+        RegisterPack = function(_, ...) return RP:RegisterPack(...) end,
+        RegisterBoss = function(_, ...) return RP:RegisterBoss(...) end,
+        RegisterDebuffs = function(_, ...) return RP:RegisterDebuffs(...) end,
+        RegisterAuraSounds = function(_, ...) return RP:RegisterAuraSounds(...) end,
+    }
+    local noop = function() end
+    local auraStub = { ScanEvents = noop, IsOptionsOpen = function() return false end, GetData = function() return nil end }
+    local env = setmetatable({}, { __index = function(_, k)
+        local v = safeLibs[k]
+        if v ~= nil then return v end
+        v = _G[k]
+        -- game info only: query functions, read-only C_ namespaces and constants
+        if type(v) == "function" then return isQuery(k) and v or nil end
+        if type(v) == "table" and type(k) == "string" and (k:find("^C_%u") or k == "Enum") then return readOnly(v) end
+        if (type(v) == "string" or type(v) == "number") and type(k) == "string" and k:find("^[%u_%d]+$") then return v end
+        return nil
+    end })
     env._G = env
     env.aura_env = { id = id, config = data.config or {}, cloneId = nil }
-    env.WeakAuras = setmetatable({ ScanEvents = function() end, IsOptionsOpen = function() return false end },
-        { __index = AuraAPI })
-    env.print = function() end
+    env.FojjiCore = { RaidPacks = rpProxy }
+    env.WeakAuras, env.ForeverAuras = auraStub, auraStub
+    env.print = noop
+    env.FojjiCoreDB, env.ForeverAurasSaved, env.WeakAurasSaved = {}, {}, {}
+    env.C_Timer = { After = noop, NewTimer = function() return { Cancel = noop } end,
+        NewTicker = function() return { Cancel = noop } end }
+    env.hooksecurefunc = noop
+    env.CreateFrame = function() return setmetatable({}, { __index = function() return noop end }) end
+    env.GetTime = GetTime
     return env
 end
 
+-- an old pack build spoke "Interrupt" on every cast bar. Only that exact code is cleared, only in a
+-- Fojji raid pack aura, and the old code is kept so it can be put back.
+local function inFojjiPack(displays, data)
+    local seen, parent = 0, data and data.parent
+    while type(parent) == "string" and seen < 10 do
+        if parent:find("^Fojji %- ") then return true end
+        local up = displays[parent]
+        parent = type(up) == "table" and up.parent or nil
+        seen = seen + 1
+    end
+    return false
+end
+local function onlyStraySpeech(code)
+    local rest = code:gsub("%-%-[^\n]*", "")
+    rest = rest:gsub("[%w_%.:]*SpeakText%b()", "")
+    rest = rest:gsub("^%s*function%s*%(%s*%)", ""):gsub("end%s*$", "")
+    return not rest:find("%S")
+end
 local function repairStrayInterrupt(displays)
     local fixed = 0
     for id, data in pairs(displays) do
         local st = type(id) == "string" and type(data) == "table" and data.actions and data.actions.start
         if st and st.do_custom and type(st.custom) == "string"
-            and (id:find("%[All%] Cast Bars$") or id:find("%[All%] Active Abilities$"))
-            and st.custom:find("SpeakText") and st.custom:find('"Interrupt"', 1, true) then
+            and (id:find("^%a+:%[%u+%]%[All%] Cast Bars$") or id:find("^%a+:%[%u+%]%[All%] Active Abilities$"))
+            and st.custom:find("SpeakText") and st.custom:find('"Interrupt"', 1, true)
+            and inFojjiPack(displays, data) and onlyStraySpeech(st.custom) then
+            FojjiCoreDB.rpRepairBackup = FojjiCoreDB.rpRepairBackup or {}
+            FojjiCoreDB.rpRepairBackup[id] = st.custom
             st.do_custom = false
             st.custom = ""
             fixed = fixed + 1
@@ -824,21 +1141,35 @@ local function repairStrayInterrupt(displays)
 end
 
 function RP:ScanInstalledPacks()
+    if Addon.Hidden and Addon.Hidden.raidpacks then return 0 end
     local saved = Addon.AuraSaved or ForeverAurasSaved
     local displays = saved and saved.displays
     if not displays then return 0 end
     pcall(repairStrayInterrupt, displays)
     local n = 0
+    local report = { auras = 0, found = 0, never = 0, failed = 0, fojji = 0 }
+    self.lastScan = report
     for id, data in pairs(displays) do
+        report.auras = report.auras + 1
+        if type(id) == "string" and id:find("^Fojji %- ") then report.fojji = report.fojji + 1 end
         local init = type(data) == "table" and data.actions and data.actions.init
         local code = init and init.do_custom and init.custom
-        if type(code) == "string" and code:find(MARKER, 1, true) then
-            local fn = loadstring and loadstring(code, "FojjiCore scan: " .. tostring(id)) or load(code, "FojjiCore scan: " .. tostring(id))
-            if fn then
-                if setfenv then setfenv(fn, sandboxEnv(id, data)) end
-                local ok = pcall(fn)
-                if ok then n = n + 1 end
+        local never = type(data) == "table" and type(data.load) == "table" and data.load.use_never
+        local isPack = type(code) == "string" and ((code:find(MARKER, 1, true)
+            and code:find("\n%s*[%w_.:]*rp:RegisterBoss%(PACK")) or (code:find(SOUNDS_MARKER, 1, true)
+            and code:find("\n%s*[%w_.:]*rp:RegisterAuraSounds%(PACK")))
+        if isPack then report.found = report.found + 1 end
+        if isPack and never then report.never = report.never + 1 end
+        if not never and isPack then
+            local name, env, fn = "FojjiCore scan: " .. tostring(id), sandboxEnv(id, data), nil
+            if setfenv and loadstring then
+                fn = loadstring(code, name)
+                if fn then setfenv(fn, env) end
+            else
+                fn = load(code, name, "t", env)
             end
+            local ok = fn and pcall(fn)
+            if ok then n = n + 1 else report.failed = report.failed + 1 end
         end
     end
     self.scanned = true
@@ -848,6 +1179,7 @@ end
 local scanFrame = CreateFrame("Frame")
 scanFrame:RegisterEvent("PLAYER_LOGIN")
 scanFrame:SetScript("OnEvent", function()
+    if Addon.Hidden and Addon.Hidden.raidpacks then return end
     C_Timer.After(1, function() RP:ScanInstalledPacks() end)
 end)
 
@@ -855,6 +1187,20 @@ local SOUND_DIR = "Interface\\AddOns\\FojjiCore\\sound\\"
 local LSM = LibStub and LibStub("LibSharedMedia-3.0", true)
 
 local function debuffKey(spellID) return "DEBUFF_" .. tostring(spellID) end
+local function debuffOf(p, spellID)
+    if not p then return nil end
+    local key = p.debuffAlias and p.debuffAlias[spellID] or debuffKey(spellID)
+    return p.debuffs[key], key
+end
+local function aliasDebuffs(p)
+    local alias = {}
+    for key, d in pairs(p.debuffs) do
+        for _, id in ipairs(d.also or {}) do
+            if not p.debuffs[debuffKey(id)] then alias[id] = key end
+        end
+    end
+    p.debuffAlias = alias
+end
 
 local function normalizeSound(v)
     if type(v) ~= "string" or v == "" then return "none" end
@@ -878,14 +1224,27 @@ function RP:RegisterDebuffs(pack, bossKey, list)
     local boss = p.bosses[bossKey]
     if not boss or type(list) ~= "table" then return end
     local s = store(pack)
+    for _, old in ipairs(boss.debuffs or {}) do
+        if p.debuffs[old] and p.debuffs[old].boss == bossKey then p.debuffs[old] = nil end
+    end
     boss.debuffs = {}
+    boss.soundsAttached = p.auraSounds ~= nil and p.auraSounds[bossKey] == list or nil
     local reset = 0
     for _, d in ipairs(list) do
         if d.spellID then
             local key = debuffKey(d.spellID)
+            local also
+            if type(d.alsoSpellIDs) == "table" then
+                also = {}
+                for _, id in ipairs(d.alsoSpellIDs) do
+                    if type(id) == "number" and id ~= d.spellID then also[#also + 1] = id end
+                end
+                if #also == 0 then also = nil end
+            end
             p.debuffs[key] = {
-                key = key, boss = bossKey, name = d.name or ("Spell " .. d.spellID), spellID = d.spellID,
+                key = key, boss = bossKey, name = d.name or ("Spell " .. d.spellID), spellID = d.spellID, also = also,
                 icon = d.icon, rev = d.rev or 1, note = d.note, mythic = d.mythic, role = d.role,
+                row = (d.row == "important" or (d.defaults and d.defaults.group == "important")) and "important" or "debuffs",
                 isDebuff = true, defaults = normalizeDebuffDefaults(d.defaults),
             }
             boss.debuffs[#boss.debuffs + 1] = key
@@ -896,8 +1255,35 @@ function RP:RegisterDebuffs(pack, bossKey, list)
     if reset > 0 and Addon.Print then
         Addon.Print(("%s updated: %d debuff sound%s reset to the new defaults."):format(p.name or pack, reset, reset == 1 and "" or "s"))
     end
+    aliasDebuffs(p)
     RP:QueueAuraSoundRebuild()
     notify("debuffs", pack)
+end
+
+-- One list for the whole pack: every aura sound preset, each entry naming its boss. Entries for a
+-- boss that isn't registered yet are held and attached when it registers. Keys stay "DEBUFF_<spellID>",
+-- so settings saved through RegisterDebuffs carry over.
+function RP:RegisterAuraSounds(pack, list)
+    if type(pack) ~= "string" or type(list) ~= "table" then return false end
+    local p = ensurePack(pack)
+    local byBoss, order = {}, {}
+    for _, d in ipairs(list) do
+        if type(d) == "table" and d.spellID and type(d.boss) == "string" then
+            if not byBoss[d.boss] then byBoss[d.boss] = {}; order[#order + 1] = d.boss end
+            local t = byBoss[d.boss]
+            t[#t + 1] = d
+        end
+    end
+    p.auraSounds = byBoss
+    for _, bossKey in ipairs(order) do
+        if p.bosses[bossKey] then self:RegisterDebuffs(pack, bossKey, byBoss[bossKey]) end
+    end
+    return true
+end
+
+function RP:GetDebuffRow(pack, spellID)
+    local d = debuffOf(self.packs[pack], spellID)
+    return d and d.row or "debuffs"
 end
 
 function RP:GetDebuffs(pack, bossKey)
@@ -912,8 +1298,7 @@ function RP:GetDebuffs(pack, bossKey)
 end
 
 function RP:HasDebuff(pack, spellID)
-    local p = self.packs[pack]
-    return p and p.debuffs[debuffKey(spellID)] ~= nil or false
+    return debuffOf(self.packs[pack], spellID) ~= nil
 end
 
 function RP:CountCustomizedDebuffs(pack, bossKey)
@@ -931,8 +1316,66 @@ function RP:SoundPath(value)
     local cue = value:match("^cue:(.+)$")
     if cue then return SOUND_DIR .. cue .. ".ogg" end
     local name = value:match("^lsm:(.+)$")
-    if name and LSM then return LSM:Fetch("sound", name, true) end
+    if not (name and LSM) then return nil end
+    local path = LSM:Fetch("sound", name, true)
+    if path then return path end
+    local plain = name:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    for _, known in ipairs(LSM:List("sound") or {}) do
+        if known:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") == plain then return LSM:Fetch("sound", known, true) end
+    end
     return nil
+end
+
+-- what a debuff's sound plays as a game aura sound: its sound file, or for a spoken word the voice
+-- pack line, else a FojjiCore sound file of the same name. nil means it can't play that way.
+local soundByName
+function RP:VoiceLinePath(text)
+    if type(text) ~= "string" or text == "" then return nil end
+    local line = FojjiCore.GetVoiceLineFile and FojjiCore:GetVoiceLineFile(text)
+    if line then return line end
+    if not soundByName then
+        soundByName = {}
+        for _, name in ipairs(FojjiCore.SoundFiles or {}) do soundByName[name:lower()] = name end
+    end
+    local file = soundByName[text:lower()]
+    return file and (SOUND_DIR .. file .. ".ogg") or nil
+end
+
+function RP:NativeSoundPath(pack, key)
+    local value = normalizeSound(self:Get(pack, key, "sound"))
+    if value ~= "tts" then return self:SoundPath(value) end
+    return self:VoiceLinePath(self:Get(pack, key, "text"))
+end
+
+local NOT_VOICE = { ["alert5"] = true, ["cashregister"] = true, ["clicktts"] = true, ["fbiopenup"] = true, ["hallelujah"] = true,
+    ["hothothot"] = true, ["leeroy"] = true, ["loudnoises"] = true, ["marioslide"] = true, ["newb"] = true, ["snooploot"] = true,
+    ["snooplootman"] = true, ["theyaskmeme"] = true, ["uwu"] = true, ["zeldachest"] = true }
+
+function RP:VoiceLines()
+    local skip = {}
+    if LSM then
+        for name, path in pairs(LSM.HashTable and LSM:HashTable("sound") or {}) do
+            if type(path) == "string" and (name:find("^fojjiMeme ") or (name:find("^fojji ") and not name:find("^fojji |c"))) then
+                local file = path:match("([^\\/]+)%.ogg$")
+                if file then skip[file:lower()] = true end
+            end
+        end
+    end
+    local seen, list = {}, {}
+    local function offer(name)
+        local low = name:lower()
+        if seen[low] then return end
+        seen[low] = true
+        local path = self:VoiceLinePath(name)
+        if path then list[#list + 1] = { name = name, path = path } end
+    end
+    for _, name in ipairs(FojjiCore.SoundFiles or {}) do
+        local low = name:lower()
+        if not (skip[low] or NOT_VOICE[low] or low:find("^ragnaros") or low:find("^0%d$")) then offer(name) end
+    end
+    for name in pairs(FojjiCore.voicePhraseFiles or {}) do offer(name) end
+    table.sort(list, function(x, y) return x.name:lower() < y.name:lower() end)
+    return list
 end
 
 function RP:SoundLabel(value, text)
@@ -955,19 +1398,50 @@ function RP:PlaySoundValue(value, text, channel)
 end
 
 local lastPlayed = {}
-function RP:PlayDebuffSound(pack, spellID)
+function RP:PlayDebuffSound(pack, spellID, phase)
     if not self:GetGlobal(pack, "debuffSounds") then return end
-    local key = debuffKey(spellID)
-    if not self:Get(pack, key, "enabled") then return end
-    if self.auraSoundHandled and self.auraSoundHandled[key] then return end
+    local d, key = debuffOf(self.packs[pack], spellID)
+    if not key or not self:Get(pack, key, "enabled") then return end
+    if (self:Get(pack, key, "when") or "apply") ~= (phase or "apply") then return end
+    local own = tostring(pack) .. ":" .. key
+    local mine = (d and d.spellID ~= spellID) and (own .. ":" .. tostring(spellID)) or own
+    if self.auraSoundHandled and self.auraSoundHandled[mine] then return end
     local now = GetTime()
-    if lastPlayed[key] and now - lastPlayed[key] < 1.5 then return end
-    lastPlayed[key] = now
-    return self:PlaySoundValue(self:Get(pack, key, "sound"), self:Get(pack, key, "text"), self:GetGlobal(pack, "soundChannel"))
+    if lastPlayed[own] and now - lastPlayed[own] < 1.5 then return end
+    lastPlayed[own] = now
+    local path = self:NativeSoundPath(pack, key)
+    if not path then return false end
+    return PlaySoundFile(path, self:GetGlobal(pack, "soundChannel") or "Master")
 end
 
 function RP:PreviewDebuffSound(pack, key)
-    return self:PlaySoundValue(self:Get(pack, key, "sound"), self:Get(pack, key, "text"), self:GetGlobal(pack, "soundChannel"))
+    local path = self:NativeSoundPath(pack, key)
+    local ok
+    if path then
+        local channel = self:GetGlobal(pack, "soundChannel") or "Master"
+        ok = PlaySoundFile(path, channel)
+        -- say so when the channel it plays on can't be heard
+        local CV = { SFX = { "Sound_EnableSFX", "Sound_SFXVolume" }, Dialog = { "Sound_EnableDialog", "Sound_DialogVolume" },
+            Music = { "Sound_EnableMusic", "Sound_MusicVolume" }, Ambience = { "Sound_EnableAmbience", "Sound_AmbienceVolume" } }
+        local why
+        if GetCVar then
+            local c = CV[channel]
+            if GetCVar("Sound_EnableAllSound") == "0" then why = "Game sound is off"
+            elseif (tonumber(GetCVar("Sound_MasterVolume")) or 1) <= 0 then why = "Master volume is at zero"
+            elseif c and GetCVar(c[1]) == "0" then why = channel .. " sound is off in your sound settings"
+            elseif c and (tonumber(GetCVar(c[2])) or 1) <= 0 then why = channel .. " volume is at zero" end
+        end
+        if Addon.Print then
+            if why then Addon.Print(why .. ", so this sound can't be heard.")
+            elseif not ok then Addon.Print("Couldn't play " .. tostring(path) .. ".") end
+        end
+        return ok
+    end
+    if Addon.Print then
+        if self:Get(pack, key, "sound") == "none" then Addon.Print("This aura is set to No sound.")
+        else Addon.Print("Nothing to play for this aura: pick a sound.") end
+    end
+    return false
 end
 
 local AddAuraSound = C_UnitAuras and C_UnitAuras.AddAuraSound
@@ -986,32 +1460,53 @@ function RP:RebuildAuraSounds()
     if not (AddAuraSound or AddPrivateSound) then return end
     if restricted() then self.auraSoundDirty = true return end
     self.auraSoundDirty = nil
-    for key, id in pairs(self.auraSoundIDs) do
-        if RemoveAuraSound then pcall(RemoveAuraSound, id) end
-        self.auraSoundIDs[key] = nil
-    end
-    wipe(self.auraSoundHandled)
+    self.auraSoundSig = self.auraSoundSig or {}
+    local want = {}
+    -- a pack that names its instance only has its sounds registered while you're inside it
+    local here = select(8, GetInstanceInfo())
+    if issecretvalue and issecretvalue(here) then here = nil end
     for packKey, p in pairs(self.packs) do
-        if self:GetGlobal(packKey, "debuffSounds") then
+        if self:GetGlobal(packKey, "debuffSounds") and (not p.instance or p.instance == here) then
             local channel = self:GetGlobal(packKey, "soundChannel") or "Master"
             for key, d in pairs(p.debuffs) do
                 if self:Get(packKey, key, "enabled") then
-                    local path = self:SoundPath(self:Get(packKey, key, "sound"))
-                    if not path and self:Get(packKey, key, "sound") == "tts" and FojjiCore.GetVoiceLineFile then
-                        path = FojjiCore:GetVoiceLineFile(self:Get(packKey, key, "text"))
-                    end
+                    local path = self:NativeSoundPath(packKey, key)
                     if path then
-                        local info = { spellID = d.spellID, unitToken = "player", soundFileName = path, outputChannel = channel }
-                        local ok, id
-                        if AddAuraSound then
-                            ok, id = pcall(AddAuraSound, 0, info)
-                            if ok and id then self.auraSoundHandled[key] = true end
-                        else
-                            ok, id = pcall(AddPrivateSound, info)
+                        local remove = self:Get(packKey, key, "when") == "remove"
+                        local own = tostring(packKey) .. ":" .. key
+                        want[own] = { spellID = d.spellID, path = path, channel = channel, remove = remove,
+                            sig = table.concat({ tostring(d.spellID), tostring(path), channel, remove and "r" or "a" }, "|") }
+                        for _, id in ipairs(d.also or {}) do
+                            if p.debuffAlias and p.debuffAlias[id] == key then
+                                want[own .. ":" .. tostring(id)] = { spellID = id, path = path, channel = channel, remove = remove,
+                                    sig = table.concat({ tostring(id), tostring(path), channel, remove and "r" or "a" }, "|") }
+                            end
                         end
-                        if ok and id then self.auraSoundIDs[key] = id end
                     end
                 end
+            end
+        end
+    end
+    for own, id in pairs(self.auraSoundIDs) do
+        local w = want[own]
+        if not w or w.sig ~= self.auraSoundSig[own] then
+            if RemoveAuraSound then pcall(RemoveAuraSound, id) end
+            self.auraSoundIDs[own], self.auraSoundSig[own], self.auraSoundHandled[own] = nil, nil, nil
+        end
+    end
+    local trig = Enum and Enum.UnitAuraSoundTrigger
+    for own, w in pairs(want) do
+        if not self.auraSoundIDs[own] then
+            local info = { spellID = w.spellID, unitToken = "player", soundFileName = w.path, outputChannel = w.channel }
+            local ok, id
+            if AddAuraSound then
+                ok, id = pcall(AddAuraSound, w.remove and (trig and trig.Removed or 2) or (trig and trig.Added or 0), info)
+                if ok and id then self.auraSoundHandled[own] = true end
+            elseif not w.remove then
+                ok, id = pcall(AddPrivateSound, info)
+            end
+            if ok and id then
+                self.auraSoundIDs[own], self.auraSoundSig[own] = id, w.sig
             end
         end
     end
@@ -1025,7 +1520,7 @@ function RP:QueueAuraSoundRebuild()
     end)
 end
 
-RP:RegisterCallback(function(reason)
+RP:RegisterCallback(function(reason, pack)
     if reason == "debuff" or reason == "reset" or reason == "set" then RP:QueueAuraSoundRebuild() end
 end)
 
@@ -1034,7 +1529,10 @@ soundFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
 soundFrame:RegisterEvent("ENCOUNTER_END")
 soundFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 soundFrame:SetScript("OnEvent", function(_, event)
-    if event == "PLAYER_ENTERING_WORLD" or RP.auraSoundDirty then RP:QueueAuraSoundRebuild() end
+    if Addon.Hidden and Addon.Hidden.raidpacks then return end
+    if event == "PLAYER_REGEN_ENABLED" then
+        if RP.auraSoundDirty then C_Timer.After(5.4, function() if RP.auraSoundDirty and not InCombatLockdown() then RP:QueueAuraSoundRebuild() end end) end
+    elseif event == "PLAYER_ENTERING_WORLD" or RP.auraSoundDirty then RP:QueueAuraSoundRebuild() end
 end)
 
 local function updateLoad(d)
@@ -1045,14 +1543,37 @@ local function updateLoad(d)
     end
 end
 
+local function packLeaves(pack)
+    local p = RP.packs[pack]
+    local out = {}
+    if not (p and p.root and AuraAPI.GetData) then return out end
+    local function walk(id, depth)
+        local d = AuraAPI.GetData(id)
+        if not d or depth > 8 then return end
+        if d.controlledChildren then
+            for _, cid in ipairs(d.controlledChildren) do walk(cid, depth + 1) end
+        else
+            out[#out + 1] = d
+        end
+    end
+    walk(p.root, 0)
+    return out
+end
+
 function RP:RestoreDemoLoads()
     if self.restoreTimer then self.restoreTimer:Cancel(); self.restoreTimer = nil end
     local bk = FojjiCoreDB and FojjiCoreDB.demoLoadBackup
-    if not bk or not next(bk) then return end
+    if not bk or not next(bk) then self.forcedPack = nil return end
     for id, load in pairs(bk) do
         local d = AuraAPI.GetData and AuraAPI.GetData(id)
         if d then
-            d.load = load
+            if type(d.load) == "table" and type(load) == "table" then
+                d.load.use_size = load.use_size
+                d.load.use_zoneIds = load.use_zoneIds
+                d.load.use_never = load.use_never
+            else
+                d.load = load
+            end
             pcall(updateLoad, d)
         end
         bk[id] = nil
@@ -1060,11 +1581,164 @@ function RP:RestoreDemoLoads()
     self.forcedPack = nil
 end
 
+function RP:RestoreLater(seconds)
+    if self.restoreTimer then self.restoreTimer:Cancel() end
+    self.restoreTimer = C_Timer.NewTimer(seconds or 1, function()
+        self.restoreTimer = nil
+        local pack = self.forcedPack
+        if not pack then return end
+        if self:IsDemoRunning(pack) or (self.IsViewing and self:IsViewing()) then return end
+        local untilT = self.demoActive and self.demoActive[pack]
+        if untilT and GetTime() < untilT then self:RestoreLater(untilT - GetTime() + 1) return end
+        if InCombatLockdown and InCombatLockdown() then return end
+        self:RestoreDemoLoads()
+    end)
+end
+
+function RP:ForceDemoLoads(pack)
+    if not FojjiCoreDB then return end
+    if InCombatLockdown and InCombatLockdown() then return end
+    if IsInInstance then
+        local inside, kind = IsInInstance()
+        if inside and kind == "raid" then return end
+    end
+    FojjiCoreDB.demoLoadBackup = FojjiCoreDB.demoLoadBackup or {}
+    local bk = FojjiCoreDB.demoLoadBackup
+    for _, d in ipairs(packLeaves(pack)) do
+        if type(d.load) == "table" and (d.load.use_size == false or d.load.use_zoneIds == true) and bk[d.id] == nil then
+            bk[d.id] = copy(d.load)
+            d.load.use_size = nil
+            d.load.use_zoneIds = nil
+            pcall(updateLoad, d)
+        end
+    end
+    if next(bk) then self.forcedPack = pack end
+end
+
+function RP:SetAuraNever(id, off)
+    if InCombatLockdown and InCombatLockdown() then
+        self.switchPending = self.switchPending or {}
+        self.switchPending[id] = off and true or false
+        self.switchDirty = true
+        return false
+    end
+    local d = AuraAPI.GetData and AuraAPI.GetData(id)
+    if not d or type(d.load) ~= "table" then return false end
+    local want = off and true or nil
+    if (d.load.use_never == true) ~= (off and true or false) then
+        d.load.use_never = want
+        pcall(updateLoad, d)
+    end
+    local bk = FojjiCoreDB and FojjiCoreDB.demoLoadBackup
+    if bk and bk[id] then bk[id].use_never = want end
+    return true
+end
+
+function RP:AuraExists(id)
+    return (AuraAPI.GetData and AuraAPI.GetData(id)) ~= nil
+end
+
+function RP:CustomAlerts(pack, bossKey)
+    local p = self.packs[pack]
+    if not p then return {} end
+    if not p.customScan then
+        local list, locked = {}, {}
+        p.customLocked = locked
+        local tagPattern = "%[" .. pack:gsub("%p", "%%%0") .. "%]%[([^%]]+)%]"
+        for _, d in ipairs(packLeaves(pack)) do
+            local id = d.id
+            if type(id) == "string" and id:sub(1, 3) ~= "CT:" then
+                local tag = id:match(tagPattern)
+                local boss = tag and tag ~= "All" and tag ~= "Tank" and tag:upper() or nil
+                if boss and p.bosses[boss] then
+                    local code = d.actions and d.actions.init and d.actions.init.custom or ""
+                    local flag = type(code) == "string" and code:match("aura_env%.allowToggle%s*=%s*(%a+)") or nil
+                    if flag ~= "false" then
+                        local info = type(code) == "string" and code:match('aura_env%.alertInfo%s*=%s*"([^"]*)"') or nil
+                        local parent = d.parent and AuraAPI.GetData(d.parent)
+                        local anchor = parent and parent.anchorFrameType == "SELECTFRAME" and type(parent.anchorFrameFrame) == "string"
+                            and parent.anchorFrameFrame:match("^WeakAuras:(.+)$") or nil
+                        local where
+                        for _, def in ipairs(RP.LAYOUT_ANCHORS or {}) do if def.id == anchor then where = def.name end end
+                        list[#list + 1] = { id = id, boss = boss, name = id:match("%[[^%]]+%]%[[^%]]+%]%s*(.+)$") or id,
+                            info = (info and info ~= "") and info or nil, where = where }
+                    else
+                        locked[id] = true
+                    end
+                end
+            end
+        end
+        table.sort(list, function(a, b) return a.name < b.name end)
+        p.customScan = list
+    end
+    local s = FojjiCoreDB and FojjiCoreDB.raidPacks and FojjiCoreDB.raidPacks[pack]
+    local off = s and s.customOff or {}
+    local out = {}
+    for _, it in ipairs(p.customScan) do
+        if not bossKey or it.boss == bossKey then
+            out[#out + 1] = { id = it.id, boss = it.boss, name = it.name, on = not off[it.id], info = it.info, where = it.where }
+        end
+    end
+    return out
+end
+
+function RP:SetCustomAlert(pack, id, on)
+    local listed = false
+    for _, it in ipairs(self:CustomAlerts(pack)) do if it.id == id then listed = true end end
+    if not listed then return false end
+    local s = store(pack)
+    s.customOff = s.customOff or {}
+    s.customOff[id] = (not on) and true or nil
+    self:SetAuraNever(id, not on)
+    notify("set", pack)
+    return true
+end
+
+function RP:ApplyLoadSwitches()
+    if InCombatLockdown and InCombatLockdown() then self.switchDirty = true return end
+    self.switchDirty = nil
+    local pending = self.switchPending
+    self.switchPending = nil
+    for id, off in pairs(pending or {}) do self:SetAuraNever(id, off) end
+    for pack, p in pairs(self.packs) do
+        p.customScan = nil
+        local s = FojjiCoreDB and FojjiCoreDB.raidPacks and FojjiCoreDB.raidPacks[pack]
+        if s then
+            for _, it in ipairs(self:CustomAlerts(pack)) do
+                if not it.on then self:SetAuraNever(it.id, true) end
+            end
+            for id in pairs(s.customOff or {}) do
+                if p.customLocked and p.customLocked[id] then
+                    self:SetAuraNever(id, false)
+                    s.customOff[id] = nil
+                end
+            end
+        end
+        for _, sw in ipairs(RP.DEBUFF_SWITCHES) do
+            if self:GetGlobal(pack, sw.field) == false then self:SetAuraNever(sw.id:format(pack), true) end
+        end
+    end
+end
+
+function RP:QueueLoadSwitches()
+    if self.switchTimer then self.switchTimer:Cancel() end
+    self.switchTimer = C_Timer.NewTimer(2, function()
+        self.switchTimer = nil
+        if InCombatLockdown and InCombatLockdown() then self.switchDirty = true return end
+        if self.ReapplyLayout then pcall(self.ReapplyLayout, self) end
+        if self.ReapplyStyle then pcall(self.ReapplyStyle, self) end
+        self:ApplyLoadSwitches()
+        notify("set")
+    end)
+end
+
 function RP:SetDemoState(pack, bossKey, running, source)
     self.demo[pack] = self.demo[pack] or {}
     self.demo[pack][bossKey] = running and (source or "pack") or nil
     if running then
         if self.restoreTimer then self.restoreTimer:Cancel(); self.restoreTimer = nil end
+    elseif self.forcedPack then
+        self:RestoreLater(2)
     end
     notify("demo", pack)
 end
@@ -1081,7 +1755,7 @@ function RP:IsControllerDemo(pack, bossKey)
     return d and d[bossKey] == "pack" or false
 end
 
-RP.DEMO_AURA = "Fojji - Raid Demo [Forever]"
+RP.DEMO_AURA = "Fojji - Raid Pack Anchors [Forever]"
 
 function RP:DemoAura()
     local demo = FojjiCore.RaidDemo
@@ -1092,22 +1766,53 @@ end
 
 function RP:DemoBosses(pack, includePreviewOnly)
     local demo = self:DemoAura()
-    local keys = {}
+    local p = self.packs[pack]
+    local keys, seen = {}, {}
     for _, raid in ipairs(demo and demo.raids or {}) do
         if raid.pack == pack then
             for _, boss in ipairs(raid.bosses or {}) do
-                if includePreviewOnly or boss.demo ~= false then keys[#keys + 1] = boss.key end
+                local b = p and p.bosses and p.bosses[boss.key]
+                local own = b and b.hasDemo
+                local ok = includePreviewOnly or own == true or (own == nil and boss.demo ~= false)
+                if ok and not seen[boss.key] then
+                    seen[boss.key] = true
+                    keys[#keys + 1] = boss.key
+                end
             end
+        end
+    end
+    for _, b in ipairs(p and self:GetBosses(pack) or {}) do
+        if b.hasDemo == true and not seen[b.key] then
+            seen[b.key] = true
+            keys[#keys + 1] = b.key
         end
     end
     return keys
 end
 
-function RP:PreviewAbility(pack, key, count)
+function RP:IconFor(pack, key, count)
+    local p = self.packs[pack]
+    local ab = p and p.abilities[key]
+    local v = count and self:GetFor(pack, key, "icon", count, true)
+    if v == nil then v = self:Get(pack, key, "icon", true) end
+    if type(v) == "string" and v ~= "" then
+        local n = tonumber(v)
+        if n then
+            local t = C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(n)
+            return t or n
+        end
+        return v
+    end
+    if ab and ab.icon and ab.icon ~= "" then return ab.icon end
+    local id = ab and tonumber(ab.spellID)
+    return id and C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(id) or 134400
+end
+
+function RP:PreviewAbility(pack, key, count, quiet)
     local p = self.packs[pack]
     local ab = p and p.abilities[key]
     if not ab or not AuraAPI or not AuraAPI.ScanEvents then return false end
-    local say = Addon.Print or print
+    local say = quiet and function() end or Addon.Print or print
     if (IsEncounterInProgress and IsEncounterInProgress()) or (InCombatLockdown and InCombatLockdown()) then
         say("Preview is not available in combat.")
         return false
@@ -1126,11 +1831,16 @@ function RP:PreviewAbility(pack, key, count)
     end
     local mapped = ab.duration and self:GetDurationMap(pack, ab.boss, ab.duration)
     if mapped then key = mapped end
+    if self.StopTimerPreview then self:StopTimerPreview() end
     self:StopDemo(pack)
+    self:ForceDemoLoads(pack)
+    self:RestoreLater(32)
     self.demoQueue = self.demoQueue or {}
     self.demoQueue[pack] = {
         C_Timer.NewTimer(0.2, function()
             if self.demoQueue then self.demoQueue[pack] = nil end
+            self.demoActive = self.demoActive or {}
+            self.demoActive[pack] = GetTime() + 30
             AuraAPI.ScanEvents("WA_FJI_DEMO", ab.boss, 0, key, count or 1)
         end),
     }
@@ -1139,6 +1849,7 @@ function RP:PreviewAbility(pack, key, count)
 end
 
 function RP:StopDemo(pack)
+    if self.demoActive then self.demoActive[pack] = nil end
     if self.demoQueue and self.demoQueue[pack] then
         for _, t in ipairs(self.demoQueue[pack]) do t:Cancel() end
         self.demoQueue[pack] = nil
@@ -1146,6 +1857,7 @@ function RP:StopDemo(pack)
     if AuraAPI and AuraAPI.ScanEvents then
         AuraAPI.ScanEvents("WA_FJI_DEMO_STOP")
     end
+    if self.forcedPack then self:RestoreLater(1) end
     notify("demo", pack)
 end
 
@@ -1181,12 +1893,21 @@ function RP:StartDemo(pack, bossKey, length)
         keys = { bossKey }
     end
     self:StopDemo(pack)
-    length = length or self:GetGlobal(pack, "demoLength") or 90
+    if self.StopTimerPreview then self:StopTimerPreview() end
+    length = length or 90
+    self:ForceDemoLoads(pack)
+    self:RestoreLater(#keys * (length + 3) + 6)
     self.demoQueue = self.demoQueue or {}
     local queue = {}
     self.demoQueue[pack] = queue
     for i, key in ipairs(keys) do
         queue[#queue + 1] = C_Timer.NewTimer((i - 1) * (length + 3) + 0.2, function()
+            if (InCombatLockdown and InCombatLockdown()) or (IsEncounterInProgress and IsEncounterInProgress()) then
+                self:StopDemo(pack)
+                return
+            end
+            self.demoActive = self.demoActive or {}
+            self.demoActive[pack] = GetTime() + length + 5
             AuraAPI.ScanEvents("WA_FJI_DEMO", key, length)
         end)
     end
@@ -1201,12 +1922,58 @@ end
 local restoreFrame = CreateFrame("Frame")
 restoreFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 restoreFrame:RegisterEvent("PLAYER_REGEN_DISABLED")
+restoreFrame:RegisterEvent("ENCOUNTER_START")
+restoreFrame:RegisterEvent("LOADING_SCREEN_ENABLED")
+restoreFrame:RegisterEvent("PLAYER_LEAVING_WORLD")
 restoreFrame:SetScript("OnEvent", function(self, event)
+    if event ~= "PLAYER_ENTERING_WORLD" and ((RP.demoQueue and next(RP.demoQueue))
+        or (RP.demoActive and next(RP.demoActive)) or (RP.demo and next(RP.demo))) then
+        local stop = {}
+        for pack in pairs(RP.demoQueue or {}) do stop[pack] = true end
+        for pack, untilT in pairs(RP.demoActive or {}) do if GetTime() < untilT then stop[pack] = true end end
+        for pack, d in pairs(RP.demo or {}) do if type(d) == "table" and next(d) then stop[pack] = true end end
+        for pack in pairs(stop) do RP:StopDemo(pack) end
+    end
     if event == "PLAYER_ENTERING_WORLD" then
         self:UnregisterEvent("PLAYER_ENTERING_WORLD")
         C_Timer.After(3, function() RP:RestoreDemoLoads() end)
     elseif RP.forcedPack and not RP:IsDemoRunning(RP.forcedPack) then
         RP:RestoreDemoLoads()
+    end
+end)
+
+local switchFrame = CreateFrame("Frame")
+switchFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
+switchFrame:RegisterEvent("PLAYER_LOGIN")
+switchFrame:SetScript("OnEvent", function(_, event)
+    if event == "PLAYER_LOGIN" then
+        for _, saved in pairs(FojjiCoreDB and FojjiCoreDB.raidPacks or {}) do
+            if type(saved) == "table" then
+                saved.discovered = nil
+                if type(saved.knownBosses) == "table" then saved.knownBosses.LEARN = nil end
+                if type(saved.global) == "table" then saved.global.showUnknown, saved.global.autoDiscover, saved.global.demoLength, saved.global.liveTimers, saved.global.liveAlerts = nil, nil, nil, nil, nil end
+            end
+            for _, o in pairs(type(saved) == "table" and saved.overrides or {}) do
+                if type(o) == "table" then
+                    o.ringSize = nil
+                    for _, v in ipairs(type(o.variants) == "table" and o.variants or {}) do
+                        if type(v.set) == "table" then v.set.ringSize = nil end
+                    end
+                end
+            end
+        end
+        if FojjiCoreDB and type(FojjiCoreDB.raidPacksAll) == "table" then
+            local all = FojjiCoreDB.raidPacksAll
+            all.liveTimers, all.liveAlerts = nil, nil
+        end
+        if FojjiCoreDB and type(FojjiCoreDB.raidPacks) == "table" and not FojjiCoreDB.raidKeysCleared then
+            for _, old in ipairs({ "FH", "MH", "VA", "fojji.forever.hyjal" }) do FojjiCoreDB.raidPacks[old] = nil end
+            FojjiCoreDB.raidKeysCleared = true
+        end
+        RP:QueueLoadSwitches()
+    else
+        if RP.switchDirty then RP:QueueLoadSwitches() end
+        if RP.forcedPack and not RP:IsDemoRunning(RP.forcedPack) then RP:RestoreLater(1) end
     end
 end)
 
@@ -1247,6 +2014,7 @@ end
 local gossipFrame = CreateFrame("Frame")
 gossipFrame:RegisterEvent("GOSSIP_SHOW")
 gossipFrame:SetScript("OnEvent", function()
+    if Addon.Hidden and Addon.Hidden.raidpacks then return end
     if not C_GossipInfo or not C_GossipInfo.GetOptions then return end
     if IsShiftKeyDown() then return end
     local pack, p = RP:PackForInstance(instanceID())
@@ -1294,6 +2062,7 @@ local cinematicFrame = CreateFrame("Frame")
 cinematicFrame:RegisterEvent("CINEMATIC_START")
 cinematicFrame:RegisterEvent("PLAY_MOVIE")
 cinematicFrame:SetScript("OnEvent", function(_, event)
+    if Addon.Hidden and Addon.Hidden.raidpacks then return end
     local pack = RP:PackForInstance(instanceID())
     if not pack or not RP:GetGlobal(pack, "skipCinematics") then return end
     if event == "CINEMATIC_START" then
@@ -1339,18 +2108,11 @@ function RP:ExportDefaults(pack)
         for field, v in pairs(o) do if field ~= "rev" then t[field] = copy(v) end end
         if next(t) then overrides[key] = t end
     end
-    local discovered = {}
-    for bossKey, list in pairs(s.discovered or {}) do
-        for key, d in pairs(list) do
-            discovered[bossKey] = discovered[bossKey] or {}
-            discovered[bossKey][key] = { duration = d.duration, spellID = d.spellID }
-        end
-    end
     local data = {
         pack = pack, packVersion = p.version,
         exported = date and date("%Y-%m-%d %H:%M") or nil,
         global = copy(s.global), overrides = overrides, durationMap = copy(s.durationMap or {}),
-        castTimes = copy(s.castTimes or {}), discovered = discovered,
+        castTimes = copy(s.castTimes or {}),
     }
     local text = "return" .. serialize(data)
     FojjiCoreDB.exports = FojjiCoreDB.exports or {}
@@ -1358,93 +2120,7 @@ function RP:ExportDefaults(pack)
     return text
 end
 
-local MAX_LOGS = 15
-local recorder = CreateFrame("Frame")
-local current
-
-local function readable(v)
-    if v == nil then return nil end
-    if issecretvalue and issecretvalue(v) then return nil end
-    return v
-end
-
-local function logLine(fmt, ...)
-    if not current then return end
-    current.lines[#current.lines + 1] = ("[%7.2f] "):format(GetTime() - current.start) .. fmt:format(...)
-end
-
-recorder:RegisterEvent("ENCOUNTER_START")
-recorder:RegisterEvent("ENCOUNTER_END")
-for _, e in ipairs({ "ENCOUNTER_TIMELINE_EVENT_ADDED", "ENCOUNTER_TIMELINE_EVENT_STATE_CHANGED", "ENCOUNTER_TIMELINE_EVENT_REMOVED" }) do
-    pcall(recorder.RegisterEvent, recorder, e)
-end
-
-recorder:SetScript("OnEvent", function(_, event, ...)
-    if event == "ENCOUNTER_START" then
-        local encounterID, name, difficultyID, size = ...
-        current = {
-            encounterID = encounterID, name = name, difficultyID = difficultyID, size = size,
-            date = date("%Y-%m-%d %H:%M"), start = GetTime(), lines = {},
-        }
-    elseif event == "ENCOUNTER_END" then
-        if current then
-            local _, _, _, _, success = ...
-            current.success = success == 1
-            current.length = GetTime() - current.start
-            FojjiCoreDB = FojjiCoreDB or {}
-            FojjiCoreDB.timelineLogs = FojjiCoreDB.timelineLogs or {}
-            table.insert(FojjiCoreDB.timelineLogs, 1, current)
-            while #FojjiCoreDB.timelineLogs > MAX_LOGS do table.remove(FojjiCoreDB.timelineLogs) end
-            current.start = nil
-            current = nil
-            notify("timeline")
-        end
-    elseif not current then
-        return
-    elseif event == "ENCOUNTER_TIMELINE_EVENT_ADDED" then
-        local info = ...
-        if type(info) ~= "table" then return end
-        local spellID = readable(info.spellID)
-        local spellName = readable(info.spellName)
-        logLine("ADD    id %-6s dur %-9.3f src %s%s", tostring(info.id), info.duration or -1, tostring(info.source),
-            spellID and ("  spell %d %s"):format(spellID, spellName or "") or "")
-    elseif event == "ENCOUNTER_TIMELINE_EVENT_STATE_CHANGED" then
-        local id = ...
-        local st = C_EncounterTimeline and C_EncounterTimeline.GetEventState(id)
-        local names = { [0] = "Active", [1] = "Paused", [2] = "Finished", [3] = "Canceled" }
-        logLine("STATE  id %-6s %s", tostring(id), names[st] or tostring(st))
-    elseif event == "ENCOUNTER_TIMELINE_EVENT_REMOVED" then
-        logLine("REMOVE id %s", tostring((...)))
-    end
-end)
-
-function RP:GetTimelineLogs()
-    return (FojjiCoreDB and FojjiCoreDB.timelineLogs) or {}
-end
-
-function RP:SummarizeLog(log)
-    local counts, order, spells = {}, {}, {}
-    for _, line in ipairs(log.lines or {}) do
-        local dur = line:match("ADD%s+id%s+%S+%s+dur%s+([%d%.]+)")
-        if dur then
-            local r = math.floor(tonumber(dur) + 0.5)
-            if not counts[r] then counts[r] = 0; order[#order + 1] = r end
-            counts[r] = counts[r] + 1
-            local sid, sname = line:match("spell (%d+) ?(.*)$")
-            if sid then spells[r] = spells[r] or {}; spells[r][sid .. " " .. (sname or "")] = true end
-        end
-    end
-    table.sort(order)
-    local out = {}
-    for _, r in ipairs(order) do
-        local s = ""
-        if spells[r] then
-            local names = {}
-            for k in pairs(spells[r]) do names[#names + 1] = k end
-            table.sort(names)
-            s = "  <- " .. table.concat(names, ", ")
-        end
-        out[#out + 1] = ("%4ds  x%d%s"):format(r, counts[r], s)
-    end
-    return out
+function RP:TimelineOff()
+    local v = C_CVar and C_CVar.GetCVar and C_CVar.GetCVar("encounterTimelineEnabled")
+    return v == "0"
 end

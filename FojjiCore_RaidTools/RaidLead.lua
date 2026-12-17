@@ -12,8 +12,17 @@ local function kit() K = K or Addon.UIKit; return K end
 local function say(msg) if Addon.Print then Addon.Print(msg) else print("FojjiCore: " .. msg) end end
 local function trim(s) return ((s or ""):gsub("^%s+", ""):gsub("%s+$", "")) end
 local function short(n) return (strsplit("-", n or "")) end
-local function charKey(n) return (short(n):match("^(%S+)")) or short(n) end
-local function readable(v) if v == nil or (issecretvalue and issecretvalue(v)) then return nil end return v end
+-- a character is its whole name, surname included
+local function charKey(n) return short(n) end
+local function flat(n) return (short(n):gsub("%s", ""):lower()) end
+-- the same character: whole names match, or one is a first name alone and the first names match
+local function sameChar(a, b)
+    a, b = trim(short(a)):lower(), trim(short(b)):lower()
+    if flat(a) == flat(b) then return true end
+    if a:find("%s") and b:find("%s") then return false end
+    return a:match("^(%S+)") == b:match("^(%S+)")
+end
+local function readable(v) if issecretvalue and issecretvalue(v) then return nil end return v end
 
 local function db()
     FojjiCoreDB = FojjiCoreDB or {}
@@ -76,12 +85,40 @@ local function fullName(unit)
     return #rn > #n and rn or n
 end
 
+local function wholeName(unit)
+    local n = fullName(unit)
+    local other = Addon.FullName and Addon.FullName(unit)
+    if type(other) == "string" and readable(other) then
+        other = short(other)
+        if #other > #n then n = other end
+    end
+    return n
+end
+
+local function myWholeName()
+    if IsInRaid() then
+        for i = 1, GetNumGroupMembers() do
+            if UnitIsUnit("raid" .. i, "player") then return wholeName("raid" .. i) end
+        end
+    end
+    return wholeName("player")
+end
+
 local function rosterUnitByName(name)
-    local want = charKey(name):lower()
+    local want = flat(name)
+    local lone = not trim(short(name)):find("%s")
+    local hit, hitName, many
     for _, u in ipairs(unitList()) do
         local n = UnitName(u)
-        if n and charKey(n):lower() == want then return u, n end
+        if n then
+            if flat(n) == want then return u, n end
+            -- a first name alone only counts when one person in the group has it
+            if lone and sameChar(n, name) then
+                if hit then many = true else hit, hitName = u, n end
+            end
+        end
     end
+    if hit and not many then return hit, hitName end
     if Addon.GroupSetups and Addon.GroupSetups.Roster then
         local r = Addon.GroupSetups:Roster()
         local hit = Addon.GroupSetups:Resolve(r, name)
@@ -92,11 +129,15 @@ end
 local send = C_ChatInfo and (C_ChatInfo.SendAddonMessage or C_ChatInfo.SendAddonMessageLogged)
 local function sendMsg(msg, channel, target)
     channel = channel or groupChannel()
-    if not channel or not send then return end
-    pcall(send, PREFIX, msg, channel, target)
+    if not channel or not send then return false end
+    local ok, result = pcall(send, PREFIX, msg, channel, target)
+    if not ok or (issecretvalue and issecretvalue(result)) then return false end
+    local codes = Enum and Enum.SendAddonMessageResult
+    return result == nil or result == true or result == (codes and codes.Success or 0)
 end
 
 RL.versions = {}
+local GROUP_CHANNELS = { PARTY = true, RAID = true, INSTANCE_CHAT = true }
 
 local function myPacks()
     local parts = {}
@@ -112,13 +153,27 @@ if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then C_ChatInfo.Register
 commFrame:RegisterEvent("CHAT_MSG_ADDON")
 commFrame:SetScript("OnEvent", function(_, _, prefix, msg, channel, sender)
     if (issecretvalue and issecretvalue(prefix)) or prefix ~= PREFIX or type(msg) ~= "string" then return end
+    if not (readable(msg) and readable(channel) and readable(sender)) or type(sender) ~= "string" or #msg > 255 then return end
+    local kind = msg:sub(1, 2)
+    if RL.NeckMessage and (kind == "NQ" or kind == "NR") then
+        RL.NeckMessage(kind, msg, channel, sender)
+        return
+    end
+    if not GROUP_CHANNELS[channel] then
+        if channel ~= "WHISPER" or not ((UnitInParty and UnitInParty(sender)) or (UnitInRaid and UnitInRaid(sender))) then return end
+    end
     local full = short(sender)
     sender = charKey(full)
-    local kind = msg:sub(1, 2)
     if kind == "VQ" then
-        sendMsg("VR\t" .. tostring(FojjiCore_Version or "?") .. "\t" .. myPacks() .. "\t" .. (select(2, UnitClass("player")) or ""), channel == "WHISPER" and "WHISPER" or nil, channel == "WHISPER" and full or nil)
+        if GetTime() - (RL.lastVersionAnswer or -10) < 3 then return end
+        RL.lastVersionAnswer = GetTime()
+        sendMsg("VR\t" .. tostring(FojjiCore_Version or "?") .. "\t" .. myPacks() .. "\t" .. (select(2, UnitClass("player")) or "") .. "\t" .. myWholeName(), channel == "WHISPER" and "WHISPER" or nil, channel == "WHISPER" and full or nil)
     elseif kind == "VR" then
-        local _, ver, packs, class = strsplit("\t", msg)
+        local _, ver, packs, class, who = strsplit("\t", msg)
+        if who and trim(who) ~= "" and sameChar(who, full) then
+            full = trim(who)
+            sender = charKey(full)
+        end
         local p = {}
         for pair in (packs or ""):gmatch("[^;]+") do
             local k, v = pair:match("^([^=]+)=(.*)$")
@@ -131,8 +186,8 @@ end)
 
 function RL:CheckVersions()
     wipe(self.versions)
-    local me = charKey(UnitName("player"))
-    self.versions[me] = { fc = tostring(FojjiCore_Version or "?"), packs = {}, t = GetTime(), class = select(2, UnitClass("player")) }
+    local me = charKey(myWholeName())
+    self.versions[me] = { fc = tostring(FojjiCore_Version or "?"), packs = {}, t = GetTime(), full = me, class = select(2, UnitClass("player")) }
     for pair in myPacks():gmatch("[^;]+") do
         local k, v = pair:match("^([^=]+)=(.*)$")
         if k then self.versions[me].packs[k] = v end
@@ -149,7 +204,7 @@ local convertToRaid = (C_PartyInfo and C_PartyInfo.ConvertToRaid) or ConvertToRa
 local function invite(name)
     if not name or name == "" or not inviteUnit then return end
     if UnitInRaid(name) or UnitInParty(name) then return end
-    if db().invite.autoRaid and IsInGroup() and not IsInRaid() and isLeader() and GetNumGroupMembers() >= 4 and convertToRaid then convertToRaid() end
+    if db().invite.autoRaid and IsInGroup() and not IsInRaid() and isLeader() and GetNumGroupMembers() >= 5 and convertToRaid then convertToRaid() end
     pcall(inviteUnit, name)
 end
 
@@ -167,8 +222,8 @@ function RL:InviteNames(names)
     local me = UnitName("player")
     local added = 0
     for _, n in ipairs(names) do
-        n = short(n):match("^(%S+)") or ""
-        if n ~= "" and n ~= me then queue[#queue + 1] = n; added = added + 1 end
+        n = trim(short(n))
+        if n ~= "" and flat(n) ~= flat(me) then queue[#queue + 1] = n; added = added + 1 end
     end
     if added == 0 then say("Nobody to invite.") return end
     say("Inviting " .. added .. " player" .. (added == 1 and "" or "s") .. "...")
@@ -229,6 +284,9 @@ inviteFrame:SetScript("OnEvent", function(_, event, a1, a2)
     local c = db().invite
     if event == "CHAT_MSG_WHISPER" then
         if not c.keywordOn then return end
+        -- "Use Raid Invites" switched off on the Adventuring page: outside a raid the group's own keyword invites answer
+        local V = Addon.Vendor
+        if V and V.UseRaidInvites and not V.UseRaidInvites() and V.KeywordOn and V.KeywordOn() and not IsInRaid() then return end
         local text, sender = readable(a1), readable(a2)
         if not text or not sender then return end
         if IsInGroup() and not canLead() then return end
@@ -247,7 +305,7 @@ inviteFrame:SetScript("OnEvent", function(_, event, a1, a2)
                 Addon.Vendor.AcceptInvite()
             else
                 AcceptGroup()
-                if StaticPopup_Hide then StaticPopup_Hide("PARTY_INVITE") end
+                if StaticPopup_Hide and not (Addon.GamepadUI and Addon.GamepadUI()) then StaticPopup_Hide("PARTY_INVITE") end
             end
         end
     end
@@ -268,7 +326,7 @@ function RL.IsMasterLooter(name)
     local method, partyIndex, raidIndex = getLootMethod()
     if not (method == "master" or (ML_ENUM and method == ML_ENUM)) then return false end
     local current = raidIndex and GetRaidRosterInfo(raidIndex)
-    return current ~= nil and charKey(current):lower() == charKey(name):lower()
+    return current ~= nil and sameChar(current, name)
 end
 
 if SetLootMethod or (P and P.SetLootMethod) then
@@ -294,18 +352,26 @@ function RL:ApplyRoles(manual)
     if not isLeader() then if manual then say("You need to be raid leader.") end return end
     local r = db().roles
     local did = {}
+    -- automatic runs try each role once a minute at most, so a refused call isn't repeated (and announced)
+    -- on every roster change
+    RL.tried = RL.tried or {}
+    local function fresh(k)
+        if manual then return true end
+        if GetTime() - (RL.tried[k] or -999) < 60 then return false end
+        RL.tried[k] = GetTime()
+        return true
+    end
     if r.promoteOn or manual then
         for _, n in ipairs(resolveList(r.promote)) do
             local u, name = rosterUnitByName(n)
-            if u and not UnitIsGroupAssistant(u) and not UnitIsGroupLeader(u) then PromoteToAssistant(u); did[#did + 1] = name .. " assist" end
+            if u and not UnitIsGroupAssistant(u) and not UnitIsGroupLeader(u) and fresh("as" .. name) then PromoteToAssistant(u); did[#did + 1] = name .. " assist" end
         end
     end
     if (r.tanksOn or manual) and SetPartyAssignment then
         for _, n in ipairs(resolveList(r.tanks)) do
             local u, name = rosterUnitByName(n)
-            if u and not (GetPartyAssignment and GetPartyAssignment("MAINTANK", u)) then
-                pcall(SetPartyAssignment, "MAINTANK", u)
-                did[#did + 1] = name .. " main tank"
+            if u and not (GetPartyAssignment and GetPartyAssignment("MAINTANK", u)) and fresh("mt" .. name) then
+                if pcall(SetPartyAssignment, "MAINTANK", u) then did[#did + 1] = name .. " main tank" end
             end
         end
     end
@@ -320,7 +386,7 @@ function RL:ApplyRoles(manual)
         elseif not RL.SetMasterLooter then
             if manual then say("Master looter: this game client has no way to set the loot method.") end
         elseif RL.IsMasterLooter(master) then
-        elseif RL.SetMasterLooter(master) then
+        elseif fresh("ml" .. master) and RL.SetMasterLooter(master) then
             did[#did + 1] = master .. " master looter"
             C_Timer.After(1, function() RL.SetThreshold(r.threshold) end)
         elseif manual then
@@ -336,7 +402,10 @@ rolesFrame:SetScript("OnEvent", function()
     local r = db().roles
     if not (r.promoteOn or r.tanksOn or r.mlOn) or InCombatLockdown() then return end
     if rolesFrame.t then rolesFrame.t:Cancel() end
-    rolesFrame.t = C_Timer.NewTimer(1.5, function() rolesFrame.t = nil; RL:ApplyRoles(false) end)
+    rolesFrame.t = C_Timer.NewTimer(1.5, function()
+        rolesFrame.t = nil
+        if not InCombatLockdown() then RL:ApplyRoles(false) end
+    end)
 end)
 
 local logFrame = CreateFrame("Frame")
@@ -360,71 +429,287 @@ logFrame:SetScript("OnEvent", function()
     end)
 end)
 
-local function currentSession()
-    local name, kind = GetInstanceInfo()
-    if kind ~= "raid" or not IsInRaid() then return nil end
+if Addon.IsForever then
+    local ONYXIA, NECK = 249, 16309
+    local check, lastReply
+    local function blocked()
+        return InCombatLockdown() or (C_ChatInfo and C_ChatInfo.InChatMessagingLockdown and C_ChatInfo.InChatMessagingLockdown())
+            or (FojjiCore.Messages and FojjiCore.Messages.InBattleground and FojjiCore.Messages.InBattleground())
+    end
+    local function neckStatus()
+        local equipped = C_Item and C_Item.IsEquippedItem or IsEquippedItem
+        if equipped then
+            local ok, worn = pcall(equipped, NECK)
+            if not ok or (issecretvalue and issecretvalue(worn)) then return end
+            if worn then return "Y" end
+        end
+        local count = C_Item and C_Item.GetItemCount or GetItemCount
+        if not count then return end
+        local ok, n = pcall(count, NECK, false, false, false, false)
+        if ok and type(readable(n)) == "number" and n >= 0 then return n > 0 and "Y" or "N" end
+    end
+    local function fromLeader(sender)
+        if not IsInRaid() or readable(isLeader()) then return false end
+        local key = flat(sender)
+        for i = 1, GetNumGroupMembers() do
+            local name, rank = GetRaidRosterInfo(i)
+            if readable(rank) == 2 then
+                return type(readable(name)) == "string" and flat(name) == key
+            end
+        end
+        return false
+    end
+    local function report(label, colour, names)
+        if #names == 0 then return end
+        table.sort(names)
+        local title = colour .. Addon.Tr(label) .. " (" .. #names .. ")|r  "
+        local line = ""
+        for _, name in ipairs(names) do
+            if #line + #name > 180 then say(title .. line); line = "" end
+            line = line == "" and name or (line .. ", " .. name)
+        end
+        say(title .. line)
+    end
+    local function finishCheck()
+        local poll = check
+        check = nil
+        if not (IsInRaid() and readable(isLeader())) then return end
+        if blocked() then say("Amulet checks are unavailable in combat or while chat is locked.") return end
+        local total = GetNumGroupMembers()
+        local has, missing, silent, offline = {}, {}, {}, {}
+        for i = 1, total do
+            local name, _, _, _, _, _, _, online = GetRaidRosterInfo(i)
+            if type(readable(name)) == "string" and name ~= "" then
+                local answer = poll.answers[flat(name)]
+                local list = silent
+                if readable(online) == false then list = offline
+                elseif answer == "Y" then list = has
+                elseif answer == "N" then list = missing end
+                list[#list + 1] = short(name)
+            end
+        end
+        say(Addon.Tr("Drakefire Amulet   %d/%d confirmed"):format(#has, total))
+        if #has < total then report("Has amulet", "|cff44ff88", has) end
+        report("Offline", "|cffaaaaaa", offline)
+        report("No reply", "|cffffcc44", silent)
+        report("Missing", "|cffff5555", missing)
+    end
+    function RL:CheckOnyxia()
+        if not (IsInRaid() and readable(isLeader())) then say("Only the raid leader can check amulets.") return end
+        if check then say("Amulet check already in progress.") return end
+        if blocked() then say("Amulet checks are unavailable in combat or while chat is locked.") return end
+        local id = tostring(math.floor(GetTime() * 1000))
+        local answers = {}
+        for i = 1, GetNumGroupMembers() do
+            local name = readable(GetRaidRosterInfo(i))
+            if type(name) == "string" and name ~= "" then
+                local me = readable(UnitIsUnit("raid" .. i, "player"))
+                answers[flat(name)] = me and (neckStatus() or "?") or "-"
+            end
+        end
+        check = { id = id, answers = answers }
+        if not sendMsg("NQ\t" .. id, "RAID") then
+            check = nil
+            say("Could not send the amulet check.")
+            return
+        end
+        say("Checking Drakefire Amulets...")
+        C_Timer.After(5, finishCheck)
+    end
+    function RL.NeckMessage(kind, msg, channel, sender)
+        if #msg > 22 or sender == "" then return end
+        if kind == "NR" then
+            if not check or channel ~= "WHISPER" then return end
+            local id, status = msg:match("^NR\t(%d+)\t([YN])$")
+            if id ~= check.id then return end
+            local key = flat(sender)
+            if check.answers[key] == "-" then check.answers[key] = status end
+            return
+        end
+        if channel ~= "RAID" or (lastReply and GetTime() - lastReply < 3) then return end
+        local id = msg:match("^NQ\t(%d+)$")
+        if not id or blocked() or db().replyAmulet == false or not fromLeader(sender) then return end
+        lastReply = GetTime()
+        C_Timer.After(0.15 + math.random() * 0.85, function()
+            if blocked() or db().replyAmulet == false or not fromLeader(sender) then return end
+            local status = neckStatus()
+            if status then sendMsg("NR\t" .. id .. "\t" .. status, "WHISPER", sender) end
+        end)
+    end
+
+    local box, timer, asked
+    local function inOnyxia()
+        local name, kind, _, _, _, _, _, id = GetInstanceInfo()
+        if kind ~= "raid" then return false end
+        return readable(id) == ONYXIA or readable(name) == "Onyxia's Lair"
+    end
+    local function hide()
+        if timer then timer:Cancel(); timer = nil end
+        if box then box:Hide() end
+    end
+    local function ask()
+        hide()
+        if not (IsInRaid() and isLeader()) then return end
+        if C_ChatInfo and C_ChatInfo.InChatMessagingLockdown and C_ChatInfo.InChatMessagingLockdown() then
+            say("Chat is locked right now, so the raid was not asked.")
+            return
+        end
+        local _, link = (C_Item and C_Item.GetItemInfo or GetItemInfo)(NECK)
+        local send = C_ChatInfo and C_ChatInfo.SendChatMessage or SendChatMessage
+        send("Onyxia's Lair: do you have your " .. (link or "Drakefire Amulet") .. " on you? You need it to get in.", "RAID_WARNING")
+    end
+    local function show()
+        kit()
+        if not box then
+            box = CreateFrame("Frame", "FojjiCoreNeckAsk", UIParent)
+            box:SetFrameStrata("DIALOG")
+            box:SetPoint("TOP", 0, -150)
+            box:EnableMouse(true)
+            K.Surface(box, "frame", 0.98, "accent", 0.85)
+            box.title = K.T(box, 14, "white")
+            box.title:SetPoint("TOPLEFT", 14, -12)
+            box.title:SetText("Onyxia's Lair")
+            box.ask = K.Button(box, "Ask the raid for Drakefire Amulets", 240, 26, "primary")
+            box.ask:SetPoint("TOPLEFT", 14, -38)
+            box.ask:SetScript("OnClick", ask)
+            box.close = K.Button(box, "Close", 70, 26)
+            box.close:SetPoint("LEFT", box.ask, "RIGHT", 6, 0)
+            box.close:SetScript("OnClick", hide)
+        end
+        for _, b in ipairs({ box.ask, box.close }) do
+            local w = b.label.GetUnboundedStringWidth and b.label:GetUnboundedStringWidth() or b.label:GetStringWidth() or 0
+            if w > 0 then b:SetWidth(math.ceil(w) + 28) end
+        end
+        box:SetSize(14 + box.ask:GetWidth() + 6 + box.close:GetWidth() + 14, 76)
+        box:Show()
+    end
+    local neckFrame = CreateFrame("Frame")
+    neckFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+    neckFrame:SetScript("OnEvent", function(_, _, _, reloading)
+        if reloading then return end
+        C_Timer.After(1.5, function()
+            if not inOnyxia() then
+                asked = nil
+                hide()
+                return
+            end
+            if asked or not (IsInRaid() and isLeader()) then return end
+            asked = true
+            if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, NECK) end
+            hide()
+            show()
+            timer = C_Timer.NewTimer(10, function() timer = nil; if box then box:Hide() end end)
+        end)
+    end)
+end
+
+local function currentSession(name)
     local sessions = db().attendance.sessions
     local today = date("%Y-%m-%d")
-    local last = sessions[#sessions]
-    if last and last.date == today and last.instance == name then return last end
+    for i = #sessions, 1, -1 do
+        local s = sessions[i]
+        if s.date == today and s.instance == name then return s end
+    end
     local s = { date = today, instance = name, start = time(), members = {}, bosses = {} }
     sessions[#sessions + 1] = s
+    while #sessions > 60 do table.remove(sessions, 1) end
     return s
 end
 
-local function rosterSnapshot()
-    local m = {}
-    for i = 1, GetNumGroupMembers() do
-        local name, _, _, _, _, class, _, online = GetRaidRosterInfo(i)
-        if name and online then m[short(name)] = class end
-    end
-    return m
-end
-
-RL.lastBoss = nil
 local attFrame = CreateFrame("Frame")
-attFrame:RegisterEvent("ENCOUNTER_START")
 attFrame:RegisterEvent("ENCOUNTER_END")
 attFrame:SetScript("OnEvent", function(_, event, encounterID, encounterName, _, _, success)
-    local s = currentSession()
-    if not s then return end
-    local snap = rosterSnapshot()
-    for n, c in pairs(snap) do s.members[n] = c end
-    if event == "ENCOUNTER_END" then
-        local list = {}
-        for n in pairs(snap) do list[#list + 1] = n end
-        table.sort(list)
-        s.bosses[#s.bosses + 1] = { name = readable(encounterName) or ("Encounter " .. tostring(encounterID)), kill = success == 1, t = time(), members = list }
-        if success == 1 then RL.lastBoss = { name = readable(encounterName), t = GetTime() } end
-        changed("attendance")
+    success = readable(success)
+    if event ~= "ENCOUNTER_END" or (success ~= 1 and success ~= true) or not IsInRaid() then return end
+    local instance, kind = GetInstanceInfo()
+    instance = readable(instance)
+    if readable(kind) ~= "raid" or not instance then return end
+    local name = readable(encounterName)
+    RL.lastBoss = { name = name, t = GetTime() }
+    local session, list = nil, {}
+    for i = 1, GetNumGroupMembers() do
+        local player, _, _, _, _, class, _, online = GetRaidRosterInfo(i)
+        player = readable(player)
+        if readable(online) and type(player) == "string" and player ~= "" then
+            session = session or currentSession(instance)
+            local key = short(player)
+            session.members[key] = readable(class) or session.members[key] or ""
+            list[#list + 1] = key
+        end
     end
+    if not session then return end
+    session.bosses[#session.bosses + 1] = {
+        name = name or ("Encounter " .. tostring(readable(encounterID) or "?")), kill = true, t = time(), members = list,
+    }
+    changed("attendance")
 end)
 
-function RL:Sessions() return db().attendance.sessions end
-
-function RL:AttendanceTable(days)
+-- Older nights include wipes. Only the boss rosters tell us who was there for a kill.
+function RL:Sessions(days)
     local cutoff = days and (time() - days * 86400) or 0
-    local total, seen, class = 0, {}, {}
-    for _, s in ipairs(self:Sessions()) do
+    local nights = {}
+    for index, s in ipairs(db().attendance.sessions) do
         if (s.start or 0) >= cutoff then
-            total = total + 1
-            for n, c in pairs(s.members) do seen[n] = (seen[n] or 0) + 1; class[n] = c end
+            local night = { date = s.date, instance = s.instance, start = s.start, source = s, index = index,
+                members = {}, bosses = {}, players = 0 }
+            for _, boss in ipairs(s.bosses or {}) do
+                if boss.kill == true or boss.kill == 1 then
+                    night.bosses[#night.bosses + 1] = boss
+                    for _, player in ipairs(boss.members or {}) do
+                        if not night.members[player] then
+                            night.members[player] = s.members and s.members[player] or ""
+                            night.players = night.players + 1
+                        end
+                    end
+                end
+            end
+            if #night.bosses > 0 then nights[#nights + 1] = night end
+        end
+    end
+    return nights
+end
+
+function RL:AttendanceTable(days, selected, boss)
+    local nights = self:Sessions(days)
+    local total, seen, class, current = #nights, {}, {}
+    for _, night in ipairs(nights) do
+        if night.source == selected then current = night break end
+    end
+    if current then
+        total = #current.bosses
+        class = current.members
+        for _, kill in ipairs(current.bosses) do
+            for _, n in ipairs(kill.members or {}) do seen[n] = (seen[n] or 0) + 1 end
+        end
+        if boss then
+            local roster = {}
+            for _, n in ipairs(boss.members or {}) do roster[n] = seen[n] end
+            seen = roster
+        end
+    else
+        for _, night in ipairs(nights) do
+            for n, c in pairs(night.members) do seen[n] = (seen[n] or 0) + 1; class[n] = c end
         end
     end
     local rows = {}
-    for n, c in pairs(seen) do rows[#rows + 1] = { name = n, class = class[n], count = c, pct = total > 0 and math.floor(c / total * 100 + 0.5) or 0 } end
+    for n, count in pairs(seen) do
+        rows[#rows + 1] = { name = n, class = class[n], count = count, pct = math.floor(count / total * 100 + 0.5) }
+    end
     table.sort(rows, function(a, b) if a.count ~= b.count then return a.count > b.count end return a.name < b.name end)
-    return rows, total
+    return rows, total, nights, current
 end
 
-function RL:AttendanceCSV(days)
-    local rows, total = self:AttendanceTable(days)
-    local out = { "name,class,raids,of,percent" }
+function RL:AttendanceCSV(days, selected, boss)
+    local rows, total, _, current = self:AttendanceTable(days, selected, boss)
+    local out = { current and "name,class,kills,of,percent" or "name,class,raids,of,percent" }
     for _, r in ipairs(rows) do out[#out + 1] = ("%s,%s,%d,%d,%d"):format(r.name, r.class or "", r.count, total, r.pct) end
     return table.concat(out, "\n")
 end
 
-function RL:DeleteSession(i) table.remove(db().attendance.sessions, i); changed("attendance") end
+function RL:DeleteSession(i)
+    local night = self:Sessions()[i]
+    if night then table.remove(db().attendance.sessions, night.index); changed("attendance") end
+end
 
 local function patternFrom(fmt)
     if not fmt then return nil end
@@ -492,7 +777,8 @@ end
 function RL:ClearLoot() wipe(db().loot.list); changed("loot") end
 
 function RL.Slash(cmd, rest)
-    if cmd == "versions" then RL:CheckVersions(); FojjiCore:ToggleOptions("raidlead"); if Addon.RaidLeadPage then Addon.RaidLeadPage.SelectView("versions") end return true end
+    if cmd == "onyxia" and RL.CheckOnyxia then RL:CheckOnyxia() return true end
+    if cmd == "raidversions" then RL:CheckVersions(); FojjiCore:ToggleOptions("raidlead"); if Addon.RaidLeadPage then Addon.RaidLeadPage.SelectView("versions") end return true end
     if cmd == "raiddata" and Addon.RaidData then FojjiCore:ToggleOptions("assignments"); if Addon.AssignmentsPage then Addon.AssignmentsPage.SelectView("raiddata") end return true end
     if cmd == "roles" then RL:ApplyRoles(true) return true end
     if cmd == "invite" then
@@ -508,18 +794,21 @@ local function classColor(class)
     return "|cffd8dbe0"
 end
 
-local function Table(card, columns)
+local function Table(card, columns, onClick)
+    local height = onClick and 26 or 20
     local t = CreateFrame("Frame")
     t.cols, t.rows = columns, {}
     t.head = {}
     local function cell(parent, i, size, color)
         local fs = K.T(parent, size, color)
         fs:SetJustifyH(columns[i].align or "LEFT")
+        if columns[i].wrap then fs:SetWordWrap(true) end
         return fs
     end
     for i in ipairs(columns) do t.head[i] = cell(t, i, 11, "dim"); t.head[i]:SetText(columns[i].title) end
     function t:Layout()
         local w = self:GetWidth() or 500
+        if w < 100 then w = 500 end
         local x = 0
         for i, c in ipairs(self.cols) do
             local cw = c.w <= 1 and w * c.w or c.w
@@ -533,13 +822,26 @@ local function Table(card, columns)
             fs:SetWidth(c.cw - 6)
         end
         for i, fs in ipairs(self.head) do place(fs, i, 0) end
-        for r, row in ipairs(self.rows) do
-            for i, fs in ipairs(row) do place(fs, i, -20 - (r - 1) * 20) end
+        local y = -17
+        for r = 1, self.count or 0 do
+            local row, h = self.rows[r], height
+            for i, fs in ipairs(row) do
+                place(fs, i, y - (height - 14) / 2)
+                if self.cols[i].wrap and not row.span then
+                    h = math.max(h, math.ceil(fs:GetStringHeight() or 0) + height - 14)
+                end
+            end
             if row.span then row[1]:SetWidth(w - 6) end
             row.bg:ClearAllPoints()
-            row.bg:SetPoint("TOPLEFT", -4, -17 - (r - 1) * 20)
+            row.bg:SetPoint("TOPLEFT", -4, y)
             row.bg:SetPoint("RIGHT", 0, 0)
-            row.bg:SetHeight(20)
+            row.bg:SetHeight(h)
+            y = y - h
+        end
+        if self.count and self.h ~= 5 - y then
+            self.h = 5 - y
+            for _, it in ipairs(card.items) do if it.w == self then it.h = self.h end end
+            self:SetHeight(self.h)
         end
     end
     function t:Set(data)
@@ -549,6 +851,16 @@ local function Table(card, columns)
                 row = {}
                 row.bg = self:CreateTexture(nil, "BACKGROUND")
                 row.bg:SetTexture(K.WHITE)
+                if onClick then
+                    local button = CreateFrame("Button", nil, self)
+                    button:SetAllPoints(row.bg)
+                    local hover = K.solid(button:CreateTexture(nil, "HIGHLIGHT"), "accent", 0.14)
+                    hover:SetAllPoints()
+                    local arrow = K.Glyph(button, "icon-chevron-right", 12, "accent")
+                    arrow:SetPoint("RIGHT", -6, 0)
+                    button:SetScript("OnClick", function(b) onClick(b.entry) end)
+                    row.button = button
+                end
                 for i in ipairs(self.cols) do row[i] = cell(self, i, 12, "text") end
                 self.rows[r] = row
             end
@@ -556,14 +868,20 @@ local function Table(card, columns)
             row.bg:Show()
             for i = 1, #self.cols do row[i]:SetText(values[i] or ""); row[i]:Show() end
             row.span = #values == 1
+            if row.button then
+                row.button.entry = values.entry
+                row.button:SetShown(values.entry ~= nil)
+            end
         end
         for r = #data + 1, #self.rows do
             self.rows[r].bg:Hide()
+            if self.rows[r].button then
+                self.rows[r].button.entry = nil
+                self.rows[r].button:Hide()
+            end
             for i = 1, #self.cols do self.rows[r][i]:Hide() end
         end
-        self.h = 22 + #data * 20
-        self:SetHeight(self.h)
-        for _, it in ipairs(card.items) do if it.w == self then it.h = self.h end end
+        self.count = #data
         self:Layout()
     end
     t:SetScript("OnSizeChanged", function(self) self:Layout() end)
@@ -586,6 +904,7 @@ end
 
 local function buttonRow(buttons, note)
     local f = CreateFrame("Frame")
+    if not note then f.flow = buttons end
     local prev
     for _, b in ipairs(buttons) do
         b:SetParent(f)
@@ -675,7 +994,7 @@ function Addon.BuildRaidDataView(frame, UI)
                 field:SetPoint("TOPLEFT", 16, -58); field:SetPoint("BOTTOMRIGHT", -16, 50)
                 local sc = CreateFrame("ScrollFrame", nil, field); sc:SetPoint("TOPLEFT", 6, -6); sc:SetPoint("BOTTOMRIGHT", -6, 6)
                 local eb = CreateFrame("EditBox", nil, sc)
-                eb:SetMultiLine(true); eb:SetAutoFocus(false); eb:SetMaxLetters(0); eb:SetFont(K.FONT, 12, ""); eb:SetWidth(510)
+                eb:SetMultiLine(true); eb:SetAutoFocus(false); eb:SetMaxLetters(0); K.Type(eb, K.Style.type.body); eb:SetWidth(510)
                 eb:SetTextColor(0.95, 0.96, 0.98)
                 sc:SetScrollChild(eb)
                 field:EnableMouse(true); field:SetScript("OnMouseDown", function() eb:SetFocus() end)
@@ -711,7 +1030,7 @@ function Addon.BuildRaidDataView(frame, UI)
             sc:SetPoint("TOPLEFT", 8, -6); sc:SetPoint("BOTTOMRIGHT", -8, 6)
             local eb = CreateFrame("EditBox", nil, sc)
             eb:SetMultiLine(true); eb:SetAutoFocus(false); eb:SetMaxLetters(0)
-            eb:SetFont(K.FONT, 12, ""); eb:SetTextColor(0.95, 0.96, 0.98); eb:SetWidth(500)
+            K.Type(eb, K.Style.type.body); eb:SetTextColor(0.95, 0.96, 0.98); eb:SetWidth(500)
             sc:SetScrollChild(eb)
             sc:SetScript("OnSizeChanged", function(_, w) eb:SetWidth(math.max(100, w)) end)
             b.field:EnableMouse(true); b.field:SetScript("OnMouseDown", function() eb:SetFocus() end)
@@ -794,6 +1113,11 @@ function Addon.CreateRaidLeadPage(page, UI)
         return views[key]
     end
     local function dropdownText(dd, text) dd:SetText(text) end
+    local function gridView(key)
+        local g = K.Grid(tabs.views[key], -44, UI)
+        views[key] = { frame = tabs.views[key], grid = g, refresh = function() g:Refresh() end }
+        return views[key], g
+    end
 
     if Addon.BuildGroupsView then Addon.BuildGroupsView(tabs.views.groups) end
 
@@ -810,22 +1134,43 @@ function Addon.CreateRaidLeadPage(page, UI)
             local vrows = {}
             local names = {}
             for n in pairs(RL.versions) do names[#names + 1] = n end
-            for _, u in ipairs(unitList()) do local n = UnitName(u); if n and not RL.versions[charKey(n)] then names[#names + 1] = charKey(n) end end
+            local unitOf = {}
+            for _, u in ipairs(unitList()) do
+                local n = wholeName(u)
+                if n ~= "" then
+                    local k = charKey(n)
+                    unitOf[k] = u
+                    if not RL.versions[k] then names[#names + 1] = k end
+                end
+            end
             table.sort(names)
+            -- versions compare part by part, so 4.0.62 is newer than 4.0.9
+            local function newer(a, b)
+                local pa, pb = {}, {}
+                for n in tostring(a or "0"):gmatch("%d+") do pa[#pa + 1] = tonumber(n) end
+                for n in tostring(b or "0"):gmatch("%d+") do pb[#pb + 1] = tonumber(n) end
+                for i = 1, math.max(#pa, #pb) do
+                    local x, y = pa[i] or 0, pb[i] or 0
+                    if x ~= y then return x > y end
+                end
+                return false
+            end
             local best = "0"
-            for _, e in pairs(RL.versions) do if (e.fc or "0") > best then best = e.fc end end
+            for _, e in pairs(RL.versions) do if newer(e.fc, best) then best = e.fc end end
             for _, n in ipairs(names) do
                 local e = RL.versions[n]
-                local u = rosterUnitByName(n)
+                local u = unitOf[n] or rosterUnitByName(n)
                 local class = (e and e.class) or (u and select(2, UnitClass(u)))
-                local shown = (e and e.full) or (u and fullName(u)) or n
+                local shown = (e and e.full) or (u and wholeName(u)) or n
                 if e then
                     local packs = {}
-                    for k2, v2 in pairs(e.packs) do packs[#packs + 1] = k2 .. " " .. v2 end
+                    for k2, v2 in pairs(e.packs or {}) do packs[#packs + 1] = k2 .. " " .. v2 end
                     table.sort(packs)
-                    vrows[#vrows + 1] = { classColor(class) .. shown .. "|r", (e.fc == best and "|cff44ff88" or "|cffffaa33") .. e.fc .. "|r", #packs > 0 and table.concat(packs, ",  ") or "|cff8a8f98none|r" }
+                    vrows[#vrows + 1] = { classColor(class) .. shown .. "|r", (e.fc == best and "|cff44ff88" or "|cffffaa33") .. tostring(e.fc or "?") .. "|r", #packs > 0 and table.concat(packs, ",  ") or "|cff8a8f98none|r" }
                 else
-                    vrows[#vrows + 1] = { classColor(class) .. shown .. "|r", RL.versionAsked and "|cffff5555no FojjiCore|r" or "|cff8a8f98-|r", "" }
+                    vrows[#vrows + 1] = { classColor(class) .. shown .. "|r", (u and UnitIsConnected and not UnitIsConnected(u)) and "|cff8a8f98offline|r"
+                        or (RL.versionAsked and (GetTime() - RL.versionAsked < 5 and "|cff8a8f98waiting...|r" or "|cffff5555no FojjiCore|r"))
+                        or "|cff8a8f98-|r", "" }
                 end
             end
             vt:Set(vrows)
@@ -834,8 +1179,9 @@ function Addon.CreateRaidLeadPage(page, UI)
     end
 
     do
-        local v = view("invites")
-        local inv = v.stack:Add(K.Card(v.frame, "Invite"))
+        local v, g = gridView("invites")
+        local V = Addon.Vendor
+        g:Section("Invite")
         local ib1 = K.Button(UIParent, "Invite roster", 130, 26, "primary")
         ib1:SetScript("OnClick", function() RL:InviteRoster() end)
         K.Tip(ib1, "Invite roster", "Everyone on the roster from Raid Data > Roster.")
@@ -848,23 +1194,31 @@ function Addon.CreateRaidLeadPage(page, UI)
         end)
         local ib2 = K.Button(UIParent, "Invite guild", 120, 26)
         ib2:SetScript("OnClick", function() RL:InviteGuild(d.invite.maxRank) end)
-        inv:Add(buttonRow({ ib1, ib2, rankDD }), 26, 12)
+        K.Tip(ib2, "Invite guild", "Everyone online in your guild, up to the rank picked beside it.")
+        do
+            local holder = CreateFrame("Frame")
+            local br = buttonRow({ ib1, ib2, rankDD })
+            br:SetParent(holder)
+            br:SetPoint("LEFT", 2, 0)
+            br:SetSize(460, 28)
+            g:Wide(holder, 36)
+        end
+        g:Toggle("Convert to raid when full", function() return d.invite.autoRaid end, function(val) d.invite.autoRaid = val end)
+        g:Toggle("Accept invites from guild members and friends", function() return d.invite.autoAccept end, function(val) d.invite.autoAccept = val end)
 
-        local kwc = v.stack:Add(K.Card(v.frame, "Keyword invites"))
-        local kwSw = K.SwitchRow(UIParent, "Invite people who whisper a keyword", function(val) d.invite.keywordOn = val end)
-        kwc:Add(kwSw, 24, 6)
-        local kw = inputRow("Keywords (comma separated)", d.invite.keywords, function(val) d.invite.keywords = val end, 260)
-        kwc:Add(kw, 47, 6)
-        local goSw = K.SwitchRow(UIParent, "Guild members only", function(val) d.invite.guildOnly = val end)
-        kwc:Add(goSw, 24, 6)
+        g:Section("Keyword invites")
+        g:Toggle("Invite people who whisper a keyword", function() return d.invite.keywordOn end, function(val) d.invite.keywordOn = val end,
+            "Works in a party or a raid, while you lead or assist.")
+        if g.Gate then g:Gate() end
+        g:Toggle("Guild members only", function() return d.invite.guildOnly end, function(val) d.invite.guildOnly = val end)
+        g:Column()
+        g:Input("Keywords (comma separated)", function() return d.invite.keywords end, function(val) d.invite.keywords = val end, 200)
 
-        v.refresh = function()
+        local paintRank = function()
             local ranks = RL:GuildRanks()
             dropdownText(rankDD, #ranks > 0 and ("Up to " .. (ranks[d.invite.maxRank] or ranks[#ranks])) or "No guild")
-            kwSw:SetValue(d.invite.keywordOn); goSw:SetValue(d.invite.guildOnly)
-            kw.w:SetValue(d.invite.keywords)
-            v.stack:Layout()
         end
+        g.refresh[#g.refresh + 1] = paintRank
     end
 
     do
@@ -893,7 +1247,7 @@ function Addon.CreateRaidLeadPage(page, UI)
         local now = K.Button(UIParent, "Set roles now", 130, 26, "primary", "icon-check")
         now:SetScript("OnClick", function() RL:ApplyRoles(true) end)
         local thCap = K.Caption(UIParent, "Loot threshold")
-        local row = buttonRow({ now, thDD })
+        local row = buttonRow({ now, thDD }); row.flow = nil
         thCap:SetParent(row); thCap:ClearAllPoints(); thCap:SetPoint("RIGHT", thDD, "LEFT", -8, 0)
         thDD:ClearAllPoints(); thDD:SetPoint("LEFT", now, "RIGHT", 120, 0)
         roles:Add(row, 28, 8)
@@ -908,49 +1262,96 @@ function Addon.CreateRaidLeadPage(page, UI)
 
     do
         local v = view("attendance")
-        local days = 30
-        local sum = v.stack:Add(wide(K.Card(v.frame, "Attendance", "Recorded on every boss pull in a raid.")))
+        local days, offset, limit = 30, 0, 6
+        local selected, boss, current, previousScroll
+        local hint = "Only boss kills count towards attendance."
+        local sum = v.stack:Add(wide(K.Card(v.frame, "Attendance", hint)))
+        local function range() if days > 0 then return days end end
+        local function rangeName(n) return n == 0 and "All time" or ("Last " .. n .. " days") end
         local rangeDD = K.Dropdown(UIParent, 140, function(self)
             local entries = {}
             for _, dd in ipairs({ 7, 14, 30, 90, 0 }) do
-                entries[#entries + 1] = { text = dd == 0 and "All time" or ("Last " .. dd .. " days"), checked = days == dd, onClick = function() days = dd; v.refresh() end }
+                entries[#entries + 1] = { text = rangeName(dd), checked = days == dd,
+                    onClick = function() days, offset = dd, 0; v.refresh() end }
+            end
+            K.openMenu(self, entries)
+        end)
+        local function selectNight(source)
+            if source then previousScroll = v.stack.scroll:GetVerticalScroll() end
+            selected, boss = source, nil
+            v.refresh()
+            v.stack.scroll:SetVerticalScroll(source and 0 or previousScroll or 0)
+        end
+        local back = K.Button(UIParent, "All raids", 142, 26, nil, "icon-chevron-left")
+        back:SetScript("OnClick", function() selectNight(nil) end)
+        local function bossLabel(b)
+            if not b then return "All bosses" end
+            return (b.name or "?") .. (b.t and ("  " .. date("%H:%M", b.t)) or "")
+        end
+        local bossDD = K.Dropdown(UIParent, 260, function(self)
+            if not current then return end
+            local entries = { { text = "All bosses", checked = not boss, onClick = function() boss = nil; v.refresh() end } }
+            for _, b in ipairs(current.bosses) do
+                entries[#entries + 1] = { text = bossLabel(b), checked = b == boss, onClick = function() boss = b; v.refresh() end }
             end
             K.openMenu(self, entries)
         end)
         local exp = K.Button(UIParent, "Export CSV", 120, 26, nil, "icon-export")
-        exp:SetScript("OnClick", function() K.CopyBox("Attendance", RL:AttendanceCSV(days > 0 and days or nil), "Paste into a spreadsheet.", true) end)
-        sum:Add(buttonRow({ rangeDD, exp }), 28, 10)
-        local at = Table(sum, { { title = "Player", w = 0.40 }, { title = "Raids", w = 0.30 }, { title = "Attendance", w = 0.30 } })
+        exp:SetScript("OnClick", function()
+            K.CopyBox("Attendance", RL:AttendanceCSV(range(), selected, boss), "Paste into a spreadsheet.", true)
+        end)
+        sum:Add(buttonRow({ back, rangeDD, bossDD, exp }), 28, 10)
+        local st = Table(sum, { { title = "Date", w = 0.22 }, { title = "Raid", w = 0.40, wrap = true },
+            { title = "Boss kills", w = 0.20 }, { title = "Players", w = 0.18 } }, selectNight)
+        sum:Add(st, 22, 6)
+        local newer = K.Button(UIParent, "Newer", 104, 24, nil, "icon-chevron-left")
+        local older = K.Button(UIParent, "Older", 104, 24, nil, "icon-chevron-right")
+        newer:SetScript("OnClick", function() offset = offset - limit; v.refresh() end)
+        older:SetScript("OnClick", function() offset = offset + limit; v.refresh() end)
+        local pager = sum:Add(buttonRow({ newer, older }), 26, 8)
+        local at = Table(sum, { { title = "Player", w = 0.50, wrap = true }, { title = "Raids", w = 0.25 },
+            { title = "Attendance", w = 0.25, align = "RIGHT" } })
         sum:Add(at, 22, 4)
 
-        local nightsCap = CreateFrame("Frame")
-        nightsCap.t = K.T(nightsCap, 11, "accent")
-        nightsCap.t:SetPoint("BOTTOMLEFT", 0, 0)
-        nightsCap.t:SetText("RECENT RAID NIGHTS")
-        sum:Add(nightsCap, 22, 6)
-        local st = Table(sum, { { title = "Date", w = 0.22 }, { title = "Raid", w = 0.38 }, { title = "Bosses", w = 0.22 }, { title = "Players", w = 0.18 } })
-        sum:Add(st, 22, 4)
-
         v.refresh = function()
-            dropdownText(rangeDD, days == 0 and "All time" or ("Last " .. days .. " days"))
-            local rows, total = RL:AttendanceTable(days > 0 and days or nil)
+            local rows, total, nights, night = RL:AttendanceTable(range(), selected, boss)
+            current = night
+            if not current then selected, boss = nil, nil end
+            local detail = current ~= nil
+            rangeDD:SetShown(not detail)
+            back:SetShown(detail)
+            bossDD:SetShown(detail)
+            st:SetShown(not detail)
+            pager:SetShown(not detail and #nights > limit)
+            at.head[2]:SetText(detail and "Boss kills" or "Raids")
+            if detail then
+                sum.title:SetText((current.instance or "?") .. "   " .. (current.date or ""))
+                sum.desc:SetText(Addon.Tr("Players") .. "  " .. #rows .. "     " .. Addon.Tr("Boss kills") .. "  " .. total)
+                local label = bossLabel(boss)
+                bossDD:SetWidth(math.max(220, math.ceil(K.TextWidth(label, K.Style.type.body)) + 44))
+                bossDD:SetText(label)
+            else
+                sum.title:SetText("Attendance")
+                sum.desc:SetText(hint)
+                rangeDD:SetText(rangeName(days))
+                offset = math.max(0, math.min(offset, math.floor((#nights - 1) / limit) * limit))
+                newer:SetEnabled(offset > 0)
+                older:SetEnabled(offset + limit < #nights)
+                local data = {}
+                for i = #nights - offset, math.max(1, #nights - offset - limit + 1), -1 do
+                    local s = nights[i]
+                    data[#data + 1] = { s.date, s.instance or "?", tostring(#s.bosses), tostring(s.players), entry = s.source }
+                end
+                if #data == 0 then data[1] = { "|cff8a8f98No boss kills in this period.|r" } end
+                st:Set(data)
+            end
             local data = {}
             for _, r in ipairs(rows) do
-                data[#data + 1] = { classColor(r.class) .. r.name .. "|r", r.count .. " / " .. total, (r.pct >= 75 and "|cff44ff88" or (r.pct >= 50 and "|cffffcc44" or "|cffff5555")) .. r.pct .. "%|r" }
+                local color = r.pct >= 75 and "|cff44ff88" or (r.pct >= 50 and "|cffffcc44" or "|cffff5555")
+                data[#data + 1] = { classColor(r.class) .. r.name .. "|r", r.count .. " / " .. total, color .. r.pct .. "%|r" }
             end
-            if #data == 0 then data[1] = { "|cff8a8f98Nothing recorded yet.|r" } end
-            at:Set(data)
-            local sdata = {}
-            local list = RL:Sessions()
-            for i = #list, math.max(1, #list - 7), -1 do
-                local s = list[i]
-                local kills, n = 0, 0
-                for _, b in ipairs(s.bosses) do if b.kill then kills = kills + 1 end end
-                for _ in pairs(s.members) do n = n + 1 end
-                sdata[#sdata + 1] = { s.date, s.instance or "?", kills .. " killed / " .. #s.bosses .. " pulls", tostring(n) }
-            end
-            if #sdata == 0 then sdata[1] = { "|cff8a8f98Nothing recorded yet.|r" } end
-            st:Set(sdata)
+            at:SetShown(#data > 0)
+            if #data > 0 then at:Set(data) end
             v.stack:Layout()
         end
     end
@@ -1003,50 +1404,26 @@ function Addon.CreateRaidLeadPage(page, UI)
     end
 
     do
-        local v = view("general")
+        local v, g = gridView("general")
         local GS = Addon.GroupSetups
-        local ui = v.stack:Add(K.Card(v.frame, "Raid button"))
-        local btnSw = K.SwitchRow(UIParent, "Show the FojjiCore raid button", function(val) if GS then GS:SetShowButton(val) end end)
-        ui:Add(btnSw, 24, 6)
-        local leadSw = K.SwitchRow(UIParent, "Only when you're raid leader or assistant", function(val) if GS then GS:SetButtonLeadOnly(val) end end)
-        ui:Add(leadSw, 24, 8)
-        local function dirLabel()
-            local cur = GS and GS:GetDirection() or "auto"
-            for _, dd in ipairs(GS and GS.DIRECTIONS or {}) do if dd[1] == cur then return dd[2] end end
-            return "Auto"
+        if GS then
+            g:Section("Raid button")
+            g:Toggle("Show the FojjiCore raid button", function() return GS:GetShowButton() end, function(val) GS:SetShowButton(val) end)
+            g:Toggle("Only when I'm raid leader or assistant", function() return GS:GetButtonLeadOnly() end, function(val) GS:SetButtonLeadOnly(val) end)
+            g:Column()
+            local dirs = {}
+            for _, dd in ipairs(GS.DIRECTIONS or {}) do dirs[#dirs + 1] = { dd[1], dd[1] == "auto" and "Auto (away from the edge)" or dd[2] } end
+            g:Choice("Menu opens", dirs, function() return GS:GetDirection() end, function(k) GS:SetDirection(k) end, 200)
+            g:Button("Button position", "Reset position", function() GS:ResetButton() end, 140)
         end
-        local dirDD = K.Dropdown(UIParent, 140, function(self)
-            local e = {}
-            for _, dd in ipairs(GS.DIRECTIONS) do
-                e[#e + 1] = { text = dd[1] == "auto" and "Auto (away from the edge)" or dd[2], checked = GS:GetDirection() == dd[1], onClick = function() GS:SetDirection(dd[1]); v.refresh() end }
-            end
-            K.openMenu(self, e)
-        end)
-        local reset = K.Button(UIParent, "Reset position", 130, 28)
-        reset:SetScript("OnClick", function() GS:ResetButton() end)
-        local dirCap = K.Caption(UIParent, "Menu opens")
-        local dirRow = buttonRow({ dirDD, reset })
-        dirCap:SetParent(dirRow); dirCap:ClearAllPoints(); dirCap:SetPoint("LEFT", 0, 0)
-        dirDD:ClearAllPoints(); dirDD:SetPoint("LEFT", 90, 0)
-        ui:Add(dirRow, 28, 8)
-        local log = v.stack:Add(K.Card(v.frame, "Combat logging"))
-        local lr = K.SwitchRow(UIParent, "Log in raids", function(val) d.log.raids = val end)
-        log:Add(lr, 24, 6)
-        local ld = K.SwitchRow(UIParent, "Log in dungeons", function(val) d.log.dungeons = val end)
-        log:Add(ld, 24, 6)
-        local grp = v.stack:Add(K.Card(v.frame, "Group"))
-        local accSw = K.SwitchRow(UIParent, "Accept invites from guild members and friends", function(val) d.invite.autoAccept = val end)
-        grp:Add(accSw, 24, 6)
-        local raidSw = K.SwitchRow(UIParent, "Convert to a raid when the party fills", function(val) d.invite.autoRaid = val end)
-        grp:Add(raidSw, 24, 6)
-        v.refresh = function()
-            btnSw:SetValue(GS and GS:GetShowButton())
-            leadSw:SetValue(GS and GS:GetButtonLeadOnly())
-            dirDD:SetText(dirLabel())
-            lr:SetValue(d.log.raids); ld:SetValue(d.log.dungeons)
-            accSw:SetValue(d.invite.autoAccept); raidSw:SetValue(d.invite.autoRaid)
-            v.stack:Layout()
+        if RL.CheckOnyxia then
+            g:Section("Onyxia's Lair")
+            g:Toggle("Reply to amulet checks", function() return d.replyAmulet ~= false end, function(val) d.replyAmulet = val end)
         end
+        g:Section("Combat logging")
+        g:Toggle("Log in raids", function() return d.log.raids end, function(val) d.log.raids = val end)
+        g:Column()
+        g:Toggle("Log in dungeons", function() return d.log.dungeons end, function(val) d.log.dungeons = val end)
     end
 
     RL:OnChange(function(what)
@@ -1058,7 +1435,13 @@ function Addon.CreateRaidLeadPage(page, UI)
     page:HookScript("OnShow", function()
         K.repaint()
         tabs:Select(tabs.current)
-        if not ticker then ticker = C_Timer.NewTicker(2, function() if page:IsVisible() and tabs.current == "versions" and views.versions then views.versions.refresh() end end) end
+    end)
+    local versions = views.versions
+    versions.frame:HookScript("OnShow", function()
+        if not ticker then ticker = C_Timer.NewTicker(2, versions.refresh) end
+    end)
+    versions.frame:HookScript("OnHide", function()
+        if ticker then ticker:Cancel() ticker = nil end
     end)
     page.SelectView = function(key) if key == "check" then key = "versions" end tabs:Select(key) end
     Addon.RaidLeadPage = page

@@ -1,3 +1,4 @@
+local _, Addon = ...
 if WOW_PROJECT_ID == WOW_PROJECT_MAINLINE then return end
 
 local isDBMLoaded = C_AddOns.IsAddOnLoaded("DBM-Core")
@@ -30,13 +31,13 @@ SlashCmdList["FOJJIRANGE"] = function(msg)
             lastRangeValue = nil
             sendRangeEvent()
         else
-            print("Please input a valid range value or use '/range cancel' to cancel an active display.")
+            Addon.Print("Please input a valid range value or use '/range cancel' to cancel an active display.")
         end
     elseif input == "cancel" then
         lastRangeValue = nil
         sendRangeEvent()
     else
-        print("Invalid command. Use '/range X' where X is a number, or '/range cancel'.")
+        Addon.Print("Invalid command. Use '/range X' where X is a number, or '/range cancel'.")
     end
 end
 

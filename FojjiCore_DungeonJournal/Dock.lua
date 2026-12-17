@@ -1,5 +1,5 @@
 local Addon = FojjiCoreNS
-if not (Addon and Addon.IsForever) then return end
+if not (Addon and Addon.IsForever and Addon.ForeverModules ~= false) then return end
 local FDJ = Addon.DJ
 
 local Kit = FDJ.Kit
@@ -51,14 +51,16 @@ local function anchor()
         tab:SetPoint("TOPLEFT", WorldMapFrame, "TOPRIGHT", 1, -66)
     end
     tab:SetShown(FDJ:Option("dock") and not panel:IsShown())
+    FDJ.InstanceMap.SetDockInset(inside and panel:IsShown() and WIDTH or 0)
 end
 
 local function paint()
     if not panel or not dungeon then return end
-    banner.name:SetText(FDJ.DungeonTitle(dungeon))
+    banner.name:SetText(FDJ.ShortTitle(dungeon))
     local tag = FDJ.FactionTag(dungeon)
     banner.meta:SetText(("%s   ·   %s%s %s"):format(dungeon.zone, tag and (tag .. "   ·   ") or "", L.LEVELS,
         FDJ.Paint(FDJ.RangeColor(dungeon), dungeon.range[1] .. "-" .. dungeon.range[2])))
+    banner:SetHeight(math.max(44, math.ceil(banner.name:GetStringHeight() + banner.meta:GetStringHeight()) + 16))
     banner.follow:SetActive(not pinned and FDJ:Option("dockFollow"))
 end
 
@@ -66,12 +68,12 @@ function Dock.SetDungeon(d, manual)
     if not d then return end
     if manual then pinned = true end
     dungeon = d
-    FDJ.Prefetch(d)
     if not panel then return end
+    if panel:IsVisible() then FDJ.Prefetch(d) end
     paint()
     views.quests.list:SetDungeon(d)
     views.bosses.list:SetDungeon(d)
-    views.routes.list:Refresh()
+    if views.routes:IsVisible() then views.routes.list:Refresh() end
     FDJ:Emit("FDJ_DOCK")
 end
 
@@ -90,7 +92,7 @@ end
 function Dock.SyncBar()
     if not panel then return end
     panel.body:ClearAllPoints()
-    panel.body:SetPoint("TOPLEFT", panel, "TOPLEFT", 12, -134)
+    panel.body:SetPoint("TOPLEFT", banner, "BOTTOMLEFT", 0, -47)
     panel.body:SetPoint("BOTTOMRIGHT", -12, 12)
 end
 
@@ -189,15 +191,17 @@ local function build()
 
     banner = FDJ.NewFrame("Button", nil, panel)
     banner:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 11, -10)
-    banner:SetPoint("TOPRIGHT", head, "BOTTOMRIGHT", -11, -10)
+    banner:SetPoint("TOPRIGHT", head, "BOTTOMRIGHT", -45, -10)
     banner:SetHeight(44)
     banner.name = Kit.Text(banner, "large", C.white)
-    banner.name:SetPoint("TOPLEFT", 2, -4)
-    banner.name:SetPoint("RIGHT", -60, 0)
+    banner.name:SetPoint("TOPLEFT", 10, -6)
+    banner.name:SetPoint("RIGHT", -30, 0)
+    banner.name:SetWordWrap(true)
     banner.meta = Kit.Text(banner, "small", C.muted)
-    banner.meta:SetPoint("TOPLEFT", banner.name, "BOTTOMLEFT", 0, -6)
-    banner.meta:SetPoint("RIGHT", -60, 0)
-    banner.follow = Kit.IconButton(banner, "ui-waypoint", 26, L.FOLLOW_TIP, function()
+    banner.meta:SetPoint("TOPLEFT", banner.name, "BOTTOMLEFT", 0, -4)
+    banner.meta:SetPoint("RIGHT", -30, 0)
+    banner.meta:SetWordWrap(true)
+    banner.follow = Kit.IconButton(panel, "ui-waypoint", 28, L.FOLLOW_TIP, function()
         if pinned then
             pinned = false
             FDJ:SetOption("dockFollow", true)
@@ -207,44 +211,44 @@ local function build()
         end
         paint()
     end)
-    banner.follow:SetPoint("RIGHT", 0, 0)
-    local choose = Kit.IconButton(banner, "fc:icon-chevron-down", 26, L.CHOOSE_DUNGEON, function(b)
-        local items = {}
-        local family
-        for _, d in ipairs(FDJ.Dungeons) do
-            if d.family ~= family and d.family then items[#items + 1] = { text = d.family, title = true } end
-            family = d.family
-            items[#items + 1] = {
-                text = (d.family and "  " or "") .. FDJ.FactionIcon(d, 13) .. (FDJ.IsEnemyDungeon(d) and FDJ.Paint("dim", d.name) or d.name) .. "  " .. FDJ.Paint(FDJ.RangeColor(d), d.range[1] .. "-" .. d.range[2]),
-                checked = d == dungeon,
-                onClick = function() Dock.SetDungeon(d, true) end,
-            }
-        end
-        Kit.Menu(b, items, 240)
-    end)
-    choose:SetPoint("RIGHT", banner.follow, "LEFT", -4, 0)
-    banner:SetScript("OnClick", function() choose:Click() end)
-    banner.hl = Kit.Fill(banner, C.white, 0, "BACKGROUND")
-    banner.hl:ClearAllPoints()
-    banner.hl:SetPoint("TOPLEFT", -6, 0)
-    banner.hl:SetPoint("BOTTOMRIGHT", banner.follow, "BOTTOMLEFT", -4, -6)
-    local function hover(on)
-        banner.hl:SetColorTexture(1, 1, 1, on and 0.04 or 0)
-        banner.name:SetTone(on and C.accent or C.white)
-        choose.hot = on
-        choose:Paint()
+    banner.follow:SetPoint("LEFT", banner, "RIGHT", 6, 0)
+    local face, rim = Addon.UIKit.ControlPlate(banner)
+    local caret = FDJ.InstanceMap.Icon(banner, "down")
+    caret:SetPoint("RIGHT", -9, 0)
+    local function repaint()
+        local active = banner.over or banner.expanded
+        local tone = active and C.accent or C.muted
+        face:SetVertexColor(RGB(banner.pressed and C.accent or C.white, banner.pressed and 0.25 or active and 0.09 or 0.045))
+        rim:SetVertexColor(RGB(tone, active and 0.82 or 0.28))
+        caret:SetVertexColor(RGB(tone))
     end
-    banner:SetScript("OnEnter", function() hover(true) end)
-    banner:SetScript("OnLeave", function() hover(false) end)
-    choose.tip = nil
-    choose:HookScript("OnEnter", function()
-        banner.hl:SetColorTexture(1, 1, 1, 0.04)
-        banner.name:SetTone(C.accent)
+    function banner:SetPickerOpen(open)
+        self.expanded = open
+        caret:SetTexCoord(0, 1, open and 1 or 0, open and 0 or 1)
+        repaint()
+    end
+    banner:SetScript("OnClick", function(self)
+        FDJ.InstanceMap.Menu(self, dungeon, function(d) Dock.SetDungeon(d, true) end)
     end)
-    choose:HookScript("OnLeave", function()
-        banner.hl:SetColorTexture(1, 1, 1, 0)
-        banner.name:SetTone(C.white)
+    banner:SetScript("OnEnter", function(self)
+        self.over = true
+        repaint()
+        if not self.expanded then Kit.Tip(self, L.CHOOSE_DUNGEON, nil, "ANCHOR_LEFT") end
     end)
+    banner:SetScript("OnMouseDown", function(self, key) self.pressed = key == "LeftButton" repaint() end)
+    banner:SetScript("OnMouseUp", function(self) self.pressed = false repaint() end)
+    banner:SetScript("OnLeave", function(self)
+        self.over, self.pressed = false, false
+        repaint()
+        Kit.HideTip()
+    end)
+    banner:SetScript("OnShow", function(self)
+        self.over, self.pressed = false, false
+        repaint()
+        paint()
+    end)
+    Kit.OnRepaint(repaint)
+    repaint()
 
     tabs = Kit.Tabs(panel, {
         { "quests", L.TAB_QUESTS },
@@ -258,8 +262,8 @@ local function build()
     for _, b in pairs(tabs.buttons) do b:SetWidth(78) end
     local rule = panel:CreateTexture(nil, "BORDER")
     rule:SetPoint("TOPLEFT", banner, "BOTTOMLEFT", 0, -36)
-    rule:SetPoint("TOPRIGHT", banner, "BOTTOMRIGHT", 0, -36)
-    rule:SetHeight(1)
+    rule:SetPoint("TOPRIGHT", banner, "BOTTOMRIGHT", 34, -36)
+    Addon.UIKit.PixelLine(rule)
     Kit.Paint(rule, C.borderDim)
     if Addon.Native and Addon.Skin then Addon.Skin.Rule(rule) end
 
@@ -272,23 +276,36 @@ local function build()
     tab:SetFrameStrata(WorldMapFrame:GetFrameStrata())
     tab:SetFrameLevel(9960)
     if tab.SetIgnoreParentAlpha then tab:SetIgnoreParentAlpha(true) end
-    Kit.Fill(tab, C.header)
-    Kit.Edge(tab, C.border)
+    local tabFace, tabRim = Addon.UIKit.ControlPlate(tab)
     local glyph = Kit.Glyph(tab, "ui-book", 20, C.accent)
     glyph:SetPoint("CENTER")
+    local function paintTab()
+        tabFace:SetVertexColor(0.095, 0.093, 0.101, 0.98)
+        tabRim:SetVertexColor(RGB(tab.over and C.accent or C.text, tab.over and 0.86 or 0.40))
+        glyph:SetVertexColor(RGB(tab.pressed and C.white or C.accent))
+    end
     tab:SetScript("OnClick", function()
+        Kit.HideTip()
         if panel:IsShown() then Dock.Close() else Dock.Open() end
     end)
     tab:SetScript("OnEnter", function(self)
-        glyph:SetVertexColor(RGB(C.text))
+        self.over = true
+        paintTab()
         Kit.Tip(self, FDJ.title, L.DOCK_SHOW, "ANCHOR_LEFT")
     end)
-    tab:SetScript("OnLeave", function()
-        glyph:SetVertexColor(RGB(C.accent))
+    tab:SetScript("OnMouseDown", function(self, key) self.pressed = key == "LeftButton" paintTab() end)
+    tab:SetScript("OnMouseUp", function(self) self.pressed = false paintTab() end)
+    tab:SetScript("OnLeave", function(self)
+        self.over, self.pressed = false, false
+        paintTab()
         Kit.HideTip()
     end)
+    tab:SetScript("OnShow", function(self) self.over, self.pressed = false, false paintTab() end)
+    Kit.OnRepaint(paintTab)
+    paintTab()
 
     panel:SetScript("OnShow", function()
+        FDJ.Prefetch(dungeon)
         anchor()
         Dock.SyncBar()
     end)

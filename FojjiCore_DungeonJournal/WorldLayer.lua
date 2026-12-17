@@ -1,5 +1,5 @@
 local Addon = FojjiCoreNS
-if not (Addon and Addon.IsForever) then return end
+if not (Addon and Addon.IsForever and Addon.ForeverModules ~= false) then return end
 local FDJ = Addon.DJ
 
 local Kit = FDJ.Kit
@@ -19,7 +19,7 @@ WorldLayer.markKind = "flag"
 WorldLayer.brush = 2
 
 local child, layer, catcher
-local questPins, handles, marks, entrancePins
+local questPins, handles, marks, entrancePins, skyPins, bloodPins
 local pen, livePen
 local seenScale, seenMap, seenW
 local project
@@ -148,11 +148,12 @@ local function makeQuestPin()
     return pin
 end
 
-local function dungeonIcon(tex)
-    if tex.SetAtlas and C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo("Dungeon") then
-        tex:SetAtlas("Dungeon")
+local function dungeonIcon(tex, raid)
+    local atlas = raid and "Raid" or "Dungeon"
+    if tex.SetAtlas and C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(atlas) then
+        tex:SetAtlas(atlas)
     else
-        tex:SetTexture("Interface\\Minimap\\Dungeon")
+        tex:SetTexture(raid and "Interface\\Minimap\\Raid" or "Interface\\Minimap\\Dungeon")
     end
 end
 
@@ -175,6 +176,12 @@ local function makeEntrance()
         if not list then return end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         local first = list[1]
+        if first.raid then
+            GameTooltip:SetText(first.name, 1, 1, 1)
+            GameTooltip:AddLine(first.size and L.RAID_SIZE:format(first.size) or L.RAID, Kit.RGB(C.muted))
+            GameTooltip:Show()
+            return
+        end
         GameTooltip:SetText(#list > 1 and (first.family or FDJ.DungeonTitle(first)) or FDJ.DungeonTitle(first), 1, 1, 1)
         for _, d in ipairs(list) do
             local c = FDJ.RangeColor(d)
@@ -195,6 +202,10 @@ local function makeEntrance()
     pin:SetScript("OnClick", function(self)
         local list = self.dungeons
         if not list then return end
+        if list[1].raid then
+            if FDJ.Journal and FDJ.Journal.Open then FDJ.Journal.Open(list[1], "overview") end
+            return
+        end
         if #list == 1 then
             FDJ.InstanceMap.ShowDungeon(list[1])
             return
@@ -235,11 +246,15 @@ local function makeHandle()
         if not p then return end
         local body = {}
         if p.label then body[#body + 1] = p.label end
+        if self.hoverOnly and p.label and p.label ~= "" then self.label:Show() end
         body[#body + 1] = ("%s %.1f, %.1f"):format(FDJ.MapName(p.m), p.x * 100, p.y * 100)
         body[#body + 1] = editing() and L.HANDLE_HINT or L.WORLD_HANDLE_HINT
         Kit.Tip(self, L.STOP_N:format(self.index), body)
     end)
-    h:SetScript("OnLeave", Kit.HideTip)
+    h:SetScript("OnLeave", function(self)
+        if self.hoverOnly then self.label:Hide() end
+        Kit.HideTip()
+    end)
     h:SetScript("OnClick", function(self, button)
         local route = WorldLayer.route
         if not route then return end
@@ -374,6 +389,8 @@ local function drawRoute(mapID)
                 hd.native = spot.native
                 hd.num:SetText(i)
                 hd.label:Set(p.label, color)
+                hd.hoverOnly = not spot.native
+                hd.label:SetShown(p.label ~= nil and p.label ~= "" and spot.native)
                 hd.ring:SetVertexColor(RGB(i == WorldLayer.selected and C.text or C.shadow))
                 hd.dot:SetVertexColor(RGB(color))
                 hd:SetAlpha(spot.native and 1 or 0.7)
@@ -444,16 +461,102 @@ local function drawEntrances(mapID)
             seen[id] = true
             local list = {}
             for _, k in ipairs(e.keys) do
-                local d = FDJ.ByKey[k]
+                local d = FDJ.ByKey[k] or (FDJ.RaidByKey and FDJ.RaidByKey[k])
                 if d then list[#list + 1] = d end
             end
             if #list > 0 then
                 local pin = entrancePins:Get()
                 pin.dungeons = list
+                dungeonIcon(pin.icon, list[1].raid)
                 local zoneView = info and Enum and Enum.UIMapType and info.mapType >= Enum.UIMapType.Zone
                 pin:SetSize(zoneView and 26 or 18, zoneView and 26 or 18)
                 place(pin, x, y)
             end
+        end
+    end
+end
+
+local SKY = {
+    ley = { atlas = "MagePortalAlliance", color = { 0.45, 0.75, 1.0 }, title = "LEYLINE" },
+    conv = { atlas = "MagePortalHorde", color = { 1.0, 0.55, 0.25 }, title = "CONVERGENCE" },
+}
+local function makeSkyPin()
+    local pin = FDJ.NewFrame("Frame", nil, layer)
+    pin:SetSize(18, 18)
+    pin:SetFrameLevel(layer:GetFrameLevel() + 3)
+    pin.glow = pin:CreateTexture(nil, "BACKGROUND")
+    pin.glow:SetPoint("CENTER")
+    pin.glow:SetSize(30, 30)
+    pin.glow:SetTexture(FDJ.Glyph("fc:glow-soft"))
+    pin.icon = pin:CreateTexture(nil, "ARTWORK")
+    pin.icon:SetAllPoints()
+    pin:EnableMouse(true)
+    pin:SetScript("OnEnter", function(self)
+        Kit.Tip(self, L["SKY_" .. self.kindTitle], { L["SKY_" .. self.kindTitle .. "_TIP"] })
+    end)
+    pin:SetScript("OnLeave", Kit.HideTip)
+    return pin
+end
+local function drawSkyborne(mapID)
+    skyPins:Reset()
+    local Sky = FDJ.Sky
+    if not mapID or not Sky or FDJ:Option("skyborne") == false or not Sky.IsSkyborne() then return end
+    local info = C_Map.GetMapInfo(mapID)
+    if not (info and Enum and Enum.UIMapType and info.mapType == Enum.UIMapType.Zone) then return end
+    local key = Sky.MyKind()
+    local look = SKY[key]
+    local hasAtlas = C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(look.atlas)
+    Sky.ForEachSpot(key, mapID, function(x, y)
+        local pin = skyPins:Get()
+        pin.kindTitle = look.title
+        if hasAtlas then pin.icon:SetAtlas(look.atlas) else pin.icon:SetTexture(FDJ.Glyph("fc:badge-ring")) pin.icon:SetVertexColor(RGB(look.color)) end
+        pin.glow:SetVertexColor(look.color[1], look.color[2], look.color[3], 0.45)
+        place(pin, x, y)
+    end)
+end
+
+-- Blood of Heroes: every place it can lie (Data/BloodOfHeroes.lua). A click on one sets a waypoint there.
+local BLOOD_ITEM = 13180
+local bloodSpots
+local function bloodList()
+    if bloodSpots then return bloodSpots end
+    local list = {}
+    for _, p in ipairs(FDJ.BloodOfHeroes or {}) do list[#list + 1] = { m = p[1], x = p[2] / 100, y = p[3] / 100 } end
+    bloodSpots = list
+    return list
+end
+WorldLayer.BloodSpots = bloodList
+local function makeBloodPin()
+    local pin = FDJ.NewFrame("Button", nil, layer)
+    pin:SetSize(14, 14)
+    pin:SetFrameLevel(layer:GetFrameLevel() + 2)
+    pin.ring = pin:CreateTexture(nil, "BACKGROUND")
+    pin.ring:SetPoint("CENTER")
+    pin.ring:SetSize(18, 18)
+    pin.ring:SetTexture(FDJ.Glyph("fc:glow-soft"))
+    pin.ring:SetVertexColor(0.85, 0.15, 0.15, 0.7)
+    pin.icon = pin:CreateTexture(nil, "ARTWORK")
+    pin.icon:SetAllPoints()
+    pin.icon:SetTexture((C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(BLOOD_ITEM)) or 134807)
+    pin.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    pin:SetScript("OnEnter", function(self) Kit.Tip(self, L.BLOOD_PIN, { L.BLOOD_PIN_TIP }) end)
+    pin:SetScript("OnLeave", Kit.HideTip)
+    pin:SetScript("OnClick", function(self)
+        if self.spot then Pins.WaypointAt(self.spot.m, self.spot.x, self.spot.y, L.BLOOD_PIN) end
+    end)
+    return pin
+end
+local function drawBlood(mapID)
+    bloodPins:Reset()
+    if not mapID or not FDJ:Option("bloodHeroes") then return end
+    local info = C_Map.GetMapInfo(mapID)
+    if not (info and Enum and Enum.UIMapType and info.mapType == Enum.UIMapType.Zone) then return end
+    for _, spot in ipairs(bloodList() or {}) do
+        local x, y = project(spot.m, spot.x, spot.y, mapID)
+        if x then
+            local pin = bloodPins:Get()
+            pin.spot = spot
+            place(pin, x, y)
         end
     end
 end
@@ -463,17 +566,27 @@ local function lift(base)
     layer.base = base
     layer:SetFrameLevel(base)
     catcher:SetFrameLevel(base - 1)
-    for _, kids in ipairs({ { entrancePins, 4 }, { questPins, 5 }, { handles, 10 }, { marks, 8 } }) do
+    for _, kids in ipairs({ { bloodPins, 2 }, { skyPins, 3 }, { entrancePins, 4 }, { questPins, 5 }, { handles, 10 }, { marks, 8 } }) do
         for _, list in ipairs({ kids[1].used, kids[1].spare }) do
             for _, f in ipairs(list) do f:SetFrameLevel(base + kids[2]) end
         end
     end
 end
 
+-- out of editing the pins sit just under the party and raid members' dots, so those stay on top
+local function restingBase()
+    local floor = (child and child:GetFrameLevel() or 0) + 2
+    local mgr = WorldMapFrame and WorldMapFrame.GetPinFrameLevelsManager and WorldMapFrame:GetPinFrameLevelsManager()
+    local ok, group = false, nil
+    if mgr and mgr.GetValidFrameLevel then ok, group = pcall(mgr.GetValidFrameLevel, mgr, "PIN_FRAME_LEVEL_GROUP_MEMBER") end
+    if ok and type(group) == "number" then return math.max(floor, group - 12) end
+    return 9800
+end
+
 local function syncCatcher(mapID)
     local placing = Pins.placing ~= nil
     local active = (placing or editing()) and editableMap(mapID)
-    lift(9800)
+    lift(active and 9800 or restingBase())
     local cover = _G.FojjiCoreDungeonInstanceMap
     layer:SetShown(not (cover and cover:IsShown()))
     catcher:SetShown(active and true or false)
@@ -497,6 +610,8 @@ function WorldLayer.Refresh()
     if not layer or not WorldMapFrame:IsShown() then return end
     local mapID = WorldLayer.MapID()
     seenMap, seenScale, seenW = mapID, child:GetScale(), child:GetWidth()
+    drawBlood(mapID)
+    drawSkyborne(mapID)
     drawEntrances(mapID)
     drawPins(mapID)
     drawRoute(mapID)
@@ -625,6 +740,7 @@ end
 WorldLayer.Place = function(frame, x, y) place(frame, x, y) end
 WorldLayer.Cursor = function() return cursorNormalized() end
 WorldLayer.Layer = function() return layer end
+WorldLayer.Place = function(frame, x, y) if child then place(frame, x, y) end end
 
 function WorldLayer.Init()
     if layer or not WorldMapFrame or not WorldMapFrame.ScrollContainer then return end
@@ -651,11 +767,13 @@ function WorldLayer.Init()
     livePen = Kit.Ink(layer)
     questPins = Kit.Pool(makeQuestPin)
     entrancePins = Kit.Pool(makeEntrance)
+    skyPins = Kit.Pool(makeSkyPin)
+    bloodPins = Kit.Pool(makeBloodPin)
     handles = Kit.Pool(makeHandle)
     marks = Kit.Pool(makeMark)
 
-    local watch, lastScale = 0, nil
-    layer:SetScript("OnUpdate", function(_, dt)
+    local lastScale
+    layer:SetScript("OnUpdate", function()
         local sc = child:GetScale()
         if sc ~= lastScale then
             lastScale = sc
@@ -664,19 +782,26 @@ function WorldLayer.Init()
                 if f:IsShown() then f:SetScale(inv) end
             end
         end
-        watch = watch + dt
-        if watch < 0.1 then return end
-        watch = 0
-        if child:GetScale() ~= seenScale or WorldLayer.MapID() ~= seenMap or child:GetWidth() ~= seenW then
+        local mapID = WorldLayer.MapID()
+        if mapID ~= seenMap or child:GetWidth() ~= seenW then
             WorldLayer.Refresh()
+        elseif sc ~= seenScale then
+            -- zooming: only the drawn lines change with the scale; every pin keeps its place and
+            -- its size was set above, so a zoom doesn't rebuild the whole layer each frame
+            seenScale = sc
+            if WorldLayer.route then drawRoute(mapID) end
+            if WorldLayer.stroke then drawLive() end
         end
     end)
+    if WorldMapFrame.OnMapChanged then
+        hooksecurefunc(WorldMapFrame, "OnMapChanged", function() if layer:IsVisible() then WorldLayer.Refresh() end end)
+    end
     FDJ.WatchFrame(WorldMapFrame, function() WorldLayer.Refresh() end, function()
         if Pins.placing then Pins.StopPlacing() end
         WorldLayer.stroke = nil
     end)
-    FDJ:On("FDJ_OPTION", function(key) if key == "entrances" then WorldLayer.Refresh() end end)
-    for _, event in ipairs({ "FDJ_PINS", "FDJ_WAYPOINTS", "FDJ_ROUTES", "FDJ_QUESTS", "FDJ_SPOTS", "FDJ_PLACING", "FDJ_PARTY", "FDJ_DOCK" }) do
+    FDJ:On("FDJ_OPTION", function(key) if key == "entrances" or key == "skyborne" or key == "bloodHeroes" then WorldLayer.Refresh() end end)
+    for _, event in ipairs({ "FDJ_PINS", "FDJ_WAYPOINTS", "FDJ_ROUTES", "FDJ_QUESTS", "FDJ_SPOTS", "FDJ_PLACING", "FDJ_PARTY", "FDJ_DOCK", "FDJ_SKY" }) do
         FDJ:On(event, function() FDJ.Debounce("worldlayer", 0.05, WorldLayer.Refresh) end)
     end
 end

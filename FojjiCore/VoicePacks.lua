@@ -40,7 +40,11 @@ local phrases = {
     "Use Block","Use Bubble","Berserk Soon","Berserk","10","9","8","7","6","5","4","3","2","1","Skull","Cross","Star",
     "Diamond","Square","Moon","Triangle","Debuffed","Debuff on You","Link","Linked","Spell Reflect","Stack Up","Stack",
     "Group Up","Bubble","Immune","Immunity","AoE","Raid Damage","Bloodlust","Heroism","Low Mana","Bomb","Arcane Bomb",
-    "Bomb on You","Kite Phase Soon","Tank Phase Soon","Talk to Akama","Dodge","Beam","Watch Your Feet","Avoid"
+    "Bomb on You","Kite Phase Soon","Tank Phase Soon","Talk to Akama","Dodge","Beam","Watch Your Feet","Avoid",
+    "Storm Soon","Storm","Storm on You","Adds","Bear Soon","Troll Soon","Bear","Troll",
+    "Mangle","Hatchers Soon","Hatch All","Bombs","Normal Phase","Bolts Soon","Spirit Bolts","Whirlwind Soon",
+    "Paralysis Soon","Claw Rage Soon","Grievous Throw","Eagle","Lynx","Dragonhawk","Siphon Druid","Siphon Hunter",
+    "Siphon Mage","Siphon Paladin","Siphon Priest","Siphon Rogue","Siphon Shaman","Siphon Warlock","Siphon Warrior"
 }
 
 local files = {}

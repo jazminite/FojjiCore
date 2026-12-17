@@ -1,6 +1,7 @@
 local Addon = FojjiCoreNS
-if not (Addon and Addon.IsForever and Addon.DJ and Addon.Games) then return end
-local FDJ = Addon.DJ
+local _, private = ...
+if not (Addon and Addon.Games) then return end
+local FDJ = Addon.Games.Base
 local Games = Addon.Games
 local Kit, C = FDJ.Kit, FDJ.Colors
 
@@ -53,17 +54,13 @@ local game, invite, setup, view
 local fly
 
 local function me() return FDJ.PlayerName() end
-local function short(n) return n and FDJ.Short(n) or n end
-local function key(n)
-    if type(n) ~= "string" then return "" end
-    n = n:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("%-.*$", "")
-    return (n:match("^%s*(%S+)") or n):lower()
-end
-local function same(a, b) return key(a) ~= "" and key(a) == key(b) end
-local function paint(name) return "|cff" .. Games.ClassHex(short(name)) .. (short(name) or "?") .. "|r" end
-local function say(text)
-    local channel = FDJ.GroupChannel()
-    if channel then pcall(SendChatMessage, text, channel) else FDJ.Print(text) end
+local function short(n) return n and Games.Name(n) or n end
+local same = Games.Same
+local bossNamed = {}
+for _, b in ipairs(Games.ChessBosses or {}) do bossNamed[b.short or b.name] = true end
+local function paint(name)
+    if bossNamed[name] then return FDJ.Paint("quest", name) end
+    return "|cff" .. Games.ClassHex(short(name), true) .. (short(name) or "?") .. "|r"
 end
 
 local function sq(f, r) return (r - 1) * 8 + f end
@@ -344,32 +341,61 @@ local function tell(s, kind, payload)
 end
 
 local paintView, open
+local pov, lookAt
 local ticker
 
 local START_ELO = 1000
 local refreshBoard
-local function plain(n) return n and (tostring(n):gsub("%-.*$", "")) end
+local plain = Games.Key
 local function ratingStore()
     FojjiCoreDB.chessRatings = FojjiCoreDB.chessRatings or {}
     local t = FojjiCoreDB.chessRatings
     t.mine = t.mine or {}
     t.board = t.board or {}
+    t.guild = t.guild or {}
+    if not t.names3 then
+        t.names3 = true
+        for _, list in ipairs({ t.mine, t.board, t.guild }) do
+            local fold = {}
+            for k, e in pairs(list) do
+                local p = plain(k)
+                if type(e) == "table" and type(k) == "string" and k:find(" ") then e.full = Games.Fuller(e.full, k) end
+                local was = fold[p]
+                if not was or (e.seen or e.t or 0) > (was.seen or was.t or 0) or (e.g or 0) > (was.g or 0) then fold[p] = e end
+            end
+            for k in pairs(list) do list[k] = nil end
+            for k, e in pairs(fold) do list[k] = e end
+        end
+    end
+    if not t.names4 then
+        t.names4 = true
+        local function newer(e, was) return (e.seen or e.t or 0) > (was.seen or was.t or 0) end
+        Games.Rekey(t.mine, newer) Games.Rekey(t.board, newer) Games.Rekey(t.guild, newer)
+    end
     return t
 end
 local function myRating()
     local t = ratingStore()
-    local key = plain(me()) or "?"
+    local key = Games.Slot(t.mine, me()) or "?"
     t.mine[key] = t.mine[key] or { r = START_ELO, g = 0, w = 0, d = 0, l = 0 }
     return t.mine[key]
 end
+local SHARE_EVERY = 3600
+local function shareRating(force)
+    if not Addon.Games.CanShare() then return end
+    if not (IsInGuild and IsInGuild()) then return end
+    local m = myRating()
+    if m.g == 0 then return end
+    if not force and time() - (m.sent or 0) < SHARE_EVERY then return end
+    m.sent = time()
+    send("L", ("%d~%d~%d~%d~%d"):format(m.r, m.g, m.w, m.d, m.l), "GUILD")
+end
+C_Timer.After(45, function() if FojjiCoreDB then shareRating() end end)
+table.insert(Games.onOpen, function() shareRating() end)
+
 local function guildHas(name)
     if not (IsInGuild and IsInGuild()) then return false end
-    local want = plain(name)
-    for i = 1, (GetNumGuildMembers and GetNumGuildMembers() or 0) do
-        local n = GetGuildRosterInfo(i)
-        if n and plain(n) == want then return true end
-    end
-    return false
+    return Games.InRoster(Games.Roster(), name)
 end
 local function inCircle(name)
     if not name or name == "" then return false end
@@ -391,11 +417,14 @@ local function rate(s)
     m.r, m.g = new, m.g + 1
     if score == 1 then m.w = m.w + 1 elseif score == 0 then m.l = m.l + 1 else m.d = m.d + 1 end
     m.peak = math.max(m.peak or START_ELO, new)
-    local key = plain(foeOf(s))
+    local key = Games.Slot(ratingStore().board, foeOf(s))
+    if not key then return end
     local e = ratingStore().board[key] or { w = 0, d = 0, l = 0 }
     e.r, e.g, e.seen = foe, (tonumber(s.foeGames) or 0) + 1, time()
+    e.full = Games.Fuller(e.full, foeOf(s))
     if score == 1 then e.w = (e.w or 0) + 1 elseif score == 0 then e.l = (e.l or 0) + 1 else e.d = (e.d or 0) + 1 end
     ratingStore().board[key] = e
+    shareRating(true)
     if refreshBoard then refreshBoard() end
 end
 
@@ -416,16 +445,11 @@ local function finish(s, result, why)
     stopClock()
     escapable(true)
     rate(s)
+    if s.bot and Chess.BotDone then Chess.BotDone(s) end
     if myColour(s) then C_Timer.After(0.25, function() sound("end") end) end
     if s.view then
         s.view.premoves, s.view.sel, s.view.moves, s.view.promo = nil, nil, nil, nil
         paintView()
-    end
-    if same(s.w, me()) and not s.bot then
-        local text
-        if result == "d" then text = ("Chess: %s vs %s is a draw (%s)."):format(short(s.w), short(s.b), why)
-        else text = ("Chess: %s beats %s (%s)."):format(short(nameOf(s, result)), short(nameOf(s, result == "w" and "b" or "w")), why) end
-        say(text)
     end
 end
 
@@ -452,11 +476,28 @@ local function play(s, m)
         or (moved and moved:sub(2, 2) == "K" and math.abs(fileOf(m.to) - fileOf(m.from)) == 2 and "castle")
         or ((st.b[m.to] or m.ep) and "capture") or "move"
     sound(kind)
+    if s.bot and Chess.BotSays then
+        local bots = myColour(s) == "w" and "b" or "w"
+        if st.turn == bots then
+            if kind == "check" then Chess.BotSays(s, "check", 0.6)
+            elseif st.b[m.to] or m.ep then Chess.BotSays(s, "capture", 0.35) end
+        elseif st.b[m.to] or m.ep then
+            Chess.BotSays(s, "lostPiece", 0.35)
+        end
+    end
+    s.uci[#s.uci + 1] = encode(m)
+    s.states[#s.uci] = after
+    s.marks = s.marks or {}
+    s.marks[#s.uci] = { m.from, m.to }
+    if s.view and s.view:IsVisible() and st.turn ~= myColour(s) then
+        s.view.anim = { from = m.from, to = m.to, p = after.b[m.to] }
+    end
+    if s.view then s.view.look = nil end
     after.moves = st.moves
     after.keys = st.keys
     st.moves[#st.moves + 1] = text
     s.st, s.last = after, m
-    s.drawOffer = nil
+    s.drawOffer, s.declined = nil, nil
     if s.mins > 0 then
         local now = GetTime()
         if s.clockAt then s.clock[st.turn] = math.max(0, s.clock[st.turn] - (now - s.clockAt)) + (s.inc or 0) end
@@ -487,6 +528,7 @@ local function startClock(s)
     if s.mins <= 0 then return end
     ticker = C_Timer.NewTicker(0.25, function()
         if game ~= s or s.over then stopClock() return end
+        if s.paused or s.autoFrozen or not s.clockAt then return end
         local c = s.st.turn
         if c == myColour(s) and not s.lowTick and clockLeft(s, c) < 10 then s.lowTick = true sound("lowtime") end
         if clockLeft(s, c) <= 0 then
@@ -506,6 +548,7 @@ local function begin(s)
     game = s
     s.st = newState()
     s.st.keys[posKey(s.st)] = 1
+    s.uci, s.states = {}, { [0] = s.st }
     s.clock = { w = s.mins * 60, b = s.mins * 60 }
     s.clockAt = s.mins > 0 and GetTime() or nil
     open(s)
@@ -520,23 +563,54 @@ end
 
 local function stop()
     stopClock()
+    if Chess.BotCancel then Chess.BotCancel() end
     game = nil
     escapable(true)
+    Games.Notify("chess")
 end
 
 -- Credit: the chess pieces are the "cburnett" set by Colin M.L. Burnett (BSD licence), as used by lichess and Wikipedia.
-local LIGHT = { 0.84, 0.88, 0.93 }
-local DARK = { 0.44, 0.55, 0.68 }
-local SELECT = { 0.30, 0.82, 1.00, 0.55 }
+local LIGHT = { 0.933, 0.933, 0.824 }
+local DARK = { 0.463, 0.588, 0.337 }
+local SELECT = { 1.0, 1.0, 0.20, 0.45 }
 local function mix(a, b, t) return a + (b - a) * t end
+Chess.Boards = {
+    { "green", "Green", { 0.933, 0.933, 0.824 }, { 0.463, 0.588, 0.337 } },
+    { "brown", "Wood", { 0.941, 0.851, 0.710 }, { 0.710, 0.533, 0.388 } },
+    { "blue", "Ice", { 0.871, 0.890, 0.902 }, { 0.549, 0.635, 0.678 } },
+    { "theme", "Theme" },
+}
+function Chess.BoardStyle()
+    local k = FojjiCoreDB and FojjiCoreDB.chessBoard or "brown"
+    for i, b in ipairs(Chess.Boards) do if b[1] == k then return b, i end end
+    return Chess.Boards[1], 1
+end
 local function themeBoard()
     if FDJ.SyncTheme and FDJ.SyncTheme() and Kit.Repaint then Kit.Repaint() end
-    local a = C.accent
-    LIGHT[1], LIGHT[2], LIGHT[3] = mix(0.93, a[1], 0.16), mix(0.93, a[2], 0.16), mix(0.94, a[3], 0.16)
-    DARK[1], DARK[2], DARK[3] = mix(0.42, a[1], 0.38), mix(0.44, a[2], 0.38), mix(0.48, a[3], 0.38)
-    SELECT[1], SELECT[2], SELECT[3] = a[1], a[2], a[3]
+    local b = Chess.BoardStyle()
+    if b[3] then
+        LIGHT[1], LIGHT[2], LIGHT[3] = b[3][1], b[3][2], b[3][3]
+        DARK[1], DARK[2], DARK[3] = b[4][1], b[4][2], b[4][3]
+    else
+        local a = C.accent
+        LIGHT[1], LIGHT[2], LIGHT[3] = mix(0.93, a[1], 0.16), mix(0.93, a[2], 0.16), mix(0.94, a[3], 0.16)
+        DARK[1], DARK[2], DARK[3] = mix(0.42, a[1], 0.38), mix(0.44, a[2], 0.38), mix(0.48, a[3], 0.38)
+    end
 end
 local PREMOVE = { 0.90, 0.30, 0.34, 0.50 }
+local LAST_ALPHA = 0.42
+-- colours, textures and small builders for the board dressing, kept in one table (this file is
+-- close to the limit on how many separate locals one file may have)
+local UI = {
+    gold = Games.Gold or { 1.00, 0.82, 0.20 },
+    plate = Games.Plate or { 0.04, 0.04, 0.05 },
+    second = { 0.72, 0.74, 0.78 },
+    checkTint = { 0.85, 0.15, 0.12, 0.34 },
+    ring = "Interface\\AddOns\\FojjiCore_Games\\media\\chess-ring",
+    disc = "Interface\\AddOns\\FojjiCore\\textures\\UI\\ui-disc",
+    glow = "Interface\\AddOns\\FojjiCore\\textures\\UI\\glow-soft",
+    difficulty = Games.ChessDifficulty or { "Very easy", "Easy", "Medium", "Hard", "Very hard" },
+}
 
 local function pieceCoords(p)
     local col = COLS[p:sub(2, 2)]
@@ -553,7 +627,8 @@ local SIZES = {}
 for n = 16, 64, 2 do SIZES[#SIZES + 1] = n end
 for n = 68, 128, 4 do SIZES[#SIZES + 1] = n end
 local function pixelsPerUnit(frame)
-    local _, h = GetPhysicalScreenSize and GetPhysicalScreenSize()
+    local _, h
+    if GetPhysicalScreenSize then _, h = GetPhysicalScreenSize() end
     h = tonumber(h) or 1080
     local scale = frame and frame.GetEffectiveScale and tonumber(frame:GetEffectiveScale()) or 1
     return scale * h / 768
@@ -725,7 +800,7 @@ end
 local function tryMove(g, from, to)
     local v = g.view
     local st = g.st
-    if myTurn(g) and #queue(v) == 0 then
+    if myTurn(g) and #queue(v) == 0 and not (v.premoving and GetTime() - v.premoving < 0.5) then
         to = castleTarget(st, from, to)
         for _, m in ipairs(legal(st, from)) do
             if m.to == to then
@@ -753,6 +828,7 @@ local function tryMove(g, from, to)
             table.insert(queue(v), { from = from, to = to, takes = takes })
         end
         paintView()
+        if myTurn(g) and not v.promo then Chess.TryPremove(g) end
         return true
     end
     return false
@@ -772,7 +848,12 @@ function Chess.TryPremove(g)
     end
     for _, m in ipairs(legal(g.st, pm.from)) do
         if m.to == pm.to and (not m.promo or m.promo == (pm.promo or "Q")) then
-            C_Timer.After(0.05, function() if game == g and not g.over and myTurn(g) then sendMove(g, m) end end)
+            local ply = g.st.ply
+            v.premoving = GetTime()
+            C_Timer.After(0.05, function()
+                v.premoving = nil
+                if game == g and not g.over and myTurn(g) and g.st.ply == ply then sendMove(g, m) end
+            end)
             return
         end
     end
@@ -787,8 +868,9 @@ end
 
 local function onSquare(s, right)
     local g = game
-    if not g or g.over or not g.view or not myColour(g) then return end
+    if not g or g.over or g.paused or not g.view or not myColour(g) then return end
     local v = g.view
+    if v.look then lookAt(math.huge) return end
     if right then
         v.sel, v.moves, v.premoves, v.promo = nil, nil, nil, nil
         paintView()
@@ -812,21 +894,42 @@ end
 
 local function startDrag(cell)
     local g = game
-    if not g or g.over or not g.view or not mineAt(g, cell.sq) then return end
+    if not g or g.over or g.paused or not g.view or g.view.look or not mineAt(g, cell.sq) then return end
     if not myTurn(g) and not premovesOn() then return end
     local v = g.view
+    if v.drag then return end
     v.sel = cell.sq
     v.moves = (myTurn(g) and #queue(v) == 0) and legal(g.st, cell.sq) or premoveTargets(planned(g), cell.sq)
     v.drag = cell.sq
-    fitPiece(v.ghost, SQUARE + 4, v.ghostFrame)
+    local base = fitPiece(v.ghost, SQUARE + 4, v.ghostFrame)
     v.ghost:SetTexCoord(pieceCoords(planned(g)[cell.sq]))
     v.ghost:Show()
+    v.ghostShadow:Show()
+    local lift = 0
     paintView()
-    v.ghostFrame:SetScript("OnUpdate", function()
+    v.ghostFrame:SetScript("OnUpdate", function(_, elapsed)
         local scale = v:GetEffectiveScale()
         local cx, cy = GetCursorPosition()
+        lift = math.min(1, lift + (elapsed or 0) / 0.09)
+        local size = base * (1 + 0.16 * lift)
+        v.ghost:SetSize(size, size)
         v.ghost:ClearAllPoints()
-        v.ghost:SetPoint("CENTER", UIParent, "BOTTOMLEFT", cx / scale, cy / scale)
+        v.ghost:SetPoint("CENTER", UIParent, "BOTTOMLEFT", cx / scale, cy / scale + 4 * lift)
+        v.ghostShadow:SetSize(size * 0.72, size * 0.30)
+        v.ghostShadow:SetAlpha(0.35 * lift)
+        v.ghostShadow:ClearAllPoints()
+        v.ghostShadow:SetPoint("CENTER", UIParent, "BOTTOMLEFT", cx / scale + 3, cy / scale - size * 0.36)
+        local over = squareUnderCursor(v, pov(v, g))
+        if over ~= v.hoverSq then
+            v.hoverSq = over
+            if over and over ~= cell.sq then
+                v.hoverBox:ClearAllPoints()
+                v.hoverBox:SetAllPoints(v.cells[over])
+                v.hoverBox:Show()
+            else
+                v.hoverBox:Hide()
+            end
+        end
     end)
 end
 
@@ -837,9 +940,13 @@ local function stopDrag()
     local from = v.drag
     v.drag = nil
     v.ghost:Hide()
+    v.ghostShadow:Hide()
     v.ghostFrame:SetScript("OnUpdate", nil)
-    if not g or g.over then paintView() return end
-    local to = squareUnderCursor(v, myColour(g) or "w")
+    v.hoverBox:Hide()
+    v.hoverSq = nil
+    if not g or g.over then v.pressed = nil paintView() return end
+    local to = squareUnderCursor(v, pov(v, g))
+    if to ~= from then v.pressed = nil end
     if to and to ~= from and tryMove(g, from, to) then return end
     paintView()
 end
@@ -874,87 +981,163 @@ local function captured(b)
     return took, score
 end
 
-local CARD_H = 74
-local CARD_W = 252
-local CLOCK_W = 84
+local CARD_H = 46
+local CARD_W = SQUARE * 8 + 28
+local CLOCK_W = 100
+local PORTRAIT = 40
+-- a looping fade on one texture: played while something needs attention, stopped (and hidden) otherwise
+function UI.pulse(tex, low, high, secs)
+    local g = tex:CreateAnimationGroup()
+    g:SetLooping("BOUNCE")
+    local a = g:CreateAnimation("Alpha")
+    a:SetFromAlpha(low)
+    a:SetToAlpha(high)
+    a:SetDuration(secs)
+    if a.SetSmoothing then a:SetSmoothing("IN_OUT") end
+    tex.pulse = g
+    function tex:Pulse(on)
+        if on then
+            self:Show()
+            if not self.pulsing then self.pulsing = true g:Play() end
+        else
+            if self.pulsing then self.pulsing = nil g:Stop() end
+            self:Hide()
+        end
+    end
+    tex:Hide()
+    return tex
+end
+
 local function card(parent)
     local f = CreateFrame("Frame", nil, parent)
     f:SetSize(CARD_W, CARD_H)
-    f.fill = f:CreateTexture(nil, "BACKGROUND")
-    f.fill:SetAllPoints()
-    f.fill:SetColorTexture(C.field[1], C.field[2], C.field[3], 0.95)
-    f.glow = f:CreateTexture(nil, "BACKGROUND", nil, 1)
-    f.glow:SetAllPoints()
-    f.glow:SetColorTexture(1, 1, 1, 1)
-    if f.glow.SetGradient and CreateColor then
-        f.gradient = true
-    end
-    f.glow:Hide()
+    -- the name plate: a dark plate whose edge turns gold (with a gold bar and a "to move" tag) for the side to move
+    f.plate = f:CreateTexture(nil, "BACKGROUND")
+    f.plate:SetAllPoints()
+    f.plate:SetColorTexture(UI.plate[1], UI.plate[2], UI.plate[3], 0.55)
     f.edges = Kit.Edge(f, C.borderDim)
-    f.bar = f:CreateTexture(nil, "ARTWORK")
+    f.bar = f:CreateTexture(nil, "BORDER")
     f.bar:SetPoint("TOPLEFT", 1, -1)
     f.bar:SetPoint("BOTTOMLEFT", 1, 1)
     f.bar:SetWidth(3)
-    f.bar:SetColorTexture(1, 1, 1, 1)
-    f.king = f:CreateTexture(nil, "ARTWORK")
-    f.king:SetSize(24, 24)
-    f.king:SetPoint("TOPLEFT", 12, -9)
+    f.bar:SetColorTexture(UI.gold[1], UI.gold[2], UI.gold[3], 1)
+    f.bar:Hide()
+    f.port = CreateFrame("Frame", nil, f)
+    f.port:SetSize(PORTRAIT - 2, PORTRAIT - 2)
+    f.port:SetPoint("LEFT", 8, 0)
+    Kit.Fill(f.port, C.shadow, 0.45)
+    f.port.edges = Kit.Edge(f.port, C.borderDim)
+    f.face = f.port:CreateTexture(nil, "ARTWORK")
+    f.face:SetPoint("TOPLEFT", 1, -1)
+    f.face:SetPoint("BOTTOMRIGHT", -1, 1)
+    f.face:SetTexCoord(0.06, 0.94, 0.06, 0.94)
+    f.king = f.port:CreateTexture(nil, "ARTWORK")
+    f.king:SetPoint("CENTER")
     f.king:SetTexture(SHEET)
     f.name = Kit.Text(f, "normal", C.white, "LEFT")
-    f.name:SetPoint("LEFT", f.king, "RIGHT", 6, 0)
-    f.name:SetPoint("RIGHT", f, "RIGHT", -(CLOCK_W + 16), 0)
+    f.name:SetPoint("TOPLEFT", f.port, "TOPRIGHT", 10, -1)
     f.name:SetWordWrap(false)
+    f.sub = Kit.Text(f, "small", UI.second, "LEFT")
+    f.sub:SetPoint("LEFT", f.name, "RIGHT", 8, 0)
+    f.sub:SetWordWrap(false)
     f.took = {}
     for i = 1, 15 do
         local t = f:CreateTexture(nil, "ARTWORK")
-        t:SetSize(20, 20)
+        t:SetSize(18, 18)
         t:Hide()
         f.took[i] = t
     end
-    f.plus = Kit.Text(f, "small", C.muted, "LEFT")
+    f.plus = Kit.Text(f, "small", C.white, "LEFT")
     f.pill = CreateFrame("Frame", nil, f)
-    f.pill:SetSize(CLOCK_W, 40)
-    f.pill:SetPoint("RIGHT", -10, 0)
+    f.pill:SetSize(CLOCK_W, 36)
+    f.pill:SetPoint("RIGHT", -5, 0)
     f.pill.fill = f.pill:CreateTexture(nil, "BACKGROUND")
     f.pill.fill:SetAllPoints()
     f.pill.edges = Kit.Edge(f.pill, C.borderDim)
+    -- under 20 seconds the running clock throbs red
+    f.pill.hot = UI.pulse(f.pill:CreateTexture(nil, "BORDER"), 0.05, 0.55, 0.45)
+    f.pill.hot:SetPoint("TOPLEFT", 1, -1)
+    f.pill.hot:SetPoint("BOTTOMRIGHT", -1, 1)
+    f.pill.hot:SetColorTexture(1, 0.30, 0.24, 1)
     f.clock = f.pill:CreateFontString(nil, "OVERLAY")
-    f.clock:SetFont(FDJ.Font and FDJ.Font() or STANDARD_TEXT_FONT, 23, "")
-    f.clock:SetPoint("CENTER", 0, 0)
+    f.clock:SetFont(FDJ.Font and FDJ.Font() or STANDARD_TEXT_FONT, 24, "")
+    f.clock:SetPoint("RIGHT", -12, 0)
     return f
 end
 
+function pov(v, s)
+    local c = myColour(s) or "w"
+    if v and v.flip then c = c == "w" and "b" or "w" end
+    return c
+end
+
+local function enable(b, on)
+    b:SetEnabled(on and true or false)
+    b:SetAlpha(on and 1 or 0.4)
+end
+
+function lookAt(n)
+    local v = view
+    local s = v and v.session
+    if not (s and s.uci) then return end
+    local total = #s.uci
+    n = math.max(0, math.min(total, n))
+    v.look = n < total and n or nil
+    v.sel, v.moves = nil, nil
+    paintView()
+end
+Chess.LookAt = lookAt
+
 local function build()
     local boardSize = SQUARE * 8
-    local W = 18 + boardSize + 16 + CARD_W + 18
-    local v = Kit.Window("FojjiCoreChess", "Chess", W, 52 + boardSize + 46)
+    local PANEL = 252
+    local B = 14
+    local W = 18 + boardSize + 2 * B + 18 + PANEL + 18
+    local v = Kit.Window("FojjiCoreChess", "Chess", W, 48 + CARD_H + 6 + boardSize + 2 * B + 6 + CARD_H + 14)
     v.menuBtn = Kit.Button(v.head, "Menu", 64, 22, function()
         v:Hide()
         Chess.Setup(true)
     end)
-    v.menuBtn:SetPoint("RIGHT", v.close, "LEFT", -8, 0)
     v:SetFrameStrata("DIALOG")
     local board = CreateFrame("Frame", nil, v)
     board:SetSize(boardSize, boardSize)
-    board:SetPoint("TOPLEFT", 18, -52)
+    board:SetPoint("TOPLEFT", 18 + B, -(48 + CARD_H + 6 + B))
     v.board = board
-    local frameEdge = CreateFrame("Frame", nil, board)
-    frameEdge:SetPoint("TOPLEFT", -3, 3)
-    frameEdge:SetPoint("BOTTOMRIGHT", 3, -3)
-    frameEdge:SetFrameLevel(board:GetFrameLevel())
-    Kit.Fill(frameEdge, C.shadow, 0.6, "BACKGROUND")
-    local ring = CreateFrame("Frame", nil, board)
-    ring:SetPoint("TOPLEFT", -2, 2)
-    ring:SetPoint("BOTTOMRIGHT", 2, -2)
-    ring:SetFrameLevel(board:GetFrameLevel() + 1)
-    ring.edges = Kit.Edge(ring, C.borderDim)
-    local halo = CreateFrame("Frame", nil, board)
-    halo:SetPoint("TOPLEFT", -4, 4)
-    halo:SetPoint("BOTTOMRIGHT", 4, -4)
-    halo:SetFrameLevel(board:GetFrameLevel() + 1)
-    halo.edges = Kit.Edge(halo, C.accent, 0.35)
-    halo:Hide()
-    v.ring, v.halo = ring, halo
+    local fr = CreateFrame("Frame", nil, board)
+    fr:SetPoint("TOPLEFT", -B, B)
+    fr:SetPoint("BOTTOMRIGHT", B, -B)
+    fr:SetFrameLevel(board:GetFrameLevel())
+    local shade = fr:CreateTexture(nil, "BACKGROUND", nil, -8)
+    shade:SetPoint("TOPLEFT", -4, 4)
+    shade:SetPoint("BOTTOMRIGHT", 4, -4)
+    shade:SetColorTexture(0, 0, 0, 0.45)
+    local wood = fr:CreateTexture(nil, "BACKGROUND", nil, -4)
+    wood:SetAllPoints(fr)
+    wood:SetColorTexture(1, 1, 1, 1)
+    if wood.SetGradient and CreateColor then
+        wood:SetGradient("VERTICAL", CreateColor(0.17, 0.105, 0.065, 1), CreateColor(0.29, 0.185, 0.115, 1))
+    else
+        wood:SetColorTexture(0.23, 0.145, 0.09, 1)
+    end
+    local function line(a1, a2, w, h, r, g, b, a)
+        local t = fr:CreateTexture(nil, "BORDER")
+        t:SetPoint(a1[1], a1[2], a1[3], a1[4], a1[5])
+        t:SetPoint(a2[1], a2[2], a2[3], a2[4], a2[5])
+        if w then t:SetWidth(w) end
+        if h then t:SetHeight(h) end
+        t:SetColorTexture(r, g, b, a)
+    end
+    line({ "TOPLEFT", fr, "TOPLEFT", 0, 0 }, { "TOPRIGHT", fr, "TOPRIGHT", 0, 0 }, nil, 1, 1, 0.9, 0.75, 0.22)
+    line({ "TOPLEFT", fr, "TOPLEFT", 0, 0 }, { "BOTTOMLEFT", fr, "BOTTOMLEFT", 0, 0 }, 1, nil, 1, 0.9, 0.75, 0.14)
+    line({ "BOTTOMLEFT", fr, "BOTTOMLEFT", 0, 0 }, { "BOTTOMRIGHT", fr, "BOTTOMRIGHT", 0, 0 }, nil, 1, 0, 0, 0, 0.6)
+    line({ "TOPRIGHT", fr, "TOPRIGHT", 0, 0 }, { "BOTTOMRIGHT", fr, "BOTTOMRIGHT", 0, 0 }, 1, nil, 0, 0, 0, 0.6)
+    for _, d in ipairs({ { 2, 0.86, 0.68, 0.32, 0.9 }, { 1, 0.05, 0.03, 0.02, 0.9 } }) do
+        local o = d[1]
+        line({ "TOPLEFT", board, "TOPLEFT", -o, o }, { "TOPRIGHT", board, "TOPRIGHT", o, o }, nil, 1, d[2], d[3], d[4], d[5])
+        line({ "BOTTOMLEFT", board, "BOTTOMLEFT", -o, -o }, { "BOTTOMRIGHT", board, "BOTTOMRIGHT", o, -o }, nil, 1, d[2], d[3], d[4], d[5])
+        line({ "TOPLEFT", board, "TOPLEFT", -o, o }, { "BOTTOMLEFT", board, "BOTTOMLEFT", -o, -o }, 1, nil, d[2], d[3], d[4], d[5])
+        line({ "TOPRIGHT", board, "TOPRIGHT", o, o }, { "BOTTOMRIGHT", board, "BOTTOMRIGHT", o, -o }, 1, nil, d[2], d[3], d[4], d[5])
+    end
     v.cells = {}
     for s = 1, 64 do
         local cell = CreateFrame("Button", nil, board)
@@ -965,79 +1148,188 @@ local function build()
         cell.bg = cell:CreateTexture(nil, "BACKGROUND")
         cell.bg:SetAllPoints()
         cell.bg:SetColorTexture(1, 1, 1, 1)
+        cell.last = cell:CreateTexture(nil, "BACKGROUND", nil, 2)
+        cell.last:SetAllPoints()
+        cell.last:SetColorTexture(1, 1, 0.2, 1)
+        cell.last:Hide()
         cell.mark = cell:CreateTexture(nil, "BORDER")
         cell.mark:SetAllPoints()
         cell.mark:SetColorTexture(1, 1, 1, 1)
         cell.mark:Hide()
-        cell.dot = cell:CreateTexture(nil, "ARTWORK")
+        cell.dot = cell:CreateTexture(nil, "ARTWORK", nil, 2)
         cell.dot:SetPoint("CENTER")
         cell.dot:Hide()
         cell.piece = cell:CreateTexture(nil, "OVERLAY")
         cell.piece:SetSize(SQUARE, SQUARE)
         cell.piece:SetPoint("CENTER", 0, 0)
         cell.piece:Hide()
-        cell.file = cell:CreateFontString(nil, "OVERLAY")
-        cell.file:SetFont(FDJ.Font and FDJ.Font() or STANDARD_TEXT_FONT, 10, "")
-        cell.file:SetPoint("BOTTOMLEFT", 3, 2)
-        cell.rank = cell:CreateFontString(nil, "OVERLAY")
-        cell.rank:SetFont(FDJ.Font and FDJ.Font() or STANDARD_TEXT_FONT, 10, "")
-        cell.rank:SetPoint("TOPRIGHT", -3, -2)
+        -- coordinates sit inside the edge squares, under the pieces
+        cell.file = cell:CreateFontString(nil, "ARTWORK")
+        cell.file:SetFont(FDJ.Font and FDJ.Font() or STANDARD_TEXT_FONT, 11, "")
+        cell.file:SetPoint("BOTTOMRIGHT", -3, 2)
+        cell.rank = cell:CreateFontString(nil, "ARTWORK")
+        cell.rank:SetFont(FDJ.Font and FDJ.Font() or STANDARD_TEXT_FONT, 11, "")
+        cell.rank:SetPoint("TOPLEFT", 3, -2)
         cell.sq = s
-        cell:SetScript("OnClick", function(self, mouse) onSquare(self.sq, mouse == "RightButton") end)
+        cell:SetScript("OnMouseDown", function(self, mouse)
+            local g = game
+            if mouse ~= "LeftButton" or not (g and g.view) or g.view.sel == self.sq or not mineAt(g, self.sq) then return end
+            local v = g.view
+            if v.sel and castleTarget({ b = planned(g) }, v.sel, self.sq) ~= self.sq then return end
+            onSquare(self.sq)
+            v.pressed = self.sq
+            startDrag(self)
+        end)
+        cell:SetScript("OnClick", function(self, mouse)
+            if view and view.pressed == self.sq and mouse ~= "RightButton" then view.pressed = nil return end
+            if view then view.pressed = nil end
+            onSquare(self.sq, mouse == "RightButton")
+        end)
         cell:SetScript("OnDragStart", startDrag)
         cell:SetScript("OnDragStop", stopDrag)
         cell:SetScript("OnMouseUp", function(_, mouse) if mouse == "LeftButton" and view and view.drag then stopDrag() end end)
         v.cells[s] = cell
     end
+    -- one soft red glow, moved under whichever king is in check
+    v.checkGlow = UI.pulse(board:CreateTexture(nil, "ARTWORK", nil, 1), 0.55, 1, 0.6)
+    v.checkGlow:SetTexture(UI.glow)
+    v.checkGlow:SetVertexColor(1, 0.10, 0.06, 1)
+    v.checkGlow:SetSize(SQUARE, SQUARE)
+    v.animFrame = CreateFrame("Frame", nil, board)
+    v.animFrame:SetAllPoints(board)
+    v.animFrame:SetFrameLevel(board:GetFrameLevel() + 12)
+    v.mover = v.animFrame:CreateTexture(nil, "OVERLAY", nil, 7)
+    v.mover:Hide()
+    v.hoverBox = CreateFrame("Frame", nil, board)
+    v.hoverBox:SetSize(SQUARE, SQUARE)
+    v.hoverBox:SetFrameLevel(board:GetFrameLevel() + 6)
+    v.hoverBox.edges = Kit.Edge(v.hoverBox, C.white, 0.85)
+    v.hoverBox:Hide()
     v.ghostFrame = CreateFrame("Frame", nil, UIParent)
     v.ghostFrame:SetFrameStrata("TOOLTIP")
     v.ghostFrame:SetAllPoints(UIParent)
     v.ghost = v.ghostFrame:CreateTexture(nil, "OVERLAY")
     v.ghost:SetSize(SQUARE + 4, SQUARE + 4)
     v.ghost:Hide()
+    v.ghostShadow = v.ghostFrame:CreateTexture(nil, "ARTWORK")
+    v.ghostShadow:SetTexture("Interface\\AddOns\\FojjiCore\\textures\\UI\\ui-disc")
+    v.ghostShadow:SetVertexColor(0, 0, 0, 1)
+    v.ghostShadow:Hide()
 
+    local px = 18 + boardSize + 2 * B + 18
+    v.px = px
     v.status = Kit.Text(v, "normal", C.text, "LEFT")
-    v.status:SetPoint("TOPLEFT", board, "BOTTOMLEFT", 2, -14)
-    v.status:SetPoint("RIGHT", board, "RIGHT", -4, 0)
+    v.status:SetPoint("BOTTOMLEFT", px, 44)
+    v.status:SetWidth(PANEL)
+    v.status:SetWordWrap(true)
+    v.pauseBtn = Kit.Button(v, "Pause", 80, 28, function() Chess.Pause() end)
+    -- Games against the computer can be paused: the shared "Paused" veil covers the board, and P,
+    -- the header button, the Pause button or a click on the veil all do the same thing. Closing the
+    -- window or starting a fight pauses too, and nothing carries on by itself.
+    Games.Pausable(v, {
+        running = function()
+            local s = v.session
+            return s ~= nil and s == game and s.bot == true and not s.over
+        end,
+        onPause = function() Chess.Freeze(v.session) end,
+        onResume = function() Chess.Thaw(v.session) end,
+        cover = board,
+    })
+    local tools = Games.HeaderTools(v, {
+        help = {
+            "Checkmate the other king.",
+            "Click a piece, then a marked square. Or drag it.",
+            "Click a move in the list to look back.",
+            "Press P to pause against the computer.",
+        },
+        sound = { On = Chess.SoundsOn, Set = Chess.SetSounds },
+        pause = true,
+        -- ending a game of chess is resigning it: the same question and the same path as the Resign button
+        endGame = {
+            active = function()
+                local s = v.session
+                return s ~= nil and s == game and not s.over and myColour(s) ~= nil
+            end,
+            finish = function()
+                if v.paused then v:Resume(true) end
+                Chess.Resign()
+            end,
+            ask = "Resign this game?",
+            tip = "Resign this game.",
+        },
+    })
+    v.tools = tools
+    if tools.pause then
+        tools.pause.tip = function()
+            local s = v.session
+            if not (s and s.bot) then return "Pause", "Only games against the computer can pause." end
+            if s.over then return "Pause", "This game is over." end
+            if v.paused then return "Carry on", "Or press P." end
+            return "Pause", "Or press P."
+        end
+    end
+    v.menuBtn:SetPoint("RIGHT", tools.list[#tools.list] or v.close, "LEFT", -8, 0)
     v.premoveBox = Kit.Check(v, "Premoves", function() return premovesOn() end, function(on)
         FojjiCoreDB.chessPremove = on and true or nil
         if not on and view then view.premoves = nil; paintView() end
-    end, "Make your move during the other player's turn; it's played the moment it's legal. Right-click cancels it.")
-    v.soundBox = Kit.Check(v, "Sounds", function() return Chess.SoundsOn() end, function(on) Chess.SetSounds(on) end,
-        "Move, capture and check sounds. Also in FojjiCore options under Extra Features.")
+    end, "Line up your next move on their turn. Right-click to cancel.")
 
     v.top = card(v)
-    v.top:SetPoint("TOPLEFT", board, "TOPRIGHT", 16, 0)
+    v.top:SetPoint("BOTTOMLEFT", board, "TOPLEFT", -B, 6 + B)
     v.bottom = card(v)
-    v.bottom:SetPoint("BOTTOMLEFT", board, "BOTTOMRIGHT", 16, 0)
-    v.soundBox:SetPoint("TOPRIGHT", v.bottom, "BOTTOMRIGHT", 0, -10)
-    v.premoveBox:SetPoint("RIGHT", v.soundBox, "LEFT", -18, 0)
-    local ask = Kit.Button(v, "Offer draw", 112, 26, function() Chess.OfferDraw() end)
-    ask:SetPoint("BOTTOMLEFT", v.bottom, "TOPLEFT", 0, 10)
-    v.drawBtn = ask
-    v.resignBtn = Kit.Button(v, "Resign", 112, 26, function()
+    v.bottom:SetPoint("TOPLEFT", board, "BOTTOMLEFT", -B, -6 - B)
+    v.boardBtn = Kit.Button(v.head, "", 96, 22, function()
+        local _, i = Chess.BoardStyle()
+        FojjiCoreDB.chessBoard = Chess.Boards[i % #Chess.Boards + 1][1]
+        themeBoard()
+        paintView()
+    end)
+    v.boardBtn:SetPoint("RIGHT", v.menuBtn, "LEFT", -6, 0)
+    v.premoveBox:SetPoint("BOTTOMLEFT", v, "BOTTOMLEFT", px, 14)
+    v.drawBtn = Kit.Button(v, "Offer draw", 120, 28, function() Chess.OfferDraw() end)
+    v.resignBtn = Kit.Button(v, "Resign", 120, 28, function()
         Kit.Confirm("Resign this game?", function() Chess.Resign() end)
     end)
-    v.resignBtn:SetPoint("BOTTOMRIGHT", v.bottom, "TOPRIGHT", 0, 10)
-    v.rematchBtn = Kit.Button(v, "Rematch", 112, 26, function() Chess.Rematch() end, "primary")
-    v.rematchBtn:SetPoint("BOTTOMLEFT", v.bottom, "TOPLEFT", 0, 10)
-    v.newBtn = Kit.Button(v, "New game", 112, 26, function()
+    v.rematchBtn = Kit.Button(v, "Rematch", 120, 28, function() Chess.Rematch() end, "primary")
+    v.newBtn = Kit.Button(v, "New game", 120, 28, function()
         v:Hide()
         Chess.Setup(true)
     end)
-    v.newBtn:SetPoint("BOTTOMRIGHT", v.bottom, "TOPRIGHT", 0, 10)
+    v.actionY = 88
     local mv = CreateFrame("Frame", nil, v)
-    mv:SetPoint("TOPLEFT", v.top, "BOTTOMLEFT", 0, -10)
-    mv:SetPoint("BOTTOMRIGHT", v.bottom, "TOPRIGHT", 0, 46)
+    mv:SetPoint("TOPLEFT", v, "TOPLEFT", px, -48)
+    mv:SetPoint("BOTTOMRIGHT", v, "BOTTOMRIGHT", -18, 160)
     Kit.Fill(mv, C.field, 0.6)
     Kit.Edge(mv, C.borderDim)
     v.list = Kit.Scroller(mv)
     v.list:SetPoint("TOPLEFT", 1, -1)
     v.list:SetPoint("BOTTOMRIGHT", -1, 1)
     v.rows = {}
-    v.empty = Kit.Text(mv, "small", C.dim, "CENTER")
+    v.empty = Kit.Text(mv, "small", UI.second, "CENTER")
     v.empty:SetPoint("CENTER")
     v.empty:SetText("No moves yet")
+    local nav = {}
+    for i, def in ipairs({ { "«", function() lookAt(0) end }, { "<", function() local s = v.session lookAt((v.look or #s.uci) - 1) end },
+        { ">", function() local s = v.session lookAt((v.look or #s.uci) + 1) end }, { "»", function() lookAt(math.huge) end } }) do
+        local b = Kit.Button(v, def[1], 44, 26, def[2])
+        b:SetPoint("BOTTOMLEFT", v, "BOTTOMLEFT", px + (i - 1) * 48, 124)
+        nav[i] = b
+    end
+    v.nav = nav
+    v.flipBtn = Kit.Button(v, "Flip", 64, 24, function()
+        v.flip = not v.flip
+        v.sel, v.moves = nil, nil
+        paintView()
+        if Chess.ShowQuip and v.session then Chess.ShowQuip(v, v.session, true) end
+    end)
+    v.flipBtn:SetPoint("BOTTOMRIGHT", v, "BOTTOMRIGHT", -18, 124)
+    local bub = CreateFrame("Frame", nil, v)
+    bub:SetFrameLevel(board:GetFrameLevel() + 14)
+    bub.text = Kit.Text(bub, "small", C.quest or C.text, "RIGHT")
+    bub.text:SetPoint("RIGHT", 0, 0)
+    bub.text:SetWordWrap(true)
+    bub:Hide()
+    v.bubble = bub
 
     local pk = CreateFrame("Frame", nil, board)
     pk:SetSize(4 * (SQUARE + 4) + 12, SQUARE + 32)
@@ -1069,6 +1361,7 @@ local function build()
             if pr.pre then
                 table.insert(queue(v), { from = pr.from, to = pr.to, promo = self.t, takes = pr.takes })
                 paintView()
+                if myTurn(g) then Chess.TryPremove(g) end
                 return
             end
             for _, m in ipairs(legal(g.st, pr.from)) do
@@ -1081,56 +1374,65 @@ local function build()
     pk:Hide()
     v.picker = pk
 
-    local res = CreateFrame("Button", nil, board)
-    res:SetAllPoints(board)
-    res:SetFrameLevel(board:GetFrameLevel() + 30)
-    res.wash = res:CreateTexture(nil, "BACKGROUND")
-    res.wash:SetAllPoints()
-    res.wash:SetColorTexture(0, 0, 0, 0.5)
-    local rc = CreateFrame("Frame", nil, res)
-    rc:SetSize(292, 172)
-    rc:SetPoint("CENTER")
-    Kit.Fill(rc, C.frame, 0.97)
-    rc.edges = Kit.Edge(rc, C.border)
-    rc.line = rc:CreateTexture(nil, "ARTWORK")
-    rc.line:SetPoint("TOPLEFT", 1, -1)
-    rc.line:SetPoint("TOPRIGHT", -1, -1)
-    rc.line:SetHeight(2)
-    rc.icon = rc:CreateTexture(nil, "ARTWORK")
-    rc.icon:SetPoint("TOP", 0, -16)
-    rc.title = Kit.Text(rc, 24, C.white, "CENTER")
-    rc.title:SetPoint("TOP", rc.icon, "BOTTOM", 0, -6)
-    rc.sub = Kit.Text(rc, "normal", C.muted, "CENTER")
-    rc.sub:SetPoint("TOP", rc.title, "BOTTOM", 0, -6)
-    rc.elo = Kit.Text(rc, "small", C.text, "CENTER")
-    rc.elo:SetPoint("TOP", rc.sub, "BOTTOM", 0, -6)
-    rc.hint = Kit.Text(rc, "tiny", C.dim, "CENTER")
-    rc.hint:SetPoint("BOTTOM", 0, 9)
-    rc.hint:SetText("Click to see the board")
-    res.card = rc
-    res.fade = res:CreateAnimationGroup()
-    local a = res.fade:CreateAnimation("Alpha")
-    a:SetFromAlpha(0)
-    a:SetToAlpha(1)
-    a:SetDuration(0.3)
-    if res.fade.SetToFinalAlpha then res.fade:SetToFinalAlpha(true) end
-    res:SetScript("OnClick", function(self) self:Hide() end)
-    res:Hide()
-    v.result = res
-    v:SetScript("OnUpdate", function(self)
-        local s = self.session
-        if not s or s.over or not s.mins or s.mins <= 0 or not s.clock then return end
-        local mine = myColour(s) or "w"
+    v.result = Games.ResultCard(board)
+    -- The running clock is the only thing that moves by itself, so its loop runs only while a timed
+    -- game is live and on screen. It hangs off the board (not the window) so a slow frame never
+    -- counts as "the player went away" and pauses the game.
+    v.clockLoop = Games.Loop(board, function()
+        local s = v.session
+        if not s or s.over or s.paused or s.mins <= 0 or not s.clock then v.clockLoop:Stop() return end
         local c = s.st.turn
-        local card = (c == mine) and self.bottom or self.top
-        local text = clockText(clockLeft(s, c))
-        if card.clockShown ~= text then card.clockShown = text; card.clock:SetText(text) end
+        local plate = (c == pov(v, s)) and v.bottom or v.top
+        local left = clockLeft(s, c)
+        local q = left < 20 and math.floor(left * 10) or -math.floor(left + 0.999)
+        if plate.clockQ ~= q then
+            plate.clockQ = q
+            plate.clock:SetText(clockText(left))
+        end
     end)
-    v:SetScript("OnHide", function()
+    v:HookScript("OnShow", function() paintView() end)
+    v:HookScript("OnHide", function()
         v.sel, v.moves = nil, nil
         if v.drag then stopDrag() end
+        v.clockLoop:Stop()
+        v.top.pill.hot:Pulse(false)
+        v.bottom.pill.hot:Pulse(false)
+        v.checkGlow:Pulse(false)
     end)
     return v
+end
+
+-- starts or stops the clock loop to match what is on screen
+function Chess.SyncClock()
+    local v = view
+    if not (v and v.clockLoop) then return end
+    local s = v.session
+    if s and v:IsVisible() and not s.over and not s.paused and s.mins > 0 and s.clock and s.clockAt then
+        v.clockLoop:Start()
+    else
+        v.clockLoop:Stop()
+    end
+end
+
+function Chess.ShowQuip(v, s, again)
+    local b = v.bubble
+    if not (b and v.session == s and s.quip) then return end
+    local left = 7 - (GetTime() - (s.quipAt or 0))
+    if left <= 0 then b:Hide() return end
+    local strip = (pov(v, s) == myColour(s)) and v.top or v.bottom
+    local clock = strip.pill:IsShown()
+    local w = clock and 170 or 230
+    b:ClearAllPoints()
+    b:SetSize(w, CARD_H)
+    if clock then b:SetPoint("RIGHT", strip.pill, "LEFT", -10, 0) else b:SetPoint("RIGHT", strip, "RIGHT", 0, 0) end
+    Kit.SetFont(b.text, clock and 11 or "small")
+    b.text:SetWidth(w)
+    b.text:SetText("\"" .. s.quip .. "\"")
+    b:Show()
+    if again then return end
+    local token = {}
+    b.token = token
+    C_Timer.After(left, function() if b.token == token then b:Hide() end end)
 end
 
 local WHY = {
@@ -1140,34 +1442,35 @@ local WHY = {
     ["out of time, no mating material"] = "Out of time, but no mating material left",
 }
 local function showResult(v, s)
-    local res, rc = v.result, v.result.card
     local mine = myColour(s)
-    local title, tone, icon
+    local title, tone
     if s.result == "d" then
-        title, tone, icon = "Draw", C.accent, 3
+        title = "Draw"
     elseif mine then
         local won = s.result == mine
-        title, tone = won and "You won" or "You lost", won and C.good or C.bad
-        icon = s.result == "w" and 2 or 4
+        title, tone = won and "You won" or "You lost", won and "win" or "lose"
     else
-        title, tone = (s.result == "w" and "White" or "Black") .. " wins", C.accent
-        icon = s.result == "w" and 2 or 4
+        title = (s.result == "w" and "White" or "Black") .. " wins"
     end
-    fitIcon(rc.icon, icon, 52, rc)
-    rc.title:SetText(title)
-    rc.title:SetTextColor(tone[1], tone[2], tone[3])
-    rc.sub:SetText(WHY[s.why] or s.why or "")
-    rc.line:SetColorTexture(tone[1], tone[2], tone[3], 1)
-    if s.delta then
+    local lines = { WHY[s.why] or s.why or "" }
+    local best
+    if s.bot and mine and s.result == mine then
+        local boss = Chess.Boss(s.boss)
+        local n = Chess.Beaten(boss.id)
+        if s.firstWin then
+            lines[2] = FDJ.Paint("quest", Chess.BossName(boss) .. " defeated!")
+            best = "First win!"
+        else
+            lines[2] = ("%s defeated %d times"):format(Chess.BossName(boss), n)
+        end
+    elseif s.delta then
         local d = s.delta
         local sign = d > 0 and FDJ.Paint("good", "+" .. d) or d < 0 and FDJ.Paint("bad", tostring(d)) or FDJ.Paint("dim", "±0")
-        rc.elo:SetText(("Rating %d  %s"):format(s.newRating, sign))
-    else
-        rc.elo:SetText("")
+        lines[2] = ("Rating %d  %s"):format(s.newRating, sign)
     end
-    res:Show()
-    res:SetAlpha(0)
-    res.fade:Play()
+    local buttons = { { "See the board" } }
+    if mine then buttons[2] = { "Rematch", function() Chess.Rematch() end } end
+    v.result:Open({ title = title, tone = tone, lines = lines, best = best, buttons = buttons })
 end
 
 local function moveRow(v, i)
@@ -1180,7 +1483,7 @@ local function moveRow(v, i)
     r.stripe = r:CreateTexture(nil, "BACKGROUND")
     r.stripe:SetAllPoints()
     r.stripe:SetColorTexture(1, 1, 1, i % 2 == 0 and 0.035 or 0)
-    r.num = Kit.Text(r, "small", C.dim, "RIGHT")
+    r.num = Kit.Text(r, "small", UI.second, "RIGHT")
     r.num:SetPoint("LEFT", 0, 0)
     r.num:SetWidth(30)
     r.w = Kit.Text(r, "small", C.text, "LEFT")
@@ -1189,6 +1492,22 @@ local function moveRow(v, i)
     r.b = Kit.Text(r, "small", C.text, "LEFT")
     r.b:SetPoint("LEFT", 132, 0)
     r.b:SetWidth(80)
+    for k, x in pairs({ wb = 38, bb = 126 }) do
+        local b = CreateFrame("Button", nil, r)
+        b:SetPoint("TOPLEFT", x, -1)
+        b:SetSize(84, 20)
+        b:SetFrameLevel(r:GetFrameLevel())
+        b.hl = b:CreateTexture(nil, "BACKGROUND")
+        b.hl:SetAllPoints()
+        b.hl:SetColorTexture(C.accent[1], C.accent[2], C.accent[3], 0.28)
+        b.hl:Hide()
+        local hot = b:CreateTexture(nil, "HIGHLIGHT")
+        hot:SetAllPoints()
+        hot:SetColorTexture(1, 1, 1, 0.06)
+        local ply = (i - 1) * 2 + (k == "wb" and 1 or 2)
+        b:SetScript("OnClick", function() lookAt(ply) end)
+        r[k] = b
+    end
     r:SetPoint("TOP", 0, -(i - 1) * 22)
     v.rows[i] = r
     return r
@@ -1196,69 +1515,83 @@ end
 
 local function paintCard(f, s, c)
     f.name:SetText(paint(nameOf(s, c)))
-    fitPiece(f.king, 24, f)
-    f.king:SetTexCoord(uiCoords(c .. "K"))
+    local boss = s.bot and c ~= myColour(s) and Chess.Boss(s.boss)
+    if boss then
+        f.face:SetTexture(boss.icon)
+        f.face:Show()
+        f.king:Hide()
+    else
+        f.face:Hide()
+        fitPiece(f.king, PORTRAIT - 6, f)
+        f.king:SetTexCoord(uiCoords(c .. "K"))
+        f.king:Show()
+    end
+    local running = not s.over and s.st.turn == c
+    local side = c == "w" and "White" or "Black"
+    local sub = c == myColour(s) and ("You  ·  " .. side) or side
+    if boss then sub = sub .. "  ·  Level " .. boss.level
+    elseif c ~= myColour(s) and s.foeRating then sub = sub .. "  ·  " .. s.foeRating end
+    -- the side to move is never shown by colour alone: it gets the words as well as the gold edge
+    if running then sub = sub .. "  ·  |cffffd133" .. (s.paused and "paused" or "to move") .. "|r" end
+    f.sub:SetText(sub)
+    Kit.EdgeColor(f, running and UI.gold or C.borderDim, 1)
+    f.bar:SetShown(running)
+    f.plate:SetColorTexture(UI.plate[1], UI.plate[2], UI.plate[3], running and 0.82 or 0.55)
     local took, score = captured(s.st.b)
     local list = took[c]
     local foe = c == "w" and "b" or "w"
     local lead = score[c] - score[foe]
-    local same, step = 9, 17
-    local room = CARD_W - CLOCK_W - 12 - 10 - 12 - 20 - (lead > 0 and 26 or 0)
+    local same, step = 8, 15
+    local x0 = PORTRAIT + 16
+    local room = CARD_W - CLOCK_W - x0 - 21 - 18 - (lead > 0 and 26 or 0)
     local need = 0
     for i = 2, #list do need = need + (list[i - 1]:sub(2, 2) == list[i]:sub(2, 2) and same or step) end
     if need > room and need > 0 then
         local k = room / need
         same, step = same * k, step * k
     end
-    local x = 12
+    local x = x0
     for i, t in ipairs(f.took) do
         local p = list[i]
         if p then
             if i > 1 then x = x + (list[i - 1]:sub(2, 2) == p:sub(2, 2) and same or step) end
-            fitPiece(t, 20, f)
+            fitPiece(t, 18, f)
             t:SetTexCoord(uiCoords(p))
             t:ClearAllPoints()
-            t:SetPoint("BOTTOMLEFT", math.floor(x + 0.5), 9)
+            t:SetPoint("BOTTOMLEFT", math.floor(x + 0.5), 4)
             t:Show()
         else
             t:Hide()
         end
     end
     f.plus:ClearAllPoints()
-    f.plus:SetPoint("BOTTOMLEFT", (#list > 0 and math.floor(x + 0.5) + 24 or 12), 14)
+    f.plus:SetPoint("BOTTOMLEFT", (#list > 0 and math.floor(x + 0.5) + 22 or x0), 7)
     f.plus:SetText(lead > 0 and ("+" .. lead) or "")
-    local running = not s.over and s.st.turn == c
-    f.bar:SetShown(running)
-    f.glow:SetShown(running)
-    local a = C.accent
-    f.bar:SetVertexColor(a[1], a[2], a[3], 1)
-    if f.gradient then
-        f.glow:SetGradient("HORIZONTAL", CreateColor(a[1], a[2], a[3], 0.16), CreateColor(a[1], a[2], a[3], 0))
-    else
-        f.glow:SetColorTexture(a[1], a[2], a[3], 0.07)
-    end
-    Kit.EdgeColor(f, running and C.accent or C.borderDim, running and 0.55 or 1)
+    f.name:SetTextColor(running and 1 or 0.85, running and 1 or 0.86, running and 1 or 0.88)
+    local low = false
     if s.mins > 0 then
         local left = clockLeft(s, c)
-        f.clockShown = clockText(left)
-        f.clock:SetText(f.clockShown)
+        f.clockQ = nil
+        f.clock:SetText(clockText(left))
         f.pill:Show()
+        low = running and left < 20 and not s.paused and f:IsVisible() and true or false
         if running and left < 20 then
             f.pill.fill:SetColorTexture(0.62, 0.12, 0.11, 1)
             Kit.EdgeColor(f.pill, C.bad, 1)
             f.clock:SetTextColor(1, 1, 1)
         elseif running then
-            f.pill.fill:SetColorTexture(C.accent[1] * 0.42, C.accent[2] * 0.42, C.accent[3] * 0.42, 1)
-            Kit.EdgeColor(f.pill, C.accent, 1)
-            f.clock:SetTextColor(1, 1, 1)
+            f.pill.fill:SetColorTexture(0.93, 0.93, 0.92, 1)
+            Kit.EdgeColor(f.pill, C.white, 1)
+            f.clock:SetTextColor(0.08, 0.08, 0.09)
         else
-            f.pill.fill:SetColorTexture(0.05, 0.05, 0.06, 1)
+            f.pill.fill:SetColorTexture(0.15, 0.15, 0.17, 1)
             Kit.EdgeColor(f.pill, C.borderDim, 1)
-            f.clock:SetTextColor(0.55, 0.56, 0.6)
+            f.clock:SetTextColor(0.62, 0.63, 0.66)
         end
     else
         f.pill:Hide()
     end
+    f.pill.hot:Pulse(low)
 end
 
 function paintView(clocksOnly)
@@ -1266,17 +1599,25 @@ function paintView(clocksOnly)
     local s = v and v.session
     if not s then return end
     if not clocksOnly then themeBoard() end
-    local mine = myColour(s) or "w"
+    -- the veil belongs to a paused game against the computer and to nothing else
+    if v.paused and not (s == game and s.bot and s.paused and not s.over) then v:Resume(true) end
+    local mine = pov(v, s)
     paintCard(v.top, s, mine == "w" and "b" or "w")
     paintCard(v.bottom, s, mine)
+    Chess.SyncClock()
     if clocksOnly then return end
     local st = s.st
-    local kingHot = inCheck(st) and kingSquare(st.b, st.turn)
+    local looked = v.look and s.states and s.states[v.look]
+    if not looked then v.look = nil end
+    local seen = looked or st
+    local kingHot = inCheck(seen) and kingSquare(seen.b, seen.turn)
     local pre = {}
-    for _, q in ipairs(v.premoves or {}) do pre[q.from], pre[q.to] = true, true end
+    if not looked then for _, q in ipairs(v.premoves or {}) do pre[q.from], pre[q.to] = true, true end end
     local pm = v.premoves and #v.premoves > 0
-    local board = planned(s)
+    local board = looked and looked.b or planned(s)
     local pieceSheet, pieceSize = sheetFor(SQUARE - 2, v.board)
+    local lm = s.marks and s.marks[v.look or #(s.uci or {})]
+    if looked then v.anim = nil end
     for sqi = 1, 64 do
         local cell = v.cells[sqi]
         local f, r = cellAt(mine, sqi)
@@ -1285,10 +1626,16 @@ function paintView(clocksOnly)
         local light = (fileOf(sqi) + rankOf(sqi)) % 2 == 1
         local col, other = light and LIGHT or DARK, light and DARK or LIGHT
         cell.bg:SetVertexColor(col[1], col[2], col[3], 1)
-        cell.file:SetText(r == 1 and FILES:sub(fileOf(sqi), fileOf(sqi)) or "")
-        cell.rank:SetText(f == 8 and tostring(rankOf(sqi)) or "")
-        cell.file:SetTextColor(other[1], other[2], other[3])
-        cell.rank:SetTextColor(other[1], other[2], other[3])
+        local fileCh = r == 1 and FILES:sub(fileOf(sqi), fileOf(sqi)) or ""
+        local rankCh = f == 1 and tostring(rankOf(sqi)) or ""
+        if cell.fileCh ~= fileCh then cell.fileCh = fileCh cell.file:SetText(fileCh) end
+        if cell.rankCh ~= rankCh then cell.rankCh = rankCh cell.rank:SetText(rankCh) end
+        if fileCh ~= "" or rankCh ~= "" then
+            -- ink in the other square's colour, pushed darker on light squares so it stays easy to read
+            local k = light and 0.62 or 1
+            cell.file:SetTextColor(other[1] * k, other[2] * k, other[3] * k)
+            cell.rank:SetTextColor(other[1] * k, other[2] * k, other[3] * k)
+        end
         local p = board[sqi]
         useSheet(cell.piece, pieceSheet)
         cell.piece:SetSize(pieceSize, pieceSize)
@@ -1300,41 +1647,106 @@ function paintView(clocksOnly)
         end
         local mark
         if pre[sqi] then mark = PREMOVE
-        elseif v.sel == sqi then mark = SELECT
-        elseif kingHot == sqi then mark = { 0.85, 0.15, 0.12, 0.6 } end
+        elseif v.sel == sqi and not looked then mark = SELECT
+        elseif kingHot == sqi then mark = UI.checkTint end
         if mark then cell.mark:SetVertexColor(mark[1], mark[2], mark[3], mark[4]); cell.mark:Show() else cell.mark:Hide() end
         cell.dot:Hide()
+        local isLast = lm and (lm[1] == sqi or lm[2] == sqi)
+        cell.last:SetShown(isLast and true or false)
+        if isLast then cell.last:SetAlpha(LAST_ALPHA) end
     end
-    for _, m in ipairs(v.moves or {}) do
+    if kingHot then
+        local g = v.checkGlow
+        if g.at ~= kingHot then
+            g.at = kingHot
+            if g.SetParent then g:SetParent(v.cells[kingHot]) end
+            g:SetDrawLayer("ARTWORK", 1)
+            g:ClearAllPoints()
+            g:SetPoint("CENTER", v.cells[kingHot], "CENTER", 0, 0)
+        end
+        g:Pulse(v:IsVisible() and true or false)
+    else
+        v.checkGlow:Pulse(false)
+    end
+    local a = v.anim
+    if a then
+        if not a.started then
+            a.started, a.t = true, 0
+            local f1, r1 = cellAt(mine, a.from)
+            local f2, r2 = cellAt(mine, a.to)
+            a.x1, a.y1, a.x2, a.y2 = (f1 - 0.5) * SQUARE, (r1 - 0.5) * SQUARE, (f2 - 0.5) * SQUARE, (r2 - 0.5) * SQUARE
+            useSheet(v.mover, pieceSheet)
+            v.mover:SetSize(pieceSize, pieceSize)
+            v.mover:SetTexCoord(pieceCoords(a.p or "wP"))
+            v.mover:ClearAllPoints()
+            v.mover:SetPoint("CENTER", v.board, "BOTTOMLEFT", a.x1, a.y1)
+            v.animFrame:SetScript("OnUpdate", function(_, el)
+                if v.anim ~= a then v.animFrame:SetScript("OnUpdate", nil) return end
+                a.t = a.t + el
+                local k = math.min(1, a.t / 0.14)
+                k = 1 - (1 - k) * (1 - k)
+                v.mover:ClearAllPoints()
+                v.mover:SetPoint("CENTER", v.board, "BOTTOMLEFT", a.x1 + (a.x2 - a.x1) * k, a.y1 + (a.y2 - a.y1) * k)
+                if k >= 1 then
+                    v.anim = nil
+                    v.mover:Hide()
+                    v.animFrame:SetScript("OnUpdate", nil)
+                    paintView()
+                end
+            end)
+        end
+        v.cells[a.to].piece:Hide()
+        v.mover:Show()
+    else
+        v.mover:Hide()
+    end
+    for _, m in ipairs(not looked and v.moves or {}) do
         local cell = v.cells[m.to]
         local take = board[m.to] ~= nil or m.ep
         if take then
             cell.dot:SetSize(SQUARE, SQUARE)
-            cell.dot:SetTexture("Interface\\AddOns\\FojjiCore\\textures\\UI\\ui-ring")
-            cell.dot:SetVertexColor(0, 0, 0, 0.22)
+            cell.dot:SetTexture(UI.ring, nil, nil, "TRILINEAR")
+            cell.dot:SetVertexColor(0.05, 0.05, 0.06, 0.34)
         else
-            cell.dot:SetSize(SQUARE * 0.32, SQUARE * 0.32)
-            cell.dot:SetTexture("Interface\\AddOns\\FojjiCore\\textures\\UI\\ui-disc")
-            cell.dot:SetVertexColor(0, 0, 0, 0.2)
+            cell.dot:SetSize(SQUARE * 0.30, SQUARE * 0.30)
+            cell.dot:SetTexture(UI.disc)
+            cell.dot:SetVertexColor(0.05, 0.05, 0.06, 0.26)
         end
+        cell.dot.take = take and true or false
         cell.dot:Show()
     end
     local n = math.ceil(#st.moves / 2)
+    local at = v.look or #st.moves
     for i = 1, n do
         local r = moveRow(v, i)
         r.num:SetText(i .. ".")
         r.w:SetText(st.moves[i * 2 - 1] or "")
         r.b:SetText(st.moves[i * 2] or "")
+        r.wb:SetShown(st.moves[i * 2 - 1] ~= nil)
+        r.bb:SetShown(st.moves[i * 2] ~= nil)
+        r.wb.hl:SetShown(at == i * 2 - 1)
+        r.bb.hl:SetShown(at == i * 2)
         r:Show()
     end
     for i = n + 1, #v.rows do v.rows[i]:Hide() end
     v.empty:SetShown(n == 0)
     v.list:SetContentHeight(n * 22 + 4)
-    v.list:To(math.max(0, n * 22 + 4 - (v.list:GetHeight() or 0)))
+    if v.look then
+        local row = math.ceil(math.max(1, v.look) / 2)
+        local top, h = v.list:GetVerticalScroll(), v.list:GetHeight() or 0
+        if (row - 1) * 22 < top or row * 22 > top + h then v.list:To((row - 1) * 22 - h / 2) end
+    else
+        v.list:To(math.max(0, n * 22 + 4 - (v.list:GetHeight() or 0)))
+    end
+    local total = #st.moves
+    enable(v.nav[1], total > 0 and (v.look or total) > 0)
+    enable(v.nav[2], total > 0 and (v.look or total) > 0)
+    enable(v.nav[3], v.look ~= nil)
+    enable(v.nav[4], v.look ~= nil)
     if v.promo then
         for _, b in ipairs(v.picker.buttons) do
             fitPiece(b.icon, SQUARE - 2, b)
-            b.icon:SetTexCoord(pieceCoords(mine .. b.t))
+            b.icon:SetTexCoord(pieceCoords((myColour(s) or "w") .. b.t))
         end
         v.picker:Show()
     else
@@ -1344,52 +1756,83 @@ function paintView(clocksOnly)
     if s.over then
         if s.result == "d" then text = FDJ.Paint("quest", "Draw") .. "  ·  " .. s.why
         else text = paint(nameOf(s, s.result)) .. FDJ.Paint("quest", " wins") .. "  ·  " .. s.why end
+    elseif s.paused then
+        text = FDJ.Paint("quest", "Paused.") .. "  Press P or click the board to carry on."
     elseif s.drawOffer and not same(s.drawOffer, me()) then
         text = paint(s.drawOffer) .. " offers a draw."
     elseif s.drawOffer then
         text = "Draw offered."
+    elseif s.declined and myTurn(s) then
+        text = paint(foeOf(s)) .. " declines the draw.  " .. FDJ.Paint("accent", "Your move")
     elseif myTurn(s) then
         text = inCheck(st) and FDJ.Paint("bad", "Check!") .. "  " .. FDJ.Paint("accent", "Your move") or FDJ.Paint("accent", "Your move")
     else
         text = (inCheck(st) and FDJ.Paint("bad", "Check.") .. "  " or "") .. paint(nameOf(s, st.turn)) .. " is thinking…"
             .. (pm and ("  " .. FDJ.Paint("dim", #v.premoves == 1 and "(1 premove)" or ("(" .. #v.premoves .. " premoves)"))) or "")
     end
+    if looked and not s.over then
+        text = FDJ.Paint("dim", ("Looking back at move %d.  "):format(math.ceil(math.max(1, v.look) / 2))) .. FDJ.Paint("accent", "Click the board to return")
+    end
     v.status:SetText(text)
     if s.over then
         if v.resultFor ~= s then v.resultFor = s; showResult(v, s) end
     else
         v.resultFor = nil
-        v.result:Hide()
+        v.result:Close()
     end
-    local yours = not s.over and myTurn(s) and not v.promo
-    Kit.EdgeColor(v.ring, yours and C.accent or C.borderDim, 1)
-    v.halo:SetShown(yours and true or false)
     local playing = not s.over and myColour(s) ~= nil
     v.drawBtn:SetShown(playing)
     v.resignBtn:SetShown(playing)
     v.premoveBox:SetShown(playing)
     if v.premoveBox.Sync then v.premoveBox:Sync() end
-    if v.soundBox.Sync then v.soundBox:Sync() end
     if playing then
         local offered = s.drawOffer and not same(s.drawOffer, me())
         v.drawBtn:SetLabel(offered and "Accept draw" or "Offer draw")
     end
     v.rematchBtn:SetShown(s.over and myColour(s) ~= nil)
+    v.pauseBtn:SetShown(s.bot and not s.over and true or false)
     v.newBtn:SetShown(s.over)
+    local row = {}
+    for _, b in ipairs({ v.drawBtn, v.resignBtn, v.pauseBtn, v.rematchBtn, v.newBtn }) do if b:IsShown() then row[#row + 1] = b end end
+    local bw = math.floor((252 - (#row - 1) * 6) / math.max(1, #row))
+    for i, b in ipairs(row) do
+        b:ClearAllPoints()
+        b:SetSize(bw, 28)
+        b:SetPoint("BOTTOMLEFT", v, "BOTTOMLEFT", v.px + (i - 1) * (bw + 6), v.actionY)
+    end
+    v.boardBtn:SetLabel("Board: " .. Chess.BoardStyle()[2])
+    v.pauseBtn:SetLabel(s.paused and "Carry on" or "Pause")
+    local tools = v.tools
+    if tools then
+        if tools.pause then tools.pause:SetAlpha(s.bot and not s.over and 1 or 0.35) end
+        tools:Sync()
+    end
+    if v.lastTurn ~= (s.over and "over" or st.turn) then
+        v.lastTurn = s.over and "over" or st.turn
+        Games.Notify("chess")
+    end
 end
 
 function open(s)
-    if not view then view = build() Games.Window(view) end
+    if not view then view = build() Games.Window(view, "chess") end
     view.session = s
     s.view = view
     view.sel, view.moves, view.promo, view.premoves = nil, nil, nil, nil
+    view.look, view.flip, view.bubble.token = nil, nil, nil
+    view.bubble:Hide()
     paintView()
     view:Show()
 end
 
-local BOT = "Training Dummy"
-local VALUE = { P = 1, N = 3, B = 3, R = 5, Q = 9, K = 0 }
+local BOSSES = Games.ChessBosses or {}
+local bossById = {}
+for i, b in ipairs(BOSSES) do b.level = i bossById[b.id] = b end
+Chess.Bosses = BOSSES
+function Chess.Boss(id) return bossById[id] or BOSSES[1] end
+local function bossName(b) return b.short or b.name end
+Chess.BossName = bossName
 
+local VALUE = { P = 1, N = 3, B = 3, R = 5, Q = 9, K = 0 }
 local function material(b, c)
     local n = 0
     for i = 1, 64 do
@@ -1399,55 +1842,208 @@ local function material(b, c)
     return n
 end
 
-local function botPick(st)
-    local moves = {}
-    for i = 1, 64 do
-        local p = st.b[i]
-        if p and p:sub(1, 1) == st.turn then
-            for _, m in ipairs(legal(st, i)) do moves[#moves + 1] = m end
+local function beaten()
+    FojjiCoreDB.chessBeaten = FojjiCoreDB.chessBeaten or {}
+    return FojjiCoreDB.chessBeaten
+end
+function Chess.Beaten(id) local e = beaten()[id] return e and e.w or 0 end
+function Chess.Unlocked(i) return i <= 1 or (BOSSES[i - 1] and Chess.Beaten(BOSSES[i - 1].id) > 0) end
+local function openBoss(id)
+    local b = bossById[id]
+    if b and Chess.Unlocked(b.level) then return b end
+    local best = BOSSES[1]
+    for i, x in ipairs(BOSSES) do if Chess.Unlocked(i) then best = x end end
+    return best
+end
+
+local E
+local function engine()
+    if E then return E end
+    E = { Clock = { ms = debugprofilestop, now = GetTime } }
+    for _, load in ipairs(private.ChessEngine or {}) do load(E) end
+    private.ChessEngine = nil
+    return E
+end
+
+-- the frame the computer thinks on is made the first time it has a move to find, and is hidden
+-- (so it costs nothing) whenever it isn't thinking
+local brain
+local think
+local SLICE = 6
+local function release()
+    think = nil
+    if brain then brain:Hide() end
+end
+function Chess.BotCancel()
+    if think and think.search then think.search:abort() end
+    release()
+    if E and E.search then E.search:freeMemory() end
+end
+local MAX_SLICE = 3
+local function paused(t)
+    if InCombatLockdown and InCombatLockdown() then return true end
+    if IsEncounterInProgress and IsEncounterInProgress() then return true end
+    return not (t.s.view and t.s.view:IsVisible())
+end
+local function slice(t)
+    local fps = GetFramerate and GetFramerate() or 60
+    if not fps or fps < 1 then fps = 60 end
+    return math.max(0.5, math.min(t.slice or SLICE, MAX_SLICE, 250 / fps))
+end
+local function ponder()
+    local t = think
+    if not t or game ~= t.s or t.s.over then release() return end
+    local s = t.s
+    if paused(t) then
+        t.at = math.max(t.at, GetTime() + 0.3)
+        -- the computer can't move while it's waiting, so its clock waits too
+        if s.bot and s.clockAt and s.clock and not s.autoFrozen then
+            s.clock[s.st.turn] = clockLeft(s, s.st.turn)
+            s.clockAt, s.autoFrozen = nil, true
+        end
+        return
+    end
+    if s.autoFrozen then
+        s.autoFrozen = nil
+        if s.mins > 0 and not s.paused then s.clockAt = GetTime() end
+    end
+    if t.search then
+        local done, move, err = t.search:step(slice(t))
+        if not done then return end
+        if err and Addon.Report then Addon.Report(err) end
+        if not move then
+            local list = t.board:legalMoves()
+            move = #list > 0 and list[math.random(#list)] or nil
+        end
+        t.uci = move and E.Board.MoveToUCI(move)
+        t.search = nil
+    end
+    if GetTime() < t.at then return end
+    release()
+    local m = t.uci and findMove(t.s.st, t.uci)
+    if not m then
+        for i = 1, 64 do
+            local p = t.s.st.b[i]
+            if p and p:sub(1, 1) == t.s.st.turn then m = legal(t.s.st, i)[1] if m then break end end
         end
     end
-    if #moves == 0 then return nil end
-    if math.random() < 0.5 then
-        for _, m in ipairs(moves) do
-            local after = make(st, m)
-            if inCheck(after) and not anyLegal(after) then return m end
-        end
-    end
-    if math.random() < 0.35 then
-        local best, worth = nil, 0
-        for _, m in ipairs(moves) do
-            local victim = st.b[m.to]
-            local v = victim and VALUE[victim:sub(2, 2)] or 0
-            if v > worth then best, worth = m, v end
-        end
-        if best then return best end
-    end
-    local m = moves[math.random(#moves)]
-    if m.promo then
-        for _, o in ipairs(moves) do
-            if o.from == m.from and o.to == m.to and o.promo == "Q" then return o end
-        end
-    end
-    return m
+    if m then play(t.s, m) end
 end
 
 function Chess.BotTurn(s)
-    local delay = 0.5 + math.random() * 0.9
-    C_Timer.After(delay, function()
-        if game ~= s or s.over or s.st.turn == myColour(s) then return end
-        local m = botPick(s.st)
-        if m then play(s, m) end
-    end)
+    local boss = Chess.Boss(s.boss)
+    local p = boss.params
+    local e = engine()
+    local board = e.Board.new()
+    for _, u in ipairs(s.uci) do
+        local m = board:uciToMove(u)
+        if not m then break end
+        board:makeMove(m)
+    end
+    local d = p.delay or { 0.6, 1.2 }
+    local t = { s = s, board = board, slice = p.slice, at = GetTime() + d[1] + (d[2] - d[1]) * math.random() }
+    local fromBook = (p.book or 0) > 0 and e.Book.Next(s.uci, p.book)
+    if fromBook and board:uciToMove(fromBook) then
+        t.uci = fromBook
+    else
+        local params = {}
+        for k, v in pairs(p) do params[k] = v end
+        params.rng = math.random
+        e.search = e.search or e.Search.new()
+        e.search:begin(board, params)
+        t.search = e.search
+    end
+    think = t
+    if not brain then
+        brain = CreateFrame("Frame")
+        brain:SetScript("OnUpdate", ponder)
+    end
+    brain:Show()
 end
 
-function Chess.PlayComputer(mins, colour, inc)
+local said = 0
+function Chess.BotSays(s, what, chance)
+    local boss = Chess.Boss(s.boss)
+    local text
+    if what == "intro" then text = boss.intro
+    else
+        local list = boss.quips and boss.quips[what]
+        if not list or #list == 0 then return end
+        local final = what == "win" or what == "lose" or what == "draw"
+        if not final and (math.random() > (chance or 1) or GetTime() - said < 8) then return end
+        text = list[math.random(#list)]
+    end
+    said = GetTime()
+    s.quip, s.quipAt = text, GetTime()
+    if s.view and Chess.ShowQuip then Chess.ShowQuip(s.view, s) end
+end
+
+function Chess.BotDone(s)
+    Chess.BotCancel()
+    local mine = myColour(s)
+    if not mine then return end
+    if s.result == mine then
+        local e = beaten()[s.boss] or { w = 0 }
+        e.w = e.w + 1
+        e.t = e.t or time()
+        beaten()[s.boss] = e
+        s.firstWin = e.w == 1
+        Chess.BotSays(s, "lose")
+    elseif s.result == "d" then
+        Chess.BotSays(s, "draw")
+    else
+        Chess.BotSays(s, "win")
+    end
+end
+
+-- Freeze and Thaw do the real work of a pause: the clock stops, the computer stops thinking.
+function Chess.Freeze(s)
+    if not (s and s == game and s.bot and not s.over) or s.paused then return end
+    if s.clockAt and s.clock then s.clock[s.st.turn] = clockLeft(s, s.st.turn) s.clockAt = nil end
+    Chess.BotCancel()
+    s.paused = true
+    paintView()
+end
+function Chess.Thaw(s)
+    if not (s and s.paused) then return end
+    s.paused = nil
+    if s ~= game or s.over then return end
+    -- still waiting on combat, an encounter or a hidden board: the clock stays frozen until that ends
+    if s.mins > 0 and not s.autoFrozen then s.clockAt = GetTime() end
+    if s.st.turn ~= myColour(s) then Chess.BotTurn(s) end
+    paintView()
+end
+-- Pause or carry on a game against the computer. With the board built this goes through the shared
+-- pause veil, so the button, the P key, the header button and a click on the veil all agree.
+function Chess.Pause()
+    local s = game
+    if not (s and s.bot and not s.over) then return end
+    local v = s.view
+    if v and v.TogglePause and v.session == s then
+        if v.paused ~= (s.paused and true or false) then
+            -- out of step (should not happen): put the game right, then let the veil follow
+            if s.paused then Chess.Thaw(s) else Chess.Freeze(s) end
+            paintView()
+            return
+        end
+        v:TogglePause()
+    elseif s.paused then
+        Chess.Thaw(s)
+    else
+        Chess.Freeze(s)
+    end
+end
+
+function Chess.PlayComputer(mins, colour, inc, bossId)
     if game and not game.over and not game.bot then FDJ.Print("Chess: finish the game you're in first.") return end
     if game then stop() end
+    local boss = openBoss(bossId or (FojjiCoreDB.chess and FojjiCoreDB.chess.boss))
     local mine = colour == "r" and (math.random(2) == 1 and "w" or "b") or colour or "w"
-    local s = { id = "bot", mins = mins or 0, inc = inc or 0, bot = true, foe = BOT,
-        w = mine == "w" and me() or BOT, b = mine == "w" and BOT or me() }
+    local foe = bossName(boss)
+    local s = { id = "bot", mins = mins or 0, inc = inc or 0, bot = true, boss = boss.id, foe = foe,
+        w = mine == "w" and me() or foe, b = mine == "w" and foe or me() }
     begin(s)
+    Chess.BotSays(s, "intro")
     if mine == "b" then Chess.BotTurn(s) end
 end
 
@@ -1456,7 +2052,7 @@ function Chess.Rematch()
     if not s or not s.over or not myColour(s) then return end
     local swap = myColour(s) == "w" and "b" or "w"
     if s.bot then
-        Chess.PlayComputer(s.mins, swap, s.inc)
+        Chess.PlayComputer(s.mins, swap, s.inc, s.boss)
     else
         Chess.Challenge(foeOf(s), s.mins, swap, s.inc)
     end
@@ -1476,7 +2072,8 @@ function Chess.OfferDraw()
         if material(s.st.b, myColour(s) == "w" and "b" or "w") < material(s.st.b, myColour(s)) then
             finish(s, "d", "agreed")
         else
-            FDJ.Print(("Chess: %s declines the draw."):format(BOT))
+            s.declined = true
+            paintView()
         end
         return
     end
@@ -1491,7 +2088,7 @@ function Chess.OfferDraw()
     paintView()
 end
 
-function Chess.PopupsOn() return FojjiCoreDB and FojjiCoreDB.chessPopups == true end
+function Chess.PopupsOn() return not (FojjiCoreDB and FojjiCoreDB.chessPopups == false) end
 function Chess.CombatHideOn() return not (FojjiCoreDB and FojjiCoreDB.chessCombatHide == false) end
 function Chess.FlightButtonOn() return not (FojjiCoreDB and FojjiCoreDB.chessFlight == false) end
 
@@ -1501,15 +2098,14 @@ local lastAsked = {}
 function Chess.Challenge(target, mins, colour, inc)
     target = target and target:gsub("^%s+", ""):gsub("%s+$", "") or ""
     if target == "" or same(target, me()) then FDJ.Print("Chess: pick someone to challenge.") return end
-    if game and not game.over then FDJ.Print("Chess: finish the game you're in first.") return end
-    if invite then FDJ.Print(("Chess: still waiting for %s to answer."):format(short(invite.b))) return end
-    if not inCircle(target) then FDJ.Print("Chess: you can challenge people in your guild, party or raid.") return end
+    if game and not game.over and not game.bot then FDJ.Print(("Chess: finish your game with %s first."):format(short(game.foe or "?"))) return end
+    if not inCircle(target) then FDJ.Print("Chess: you can only challenge guild or group members.") return end
     local wait = AGAIN - (GetTime() - (lastAsked[plain(target)] or -AGAIN))
-    if wait > 0 then FDJ.Print(("Chess: you can challenge %s again in %d seconds."):format(short(target), math.ceil(wait))) return end
-    lastAsked[plain(target)] = GetTime()
+    if wait > 0 then FDJ.Print(("Chess: %s said no. Try again in %d seconds."):format(short(target), math.ceil(wait))) return end
+    if invite then send("X", invite.id, "WHISPER", invite.b) invite = nil end
+    if game and not game.over and game.bot then Chess.End() end
     invite = { id = tostring(math.random(100000, 999999)), a = me(), b = target, mins = mins or 0, inc = inc or 0, colour = colour or "r", t = GetTime() }
     send("C", ("%s~%d~%s~%d"):format(invite.id, invite.mins, invite.colour, invite.inc), "WHISPER", target)
-    FDJ.Print(("Chess challenge sent to %s. Waiting for an answer."):format(short(target)))
     local mine = invite
     C_Timer.After(CHALLENGE_TIME, function()
         if invite == mine then
@@ -1522,6 +2118,7 @@ end
 local function clockName(mins, inc) return timeText(mins, inc) end
 
 local incoming = {}
+function Chess.Fighting() return Games.Fighting() end
 local accepted = {}
 local refreshIncoming
 function Chess.Incoming() return incoming end
@@ -1530,41 +2127,71 @@ local function answer(key, yes)
     local c = incoming[key]
     if not c then return end
     incoming[key] = nil
-    if yes and game and not game.over then yes = false FDJ.Print("Chess: you're already in a game.") end
+    if yes and game and not game.over then
+        FDJ.Print(("Chess: you left your game with %s to play %s."):format(short(game.foe or "the computer"), short(c.from)))
+        Chess.End()
+    end
     send(yes and "A" or "D", c.id, "WHISPER", c.from)
-    if yes then accepted[c.id] = c.from end
+    if yes then accepted[c.id] = { from = c.from, mins = c.mins, inc = c.inc or 0, colour = c.colour, t = GetTime() } end
     if refreshIncoming then refreshIncoming() end
 end
 Chess.Answer = answer
 
 local function askAccept(from, id, mins, colour, inc)
     if not inCircle(from) then return end
+    if not (mins and mins >= 0 and mins <= 180 and (inc or 0) >= 0 and (inc or 0) <= 60) then return end
     local key = plain(from)
-    local was = incoming[key]
-    if was and GetTime() - was.t < CHALLENGE_TIME then return end
     local c = { from = from, id = id, mins = mins, colour = colour, inc = inc, t = GetTime() }
     incoming[key] = c
     C_Timer.After(CHALLENGE_TIME, function()
         if incoming[key] == c then incoming[key] = nil if refreshIncoming then refreshIncoming() end end
     end)
     local yours = colour == "w" and "black" or colour == "b" and "white" or "a random colour"
-    FDJ.Print(("%s challenges you to chess: %s, you'd play %s. |cffffffff/fc chess|r to answer."):format(paint(from), clockName(mins, inc), yours))
+    FDJ.Print(("%s challenges you to chess (%s, you play %s). Type |cffffffff/fc chess|r to answer."):format(paint(from), clockName(mins, inc), yours))
     if refreshIncoming then refreshIncoming() end
-    local open = (setup and setup:IsShown()) or (view and view:IsShown()) or (fly and fly:IsShown())
-    if (Chess.PopupsOn() or open) and Chess.ShowChallenge then Chess.ShowChallenge() end
+    Chess.AutoPop()
 end
 
-FDJ:On("FDJ_COMM", function(kind, payload, who)
+function Chess.AutoPop()
+    local open = (setup and setup:IsShown()) or (view and view:IsShown()) or (fly and fly:IsShown())
+    if not (Chess.PopupsOn() or open) or not Chess.ShowChallenge then return end
+    if Games.Fighting() then Games.AfterCombat(Chess.AutoPop) return end
+    Chess.ShowChallenge()
+end
+
+FDJ:On("FDJ_COMM", function(kind, payload, who, channel)
     if kind ~= "CH" or type(payload) ~= "string" then return end
     local op, rest = payload:match("^(%a)~(.*)$")
+    if not op then return end
+    if op == "L" then
+        if channel ~= "GUILD" or same(who, me()) then return end
+        local r, g, w, d, l = rest:match("^(%d+)~(%d+)~(%d+)~(%d+)~(%d+)$")
+        r, g = tonumber(r), tonumber(g)
+        if not (r and g) or r < 100 or r > 4000 or g < 1 or g > 100000 then return end
+        local k = Games.Slot(ratingStore().guild, who)
+        if not k then return end
+        local was = ratingStore().guild[k]
+        local played = Games.Find(ratingStore().board, who)
+        ratingStore().guild[k] = { r = r, g = g, w = tonumber(w), d = tonumber(d), l = tonumber(l), t = time(),
+            full = Games.Fuller(was and was.full or (played and played.full), who) }
+        if refreshBoard then refreshBoard() end
+        return
+    end
     if op == "C" then
         local id, mins, colour, inc = rest:match("^(%d+)~(%d+)~([wbr])~?(%d*)$")
         if id then askAccept(who, id, tonumber(mins), colour, tonumber(inc) or 0) end
         return
+    elseif op == "X" then
+        local key = plain(who)
+        if incoming[key] and incoming[key].id == rest then
+            incoming[key] = nil
+            if refreshIncoming then refreshIncoming() end
+        end
+        return
     elseif (op == "A" or op == "D") and invite and rest == invite.id and same(who, invite.b) then
         local s = invite
         invite = nil
-        if op == "A" then lastAsked[plain(who)] = nil end
+        if op == "D" then lastAsked[plain(who)] = GetTime() end
         if op == "A" and game and not game.over then
             send("E", s.id, "WHISPER", who)
             return
@@ -1575,17 +2202,23 @@ FDJ:On("FDJ_COMM", function(kind, payload, who)
         end
         local mine = s.colour == "r" and (math.random(2) == 1 and "w" or "b") or s.colour
         local g = { id = s.id, mins = s.mins, inc = s.inc, w = mine == "w" and s.a or who, b = mine == "w" and who or s.a, foe = who }
-        send("S", ("%s~%s~%s~%d~%d"):format(g.id, short(g.w), short(g.b), g.mins, g.inc or 0), "WHISPER", who)
-        say(("Chess: %s (white) vs %s (black), %s."):format(short(g.w), short(g.b), clockName(g.mins, g.inc)))
+        send("S", ("%s~%s~%s~%d~%d"):format(g.id, Games.Wire(g.w), Games.Wire(g.b), g.mins, g.inc or 0), "WHISPER", who)
         begin(g)
         return
     elseif op == "S" then
         local id, w, b, mins, inc = rest:match("^(%d+)~([^~]+)~([^~]+)~(%d+)~?(%d*)$")
         if not id or (game and game.id == id) then return end
         if not (same(w, me()) or same(b, me())) then return end
-        if not (accepted[id] and same(who, accepted[id])) then return end
+        local offer = accepted[id]
+        if not (offer and same(who, offer.from)) then return end
+        if GetTime() - offer.t > 120 then accepted[id] = nil return end
+        mins, inc = tonumber(mins), tonumber(inc) or 0
+        if not (mins and mins == tonumber(offer.mins) and inc == (tonumber(offer.inc) or 0) and mins >= 0 and mins <= 180 and inc >= 0 and inc <= 60) then return end
+        if not ((same(w, me()) and same(b, who)) or (same(b, me()) and same(w, who))) then return end
+        if offer.colour == "w" and not same(w, who) then return end
+        if offer.colour == "b" and not same(b, who) then return end
         accepted[id] = nil
-        if game and not game.over then send("E", id, "WHISPER", who) return end
+        if game and not game.over then Chess.End() end
         begin({ id = id, w = w, b = b, mins = tonumber(mins), inc = tonumber(inc) or 0, foe = who })
         return
     end
@@ -1604,7 +2237,8 @@ FDJ:On("FDJ_COMM", function(kind, payload, who)
             local mover = s.st.turn
             play(s, m)
             if left ~= "" and s.clock and not s.over then
-                s.clock[mover] = tonumber(left) / 10
+                local theirs, ours = tonumber(left) / 10, tonumber(s.clock[mover]) or 0
+                s.clock[mover] = math.max(0, math.min(theirs, ours + 2))
                 if s.view then paintView(true) end
             end
         end
@@ -1637,7 +2271,6 @@ function Chess.End()
             stop()
             return
         end
-        if same(s.w, me()) then say(("Chess between %s and %s was called off."):format(short(s.w), short(s.b))) end
     end
     stop()
     s.over, s.result, s.why = true, "d", "called off"
@@ -1646,9 +2279,185 @@ end
 
 FDJ:On("PLAYER_LOGOUT", function() if game and not game.over then Chess.End() end end)
 
+local refreshSetup
+
+local BOARD_ROW = 26
+local board
+local COLS = { { 6, 24, "RIGHT", "#" }, { 40, 150, "LEFT", "Player" }, { 192, 60, "RIGHT", "Rating" }, { 258, 46, "RIGHT", "Games" }, { 310, 66, "RIGHT", "Vs you" } }
+
+local function boardCol(parent, x, w, justify, size, color)
+    local t = Kit.Text(parent, size or "small", color or C.text, justify)
+    t:SetPoint("LEFT", x, 0)
+    t:SetWidth(w)
+    return t
+end
+
+local function boardRow(parent)
+    local r = CreateFrame("Frame", nil, parent)
+    r:SetHeight(BOARD_ROW)
+    r.stripe = r:CreateTexture(nil, "BACKGROUND")
+    r.stripe:SetAllPoints()
+    r.hl = r:CreateTexture(nil, "BACKGROUND", nil, 1)
+    r.hl:SetAllPoints()
+    r.cells = {}
+    for k, c in ipairs(COLS) do r.cells[k] = boardCol(r, c[1] - 1, c[2], c[3], k == 3 and "normal" or "small", k == 1 and UI.second or C.text) end
+    return r
+end
+
+local function fillRow(r, i, e)
+    r.stripe:SetColorTexture(1, 1, 1, i % 2 == 0 and 0.035 or 0)
+    r.hl:SetColorTexture(C.accent[1], C.accent[2], C.accent[3], e.me and 0.16 or 0)
+    local unrated = e.g == 0
+    r.cells[1]:SetText(unrated and "–" or tostring(i))
+    r.cells[2]:SetText(paint(e.name))
+    r.cells[3]:SetText(unrated and FDJ.Paint("dim", tostring(e.r)) or tostring(e.r))
+    r.cells[4]:SetText(tostring(e.g))
+    r.cells[5]:SetText(e.me and "" or e.vs and ("%d / %d / %d"):format(e.vs.w or 0, e.vs.d or 0, e.vs.l or 0) or FDJ.Paint("dim", "–"))
+end
+
+local function pinMe()
+    local p = board
+    if not (p and p.myIndex) then if p then p.pin:Hide() end return end
+    local top, h = p.list:GetVerticalScroll() or 0, p.list:GetHeight() or 0
+    local y = (p.myIndex - 1) * BOARD_ROW
+    p.pin:SetShown(y < top - 1 or y + BOARD_ROW > top + h + 1)
+end
+
+local function buildBoard(p)
+    board = p
+    local me_ = CreateFrame("Frame", nil, p)
+    me_:SetPoint("TOPLEFT", 18, -14)
+    me_:SetPoint("TOPRIGHT", -18, -14)
+    me_:SetHeight(64)
+    Kit.Fill(me_, C.field, 0.95)
+    Kit.Edge(me_, C.borderDim)
+    local bar = me_:CreateTexture(nil, "ARTWORK")
+    bar:SetPoint("TOPLEFT", 1, -1)
+    bar:SetPoint("BOTTOMLEFT", 1, 1)
+    bar:SetWidth(3)
+    Kit.Paint(bar, C.accent)
+    p.icon = me_:CreateTexture(nil, "ARTWORK")
+    p.icon:SetPoint("LEFT", 14, 0)
+    p.label = Kit.Text(me_, "small", C.muted, "LEFT")
+    p.label:SetPoint("TOPLEFT", 66, -14)
+    p.label:SetText("YOUR RATING")
+    p.record = Kit.Text(me_, "small", C.text, "LEFT")
+    p.record:SetPoint("TOPLEFT", p.label, "BOTTOMLEFT", 0, -6)
+    p.big = Kit.Text(me_, 30, C.white, "RIGHT")
+    p.big:SetPoint("RIGHT", -16, 0)
+    p.rank = Kit.Text(me_, "small", C.muted, "RIGHT")
+    p.rank:SetPoint("RIGHT", p.big, "LEFT", -12, -2)
+
+    p.guild = Kit.Text(p, "small", C.muted, "LEFT")
+    p.guild:SetPoint("TOPLEFT", me_, "BOTTOMLEFT", 0, -16)
+    p.guild:SetWidth(384)
+    p.guild:SetWordWrap(false)
+    local head = CreateFrame("Frame", nil, p)
+    head:SetPoint("TOPLEFT", me_, "BOTTOMLEFT", 0, -34)
+    head:SetPoint("TOPRIGHT", me_, "BOTTOMRIGHT", 0, -34)
+    head:SetHeight(20)
+    for _, c in ipairs(COLS) do boardCol(head, c[1], c[2], c[3], 11, UI.second):SetText(c[4]:upper()) end
+    local box = CreateFrame("Frame", nil, p)
+    box:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -4)
+    box:SetPoint("BOTTOMRIGHT", -18, 46)
+    Kit.Fill(box, C.field, 0.6)
+    Kit.Edge(box, C.borderDim)
+    p.list = Kit.Scroller(box)
+    p.list:SetPoint("TOPLEFT", 1, -1)
+    p.list:SetPoint("BOTTOMRIGHT", -1, 1)
+    p.list:HookScript("OnVerticalScroll", pinMe)
+    p.list:HookScript("OnSizeChanged", pinMe)
+    p.rows = {}
+    p.make = function(i)
+        local r = boardRow(p.list.content)
+        r:SetPoint("LEFT")
+        r:SetPoint("RIGHT", p.list, "RIGHT")
+        r:SetPoint("TOP", 0, -(i - 1) * BOARD_ROW)
+        return r
+    end
+    local pin = boardRow(box)
+    pin:SetPoint("BOTTOMLEFT", 1, 1)
+    pin:SetPoint("BOTTOMRIGHT", -1, 1)
+    pin:SetFrameLevel(p.list:GetFrameLevel() + 5)
+    local under = pin:CreateTexture(nil, "BACKGROUND", nil, -1)
+    under:SetAllPoints()
+    Kit.Paint(under, C.frame, 0.98)
+    local line = pin:CreateTexture(nil, "ARTWORK")
+    line:SetPoint("TOPLEFT")
+    line:SetPoint("TOPRIGHT")
+    Addon.UIKit.PixelLine(line)
+    Kit.Paint(line, C.accent, 0.6)
+    pin:Hide()
+    p.pin = pin
+    p.empty = Kit.Text(box, "small", UI.second, "CENTER")
+    p.empty:SetPoint("CENTER")
+    p.empty:SetWidth(320)
+    p.empty:SetWordWrap(true)
+    p.note = Kit.Text(p, 11, UI.second, "LEFT")
+    p.note:SetPoint("BOTTOMLEFT", 18, 20)
+    p.note:SetWidth(384)
+    p.note:SetWordWrap(true)
+    p.note:SetText("Everyone starts at 1000. Only games against other players count.")
+    p:SetScript("OnShow", function() refreshBoard() end)
+end
+
+function refreshBoard()
+    local p = board
+    if not (p and p:IsVisible()) then return end
+    local mine = myRating()
+    local myName = plain(me()) or "?"
+    fitIcon(p.icon, 2, 40, p)
+    p.big:SetText(tostring(mine.r))
+    p.record:SetText(mine.g > 0 and ("%d games  ·  %s %d  %s %d  %s %d"):format(mine.g, FDJ.Paint("good", "W"), mine.w, FDJ.Paint("dim", "D"), mine.d, FDJ.Paint("bad", "L"), mine.l) or FDJ.Paint("dim", "No rated games yet"))
+    local guildName = IsInGuild and IsInGuild() and GetGuildInfo and GetGuildInfo("player")
+    local roster = guildName and Games.Roster() or { full = {}, firsts = {} }
+    local store = ratingStore()
+    local list = { { name = Games.Name(me()) or "?", r = mine.r, g = mine.g, me = true } }
+    local seen = { [myName] = true }
+    for name, e in pairs(store.guild) do
+        if Games.InRoster(roster, name) and not seen[name] then
+            seen[name] = true
+            list[#list + 1] = { name = e.full or name, r = e.r, g = e.g, vs = store.board[name] }
+        end
+    end
+    for name, e in pairs(store.board) do
+        if Games.InRoster(roster, name) and not seen[name] then
+            seen[name] = true
+            list[#list + 1] = { name = e.full or name, r = e.r or START_ELO, g = e.g or 0, vs = e }
+        end
+    end
+    table.sort(list, function(a, b)
+        if (a.g > 0) ~= (b.g > 0) then return a.g > 0 end
+        if a.r ~= b.r then return a.r > b.r end
+        return a.name < b.name
+    end)
+    p.myIndex = nil
+    for i, e in ipairs(list) do
+        local r = p.rows[i] or p.make(i)
+        p.rows[i] = r
+        fillRow(r, i, e)
+        r:Show()
+        if e.me then p.myIndex = i fillRow(p.pin, i, e) end
+    end
+    for i = #list + 1, #p.rows do p.rows[i]:Hide() end
+    p.list:SetContentHeight(#list * BOARD_ROW + 2)
+    local ranked = mine.g > 0 and p.myIndex
+    p.rank:SetText(ranked and guildName and ("#%d in the guild"):format(p.myIndex) or "")
+    p.guild:SetText(guildName and ("GUILD LEADERBOARD  ·  " .. guildName:upper()) or "GUILD LEADERBOARD")
+    if not guildName then
+        p.empty:SetText("Join a guild to see its leaderboard.")
+    else
+        p.empty:SetText(#list <= 1 and "No one else in your guild has a rating yet." or "")
+    end
+    pinMe()
+end
+
 local function prefs()
     FojjiCoreDB.chess = FojjiCoreDB.chess or { mode = "player", mins = 5, inc = 0, colour = "r" }
-    return FojjiCoreDB.chess
+    local P = FojjiCoreDB.chess
+    P.boss = bossById[P.boss] and P.boss or BOSSES[1] and BOSSES[1].id
+    P.botMins, P.botInc = P.botMins or 0, P.botInc or 0
+    return P
 end
 
 local function tile(parent, w, h, onClick)
@@ -1688,125 +2497,237 @@ local function heading(parent, text, y)
     return t
 end
 
-local refreshSetup
+local function colourTiles(win, page, y, h)
+    local P = prefs()
+    local list = {}
+    h = h or 62
+    local size = h >= 80 and 46 or 36
+    for i, def in ipairs({ { "w", "White" }, { "r", "Random" }, { "b", "Black" } }) do
+        local b = tile(page, 124, h, function() P.colour = def[1] refreshSetup() end)
+        b:SetPoint("TOPLEFT", 18 + (i - 1) * 130, y)
+        b.label:ClearAllPoints()
+        b.label:SetPoint("BOTTOM", 0, 8)
+        Kit.SetFont(b.label, "small")
+        b.label:SetText(def[2])
+        local t = b:CreateTexture(nil, "ARTWORK")
+        t:SetSize(size + 4, size + 4)
+        t:SetPoint("CENTER", b, "TOP", 0, -(h - 22) / 2)
+        t:SetTexCoord((i - 1) / 4, i / 4, 0, 1)
+        win.fits[#win.fits + 1] = function()
+            local big = pixelsPerUnit(page) * (size + 4) > 64
+            t:SetTexture("Interface\\AddOns\\FojjiCore\\textures\\UI\\chess-sides-" .. (big and 128 or 64))
+        end
+        b.key = def[1]
+        list[i] = b
+        win.colours[#win.colours + 1] = b
+    end
+    return list
+end
 
-local BOARD_ROW = 26
-local board
+local CHECK = "Interface\\AddOns\\FojjiCore\\textures\\Speedrun\\check"
+function UI.bossPips(boss) return math.max(1, math.min(5, boss.pips or math.ceil((boss.level or 1) * 5 / math.max(1, #BOSSES)))) end
+Chess.BossPips = UI.bossPips
+-- five small squares, the first n filled gold: how hard an opponent is, readable at a glance
+function UI.pipRow(parent, size, gap)
+    local row = CreateFrame("Frame", nil, parent)
+    row:SetSize(5 * size + 4 * gap, size)
+    row.pips = {}
+    for i = 1, 5 do
+        local t = row:CreateTexture(nil, "ARTWORK")
+        t:SetSize(size, size)
+        t:SetPoint("LEFT", (i - 1) * (size + gap), 0)
+        row.pips[i] = t
+    end
+    function row:Set(n)
+        if self.n == n then return end
+        self.n = n
+        for i, t in ipairs(self.pips) do
+            if i <= n then t:SetColorTexture(UI.gold[1], UI.gold[2], UI.gold[3], 1) else t:SetColorTexture(1, 1, 1, 0.16) end
+        end
+    end
+    return row
+end
+local BOT_TIMES = { { 0, 0, "No clock" }, { 5, 0 }, { 10, 5 }, { 15, 10 } }
 
-local function buildBoard(p)
-    board = p
-    local me_ = CreateFrame("Frame", nil, p)
-    me_:SetPoint("TOPLEFT", 18, -14)
-    me_:SetPoint("TOPRIGHT", -18, -14)
-    me_:SetHeight(64)
-    Kit.Fill(me_, C.field, 0.95)
-    Kit.Edge(me_, C.borderDim)
-    local bar = me_:CreateTexture(nil, "ARTWORK")
+local function buildSingle(win, f)
+    local P = prefs()
+    heading(f, "Choose your opponent", -14)
+    f.count = Kit.Text(f, "small", C.muted, "RIGHT")
+    f.count:SetPoint("TOPRIGHT", -18, -14)
+    f.bosses = {}
+    for i, boss in ipairs(BOSSES) do
+        local b = tile(f, 90, 76, function() if Chess.Unlocked(i) then P.boss = boss.id refreshSetup() end end)
+        b:SetPoint("TOPLEFT", 18 + (i - 1) % 4 * 98, -32 - math.floor((i - 1) / 4) * 82)
+        b.label:ClearAllPoints()
+        b.label:SetPoint("BOTTOM", 0, 7)
+        Kit.SetFont(b.label, "small")
+        b.label:SetText(bossName(boss))
+        b.label:SetPoint("BOTTOM", 0, 5)
+        b.face = b:CreateTexture(nil, "ARTWORK")
+        b.face:SetSize(38, 38)
+        b.face:SetPoint("TOP", 0, -6)
+        b.face:SetTexture(boss.icon)
+        b.face:SetTexCoord(0.06, 0.94, 0.06, 0.94)
+        b.pips = UI.pipRow(b, 6, 3)
+        b.pips:SetPoint("TOP", 0, -48)
+        b.pips:Set(UI.bossPips(boss))
+        b.level = Kit.Text(b, 11, UI.second, "LEFT")
+        b.level:SetPoint("TOPLEFT", 6, -5)
+        b.level:SetText(tostring(i))
+        b.check = b:CreateTexture(nil, "OVERLAY")
+        b.check:SetSize(16, 16)
+        b.check:SetPoint("TOPRIGHT", -4, -4)
+        b.check:SetTexture(CHECK)
+        b.check:SetVertexColor(C.good[1], C.good[2], C.good[3])
+        b:HookScript("OnEnter", function(self)
+            if not self.locked then return end
+            self.hot = nil
+            self:Paint()
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:SetText("Beat " .. bossName(BOSSES[i - 1]) .. " to unlock", 1, 1, 1)
+            GameTooltip:AddLine(UI.difficulty[UI.bossPips(boss)] .. ". " .. (boss.flavour or ""), 0.78, 0.80, 0.84, true)
+            GameTooltip:Show()
+        end)
+        b:HookScript("OnLeave", function() GameTooltip:Hide() end)
+        b.boss = boss
+        f.bosses[i] = b
+    end
+    f.name = Kit.Text(f, "large", C.white, "LEFT")
+    f.name:SetPoint("TOPLEFT", 18, -290)
+    f.where = Kit.Text(f, "small", UI.second, "RIGHT")
+    f.where:SetPoint("TOPRIGHT", -18, -292)
+    -- how hard, in pips and a word; then one plain line about how this opponent plays; then its greeting
+    f.pips = UI.pipRow(f, 9, 4)
+    f.pips:SetPoint("TOPLEFT", 18, -315)
+    f.hard = Kit.Text(f, "small", C.white, "LEFT")
+    f.hard:SetPoint("LEFT", f.pips, "RIGHT", 8, 0)
+    f.record = Kit.Text(f, "small", UI.second, "RIGHT")
+    f.record:SetPoint("TOPRIGHT", -18, -313)
+    f.flavour = Kit.Text(f, "small", C.text, "LEFT")
+    f.flavour:SetPoint("TOPLEFT", 18, -333)
+    f.flavour:SetWidth(384)
+    f.quote = Kit.Text(f, "small", C.quest, "LEFT")
+    f.quote:SetPoint("TOPLEFT", 18, -353)
+    f.quote:SetWidth(384)
+    f.quote:SetWordWrap(true)
+
+    heading(f, "Clock", -396)
+    f.times = {}
+    for i, t in ipairs(BOT_TIMES) do
+        local b = tile(f, 90, 34, function() P.botMins, P.botInc = t[1], t[2] refreshSetup() end)
+        b:SetPoint("TOPLEFT", 18 + (i - 1) * 98, -414)
+        Kit.SetFont(b.label, "normal")
+        b.label:SetText(t[3] or (t[1] .. " + " .. t[2]))
+        b.mins, b.inc = t[1], t[2]
+        f.times[i] = b
+    end
+    heading(f, "Your colour", -466)
+    colourTiles(win, f, -484, 80)
+    f.go = Kit.Button(f, "", 384, 36, function()
+        Chess.PlayComputer(P.botMins, P.colour, P.botInc, P.boss)
+        win:Hide()
+    end, "primary")
+    f.go:SetPoint("BOTTOM", 0, 16)
+end
+
+local function quickPicks()
+    local list, seen = {}, { [plain(me()) or ""] = true }
+    local function add(n, full)
+        local k = n and plain(n)
+        if k and k ~= "" and not seen[k] then seen[k] = true list[#list + 1] = full or short(n) end
+    end
+    local recent = {}
+    for n, e in pairs(ratingStore().board) do recent[#recent + 1] = { n = n, full = e.full, t = e.seen or 0 } end
+    table.sort(recent, function(a, b) return a.t > b.t end)
+    for _, r in ipairs(recent) do add(r.n, r.full) end
+    return list
+end
+
+local function buildMulti(win, f)
+    local P = prefs()
+    heading(f, "Opponent", -14)
+    f.target = Kit.Input(f, 300, 32, "Player name")
+    f.target:SetPoint("TOPLEFT", 18, -32)
+    f.target:HookScript("OnTextChanged", function() refreshSetup() end)
+    local tgt = Kit.Button(f, "Target", 78, 32, function()
+        if UnitExists("target") and UnitIsPlayer("target") and not UnitIsUnit("target", "player") then
+            f.target:SetText(Games.UnitFullName("target") or "")
+            refreshSetup()
+        end
+    end)
+    tgt:SetPoint("LEFT", f.target, "RIGHT", 6, 0)
+    f.people = Games.PeopleRow(f, function(n) f.target:SetText(n or "") refreshSetup() end, quickPicks)
+    f.people:SetPoint("TOPLEFT", 18, -72)
+
+    heading(f, "Time control", -120)
+    local speeds = {}
+    for _, group in ipairs(TIME) do speeds[#speeds + 1] = { group[1], group[1] } end
+    speeds[#speeds + 1] = { "Casual", "Casual" }
+    f.speed = Kit.Segmented(f, speeds, function(k)
+        f.speedKey = k
+        local cur = timeKind(P.mins, P.inc)
+        if (k == "Casual") ~= (P.mins == 0) or (k ~= "Casual" and cur ~= k) then
+            if k == "Casual" then P.mins, P.inc = 0, 0
+            else
+                for _, group in ipairs(TIME) do if group[1] == k then P.mins, P.inc = group[2][1], group[2][2] end end
+            end
+        end
+        refreshSetup()
+    end)
+    f.speed:SetSize(384, 30)
+    f.speed:SetPoint("TOPLEFT", 18, -138)
+    if f.speed.Layout then f.speed:Layout() end
+    f.times = {}
+    for i = 1, 4 do
+        local b = tile(f, 90, 44, function(self) P.mins, P.inc = self.mins, self.inc refreshSetup() end)
+        b:SetPoint("TOPLEFT", 18 + (i - 1) * 98, -178)
+        Kit.SetFont(b.label, "large")
+        f.times[i] = b
+    end
+
+    heading(f, "Your colour", -466)
+    colourTiles(win, f, -484, 80)
+
+    local sum = CreateFrame("Frame", nil, f)
+    sum:SetPoint("TOPLEFT", 18, -258)
+    sum:SetSize(384, 84)
+    Kit.Fill(sum, C.field, 0.95)
+    Kit.Edge(sum, C.borderDim)
+    local bar = sum:CreateTexture(nil, "ARTWORK")
     bar:SetPoint("TOPLEFT", 1, -1)
     bar:SetPoint("BOTTOMLEFT", 1, 1)
     bar:SetWidth(3)
     Kit.Paint(bar, C.accent)
-    p.icon = me_:CreateTexture(nil, "ARTWORK")
-    p.icon:SetPoint("LEFT", 14, 0)
-    p.label = Kit.Text(me_, "small", C.muted, "LEFT")
-    p.label:SetPoint("TOPLEFT", 66, -14)
-    p.label:SetText("YOUR RATING")
-    p.record = Kit.Text(me_, "small", C.text, "LEFT")
-    p.record:SetPoint("TOPLEFT", p.label, "BOTTOMLEFT", 0, -6)
-    p.big = Kit.Text(me_, 30, C.white, "RIGHT")
-    p.big:SetPoint("RIGHT", -16, 0)
-    p.rank = Kit.Text(me_, "small", C.muted, "RIGHT")
-    p.rank:SetPoint("RIGHT", p.big, "LEFT", -12, -2)
+    f.sumTitle = Kit.Text(sum, "normal", C.white, "LEFT")
+    f.sumTitle:SetPoint("TOPLEFT", 16, -14)
+    f.sumSub = Kit.Text(sum, "small", C.muted, "LEFT")
+    f.sumSub:SetPoint("TOPLEFT", f.sumTitle, "BOTTOMLEFT", 0, -6)
+    f.sumVs = Kit.Text(sum, "small", C.text, "LEFT")
+    f.sumVs:SetPoint("TOPLEFT", f.sumSub, "BOTTOMLEFT", 0, -6)
+    f.sumMe = Kit.Text(sum, 22, C.white, "CENTER")
+    f.sumMe:SetPoint("TOPRIGHT", -86, -18)
+    f.sumMe:SetWidth(60)
+    local you = Kit.Text(sum, 11, UI.second, "CENTER")
+    you:SetPoint("TOP", f.sumMe, "BOTTOM", 0, -3)
+    you:SetText("YOU")
+    f.sumThem = Kit.Text(sum, 22, C.white, "CENTER")
+    f.sumThem:SetPoint("TOPRIGHT", -14, -18)
+    f.sumThem:SetWidth(60)
+    f.sumThemCap = Kit.Text(sum, 11, UI.second, "CENTER")
+    f.sumThemCap:SetPoint("TOP", f.sumThem, "BOTTOM", 0, -3)
+    f.sumThemCap:SetText("THEM")
 
-    local head = CreateFrame("Frame", nil, p)
-    head:SetPoint("TOPLEFT", me_, "BOTTOMLEFT", 0, -16)
-    head:SetPoint("TOPRIGHT", me_, "BOTTOMRIGHT", 0, -16)
-    head:SetHeight(20)
-    local function col(parent, x, w, justify, size, color)
-        local t = Kit.Text(parent, size or "small", color or C.text, justify)
-        t:SetPoint("LEFT", x, 0)
-        t:SetWidth(w)
-        return t
-    end
-    local cols = { { 6, 24, "RIGHT", "#" }, { 40, 150, "LEFT", "Player" }, { 192, 60, "RIGHT", "Rating" }, { 258, 46, "RIGHT", "Games" }, { 310, 66, "RIGHT", "Vs you" } }
-    for _, c in ipairs(cols) do col(head, c[1], c[2], c[3], "tiny", C.muted):SetText(c[4]:upper()) end
-    local box = CreateFrame("Frame", nil, p)
-    box:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -4)
-    box:SetPoint("BOTTOMRIGHT", -18, 46)
-    Kit.Fill(box, C.field, 0.6)
-    Kit.Edge(box, C.borderDim)
-    p.list = Kit.Scroller(box)
-    p.list:SetPoint("TOPLEFT", 1, -1)
-    p.list:SetPoint("BOTTOMRIGHT", -1, 1)
-    p.rows = {}
-    p.make = function(i)
-        local r = CreateFrame("Frame", nil, p.list.content)
-        r:SetHeight(BOARD_ROW)
-        r:SetPoint("LEFT")
-        r:SetPoint("RIGHT")
-        r:SetPoint("TOP", 0, -(i - 1) * BOARD_ROW)
-        r.stripe = r:CreateTexture(nil, "BACKGROUND")
-        r.stripe:SetAllPoints()
-        r.hl = r:CreateTexture(nil, "BACKGROUND", nil, 1)
-        r.hl:SetAllPoints()
-        r.cells = {}
-        for k, c in ipairs(cols) do r.cells[k] = col(r, c[1] - 1, c[2], c[3], k == 3 and "normal" or "small", k == 1 and C.dim or C.text) end
-        return r
-    end
-    p.empty = Kit.Text(box, "small", C.dim, "CENTER")
-    p.empty:SetPoint("CENTER")
-    p.empty:SetWidth(320)
-    p.empty:SetWordWrap(true)
-    p.note = Kit.Text(p, "tiny", C.dim, "LEFT")
-    p.note:SetPoint("BOTTOMLEFT", 18, 20)
-    p.note:SetWidth(384)
-    p.note:SetWordWrap(true)
-    p.note:SetText("You and the players you've played, as rated when you last played them. Everyone starts at 1000; games against the computer aren't rated.")
-    p:SetScript("OnShow", function() refreshBoard() end)
-end
-
-function refreshBoard()
-    local p = board
-    if not (p and p:IsVisible()) then return end
-    local mine = myRating()
-    local myName = plain(me()) or "?"
-    fitIcon(p.icon, 2, 40, p)
-    p.big:SetText(tostring(mine.r))
-    p.record:SetText(mine.g > 0 and ("%d games  ·  %s %d  %s %d  %s %d"):format(mine.g, FDJ.Paint("good", "W"), mine.w, FDJ.Paint("dim", "D"), mine.d, FDJ.Paint("bad", "L"), mine.l) or FDJ.Paint("dim", "No rated games yet"))
-    local list = { { name = myName, r = mine.r, g = mine.g, w = mine.w, d = mine.d, l = mine.l, me = true } }
-    for name, e in pairs(ratingStore().board) do
-        if name ~= myName then
-            list[#list + 1] = { name = name, r = e.r or START_ELO, g = e.g or 0, w = e.w or 0, d = e.d or 0, l = e.l or 0 }
-        end
-    end
-    table.sort(list, function(a, b)
-        if (a.g > 0) ~= (b.g > 0) then return a.g > 0 end
-        if a.r ~= b.r then return a.r > b.r end
-        return a.name < b.name
-    end)
-    local myRank
-    for i, e in ipairs(list) do
-        local r = p.rows[i] or p.make(i)
-        p.rows[i] = r
-        r.stripe:SetColorTexture(1, 1, 1, i % 2 == 0 and 0.035 or 0)
-        r.hl:SetColorTexture(C.accent[1], C.accent[2], C.accent[3], e.me and 0.14 or 0)
-        local unrated = e.g == 0
-        r.cells[1]:SetText(unrated and "–" or tostring(i))
-        r.cells[2]:SetText(paint(e.name))
-        r.cells[3]:SetText(unrated and FDJ.Paint("dim", tostring(e.r)) or tostring(e.r))
-        r.cells[4]:SetText(tostring(e.g))
-        r.cells[5]:SetText(("%d / %d / %d"):format(e.w, e.d, e.l))
-        r:Show()
-        if e.me then myRank = i end
-    end
-    for i = #list + 1, #p.rows do p.rows[i]:Hide() end
-    p.list:SetContentHeight(#list * BOARD_ROW + 2)
-    p.rank:SetText(mine.g > 0 and myRank and #list > 1 and ("#%d of %d"):format(myRank, #list) or "")
-    p.empty:SetText(#list <= 1 and "Players show up here once you've finished a game against them." or "")
+    f.go = Kit.Button(f, "", 384, 38, function()
+        local name = f.target:GetText()
+        if (name or ""):gsub("%s", "") == "" then f.target:SetFocus() return end
+        Chess.Challenge(name, P.mins, P.colour, P.inc)
+        win:Hide()
+    end, "primary")
+    f.go:SetPoint("BOTTOM", 0, 16)
 end
 
 local function buildSetup()
-    local win = Kit.Window("FojjiCoreChessStart", "Chess", 420, 586 + 32)
+    local win = Kit.Window("FojjiCoreChessStart", "Chess", 420, 700)
     win:SetFrameStrata("DIALOG")
     win.backBtn = Kit.Button(win.head, "Back to game", 104, 22, function()
         if game and view then
@@ -1816,123 +2737,43 @@ local function buildSetup()
             view:Show()
         end
     end, "primary")
-    win.backBtn:SetPoint("RIGHT", win.close, "LEFT", -8, 0)
+    local tools = Games.HeaderTools(win, {
+        help = {
+            "Beat each boss to unlock the next.",
+            "Or challenge a friend and play for rating.",
+        },
+        sound = { On = Chess.SoundsOn, Set = Chess.SetSounds },
+    })
+    win.backBtn:SetPoint("RIGHT", tools.list[#tools.list] or win.close, "LEFT", -8, 0)
     win.backBtn:Hide()
-    local f = CreateFrame("Frame", nil, win)
-    f:SetPoint("TOPLEFT", 0, -32)
-    f:SetPoint("BOTTOMRIGHT")
-    f.fits = {}
-    local lb = CreateFrame("Frame", nil, win)
-    lb:SetPoint("TOPLEFT", 0, -74)
-    lb:SetPoint("BOTTOMRIGHT")
-    lb:Hide()
-    win.page, win.board = f, lb
-    local P = prefs()
-
-    heading(f, "Opponent", -50)
-    local who = {}
-    local function opponent(mode, x, title, sub, icon)
-        local b = tile(f, 188, 58, function() P.mode = mode refreshSetup() end)
-        b:SetPoint("TOPLEFT", x, -68)
-        b.label:ClearAllPoints()
-        b.label:SetPoint("TOPLEFT", 56, -12)
-        Kit.SetFont(b.label, "normal")
-        b.label:SetText(title)
-        b.sub = Kit.Text(b, "tiny", C.muted, "LEFT")
-        b.sub:SetPoint("TOPLEFT", b.label, "BOTTOMLEFT", 0, -4)
-        b.sub:SetText(sub)
-        b.icon = b:CreateTexture(nil, "ARTWORK")
-        b.icon:SetPoint("CENTER", b, "LEFT", 30, 0)
-        local tex = b.icon
-        f.fits[#f.fits + 1] = function() fitIcon(tex, icon, 44, f) end
-        who[mode] = b
+    win.fits, win.colours = {}, {}
+    local pages = {}
+    for _, k in ipairs({ "single", "multi", "board" }) do
+        local f = CreateFrame("Frame", nil, win)
+        f:SetPoint("TOPLEFT", 0, -74)
+        f:SetPoint("BOTTOMRIGHT")
+        f:Hide()
+        pages[k] = f
     end
-    opponent("player", 18, "A player", "Anyone with FojjiCore", 0)
-    opponent("bot", 214, "The computer", "Beginner", 1)
-    f.who = who
-
-    f.target = Kit.Input(f, 384, 28, "Player name")
-    f.target:SetPoint("TOPLEFT", 18, -144)
-    f.target:HookScript("OnTextChanged", function() refreshSetup() end)
-    f.botNote = Kit.Text(f, "small", C.muted, "LEFT")
-    f.botNote:SetPoint("TOPLEFT", 18, -144)
-    f.botNote:SetWidth(384)
-    f.botNote:SetWordWrap(true)
-    f.botNote:SetText("Practice against a very weak opponent: it mostly plays random moves, grabs a piece now and then and only sometimes spots a mate.")
-
-    heading(f, "Time control", -202)
-    f.times = {}
-    local y = -220
-    for _, group in ipairs(TIME) do
-        local name = Kit.Text(f, "normal", C.text, "LEFT")
-        name:SetPoint("TOPLEFT", 18, y - 9)
-        name:SetText(group[1])
-        for i = 2, #group do
-            local m, inc = group[i][1], group[i][2]
-            local b = tile(f, 72, 34, function() P.mins, P.inc = m, inc refreshSetup() end)
-            b:SetPoint("TOPLEFT", 102 + (i - 2) * 76, y)
-            b.label:SetText(m .. " + " .. inc)
-            b.mins, b.inc = m, inc
-            f.times[#f.times + 1] = b
-        end
-        y = y - 40
-    end
-    local none = tile(f, 300, 34, function() P.mins, P.inc = 0, 0 refreshSetup() end)
-    none:SetPoint("TOPLEFT", 102, y)
-    none.label:SetText("No clock")
-    none.mins, none.inc = 0, 0
-    f.times[#f.times + 1] = none
-    local noneName = Kit.Text(f, "normal", C.text, "LEFT")
-    noneName:SetPoint("TOPLEFT", 18, y - 9)
-    noneName:SetText("Casual")
-
-    heading(f, "Your colour", y - 52)
-    f.colours = {}
-    local cy = y - 70
-    for i, def in ipairs({ { "w", "White" }, { "r", "Random" }, { "b", "Black" } }) do
-        local b = tile(f, 124, 62, function() P.colour = def[1] refreshSetup() end)
-        b:SetPoint("TOPLEFT", 18 + (i - 1) * 130, cy)
-        b.label:ClearAllPoints()
-        b.label:SetPoint("BOTTOM", 0, 6)
-        Kit.SetFont(b.label, "small")
-        b.label:SetText(def[2])
-        local t = b:CreateTexture(nil, "ARTWORK")
-        t:SetPoint("TOP", b, "TOP", 0, -2)
-        local idx = def[1] == "w" and 2 or def[1] == "r" and 3 or 4
-        f.fits[#f.fits + 1] = function() fitIcon(t, idx, 42, f) end
-        b.key = def[1]
-        f.colours[i] = b
-    end
-
-    f.go = Kit.Button(f, "", 384, 36, function()
-        if P.mode == "bot" then
-            Chess.PlayComputer(P.mins, P.colour, P.inc)
-        else
-            local name = f.target:GetText()
-            if (name or ""):gsub("%s", "") == "" then f.target:SetFocus() return end
-            Chess.Challenge(name, P.mins, P.colour, P.inc)
-        end
-        win:Hide()
-    end, "primary")
-    f.go:SetPoint("BOTTOM", 0, 16)
-
-    buildBoard(lb)
-    win.tabs = Kit.Tabs(win, { { "play", "New game" }, { "board", "Leaderboard" } }, function(key)
-        f:SetShown(key == "play")
-        lb:SetShown(key == "board")
+    win.single, win.multi = pages.single, pages.multi
+    buildSingle(win, pages.single)
+    buildMulti(win, pages.multi)
+    buildBoard(pages.board)
+    win.target = pages.multi.target
+    win.tabs = Kit.Tabs(win, { { "single", "Single player" }, { "multi", "Multiplayer" }, { "board", "Guild leaderboard" } }, function(key)
+        for k, f in pairs(pages) do f:SetShown(k == key) end
+        prefs().tab = key
         if key == "board" then refreshBoard() end
     end)
     win.tabs.first:SetPoint("TOPLEFT", win, "TOPLEFT", 12, -38)
     local rule = win:CreateTexture(nil, "ARTWORK")
     rule:SetPoint("TOPLEFT", 12, -70)
     rule:SetPoint("TOPRIGHT", -12, -70)
-    rule:SetHeight(1)
+    Addon.UIKit.PixelLine(rule)
     Kit.Paint(rule, C.borderDim)
     win.rule = rule
-    win.fullHeight = win:GetHeight()
-    for _, k in ipairs({ "fits", "who", "target", "botNote", "times", "colours", "go" }) do win[k] = f[k] end
-
-    win.tabs:Select("play")
+    local P = prefs()
+    win.tabs:Select(pages[P.tab] and P.tab or (P.mode == "bot" and "single" or "multi"))
     return win
 end
 
@@ -1942,53 +2783,92 @@ function refreshSetup()
     local P = prefs()
     f.backBtn:SetShown(game ~= nil and not game.over and view ~= nil)
     for _, fit in ipairs(f.fits) do fit() end
-    for mode, b in pairs(f.who) do b:Select(P.mode == mode) end
-    local bot = P.mode == "bot"
-    f.target:SetShown(not bot)
-    f.botNote:SetShown(bot)
-    for _, b in ipairs(f.times) do b:Select(b.mins == P.mins and b.inc == (P.inc or 0)) end
     for _, b in ipairs(f.colours) do b:Select(b.key == P.colour) end
-    local name = f.target:GetText() or ""
-    if bot then
-        f.go:SetLabel("Play the Training Dummy")
-    else
-        f.go:SetLabel(name:gsub("%s", "") ~= "" and ("Challenge " .. name) or "Challenge")
+    local sp = f.single
+    local wins = 0
+    P.boss = openBoss(P.boss).id
+    for i, b in ipairs(sp.bosses) do
+        local n = Chess.Beaten(b.boss.id)
+        if n > 0 then wins = wins + 1 end
+        local locked = not Chess.Unlocked(i)
+        b.locked = locked
+        b.check:SetShown(n > 0)
+        b.face:SetDesaturated(locked)
+        b.face:SetAlpha(locked and 0.35 or 1)
+        b.label:SetAlpha(locked and 0.4 or 1)
+        b.level:SetAlpha(locked and 0.4 or 1)
+        b.pips:SetAlpha(locked and 0.4 or 1)
+        b:Select(b.boss.id == P.boss)
     end
+    sp.count:SetText(("%d / %d defeated"):format(wins, #BOSSES))
+    local boss = Chess.Boss(P.boss)
+    sp.name:SetText(boss.name)
+    sp.where:SetText(("Level %d  ·  %s"):format(boss.level, boss.where))
+    sp.quote:SetText("\"" .. boss.intro .. "\"")
+    sp.pips:Set(UI.bossPips(boss))
+    sp.hard:SetText(UI.difficulty[UI.bossPips(boss)] or "")
+    sp.flavour:SetText(boss.flavour or "")
+    local n = Chess.Beaten(boss.id)
+    sp.record:SetText(n > 0 and FDJ.Paint("good", n == 1 and "Defeated once" or ("Defeated %d times"):format(n)) or "Not defeated yet")
+    for _, b in ipairs(sp.times) do b:Select(b.mins == P.botMins and b.inc == P.botInc) end
+    sp.go:SetLabel("Fight " .. bossName(boss))
+    local mp = f.multi
+    local kind = P.mins > 0 and timeKind(P.mins, P.inc) or "Casual"
+    if mp.speed.value ~= kind then mp.speed.value = kind if mp.speed.Paint then mp.speed:Paint() end end
+    local options = {}
+    if kind == "Casual" then options = { { 0, 0 } }
+    else for _, group in ipairs(TIME) do if group[1] == kind then for i = 2, #group do options[#options + 1] = group[i] end end end end
+    for i, b in ipairs(mp.times) do
+        local o = options[i]
+        if o then
+            b.mins, b.inc = o[1], o[2]
+            b.label:SetText(o[1] > 0 and (o[1] .. " + " .. o[2]) or "No clock")
+            b:Select(o[1] == P.mins and o[2] == (P.inc or 0))
+            b:Show()
+        else
+            b:Hide()
+        end
+    end
+    local name = Games.Name((mp.target:GetText() or ""):gsub("^%s+", ""):gsub("%s+$", "")) or ""
+    mp.go:SetLabel(name ~= "" and ("Challenge " .. name) or "Challenge")
+    local colour = P.colour == "w" and "you play White" or P.colour == "b" and "you play Black" or "random colours"
+    mp.sumTitle:SetText(name ~= "" and ("vs " .. paint(name)) or FDJ.Paint("dim", "Pick an opponent"))
+    mp.sumSub:SetText(timeText(P.mins, P.inc) .. "  ·  " .. colour .. "  ·  rated")
+    local store = ratingStore()
+    local k = name ~= "" and plain(name)
+    local vs = k and Games.Find(store.board, name)
+    local seen = k and (Games.Find(store.guild, name) or vs)
+    mp.sumMe:SetText(tostring(myRating().r))
+    mp.sumThem:SetText(seen and seen.r and tostring(seen.r) or FDJ.Paint("dim", "?"))
+    mp.sumVs:SetText(vs and ("Your record  %s %d  %s %d  %s %d"):format(FDJ.Paint("good", "W"), vs.w or 0, FDJ.Paint("dim", "D"), vs.d or 0, FDJ.Paint("bad", "L"), vs.l or 0)
+        or FDJ.Paint("dim", name ~= "" and "You haven't played them yet." or ""))
 end
 
 local function fillFromTarget()
     if not (setup and setup:IsShown()) or setup.target:HasFocus() then return end
     if UnitExists("target") and UnitIsPlayer("target") and not UnitIsUnit("target", "player") then
-        setup.target:SetText(GetUnitName("target", true) or "")
+        setup.target:SetText(Games.UnitFullName("target") or "")
         refreshSetup()
     end
 end
 
-local watch = CreateFrame("Frame")
-local watched = {}
-local function rewatch()
-    local setupUp = setup and setup:IsShown()
-    local any = false
-    for f in pairs(watched) do if f:IsShown() then any = true end end
-    if setupUp then watch:RegisterEvent("PLAYER_TARGET_CHANGED") else watch:UnregisterEvent("PLAYER_TARGET_CHANGED") end
-    if any and Chess.CombatHideOn() then watch:RegisterEvent("PLAYER_REGEN_DISABLED") else watch:UnregisterEvent("PLAYER_REGEN_DISABLED") end
-end
-watch:SetScript("OnEvent", function(_, event)
-    if event == "PLAYER_TARGET_CHANGED" then
-        fillFromTarget()
-    elseif event == "PLAYER_REGEN_DISABLED" then
-        for f in pairs(watched) do f:Hide() end
+-- the combat watcher lives in Games.lua now; Chess only listens for a new target while its setup is open
+local targetWatch
+table.insert(Games.onRewatch, function()
+    if setup and setup:IsShown() then
+        if not targetWatch then
+            targetWatch = CreateFrame("Frame")
+            targetWatch:SetScript("OnEvent", function() fillFromTarget() end)
+        end
+        targetWatch:RegisterEvent("PLAYER_TARGET_CHANGED")
+    elseif targetWatch then
+        targetWatch:UnregisterEvent("PLAYER_TARGET_CHANGED")
     end
 end)
-function Chess.Watch(frame)
-    if not frame or frame.chessWatched then return end
-    frame.chessWatched = true
-    watched[frame] = true
-    frame:HookScript("OnShow", rewatch)
-    frame:HookScript("OnHide", rewatch)
-    rewatch()
-end
-Chess.Rewatch = rewatch
+function Chess.Watch(frame) Games.Watch(frame) end
+function Chess.Rewatch() Games.Rewatch() end
+-- the games menu tells Chess about its flight card, so challenge popups know a games window is open
+function Chess._card(b) fly = b end
 
 local pop
 local function buildPop()
@@ -1996,7 +2876,7 @@ local function buildPop()
     f:SetSize(360, 86)
     f:SetPoint("TOP", UIParent, "TOP", 0, -150)
     f:SetFrameStrata("DIALOG")
-    f:SetClampedToScreen(true)
+    Addon.FreeWindow(f)
     f:SetMovable(true)
     f:EnableMouse(true)
     f:RegisterForDrag("LeftButton")
@@ -2059,8 +2939,8 @@ local function waiting()
     return key, c
 end
 
-local function showPop()
-    if InCombatLockdown() or (UnitAffectingCombat and UnitAffectingCombat("player")) then return end
+local function showPop(force)
+    if not force and Chess.Fighting() then return end
     local key, c = waiting()
     if not c then return end
     pop = pop or buildPop()
@@ -2077,17 +2957,17 @@ Chess.ShowChallenge = showPop
 function refreshIncoming()
     if not pop then return end
     local key = waiting()
-    if not key then pop:Hide() elseif pop:IsShown() and pop.key ~= key then showPop() end
+    if not key then pop:Hide() elseif pop:IsShown() and pop.key ~= key then showPop(true) end
 end
 
 function Chess.Setup(fresh)
     if not fresh and game and not game.over and view then view.session = game; paintView(); view:Show() return end
     themeBoard()
-    if not setup then setup = buildSetup() Games.Window(setup) end
+    if not setup then setup = buildSetup() Games.Window(setup, "chess") end
     setup:Show()
     fillFromTarget()
     refreshSetup()
-    showPop()
+    showPop(true)
 end
 
 function Chess.Toggle()
@@ -2096,195 +2976,89 @@ function Chess.Toggle()
     Chess.Setup()
 end
 
-local function flightSpot(b)
-    b:ClearAllPoints()
-    local p = FojjiCoreDB and FojjiCoreDB.gamesCardPos
-    if p and p.point then
-        b:SetPoint(p.point, UIParent, p.relPoint or p.point, p.x or 0, p.y or 0)
-    else
-        b:SetPoint("TOP", UIParent, "TOP", 0, -90)
-    end
-end
-Games.list = Games.list or {}
-table.insert(Games.list, 1, { name = "Chess", piece = "wN", open = function() themeBoard() Chess.Toggle() end })
-if Games.Deathroll then
-    table.insert(Games.list, 2, { name = "Deathroll", icon = "Interface\\Icons\\INV_Misc_Dice_02", open = function() Games.Deathroll.Setup() end })
-end
-local GAMES = Games.list
-local TILE_SIZE, TILE_GAP, PADDING = 40, 6, 8
-local function headButton(parent, size, tip, body, onClick)
-    local x = CreateFrame("Button", nil, parent)
-    x:SetSize(size, size)
-    x.icon = x:CreateTexture(nil, "ARTWORK")
-    x.icon:SetPoint("CENTER")
-    x:SetScript("OnEnter", function(self)
-        self.icon:SetVertexColor(1, 1, 1)
-        if self.ring then self.ring:SetVertexColor(1, 1, 1) end
-        Kit.Tip(self, tip, body)
-    end)
-    x:SetScript("OnLeave", function(self)
-        self.icon:SetVertexColor(C.muted[1], C.muted[2], C.muted[3])
-        if self.ring then self.ring:SetVertexColor(C.muted[1], C.muted[2], C.muted[3]) end
-        if GameTooltip then GameTooltip:Hide() end
-    end)
-    x:SetScript("OnClick", onClick)
-    x.icon:SetTexture("Interface\\AddOns\\FojjiCore\\textures\\UI\\close-cross")
-    x.icon:SetVertexColor(C.muted[1], C.muted[2], C.muted[3])
-    return x
-end
-local function flyButton()
-    if fly then return fly end
-    local n = #GAMES
-    local b = CreateFrame("Frame", "FojjiCoreGamesFlight", UIParent)
-    b:SetSize(PADDING * 2 + n * TILE_SIZE + (n - 1) * TILE_GAP, PADDING + 20 + TILE_SIZE + PADDING)
-    b:SetFrameStrata("MEDIUM")
-    b:SetClampedToScreen(true)
-    b:SetMovable(true)
-    b:EnableMouse(true)
-    b:RegisterForDrag("LeftButton")
-    b:SetScript("OnDragStart", function(self) self:StartMoving() end)
-    b:SetScript("OnDragStop", function(self)
-        self:StopMovingOrSizing()
-        local point, _, relPoint, x, y = self:GetPoint(1)
-        FojjiCoreDB.gamesCardPos = { point = point, relPoint = relPoint, x = x, y = y }
-    end)
-    Kit.Fill(b, C.frame, 0.94)
-    b.edges = Kit.Edge(b, C.borderDim)
-    local line = b:CreateTexture(nil, "ARTWORK")
-    line:SetPoint("TOPLEFT", 1, -1)
-    line:SetPoint("TOPRIGHT", -1, -1)
-    line:SetHeight(2)
-    Kit.Paint(line, C.accent)
-    local title = Kit.Text(b, "tiny", C.muted, "LEFT")
-    title:SetPoint("TOPLEFT", PADDING + 1, -9)
-    title:SetText("GAMES")
-    local x = headButton(b, 20, "Close", nil, function()
-        if not b.manual then b.dismissed = true end
-        b.manual = nil
-        b:Hide()
-    end)
-    x:SetPoint("TOPRIGHT", -3, -3)
-    x.icon:SetSize(13, 13)
-    local never = headButton(b, 20, "Don't show on flights", "Turn it back on in FojjiCore options: Extra Features > Games.", function()
-        FojjiCoreDB.chessFlight = false
-        FDJ.Print("Games won't pop up on flight paths any more. Turn it back on in Extra Features > Games, or type /fc games.")
-        b.manual = nil
-        b:Hide()
-        Chess.ApplyFlight()
-    end)
-    never:SetPoint("RIGHT", x, "LEFT", -1, 0)
-    never.icon:SetSize(8, 8)
-    never.ring = never:CreateTexture(nil, "ARTWORK")
-    never.ring:SetPoint("CENTER")
-    never.ring:SetSize(15, 15)
-    never.ring:SetTexture("Interface\\AddOns\\FojjiCore\\textures\\UI\\ui-ring")
-    never.ring:SetVertexColor(C.muted[1], C.muted[2], C.muted[3])
-    b.never = never
-    b.tiles = {}
-    for i, g in ipairs(GAMES) do
-        local t = CreateFrame("Button", nil, b)
-        t:SetSize(TILE_SIZE, TILE_SIZE)
-        t:SetPoint("TOPLEFT", PADDING + (i - 1) * (TILE_SIZE + TILE_GAP), -(PADDING + 20))
-        t.fill = Kit.Fill(t, C.field, 0.95)
-        t.edges = Kit.Edge(t, C.borderDim)
-        t.icon = t:CreateTexture(nil, "ARTWORK")
-        t.icon:SetPoint("CENTER")
-        t.game = g
-        t:RegisterForDrag("LeftButton")
-        t:SetScript("OnDragStart", function() b:StartMoving() end)
-        t:SetScript("OnDragStop", function() b:GetScript("OnDragStop")(b) end)
-        t:SetScript("OnEnter", function(self)
-            Kit.EdgeColor(self, C.accent, 1)
-            Kit.Tip(self, self.game.name)
-        end)
-        t:SetScript("OnLeave", function(self)
-            Kit.EdgeColor(self, C.borderDim, 1)
-            if GameTooltip then GameTooltip:Hide() end
-        end)
-        t:SetScript("OnClick", function(self) self.game.open() end)
-        b.tiles[i] = t
-    end
-    b.fade = b:CreateAnimationGroup()
-    local a = b.fade:CreateAnimation("Alpha")
-    a:SetFromAlpha(0)
-    a:SetToAlpha(1)
-    a:SetDuration(0.25)
-    if b.fade.SetToFinalAlpha then b.fade:SetToFinalAlpha(true) end
-    b:Hide()
-    fly = b
-    return b
-end
-local function onTaxi() return UnitOnTaxi and UnitOnTaxi("player") end
-local flightCheck
-local landWatch
-local function watchLanding(on)
-    if on and not landWatch then
-        landWatch = C_Timer.NewTicker(1, function() if not onTaxi() then flightCheck() end end)
-    elseif not on and landWatch then
-        landWatch:Cancel()
-        landWatch = nil
-    end
-end
-local function fillTiles(b)
-    for _, t in ipairs(b.tiles) do
-        if t.game.piece then
-            fitPiece(t.icon, 30, t)
-            t.icon:SetTexCoord(uiCoords(t.game.piece))
-        elseif t.game.icon then
-            t.icon:SetTexture(t.game.icon)
-            t.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-            t.icon:SetSize(30, 30)
-        elseif t.game.draw then
-            t.game.draw(t)
+-- The games menu and the flight card live in Hub.lua now; these stay so older callers keep working.
+Games.Register({
+    key = "chess", name = "Chess", category = "classic", order = 10, players = "1-2",
+    desc = "Play a friend, your guild, or the computer.",
+    slash = { "chess" },
+    cover = "cover-chess",
+    draw = function(tile)
+        if not tile.chessArt then
+            tile.chessArt = tile:CreateTexture(nil, "ARTWORK")
+            tile.chessArt:SetPoint("CENTER")
         end
-    end
-end
-local function showCard(b)
-    themeBoard()
-    fillTiles(b)
-    b:Show()
-    b:SetAlpha(0)
-    b.fade:Play()
-end
-function flightCheck()
-    local on = Chess.FlightButtonOn() and onTaxi()
-    if on then
-        local b = flyButton()
-        if not b:IsShown() and not b.dismissed then
-            b.manual = nil
-            flightSpot(b)
-            showCard(b)
+        themeBoard()
+        fitPiece(tile.chessArt, 30, tile)
+        tile.chessArt:SetTexCoord(uiCoords("wN"))
+    end,
+    open = function() themeBoard() Chess.Toggle() end,
+    isOpen = function() return (view and view:IsShown()) or (setup and setup:IsShown()) or false end,
+    -- the hub card: a live game says whose move it is, otherwise your rating (or how far up the ladder you are)
+    status = function()
+        local s = game
+        if s and not s.over and myColour(s) then
+            local foe = short(foeOf(s)) or "?"
+            if s.paused then return { stat = "Paused vs " .. foe, badge = "live", badgeText = "Paused" } end
+            if myTurn(s) then return { stat = "Your move vs " .. foe, badge = "turn" } end
+            return { stat = "Playing " .. foe, badge = "live" }
         end
-        watchLanding(true)
-    else
-        if fly and not fly.manual then fly:Hide() fly.dismissed = nil end
-        watchLanding(false)
+        if not FojjiCoreDB then return nil end
+        local mine = Games.Find(ratingStore().mine, me())
+        if mine and (mine.g or 0) > 0 then return { stat = "Rating " .. (mine.r or START_ELO) } end
+        local wins = 0
+        for _, b in ipairs(BOSSES) do if Chess.Beaten(b.id) > 0 then wins = wins + 1 end end
+        if wins > 0 then return { stat = ("%d of %d beaten"):format(wins, #BOSSES) } end
+        return { stat = "Rating " .. START_ELO }
+    end,
+})
+-- Test hooks. _state() is a plain snapshot of the live game and what the board is showing;
+-- _step(dt) runs one turn of whatever would be moving: the running clock and the computer's thinking.
+function Chess._state()
+    local s, v = game, view
+    local out = { open = v ~= nil and v:IsShown() or false, setup = setup ~= nil and setup:IsShown() or false }
+    if v then
+        out.veil = v.paused and true or false
+        out.clockRunning = v.clockLoop and v.clockLoop:On() or false
+        out.result = v.result and v.result:IsOpen() or false
+        out.look, out.flip, out.sel = v.look, v.flip and true or false, v.sel
     end
+    out.thinking = think ~= nil
+    if not s then return out end
+    out.live, out.over, out.result_, out.why = not s.over, s.over and true or false, s.result, s.why
+    out.bot, out.boss, out.paused = s.bot and true or false, s.boss, s.paused and true or false
+    out.turn, out.mine, out.myTurn = s.st.turn, myColour(s), myTurn(s) and true or false
+    out.ply, out.check = s.st.ply, inCheck(s.st) and true or false
+    out.last = s.marks and s.marks[#s.uci]
+    out.uci = s.uci
+    out.board = s.st.b
+    if s.mins > 0 then out.clock = { w = clockLeft(s, "w"), b = clockLeft(s, "b") } end
+    local took, score = captured(s.st.b)
+    out.took, out.lead = took, score.w - score.b
+    return out
 end
-
-function Chess.ShowGames()
-    local b = flyButton()
-    if b:IsShown() and b.manual then b:Hide() return end
-    b.manual, b.dismissed = true, nil
-    flightSpot(b)
-    showCard(b)
+function Chess._step(dt)
+    local v = view
+    if v and v.clockLoop and v.clockLoop:On() then v.clockLoop:Tick(dt or 0.016) end
+    if think and brain and brain:IsShown() then ponder() end
 end
-local flightEvents = CreateFrame("Frame")
-flightEvents:SetScript("OnEvent", function(_, event)
-    if event == "PLAYER_CONTROL_LOST" then
-        if UnitOnTaxi("player") then flightCheck() else C_Timer.After(1.5, flightCheck) end
-    else
-        flightCheck()
-    end
-end)
-function Chess.ApplyFlight()
-    if Chess.FlightButtonOn() then
-        flightEvents:RegisterEvent("PLAYER_CONTROL_LOST")
-        flightEvents:RegisterEvent("PLAYER_CONTROL_GAINED")
-        flightEvents:RegisterEvent("PLAYER_ENTERING_WORLD")
-    else
-        flightEvents:UnregisterAllEvents()
-    end
-    flightCheck()
+function Chess._view() return view end
+function Chess._setup() return setup end
+function Chess._move(text)
+    local s = game
+    if not (s and not s.over and myTurn(s) and not s.paused) then return false end
+    local m = findMove(s.st, text)
+    if not m then return false end
+    sendMove(s, m)
+    return true
 end
-FDJ:On("PLAYER_LOGIN", Chess.ApplyFlight)
+if Games.Deathroll and not Games.registry.deathroll then
+    Games.Register({
+        key = "deathroll", name = "Deathroll", category = "party", order = 10, players = "2",
+        desc = "Take turns rolling lower. Whoever rolls a 1 loses.",
+        slash = { "deathroll", "dr" },
+        icon = "Interface\\Icons\\INV_Misc_Dice_02",
+        open = function() Games.Deathroll.Setup() end,
+    })
+end
+function Chess.ShowGames() if Games.Hub then Games.Hub.ShowCard() end end
+function Chess.ApplyFlight() if Games.Hub then Games.Hub.ApplyFlight() end end

@@ -1,0 +1,1296 @@
+local Addon = FojjiCoreNS
+if not (Addon and Addon.Games) then return end
+local Games = Addon.Games
+local FDJ = Games.Base
+local WF = Games.Wordforge
+if not (FDJ and WF) then return end
+local Kit, C = FDJ.Kit, FDJ.Colors
+
+-- Wordforge, part two: the window. A crossword board, your rack, and an opponent who thinks a
+-- little each frame so nothing ever stalls. Nothing runs while the window is closed; while it is
+-- open the loop only runs when a tile is held, the opponent is thinking or tiles are being laid.
+local floor, max, min, abs = math.floor, math.max, math.min, math.abs
+local char = string.char
+local MEDIA = Games.Media or "Interface\\AddOns\\FojjiCore_Games\\media\\"
+local SIZE, CELLS, CENTRE, RACK = 15, 225, 113, WF.RACK
+local VAL, BONUS = WF.VAL, WF.BONUS
+local CELL, TILE = 30, 40          -- a board square and a rack tile, in units
+local BOARD = SIZE * CELL + 2
+local SIDE = 190
+local HEAD, TABS = 38, 32
+local TOP = HEAD + TABS + 8
+local W, H = 12 + BOARD + 10 + SIDE + 12, TOP + BOARD + 8 + TILE + 8 + 12
+local SOFT = { 0.74, 0.76, 0.80 }
+local GOLD, RED, GREEN = { 1.00, 0.82, 0.36 }, { 1.00, 0.48, 0.42 }, { 0.50, 0.88, 0.58 }
+local EMBER = { 1.00, 0.62, 0.30 }
+-- squares: plain, double letter, triple letter, double word, triple word
+local SQUARE = { [0] = { 0.15, 0.16, 0.20 }, { 0.20, 0.36, 0.52 }, { 0.16, 0.26, 0.70 }, { 0.56, 0.26, 0.36 }, { 0.78, 0.30, 0.16 } }
+local SQUARE_TEXT = { "2L", "3L", "2W", "3W" }
+local FACE, FACE_NEW, LIGHT, DARK, INK, INK_BLANK = { 0.90, 0.84, 0.68 }, { 1.00, 0.95, 0.78 }, { 1.00, 0.98, 0.88 }, { 0.50, 0.42, 0.26 }, { 0.15, 0.11, 0.07 }, { 0.62, 0.16, 0.20 }
+-- a tile's face by what is going on: just laid, a good word so far, a bad one, picked up, the last move
+local TONE_FACE = { new = FACE_NEW, good = { 0.86, 0.96, 0.78 }, bad = { 1.00, 0.84, 0.78 }, pick = FACE_NEW, last = { 1.00, 0.91, 0.62 } }
+local HELP = {
+    "Take turns making words on the board with your tiles, like a crossword.",
+    "Every new word must join one already there. The first word crosses the star.",
+    "Drag a tile to a square, or click a tile and then a square. Click a tile you've laid to take it back.",
+    "Coloured squares double or triple a letter (2L, 3L) or the whole word (2W, 3W).",
+    "Use all seven tiles in one go for 40 extra.",
+    "It ends when the bag is empty and someone has no tiles left. Most points wins.",
+}
+local ERRORS = {
+    line = "Tiles must be in one straight line.",
+    gap = "No gaps: the tiles must join up.",
+    star = "The first word must cross the star.",
+    touch = "Your word must join one on the board.",
+    short = "A word needs two letters or more.",
+}
+
+Games.Themes = Games.Themes or {}
+Games.Themes.wordforge = Games.Themes.wordforge or { accent = { 1.00, 0.62, 0.30 }, head = { 0.10, 0.05, 0.03 } }
+
+local win
+local sound = Games.Sound("wordforge")
+local function snd(name) sound.Play(name) end
+
+-- FojjiCoreDB.wordforge = { tab = "play" | "daily", game = a saved game (see WF.Encode),
+--     stats = { [level] = { played, won, best } },
+--     daily = { day, game = saved game, done = final score }, dBest, streak, streakDay }
+local function store()
+    local s = FojjiCoreDB.wordforge
+    if type(s) ~= "table" then s = {} FojjiCoreDB.wordforge = s end
+    if type(s.stats) ~= "table" then s.stats = {} end
+    for i = 1, #WF.FOES do
+        if type(s.stats[i]) ~= "table" then s.stats[i] = { played = 0, won = 0 } end
+    end
+    return s
+end
+
+-- ---------------------------------------------------------------- the game on the table
+local games = {}       -- games.play, games.daily
+local tab = "play"
+local game             -- the one on show (nil while picking an opponent)
+local pend = {}        -- tiles laid but not played: { slot = rack place, idx = square, l = letter, b = blank }
+local slots = {}       -- the rack as shown: slots[1..7] = a place on game.rack.me, or false for a gap
+local sel              -- the rack slot picked by a click
+local drag             -- a tile being carried
+local swapping         -- { [rack place] = true } while choosing tiles to swap
+local thinker, thinkT  -- the opponent (or the hint) working, and for how long
+local thinkFor         -- "foe" | "hint"
+local fly              -- the opponent's tiles being laid one by one
+local hintAt           -- squares the hint lit
+local lastEv           -- what the tiles laid so far would score
+local message          -- a line for the note box until the next change: { text, colour }
+local paintAll, paintSide, paintRack, paintBoard, refresh, showResult, showSetup, foeTurn
+
+local function save()
+    local st = store()
+    local g = games.play
+    if g then st.game = not g.over and WF.Encode(g) or nil end
+    local d = games.daily
+    if d then
+        local was = type(st.daily) == "table" and st.daily.day == d.daily and st.daily or {}
+        st.daily = { day = d.daily, game = WF.Encode(d), done = was.done }
+    end
+end
+local function resetRack()
+    for i = 1, RACK do slots[i] = false end
+    if game then for i = 1, #game.rack.me do slots[i] = i end end
+    for i = #pend, 1, -1 do pend[i] = nil end
+    sel, swapping, lastEv, hintAt = nil, nil, nil, nil
+end
+local function myTurn() return game ~= nil and not game.over and game.turn == "me" and not fly and thinkFor ~= "foe" end
+local function foe() return WF.FOES[game and game.level or 1] end
+
+-- the tiles laid, as the rules want them
+local function pendTiles()
+    local t = {}
+    for i, p in ipairs(pend) do t[i] = { idx = p.idx, l = p.l, b = p.b, slot = p.slot } end
+    return t
+end
+local function pendAt(idx)
+    for i, p in ipairs(pend) do if p.idx == idx then return p, i end end
+end
+local function slotOf(place)
+    for s = 1, RACK do if slots[s] == place then return s end end
+end
+local function freeSlot()
+    for s = 1, RACK do if not slots[s] then return s end end
+end
+
+-- ---------------------------------------------------------------- moves
+local function recall(i)
+    local p = table.remove(pend, i)
+    if not p then return end
+    local s = freeSlot()
+    if s then slots[s] = p.slot end
+end
+local function recallAll()
+    for i = #pend, 1, -1 do recall(i) end
+    sel = nil
+end
+-- lays the tile at rack slot s on square idx; a blank asks which letter first
+local function lay(s, idx, letter)
+    local g = game
+    local place = slots[s]
+    if not (g and place and myTurn()) or g.l[idx] ~= 0 or pendAt(idx) then return false end
+    local l = g.rack.me[place]
+    if l == 0 and not letter then
+        win.askBlank(function(pick) lay(s, idx, pick) end)
+        return false
+    end
+    pend[#pend + 1] = { slot = place, idx = idx, l = l == 0 and letter or l, b = l == 0 and true or nil }
+    slots[s] = false
+    sel = nil
+    snd("chess-move")
+    refresh()
+    return true
+end
+
+local function conclude()
+    local g = game
+    local st = store()
+    if g.daily then
+        local d = type(st.daily) == "table" and st.daily.day == g.daily and st.daily or { day = g.daily }
+        d.done, d.game = g.score.me, WF.Encode(g)
+        st.daily = d
+        g.record = not st.dBest or g.score.me > st.dBest
+        if g.record then st.dBest = g.score.me end
+        st.streak = (st.streakDay == g.daily - 1) and (st.streak or 0) + 1 or 1
+        st.streakDay = g.daily
+        Games.Notify("wordforge-daily")
+    else
+        local s = st.stats[g.level]
+        s.played = s.played + 1
+        if g.over == "me" then s.won = s.won + 1 end
+        g.record = s.best ~= nil and g.score.me > s.best
+        if not s.best or g.score.me > s.best then s.best = g.score.me end
+        if g.best and (not s.word or g.best[2] > (s.wordScore or 0)) then s.word, s.wordScore = g.best[1], g.best[2] end
+        st.game = nil
+        Games.Notify("wordforge")
+    end
+    snd((g.daily or g.over == "me") and "jewel-end" or g.over == "draw" and "jewel-match2" or "sb-lose")
+end
+-- after anyone's turn
+local function afterTurn()
+    local g = game
+    resetRack()
+    message = nil
+    if g.over then
+        conclude()
+        paintAll()
+        showResult()
+        return
+    end
+    save()
+    paintAll()
+    if g.turn == "foe" then foeTurn() end
+end
+
+local function play()
+    local g = game
+    if not (g and myTurn()) then return false end
+    if swapping then
+        local list = {}
+        for place in pairs(swapping) do list[#list + 1] = place end
+        if #list == 0 then return false end
+        if not WF.Swap(g, "me", list) then return false end
+        snd("jewel-swap")
+        afterTurn()
+        return true
+    end
+    if #pend == 0 then return false end
+    local res = WF.Play(g, "me", pendTiles())
+    if not res.ok then
+        lastEv = res
+        snd("jewel-bad")
+        refresh()
+        return false
+    end
+    snd(res.all and "jewel-special" or ("jewel-match" .. min(6, max(1, floor(res.score / 8)))))
+    if win then win.popScore("me") end
+    afterTurn()
+    return true
+end
+local function pass()
+    if not (game and myTurn()) then return false end
+    recallAll()
+    WF.Pass(game, "me")
+    afterTurn()
+    return true
+end
+local function shuffle()
+    if not (game and not game.over) then return end
+    local list = {}
+    for s = 1, RACK do if slots[s] then list[#list + 1] = slots[s] end slots[s] = false end
+    for i = #list, 2, -1 do
+        local j = math.random(i)
+        list[i], list[j] = list[j], list[i]
+    end
+    for i, place in ipairs(list) do slots[i] = place end
+    sel = nil
+    snd("jewel-swap")
+    paintRack()
+end
+local function toggleSwap()
+    local g = game
+    if not (g and myTurn()) or g.daily then return end
+    if swapping then
+        swapping = nil
+    elseif #g.bag >= RACK then
+        recallAll()
+        swapping = {}
+    else
+        message = { "Too few tiles left in the bag to swap.", RED }
+    end
+    refresh()
+end
+local function lookUp(text)
+    local w = tostring(text or ""):gsub("%A", ""):upper()
+    if w == "" then return nil end
+    local good = WF.IsWord(w)
+    message = { good and (w .. " is a word.") or (w .. " is not a word."), good and GREEN or RED }
+    if win then paintSide() end
+    return good
+end
+
+-- ---------------------------------------------------------------- the opponent, and the hint
+local function stopThinking()
+    thinker, thinkFor, thinkT = nil, nil, nil
+    if win then win.decided = nil end
+end
+function foeTurn()
+    local g = game
+    if not (g and not g.over and g.turn == "foe" and win and win:IsVisible()) then return end
+    thinker, thinkFor, thinkT = WF.Thinker(g, "foe", g.level, 350), "foe", 0
+    paintSide()
+    win.loop:Start()
+end
+local function foeActs(d)
+    local g = game
+    stopThinking()
+    if d.kind == "play" then
+        local res = WF.Play(g, "foe", d.tiles)
+        if res.ok then
+            fly = { tiles = d.tiles, k = 0, t = 0.2, score = res.score }
+            paintAll()
+            return
+        end
+        WF.Pass(g, "foe") -- can't happen; never leave the game stuck if it does
+    elseif d.kind == "swap" then
+        if not WF.Swap(g, "foe", d.slots) then WF.Pass(g, "foe") end
+        snd("jewel-swap")
+    else
+        WF.Pass(g, "foe")
+    end
+    afterTurn()
+end
+local function hint()
+    local g = game
+    if not (g and myTurn()) or thinker or g.hints <= 0 then return false end
+    recallAll()
+    swapping = nil
+    thinker, thinkFor, thinkT = WF.Thinker(g, "me", "best", 350), "hint", 0
+    refresh()
+    win.loop:Start()
+    return true
+end
+local function hintFound(d)
+    local g = game
+    stopThinking()
+    if d.kind ~= "play" then
+        message = { "No word fits. Try Swap.", RED }
+    else
+        g.hints = g.hints - 1
+        hintAt = {}
+        for _, t in ipairs(d.tiles) do hintAt[#hintAt + 1] = t.idx end
+        message = { ("A %d-letter word fits here for %d."):format(#d.word, d.score), GOLD }
+        snd("jewel-match1")
+        save()
+    end
+    refresh()
+end
+
+-- ---------------------------------------------------------------- starting and leaving
+local function begin(level)
+    recallAll()
+    stopThinking()
+    fly = nil
+    games.play = WF.New(level, floor(math.random() * 2000000000) + 1)
+    game = games.play
+    store().level = level
+    resetRack()
+    message = nil
+    save()
+    if win then
+        win.setup:Hide()
+        win.card:Close()
+        paintAll()
+        snd("jewel-swap")
+        if game.turn == "foe" then foeTurn() end
+    end
+    Games.Notify("wordforge")
+end
+local function canEnd() return tab == "play" and game ~= nil and not game.over and game.n > 0 end
+local function endGame()
+    if not canEnd() then return end
+    stopThinking()
+    fly, drag = nil, nil
+    games.play, game = nil, nil
+    store().game = nil
+    resetRack()
+    if win then showSetup() end
+    Games.Notify("wordforge")
+end
+local function ensure(mode)
+    local st = store()
+    if mode == "daily" then
+        local day = Games.Today()
+        local g = games.daily
+        if not g or g.daily ~= day then
+            local d = st.daily
+            g = type(d) == "table" and d.day == day and WF.Decode(d.game) or nil
+            if g and g.daily ~= day then g = nil end
+            if not g then
+                g = WF.New(1, WF.DailySeed(day), day)
+                g.hints = 0 -- everyone gets the same tiles and no help
+            end
+            if type(d) == "table" and d.day == day and d.done then g.over = "done" end
+            games.daily = g
+        end
+    elseif not games.play and st.game then
+        games.play = WF.Decode(st.game)
+        if not games.play or games.play.daily then games.play, st.game = nil, nil end
+    end
+end
+
+-- ---------------------------------------------------------------- drawing
+local function ppuOf(frame)
+    local _, h
+    if GetPhysicalScreenSize then _, h = GetPhysicalScreenSize() end
+    h = tonumber(h) or 768
+    local scale = frame and frame.GetEffectiveScale and tonumber(frame:GetEffectiveScale()) or 1
+    if h <= 0 or scale <= 0 then return 1 end
+    return scale * h / 768
+end
+local function crisp(t)
+    if t.SetSnapToPixelGrid then t:SetSnapToPixelGrid(true) end
+    if t.SetTexelSnappingBias then t:SetTexelSnappingBias(0) end
+    return t
+end
+-- A tile: three flat rectangles make the bevel, so it is sharp at any size; the letter is text.
+local function newTile(parent, level)
+    local f = CreateFrame("Frame", nil, parent)
+    if level then f:SetFrameLevel(parent:GetFrameLevel() + level) end
+    f.dark = crisp(f:CreateTexture(nil, "ARTWORK", nil, 1))
+    f.light = crisp(f:CreateTexture(nil, "ARTWORK", nil, 2))
+    f.face = crisp(f:CreateTexture(nil, "ARTWORK", nil, 3))
+    f.letter = Kit.Text(f, 17, INK, "CENTER")
+    f.letter:SetShadowColor(0, 0, 0, 0)
+    f.value = Kit.Text(f, 11, INK, "RIGHT")
+    f.value:SetShadowColor(0, 0, 0, 0)
+    -- px: the tile's side in screen pixels; u: one pixel in units
+    function f:Shape(px, u)
+        if self.px == px and self.u == u then return end
+        self.px, self.u = px, u
+        local e = max(1, floor(px / 16))
+        self:SetSize(px * u, px * u)
+        self.dark:SetAllPoints()
+        self.light:ClearAllPoints()
+        self.light:SetPoint("TOPLEFT")
+        self.light:SetSize((px - e) * u, (px - e) * u)
+        self.face:ClearAllPoints()
+        self.face:SetPoint("TOPLEFT", e * u, -e * u)
+        self.face:SetSize((px - 2 * e) * u, (px - 2 * e) * u)
+        local big = px * u >= 36
+        Kit.SetFont(self.letter, big and 22 or 17)
+        self.letter:ClearAllPoints()
+        self.letter:SetPoint("CENTER", big and -2 or -2, big and 1 or 1)
+        self.value:ClearAllPoints()
+        self.value:SetPoint("BOTTOMRIGHT", -(e + 1) * u, (e + 1) * u)
+    end
+    -- l: the letter; blank: a blank tile; tone: nil | "new" | "last" | "bad" | "good" | "pick"
+    function f:Set(l, blank, tone)
+        local key = l * 100 + (blank and 50 or 0)
+        if self.key ~= key then
+            self.key = key
+            self.letter:SetText(l > 0 and char(64 + l) or "")
+            self.value:SetText((blank or l == 0) and "" or VAL[l])
+            local ink = blank and INK_BLANK or INK
+            self.letter:SetTextColor(ink[1], ink[2], ink[3])
+        end
+        if self.tone ~= (tone or "") then
+            self.tone = tone or ""
+            local face = TONE_FACE[tone or ""] or FACE
+            local edge = tone == "last" and GOLD or tone == "bad" and RED or tone == "good" and GREEN or tone == "pick" and EMBER or nil
+            self.face:SetColorTexture(face[1], face[2], face[3], 1)
+            if edge then
+                self.light:SetColorTexture(edge[1], edge[2], edge[3], 1)
+                self.dark:SetColorTexture(edge[1] * 0.8, edge[2] * 0.8, edge[3] * 0.8, 1)
+            else
+                self.light:SetColorTexture(LIGHT[1], LIGHT[2], LIGHT[3], 1)
+                self.dark:SetColorTexture(DARK[1], DARK[2], DARK[3], 1)
+            end
+        end
+        self:Show()
+    end
+    f:Hide()
+    return f
+end
+
+local function metrics()
+    local f = win
+    local ppu = ppuOf(f.board)
+    f.ppu, f.u = ppu, 1 / ppu
+    f.cell = max(8, floor(CELL * ppu))
+    f.tile = max(10, floor(TILE * ppu))
+    return f.u, f.cell
+end
+local function cellXY(idx)
+    local f = win
+    return (((idx - 1) % SIZE) * f.cell + 1) * f.u, (floor((idx - 1) / SIZE) * f.cell + 1) * f.u
+end
+local function rackX(s)
+    local f = win
+    local pitch = f.tile + 4
+    local x0 = floor((SIZE * f.cell + 1 - (RACK * pitch - 4)) / 2)
+    return (x0 + (s - 1) * pitch) * f.u
+end
+
+-- the squares themselves: laid out once per size
+local function arrange()
+    local f = win
+    local u, cell = metrics()
+    local key = floor(f.ppu * 4096 + 0.5)
+    if f.shape == key then return end
+    f.shape = key
+    local span = (SIZE * cell + 1) * u
+    f.back:ClearAllPoints()
+    f.back:SetPoint("TOPLEFT")
+    f.back:SetSize(span, span)
+    for idx = 1, CELLS do
+        local t = f.squares[idx]
+        local x, y = cellXY(idx)
+        t:ClearAllPoints()
+        t:SetPoint("TOPLEFT", f.board, "TOPLEFT", x, -y)
+        t:SetSize((cell - 1) * u, (cell - 1) * u)
+        local lab = f.labels[idx]
+        if lab then
+            lab:ClearAllPoints()
+            lab:SetPoint("CENTER", t, "CENTER", 0, 0)
+        end
+    end
+    f.star:ClearAllPoints()
+    f.star:SetPoint("CENTER", f.squares[CENTRE], "CENTER", 0, 0)
+    f.star:SetSize(floor(cell * 0.6) * u, floor(cell * 0.6) * u)
+    for _, t in pairs(f.tiles) do t.px = nil end
+    for s = 1, RACK do f.rackTiles[s].px = nil end
+end
+
+local shown = {} -- how many of the flying tiles have landed, by square
+function paintBoard()
+    local f, g = win, game
+    if not f then return end
+    arrange()
+    local u, cell = f.u, f.cell
+    for k in pairs(shown) do shown[k] = nil end
+    if fly then for i, t in ipairs(fly.tiles) do shown[t.idx] = i end end
+    local bad = lastEv and not lastEv.ok
+    for idx = 1, CELLS do
+        local l, blank, tone = 0, false, nil
+        if g then
+            l, blank = g.l[idx], g.bl[idx]
+            if l ~= 0 and shown[idx] then
+                if shown[idx] > fly.k then l = 0 else tone = "last" end
+            elseif l ~= 0 then
+                for _, at in ipairs(g.last) do if at == idx then tone = "last" break end end
+            else
+                local p = pendAt(idx)
+                if p and not (drag and drag.moving and drag.pend == p) then
+                    l, blank, tone = p.l, p.b, (lastEv and (bad and "bad" or "good")) or "new"
+                end
+            end
+        end
+        local t = f.tiles[idx]
+        if l ~= 0 then
+            if not t then
+                t = newTile(f.board, 2)
+                f.tiles[idx] = t
+            end
+            if not t.px then
+                local x, y = cellXY(idx)
+                t:ClearAllPoints()
+                t:SetPoint("TOPLEFT", f.board, "TOPLEFT", x, -y)
+            end
+            t:Shape(cell - 1, u)
+            t:Set(l, blank, tone)
+        elseif t then
+            t:Hide()
+        end
+        local lab = f.labels[idx]
+        if lab then lab:SetShown(l == 0) end
+        if idx == CENTRE then f.star:SetShown(l == 0) end
+    end
+    -- the squares a hint pointed at
+    local n = hintAt and #hintAt or 0
+    for i = 1, max(n, #f.hints) do
+        local h = f.hints[i]
+        if i <= n then
+            if not h then
+                h = crisp(f.over:CreateTexture(nil, "OVERLAY"))
+                h:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 1)
+                h.anim = h:CreateAnimationGroup()
+                h.anim:SetLooping("BOUNCE")
+                local a = h.anim:CreateAnimation("Alpha")
+                a:SetFromAlpha(0.15)
+                a:SetToAlpha(0.55)
+                a:SetDuration(0.6)
+                f.hints[i] = h
+            end
+            local x, y = cellXY(hintAt[i])
+            h:ClearAllPoints()
+            h:SetPoint("TOPLEFT", f.board, "TOPLEFT", x, -y)
+            h:SetSize((cell - 1) * u, (cell - 1) * u)
+            h:SetAlpha(0.4)
+            h:Show()
+            if not h.anim:IsPlaying() then h.anim:Play() end
+        elseif h then
+            h.anim:Stop()
+            h:Hide()
+        end
+    end
+end
+function paintRack()
+    local f, g = win, game
+    if not f then return end
+    arrange()
+    for s = 1, RACK do
+        local t = f.rackTiles[s]
+        local place = g and slots[s]
+        local l = place and g.rack.me[place]
+        if l and not (drag and drag.moving and drag.slot == s) then
+            if not t.px then
+                t:ClearAllPoints()
+                t:SetPoint("TOPLEFT", f.rack, "TOPLEFT", rackX(s), 0)
+            end
+            t:Shape(f.tile, f.u)
+            t:Set(l, l == 0, (swapping and swapping[place] and "bad") or (sel == s and "pick") or nil)
+        else
+            t:Hide()
+        end
+    end
+end
+
+local function logLine(line)
+    local who, what, n = line:match("^(.-)|(.-)|(%-?%d+)$")
+    if not who then return line end
+    if who ~= "You" then who = foe().short end
+    if what == "pass" then return who .. " passed" end
+    if what == "swap" then return who .. " swapped " .. n end
+    return who .. "  " .. what .. "  " .. n
+end
+function paintSide()
+    local f, g = win, game
+    if not (f and g) then return end
+    local st = store()
+    local mine = myTurn()
+    local daily = g.daily ~= nil
+    -- the two score plates
+    f.me.name:SetText("You")
+    f.me.score:SetText(g.score.me)
+    f.me:SetEdge(GOLD[1], GOLD[2], GOLD[3], (not g.over and g.turn == "me" and not fly) and 1 or 0.15)
+    if daily then
+        f.them.name:SetText("Turns left")
+        f.them.score:SetText(max(0, WF.DAILY_TURNS - g.n))
+        f.them:SetEdge(GOLD[1], GOLD[2], GOLD[3], 0.15)
+    else
+        f.them.name:SetText(foe().name)
+        f.them.score:SetText(fly and (g.score.foe - fly.score) or g.score.foe)
+        f.them:SetEdge(GOLD[1], GOLD[2], GOLD[3], (not g.over and (g.turn == "foe" or fly)) and 1 or 0.15)
+    end
+    f.bag:SetText(("Tiles in the bag: %d"):format(#g.bag))
+    -- the note box: what your tiles would score, what is wrong, or what to do
+    local big, small, col = "", "", C.white
+    local ev = lastEv
+    if g.over then
+        big, col = daily and "Finished" or g.over == "me" and "You won" or g.over == "foe" and (foe().short .. " won") or "A draw", GOLD
+        small = daily and ("Next one in " .. (Games.NextIn()) .. ".") or ""
+    elseif thinkFor == "foe" or fly then
+        big, col = foe().short .. (fly and " plays" or " is thinking..."), SOFT
+    elseif thinkFor == "hint" then
+        big, col = "Looking...", SOFT
+    elseif swapping then
+        local n = 0
+        for _ in pairs(swapping) do n = n + 1 end
+        big = n == 0 and "Swap tiles" or ("Swap " .. n)
+        small = "Click the tiles to put back, then Swap."
+    elseif message then
+        big, col = message[1], message[2] or C.white
+    elseif ev and ev.ok then
+        big, col = ev.words[1][1] .. "  +" .. ev.score, GREEN
+        local parts = {}
+        for i = 2, #ev.words do parts[#parts + 1] = "also " .. ev.words[i][1] end
+        for kind = 1, 4 do if ev.bonus[kind] then parts[#parts + 1] = WF.BONUS_NAME[kind] end end
+        if ev.all then parts[#parts + 1] = "+40 for all seven" end
+        small = table.concat(parts, "  ·  ")
+    elseif ev and ev.err == "word" then
+        big, col = "Not a word: " .. ev.bad, RED
+    elseif ev and ERRORS[ev.err] then
+        big, col = ERRORS[ev.err], RED
+    else
+        local empty = true
+        for i = 1, CELLS do if g.l[i] ~= 0 then empty = false break end end
+        big = empty and "Your first word must cross the star." or "Your turn. Lay tiles to make a word."
+        small = "Drag a tile to the board, or click it and then a square."
+        col = SOFT
+    end
+    f.note:SetText(big)
+    f.note:SetTextColor(col[1], col[2], col[3])
+    f.noteSmall:SetText(small)
+    -- what happened lately
+    local n = #g.log
+    for i = 1, 5 do
+        local line = g.log[n > 5 and n - 5 + i or i]
+        f.logs[i]:SetText(line and logLine(line) or "")
+    end
+    -- buttons
+    local idle = mine and not thinker
+    f.play:SetLabel(swapping and "Swap" or "Play")
+    local nSwap = 0
+    if swapping then for _ in pairs(swapping) do nSwap = nSwap + 1 end end
+    f.play:SetEnabled(idle and ((swapping and nSwap > 0) or (not swapping and ev ~= nil and ev.ok)))
+    f.recall:SetEnabled(idle and #pend > 0)
+    f.shuffle:SetEnabled(not g.over)
+    f.swap:SetLabel(swapping and "Cancel" or "Swap")
+    f.swap:SetEnabled(idle and not daily and (swapping ~= nil or #g.bag >= RACK))
+    f.pass:SetEnabled(idle and not swapping)
+    f.hint:SetLabel(("Hint (%d)"):format(g.hints))
+    f.hint:SetEnabled(idle and not swapping and g.hints > 0)
+end
+function paintAll()
+    if not win then return end
+    paintBoard()
+    paintRack()
+    paintSide()
+end
+-- after the tiles you have laid change
+function refresh()
+    lastEv = (#pend > 0 and game) and WF.Evaluate(game, pendTiles()) or nil
+    if #pend > 0 then message, hintAt = nil, nil end
+    paintAll()
+end
+
+function showResult()
+    local f, g = win, game
+    if not (f and g and g.over) then return end
+    local st = store()
+    local lines, buttons = {}, nil
+    if g.daily then
+        local streak = (st.streakDay and st.streakDay >= Games.Today() - 1) and st.streak or 0
+        lines[1] = g.best and ("Best word: " .. g.best[1] .. " for " .. g.best[2]) or "No words today."
+        lines[2] = ("Daily streak %d  ·  your best ever %d"):format(streak, st.dBest or g.score.me)
+        lines[3] = "Next one in " .. (Games.NextIn())
+        buttons = { { "Close" } }
+        f.card:Open({ title = "Today's forge is done", tone = "win", big = g.score.me, lines = lines, best = g.record and "New best!" or nil, buttons = buttons })
+        return
+    end
+    local s = st.stats[g.level]
+    local e = g.endNote
+    if e and e.who then
+        lines[1] = (e.who == "me" and "You" or foe().short) .. " went out: +" .. e.value .. " from the tiles left."
+    else
+        lines[1] = "Nobody could move. Tiles left count against you."
+    end
+    if g.best then lines[#lines + 1] = "Your best word: " .. g.best[1] .. " for " .. g.best[2] end
+    lines[#lines + 1] = ("Won %d of %d against %s  ·  best %d"):format(s.won, s.played, foe().short, s.best or g.score.me)
+    f.card:Open({
+        title = g.over == "me" and "You win!" or g.over == "foe" and (foe().short .. " wins") or "A draw",
+        tone = g.over == "foe" and "lose" or "win", big = g.score.me .. " - " .. g.score.foe,
+        lines = lines, best = g.record and "New best!" or nil,
+        buttons = { { "Look" }, { "New game", function() games.play, game = nil, nil showSetup() end } },
+    })
+end
+function showSetup()
+    local f = win
+    if not f then return end
+    local st = store()
+    for i, row in ipairs(f.setup.rows) do
+        local s = st.stats[i]
+        row.record:SetText(s.played > 0 and ("Won %d of %d  ·  best %d"):format(s.won, s.played, s.best or 0) or "Not played yet")
+    end
+    f.card:Close()
+    f.setup:Show()
+    resetRack()
+    paintBoard()
+    paintRack()
+    f.note:SetText("Pick an opponent.")
+    f.note:SetTextColor(SOFT[1], SOFT[2], SOFT[3])
+    f.noteSmall:SetText("")
+    f.bag:SetText("")
+    f.me.score:SetText("")
+    f.them.score:SetText("")
+    f.them.name:SetText("Opponent")
+    for i = 1, 5 do f.logs[i]:SetText("") end
+    for _, b in ipairs({ f.play, f.recall, f.shuffle, f.swap, f.pass, f.hint }) do b:SetEnabled(false) end
+end
+
+local function choose(mode)
+    local f = win
+    if game then recallAll() save() end
+    stopThinking()
+    fly, drag = nil, nil
+    tab = mode
+    store().tab = mode
+    if f.paused then f:Resume(true) end
+    f.card:Close()
+    f.picker:Hide()
+    ensure(mode)
+    game = games[mode]
+    resetRack()
+    message = nil
+    if game then
+        f.setup:Hide()
+        paintAll()
+        if game.over then
+            if mode == "daily" then showResult() end
+        elseif game.turn == "foe" then
+            foeTurn()
+        end
+    else
+        showSetup()
+    end
+end
+
+-- ---------------------------------------------------------------- the mouse
+local function cursorIn(frame)
+    local scale = frame:GetEffectiveScale()
+    local cx, cy = GetCursorPosition()
+    local left, top = frame:GetLeft(), frame:GetTop()
+    if not (left and top) then return nil end
+    return cx / scale - left, top - cy / scale
+end
+local function cellAt()
+    local f = win
+    local x, y = cursorIn(f.board)
+    if not x then return nil end
+    local c, r = floor(x / f.u / f.cell) + 1, floor(y / f.u / f.cell) + 1
+    if c < 1 or r < 1 or c > SIZE or r > SIZE then return nil end
+    return (r - 1) * SIZE + c
+end
+local function slotAt()
+    local f = win
+    local x, y = cursorIn(f.rack)
+    if not x or y < -6 or y > f.tile * f.u + 6 then return nil end
+    local pitch = (f.tile + 4) * f.u
+    local s = floor((x - rackX(1) + 2 * f.u) / pitch) + 1
+    if s < 1 or s > RACK then return nil end
+    return s
+end
+local function pickUp(d)
+    drag = d
+    d.x0, d.y0 = GetCursorPosition()
+    win.loop:Start()
+end
+local function boardDown(button)
+    local g = game
+    if not (g and myTurn()) or thinker or swapping or win.paused then return end
+    local idx = cellAt()
+    if not idx then return end
+    local p, i = pendAt(idx)
+    if p then
+        if button == "RightButton" then recall(i) snd("chess-move") refresh() return end
+        pickUp({ pend = p, l = p.l, b = p.b })
+    elseif sel and g.l[idx] == 0 then
+        lay(sel, idx)
+    end
+end
+local function rackDown()
+    local g = game
+    if not (g and not g.over) or win.paused then return end
+    local s = slotAt()
+    if not (s and slots[s]) then return end
+    if swapping then
+        if not myTurn() then return end
+        local place = slots[s]
+        swapping[place] = not swapping[place] or nil
+        snd("chess-move")
+        paintRack()
+        paintSide()
+        return
+    end
+    local l = g.rack.me[slots[s]]
+    pickUp({ slot = s, l = l, b = l == 0 })
+end
+local function drop()
+    local d, g = drag, game
+    drag = nil
+    if not (d and g) then return end
+    win.held:Hide()
+    if not d.moving then
+        -- a click: a rack tile is picked (then click a square); a laid tile comes back
+        if d.slot then
+            sel = sel ~= d.slot and d.slot or nil
+            paintRack()
+        elseif d.pend then
+            local _, i = pendAt(d.pend.idx)
+            if i then recall(i) end
+            snd("chess-move")
+            refresh()
+        end
+        return
+    end
+    local idx, s = cellAt(), slotAt()
+    if idx and g.l[idx] == 0 and not pendAt(idx) and myTurn() and not thinker then
+        if d.slot then
+            if lay(d.slot, idx) then return end
+        else
+            d.pend.idx = idx
+            snd("chess-move")
+        end
+    elseif s then
+        if d.slot then
+            slots[d.slot], slots[s] = slots[s], slots[d.slot]
+        else
+            local _, i = pendAt(d.pend.idx)
+            local place = d.pend.slot
+            table.remove(pend, i)
+            if slots[s] then
+                local free = freeSlot()
+                slots[free], slots[s] = slots[s], place
+            else
+                slots[s] = place
+            end
+        end
+        snd("chess-move")
+    end
+    refresh()
+end
+
+local function step(dt, loop)
+    local f = win
+    local busy = false
+    if drag then
+        local cx, cy = GetCursorPosition()
+        if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then
+            drop()
+        else
+            if not drag.moving and (abs(cx - drag.x0) > 4 or abs(cy - drag.y0) > 4) then
+                drag.moving = true
+                f.held:Shape(f.tile, f.u)
+                f.held:Set(drag.l, drag.b, "pick")
+                paintBoard()
+                paintRack()
+            end
+            if drag.moving then
+                local x, y = cursorIn(f)
+                if x then
+                    local half = f.tile * f.u / 2
+                    f.held:ClearAllPoints()
+                    f.held:SetPoint("TOPLEFT", f, "TOPLEFT", floor((x - half) * f.ppu + 0.5) * f.u, -floor((y - half) * f.ppu + 0.5) * f.u)
+                end
+            end
+            busy = true
+        end
+    end
+    if thinker and not f.paused then
+        thinkT = thinkT + dt
+        if not f.decided then
+            -- a few milliseconds of thought a frame, never more
+            local t0 = debugprofilestop and debugprofilestop() or 0
+            for _ = 1, 24 do
+                local d = thinker()
+                if d then f.decided = d break end
+                if debugprofilestop and debugprofilestop() - t0 > 3 then break end
+            end
+        end
+        -- a moment's pause even when the answer comes at once, so a move never just appears
+        if f.decided and thinkT >= (thinkFor == "foe" and 0.7 or 0.2) then
+            local d = f.decided
+            f.decided = nil
+            if thinkFor == "foe" then foeActs(d) else hintFound(d) end
+        end
+        busy = true
+    end
+    if fly then
+        fly.t = fly.t - dt
+        if fly.t <= 0 then
+            if fly.k < #fly.tiles then
+                fly.k = fly.k + 1
+                fly.t = 0.14
+                snd("chess-move")
+                paintBoard()
+            else
+                local sc = fly.score
+                fly = nil
+                snd("jewel-match" .. min(6, max(1, floor(sc / 8))))
+                f.popScore("foe")
+                afterTurn()
+            end
+        end
+        busy = true
+    end
+    if not busy then loop:Stop() end
+end
+
+-- ---------------------------------------------------------------- the window
+local function buildSide(f, board)
+    -- the side: scores, the bag, the note box, what happened, the buttons
+    local side = CreateFrame("Frame", nil, f)
+    side:SetPoint("TOPLEFT", board, "TOPRIGHT", 10, 0)
+    side:SetSize(SIDE, H - TOP - 12)
+    Games.Panel(side, "dark")
+    f.side = side
+    local function plate(y)
+        local p = Games.Chip(side, SIDE - 16, 40)
+        p:SetPoint("TOPLEFT", 8, -y)
+        p.text:Hide()
+        p.name = Kit.Text(p, 11, SOFT, "LEFT")
+        p.name:SetPoint("LEFT", 8, 0)
+        p.name:SetPoint("RIGHT", -52, 0)
+        p.score = Kit.Text(p, 20, C.white, "RIGHT")
+        p.score:SetPoint("RIGHT", -8, 0)
+        return p
+    end
+    f.me, f.them = plate(8), plate(52)
+    function f.popScore(who) Games.Pop((who == "me" and f.me or f.them).score, 1.3, 0.2) end
+    f.bag = Kit.Text(side, 11, SOFT, "LEFT")
+    f.bag:SetPoint("TOPLEFT", 10, -100)
+    local box = CreateFrame("Frame", nil, side)
+    box:SetPoint("TOPLEFT", 8, -118)
+    box:SetSize(SIDE - 16, 84)
+    Games.Panel(box, "raised")
+    f.note = Kit.Text(box, 13, C.white, "LEFT")
+    f.note:SetPoint("TOPLEFT", 8, -8)
+    f.note:SetWidth(SIDE - 32)
+    f.note:SetWordWrap(true)
+    f.noteSmall = Kit.Text(box, 11, SOFT, "LEFT")
+    f.noteSmall:SetPoint("TOPLEFT", f.note, "BOTTOMLEFT", 0, -4)
+    f.noteSmall:SetWidth(SIDE - 32)
+    f.noteSmall:SetWordWrap(true)
+
+    local bw = (SIDE - 16 - 6) / 2
+    f.play = Kit.Button(side, "Play", SIDE - 16, 30, function() play() end, "primary")
+    f.play:SetPoint("TOPLEFT", 8, -208)
+    f.recall = Kit.Button(side, "Recall", bw, 26, function() recallAll() snd("chess-move") refresh() end)
+    f.recall:SetPoint("TOPLEFT", 8, -244)
+    f.recall.tip, f.recall.tipBody = "Recall", "Take back the tiles you've laid this turn."
+    f.shuffle = Kit.Button(side, "Shuffle", bw, 26, function() shuffle() end)
+    f.shuffle:SetPoint("LEFT", f.recall, "RIGHT", 6, 0)
+    f.swap = Kit.Button(side, "Swap", bw, 26, function() toggleSwap() end)
+    f.swap:SetPoint("TOPLEFT", 8, -276)
+    f.swap.tip, f.swap.tipBody = "Swap", "Trade tiles for new ones. It uses your turn."
+    f.pass = Kit.Button(side, "Pass", bw, 26, function()
+        if game and myTurn() then Kit.Confirm("Pass your turn?", function() pass() end) end
+    end)
+    f.pass:SetPoint("LEFT", f.swap, "RIGHT", 6, 0)
+    f.hint = Kit.Button(side, "Hint (3)", bw, 26, function() hint() end)
+    f.hint:SetPoint("TOPLEFT", 8, -308)
+    f.hint.tip, f.hint.tipBody = "Hint", "Shows where your best word goes. Three a game."
+    f.look = Kit.Input(side, bw, 26, "Look up", nil, function(self, text)
+        lookUp(text)
+        self:SetText("")
+    end)
+    f.look:SetPoint("LEFT", f.hint, "RIGHT", 6, 0)
+    f.look:SetMaxLetters(15)
+    f.look:SetScript("OnEnter", function(self) Kit.Tip(self, "Look up a word", "Type a word and press Enter to see if it counts.") end)
+    f.look:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+
+    f.logs = {}
+    for i = 1, 5 do
+        local l = Kit.Text(side, 11, SOFT, "LEFT")
+        l:SetPoint("TOPLEFT", 10, -(344 + (i - 1) * 15))
+        l:SetPoint("RIGHT", -8, 0)
+        f.logs[i] = l
+    end
+    -- what the coloured squares do, always in view
+    local names = { "Double letter", "Triple letter", "Double word", "Triple word" }
+    for kind = 1, 4 do
+        local sw = side:CreateTexture(nil, "ARTWORK")
+        sw:SetColorTexture(SQUARE[kind][1], SQUARE[kind][2], SQUARE[kind][3], 1)
+        sw:SetSize(12, 12)
+        sw:SetPoint("BOTTOMLEFT", 10, 10 + (4 - kind) * 16)
+        local l = Kit.Text(side, 11, SOFT, "LEFT")
+        l:SetPoint("LEFT", sw, "RIGHT", 6, 0)
+        l:SetText(SQUARE_TEXT[kind] .. "  " .. names[kind])
+    end
+end
+
+local function buildOverlays(f, board)
+    -- picking an opponent
+    local setup = CreateFrame("Frame", nil, board)
+    setup:SetAllPoints()
+    setup:SetFrameLevel(board:GetFrameLevel() + 12)
+    setup:EnableMouse(true)
+    local veil = setup:CreateTexture(nil, "BACKGROUND")
+    veil:SetAllPoints()
+    veil:SetColorTexture(0, 0, 0, 0.72)
+    local title = Kit.Text(setup, 20, C.white, "CENTER")
+    title:SetPoint("TOP", 0, -70)
+    title:SetText("Pick an opponent")
+    local sub = Kit.Text(setup, 12, SOFT, "CENTER")
+    sub:SetPoint("TOP", title, "BOTTOM", 0, -8)
+    sub:SetText("Make words on the board, crossword style. Most points wins.")
+    setup.rows = {}
+    for i, o in ipairs(WF.FOES) do
+        local row = CreateFrame("Button", nil, setup)
+        row:SetSize(340, 62)
+        row:SetPoint("TOP", 0, -(130 + (i - 1) * 72))
+        Games.Panel(row, "raised")
+        row.name = Kit.Text(row, 14, C.white, "LEFT")
+        row.name:SetPoint("TOPLEFT", 12, -9)
+        row.name:SetText(o.name)
+        row.blurb = Kit.Text(row, 11, SOFT, "LEFT")
+        row.blurb:SetPoint("TOPLEFT", 12, -28)
+        row.blurb:SetText(o.blurb)
+        row.record = Kit.Text(row, 11, EMBER, "LEFT")
+        row.record:SetPoint("TOPLEFT", 12, -43)
+        row:SetScript("OnEnter", function(self) Kit.EdgeColor(self, EMBER, 1) end)
+        row:SetScript("OnLeave", function(self) Kit.EdgeColor(self, C.borderDim, 1) end)
+        row:SetScript("OnClick", function() begin(i) end)
+        setup.rows[i] = row
+    end
+    setup:Hide()
+    f.setup = setup
+
+    -- which letter a blank tile stands for
+    local picker = CreateFrame("Frame", nil, board)
+    picker:SetSize(7 * 38 + 16, 4 * 34 + 52)
+    picker:SetPoint("CENTER")
+    picker:SetFrameLevel(board:GetFrameLevel() + 30)
+    picker:EnableMouse(true)
+    Games.Panel(picker, "raised")
+    local pt = Kit.Text(picker, 13, C.white, "CENTER")
+    pt:SetPoint("TOP", 0, -10)
+    pt:SetText("Which letter is the blank?")
+    picker:Hide()
+    f.picker = picker
+    function f.askBlank(fn)
+        if not picker.built then
+            picker.built = true
+            for l = 1, 26 do
+                local b = Kit.Button(picker, char(64 + l), 34, 30, function()
+                    picker:Hide()
+                    local go = picker.fn
+                    picker.fn = nil
+                    if go then go(l) end
+                end)
+                b:SetPoint("TOPLEFT", 10 + ((l - 1) % 7) * 38, -(34 + floor((l - 1) / 7) * 34))
+                picker["b" .. l] = b
+            end
+            local cancel = Kit.Button(picker, "Cancel", 80, 26, function() picker.fn = nil picker:Hide() end)
+            cancel:SetPoint("BOTTOMRIGHT", -10, 8)
+        end
+        picker.fn = fn
+        picker:Show()
+    end
+end
+
+local function build()
+    local f = Kit.Window("FojjiCoreWordforge", "Wordforge", W, H)
+    Games.Dress(f, "wordforge")
+    f:SetFrameStrata("DIALOG")
+    win = f
+    sound.frame = f
+
+    local band = f:CreateTexture(nil, "BACKGROUND", nil, 4)
+    band:SetPoint("TOPLEFT", 1, -(HEAD + 1))
+    band:SetPoint("TOPRIGHT", -1, -(HEAD + 1))
+    band:SetHeight(TABS)
+    band:SetColorTexture(Games.Plate[1], Games.Plate[2], Games.Plate[3], 0.86)
+    f.ready = false
+    f.tabs = Kit.Tabs(f, { { "play", "Play" }, { "daily", "Daily" } }, function(k) if f.ready then choose(k) end end)
+    f.tabs.first:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -HEAD)
+
+    local board = CreateFrame("Frame", nil, f)
+    board:SetPoint("TOPLEFT", 12, -TOP)
+    board:SetSize(BOARD, BOARD)
+    f.board = board
+    f.back = crisp(board:CreateTexture(nil, "BACKGROUND"))
+    f.back:SetColorTexture(0.05, 0.05, 0.07, 1)
+    f.squares, f.labels, f.tiles, f.hints = {}, {}, {}, {}
+    for idx = 1, CELLS do
+        local t = crisp(board:CreateTexture(nil, "BORDER"))
+        local col = SQUARE[BONUS[idx]]
+        t:SetColorTexture(col[1], col[2], col[3], 1)
+        f.squares[idx] = t
+        if BONUS[idx] > 0 and idx ~= CENTRE then
+            local lab = Kit.Text(board, 11, { 1, 1, 1 }, "CENTER", "ARTWORK")
+            lab:SetText(SQUARE_TEXT[BONUS[idx]])
+            lab:SetAlpha(0.85)
+            f.labels[idx] = lab
+        end
+    end
+    f.star = board:CreateTexture(nil, "ARTWORK")
+    f.star:SetTexture(MEDIA .. "gui-star", nil, nil, "TRILINEAR")
+    f.star:SetVertexColor(GOLD[1], GOLD[2], GOLD[3], 0.95)
+    f.over = CreateFrame("Frame", nil, board)
+    f.over:SetAllPoints()
+    f.over:SetFrameLevel(board:GetFrameLevel() + 4)
+    board:EnableMouse(true)
+    board:SetScript("OnMouseDown", function(_, button) boardDown(button) end)
+    board:SetScript("OnMouseUp", function() if drag then drop() end end)
+
+    -- your rack
+    local rack = CreateFrame("Frame", nil, f)
+    rack:SetPoint("TOPLEFT", board, "BOTTOMLEFT", 0, -8)
+    rack:SetSize(BOARD, TILE + 2)
+    f.rack = rack
+    local shelf = rack:CreateTexture(nil, "BACKGROUND")
+    shelf:SetPoint("TOPLEFT", 60, 4)
+    shelf:SetPoint("BOTTOMRIGHT", -60, -4)
+    shelf:SetColorTexture(Games.Plate[1], Games.Plate[2], Games.Plate[3], 0.86)
+    f.rackTiles = {}
+    for s = 1, RACK do f.rackTiles[s] = newTile(rack, 2) end
+    rack:EnableMouse(true)
+    rack:SetScript("OnMouseDown", function(_, button) if button == "LeftButton" then rackDown() end end)
+    rack:SetScript("OnMouseUp", function() if drag then drop() end end)
+    f.held = newTile(f, 60)
+
+    buildSide(f, board)
+    buildOverlays(f, board)
+
+    f.cover = CreateFrame("Frame", nil, f)
+    f.cover:SetPoint("TOPLEFT", board, "TOPLEFT", 0, 0)
+    f.cover:SetPoint("BOTTOMRIGHT", rack, "BOTTOMRIGHT", 0, -4)
+    f.cover:SetFrameLevel(board:GetFrameLevel() + 40)
+    f.top = CreateFrame("Frame", nil, board)
+    f.top:SetAllPoints()
+    f.top:SetFrameLevel(board:GetFrameLevel() + 50)
+    f.card = Games.ResultCard(f.top)
+
+    Games.Loop(f, step)
+    Games.Pausable(f, {
+        running = function() return game ~= nil and not game.over and game.n > 0 end,
+        loop = { On = function() return false end, Start = function() end, Stop = function() end },
+        cover = f.cover,
+        hideBoard = true,
+        theme = "wordforge",
+        onPause = function() if drag then drag = nil f.held:Hide() refresh() end end,
+    })
+    Games.HeaderTools(f, { help = HELP, sound = sound, pause = true, endGame = {
+        active = canEnd, finish = endGame,
+        ask = "End this game? It won't be counted.",
+        tip = "Leave this game and pick an opponent again.",
+    } })
+
+    f:HookScript("OnShow", function()
+        if tab == "daily" then
+            local g = games.daily
+            if not g or g.daily ~= Games.Today() then choose("daily") end
+        end
+        if game then
+            paintAll()
+            if not game.over and game.turn == "foe" and not thinker and not fly then foeTurn() end
+        else
+            showSetup()
+        end
+    end)
+    f:HookScript("OnHide", function()
+        -- nothing is left working: a move half thought out is thought out afresh next time
+        if drag then drag = nil f.held:Hide() end
+        local wasFly = fly
+        stopThinking()
+        f.decided = nil
+        fly = nil
+        for _, h in ipairs(f.hints) do h.anim:Stop() h:Hide() end
+        hintAt = nil
+        f.picker:Hide()
+        if f.loop then f.loop:Stop() end
+        if game then
+            recallAll()
+            if wasFly then afterTurn() else save() end
+        end
+    end)
+    Games.Window(f, "wordforge")
+
+    local st = store()
+    tab = st.tab == "daily" and "daily" or "play"
+    f.ready = true
+    f.tabs:Select(tab)
+    return f
+end
+
+-- WF.Open() shows the window where you left it; WF.Open("daily") shows today's.
+-- Asking for the page that is already up closes the window.
+function WF.Open(arg)
+    local daily = type(arg) == "string" and arg:lower():match("^%s*daily") ~= nil
+    if not win then
+        build()
+        if daily and tab ~= "daily" then win.tabs:Select("daily") end
+        win:Show()
+    elseif win:IsShown() and (not daily or tab == "daily") then
+        win:Hide()
+        return
+    else
+        if daily and tab ~= "daily" then win.tabs:Select("daily") end
+        win:Show()
+    end
+    if daily then Games.Played("wordforge-daily") end
+end
+function WF.IsOpen() return win ~= nil and win:IsShown() end
+
+Games.Register({
+    key = "wordforge", name = "Wordforge", category = "classic", order = 50, players = "1",
+    desc = "Build words on the board and outscore a rival scribe.",
+    slash = { "wordforge", "words", "wf" },
+    theme = "wordforge", cover = "cover-wordforge",
+    icon = MEDIA .. "icon-wordforge",
+    open = function(arg) WF.Open(arg) end,
+    isOpen = function() return WF.IsOpen() and tab ~= "daily" end,
+    status = function()
+        local st = FojjiCoreDB and FojjiCoreDB.wordforge
+        if type(st) ~= "table" then return nil end
+        local rec = st.game
+        if type(rec) == "table" and WF.FOES[rec.level or 0] and tonumber(rec.s1) and tonumber(rec.s2) then
+            return { stat = ("%d - %d against %s"):format(rec.s1, rec.s2, WF.FOES[rec.level].short), badge = rec.turn == "foe" and "live" or "turn",
+                badgeText = rec.turn == "foe" and "In progress" or "Your turn" }
+        end
+        local played, won, best = 0, 0, 0
+        if type(st.stats) == "table" then
+            for i = 1, #WF.FOES do
+                local s = st.stats[i]
+                if type(s) == "table" then played, won, best = played + (s.played or 0), won + (s.won or 0), max(best, s.best or 0) end
+            end
+        end
+        if played == 0 then return nil end
+        return { stat = ("Won %d of %d  ·  best %d"):format(won, played, best) }
+    end,
+})
+Games.Register({
+    key = "wordforge-daily", name = "Daily Wordforge", category = "daily", order = 40, players = "1",
+    desc = "Eight turns, the same tiles for everyone. Highest score.",
+    theme = "wordforge", cover = "cover-wordforge",
+    icon = MEDIA .. "icon-wordforge-daily",
+    open = function() WF.Open("daily") end,
+    isOpen = function() return WF.IsOpen() and tab == "daily" end,
+    status = function()
+        local day = Games.Today()
+        local d = FojjiCoreDB and FojjiCoreDB.wordforge and FojjiCoreDB.wordforge.daily
+        if type(d) == "table" and d.day == day then
+            if d.done then return { stat = "Scored " .. d.done, badge = "done" } end
+            local n = type(d.game) == "table" and tonumber(d.game.n) or 0
+            if n > 0 then return { stat = ("%d turns left"):format(max(0, WF.DAILY_TURNS - n)), badge = "new" } end
+        end
+        return { stat = "Eight turns today", badge = "new" }
+    end,
+})
+
+-- test hooks
+function WF._state() return game, { tab = tab, games = games, win = win, pend = pend, slots = slots, sel = sel, drag = drag, swapping = swapping,
+    thinking = thinkFor, fly = fly, hintAt = hintAt, ev = lastEv, message = message } end
+function WF._win() return win end
+function WF._begin(level) begin(level) end
+function WF._lay(s, idx, letter) return lay(s, idx, letter) end
+function WF._recall() recallAll() refresh() end
+function WF._play() return play() end
+function WF._pass() return pass() end
+function WF._shuffle() shuffle() end
+function WF._swap() toggleSwap() end
+function WF._hint() return hint() end
+function WF._look(text) return lookUp(text) end
+function WF._select(mode) win.tabs:Select(mode) end
+function WF._forget() games = {} game = nil stopThinking() fly, drag = nil, nil resetRack() end
+function WF._step(dt) if win and win.loop and win.loop:On() then win.loop:Tick(dt or 0.05) end end
+function WF._down(where, button) if where == "rack" then rackDown() else boardDown(button or "LeftButton") end end
+function WF._up() if drag then drop() end end
+function WF._xy(idx) return cellXY(idx) end
+function WF._rackX(s) return rackX(s) end

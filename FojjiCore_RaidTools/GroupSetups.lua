@@ -213,9 +213,15 @@ local function hasSurname(n) return n:find("%s") ~= nil end
 local function knownFull(name)
     if hasSurname(name) then return name end
     local RL = Addon.RaidLead
-    local e = RL and RL.versions and RL.versions[name:match("^(%S+)") or name]
-    if e and e.full and hasSurname(e.full) then return e.full end
-    return name
+    -- a first name alone is filled in when just one person who answered has it
+    local low, found = name:lower(), nil
+    for _, e in pairs(RL and RL.versions or {}) do
+        if e.full and hasSurname(e.full) and e.full:match("^(%S+)"):lower() == low then
+            if found and found ~= e.full then return name end
+            found = e.full
+        end
+    end
+    return found or name
 end
 GS.KnownFull = knownFull
 
@@ -475,7 +481,7 @@ function GS:OpenPaste()
         local f = CreateFrame("Frame", "FojjiCoreGroupPaste", UIParent)
         f:SetSize(560, 330)
         f:SetFrameStrata("FULLSCREEN_DIALOG")
-        f:SetClampedToScreen(true)
+        Addon.FreeWindow(f)
         f:EnableMouse(true); f:SetMovable(true); f:RegisterForDrag("LeftButton")
         f:SetScript("OnDragStart", f.StartMoving); f:SetScript("OnDragStop", f.StopMovingOrSizing)
         K.Surface(f, "frame", 0.98, "accent", 0.85); K.Sheen(f, 60, 0.12)
@@ -493,7 +499,7 @@ function GS:OpenPaste()
         sc:SetPoint("TOPLEFT", 8, -6); sc:SetPoint("BOTTOMRIGHT", -8, 6)
         local eb = CreateFrame("EditBox", nil, sc)
         eb:SetMultiLine(true); eb:SetAutoFocus(false); eb:SetMaxLetters(0)
-        eb:SetFont(K.FONT, 12, ""); eb:SetTextColor(0.95, 0.96, 0.98)
+        K.Type(eb, K.Style.type.body); eb:SetTextColor(0.95, 0.96, 0.98)
         eb:SetWidth(500)
         sc:SetScrollChild(eb)
         field:EnableMouse(true); field:SetScript("OnMouseDown", function() eb:SetFocus() end)
@@ -520,7 +526,7 @@ local function buildPopup()
     f:SetFrameStrata("DIALOG")
     f:SetFrameLevel(300)
     f:SetToplevel(true)
-    f:SetClampedToScreen(true)
+    Addon.FreeWindow(f)
     f:EnableMouse(true); f:SetMovable(true); f:RegisterForDrag("LeftButton")
     f:SetScript("OnDragStart", f.StartMoving)
     f:SetScript("OnDragStop", function(self) self:StopMovingOrSizing(); local p, _, rp, x, y = self:GetPoint(); db().popupPos = { p, rp, x, y } end)
@@ -788,7 +794,7 @@ local function buildButton()
     local b = CreateFrame("Button", "FojjiCoreRaidButton", UIParent)
     b:SetSize(34, 34)
     b:SetFrameStrata("MEDIUM")
-    b:SetClampedToScreen(true)
+    Addon.FreeWindow(b)
     b:SetMovable(true); b:EnableMouse(true); b:RegisterForDrag("LeftButton")
     b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     K.Surface(b, "frame", 0.94, "border", 1)
@@ -833,8 +839,6 @@ end
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("PLAYER_LOGIN")
 ev:RegisterEvent("GROUP_ROSTER_UPDATE")
-ev:RegisterEvent("PLAYER_REGEN_DISABLED")
-ev:RegisterEvent("PLAYER_REGEN_ENABLED")
 ev:RegisterEvent("PARTY_LEADER_CHANGED")
 ev:SetScript("OnEvent", function(_, event)
     if event == "PLAYER_LOGIN" then
@@ -867,7 +871,7 @@ local function pasteField(card, height)
     sc:SetPoint("TOPLEFT", 8, -6); sc:SetPoint("BOTTOMRIGHT", -8, 6)
     local eb = CreateFrame("EditBox", nil, sc)
     eb:SetMultiLine(true); eb:SetAutoFocus(false); eb:SetMaxLetters(0)
-    eb:SetFont(K.FONT, 12, ""); eb:SetTextColor(0.95, 0.96, 0.98); eb:SetWidth(500)
+    K.Type(eb, K.Style.type.body); eb:SetTextColor(0.95, 0.96, 0.98); eb:SetWidth(500)
     sc:SetScrollChild(eb)
     sc:SetScript("OnSizeChanged", function(_, w) eb:SetWidth(math.max(100, w)) end)
     field:EnableMouse(true); field:SetScript("OnMouseDown", function() eb:SetFocus() end)
@@ -893,6 +897,7 @@ local function buildSetupsView(view, UI, openBuilder)
     local row = CreateFrame("Frame", nil, imp); row.fill = false; row:SetSize(400, 28)
     local go = K.Button(row, "Import", 120, 28, "primary"); go:SetPoint("LEFT", 0, 0)
     local open = K.Button(row, "Group popup", 140, 28, nil, "icon-raid"); open:SetPoint("LEFT", go, "RIGHT", 8, 0)
+    row.flow = { go, open }
     imp:Add(row, 28, 8)
     go:SetScript("OnClick", function()
         if GS:Import(eb:GetText(), trim(name.box:GetText())) > 0 then clearField() end
@@ -1162,7 +1167,7 @@ local function buildBuilderView(view)
             sl:SetScript("OnDragStop", finishDrag)
             sl:SetScript("OnClick", function(self, button)
                 if button == "RightButton" then place(self, "") return end
-                selected = (selected == self) and nil or self
+                if selected == self then selected = nil else selected = self end
                 changed()
             end)
             sl:SetScript("OnDoubleClick", function(self)
@@ -1198,7 +1203,7 @@ local function buildBuilderView(view)
     for i, c in ipairs(CLASSES) do
         local ch = CreateFrame("Button", nil, chips)
         ch:SetSize(70, 18)
-        ch:SetPoint("TOPLEFT", ((i - 1) % 3) * 72, -math.floor((i - 1) / 3) * 20)
+        chips[i] = ch
         ch.t = K.T(ch, 11, "text"); ch.t:SetPoint("LEFT", 2, 0); ch.t:SetText(classHex(c) .. className(c) .. "|r")
         ch:RegisterForDrag("LeftButton")
         ch:SetScript("OnDragStart", function() drag = { name = className(c) }; ghost.t:SetText(label(className(c))); ghost:Show() end)
@@ -1211,7 +1216,23 @@ local function buildBuilderView(view)
         K.Tip(ch, "Any " .. className(c), "Takes any " .. className(c):lower() .. " not placed by name.")
     end
     local listSc = CreateFrame("ScrollFrame", nil, poolArea)
-    listSc:SetPoint("TOPLEFT", 6, -106); listSc:SetPoint("BOTTOMRIGHT", -6, 6)
+    local function placeChips(w)
+        w = w or chips:GetWidth() or 200
+        local per = w >= 210 and 3 or 2
+        local cw = math.floor((w - (per - 1) * 2) / per)
+        for i = 1, #CLASSES do
+            local ch = chips[i]
+            ch:ClearAllPoints()
+            ch:SetSize(cw, 18)
+            ch:SetPoint("TOPLEFT", ((i - 1) % per) * (cw + 2), -math.floor((i - 1) / per) * 20)
+        end
+        local rowsN = math.ceil(#CLASSES / per)
+        chips:SetHeight(rowsN * 20)
+        listSc:ClearAllPoints()
+        listSc:SetPoint("TOPLEFT", 6, -(40 + rowsN * 20 + 6)); listSc:SetPoint("BOTTOMRIGHT", -6, 6)
+    end
+    chips:SetScript("OnSizeChanged", function(_, w) placeChips(w) end)
+    placeChips()
     listSc:EnableMouseWheel(true)
     listSc:SetScript("OnMouseWheel", function(self, d) self:SetVerticalScroll(math.max(0, math.min(self:GetVerticalScrollRange(), self:GetVerticalScroll() - d * 40))) end)
     local listBody = CreateFrame("Frame", nil, listSc); listBody:SetSize(200, 10); listSc:SetScrollChild(listBody)
@@ -1289,9 +1310,11 @@ local function buildBuilderView(view)
         fromRaid:SetEnabled(inRaid); fromRaid:SetAlpha(inRaid and 1 or 0.45)
         refreshPool()
     end
-    GS:OnChange(refresh)
+    -- only repaint what's on screen; opening the page repaints anyway
+    local function refreshIfShown() if view:IsVisible() then refresh() end end
+    GS:OnChange(refreshIfShown)
     view:RegisterEvent("GROUP_ROSTER_UPDATE")
-    view:SetScript("OnEvent", refresh)
+    view:SetScript("OnEvent", refreshIfShown)
     view:HookScript("OnShow", function() if GetNumGuildMembers and C_GuildInfo and C_GuildInfo.GuildRoster then pcall(C_GuildInfo.GuildRoster) end; refresh() end)
     view:HookScript("OnHide", function() ghost:Hide(); drag = nil; editor:Hide() end)
     return bar, save, clearB, { load = loadDD, name = nameIn, fromRaid = fromRaid, clear = clearB, apply = apply,
@@ -1302,7 +1325,7 @@ local function buildRosterView(view, UI)
     local stack = K.CardStack(view, -44, UI)
 
     local imp = stack:Add(K.Card(view, "Import roster",
-        "KEY-Name pairs, by comma or line: PROTWARR1-Midori One,HPALA1-Happyjoe. Raid roles and invites can use the keys. Replaces the current roster."))
+        "KEY-Name Name, separated by comma.\nRaid Roster & Invites can use the keys."))
     local name, eb, clearField = pasteField(imp, 140)
     local row = CreateFrame("Frame", nil, imp); row.fill = false; row:SetSize(400, 28)
     local go = K.Button(row, "Import roster", 140, 28, "primary"); go:SetPoint("LEFT", 0, 0)
