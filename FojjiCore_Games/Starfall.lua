@@ -45,6 +45,7 @@ local HELP = {
     "Click to launch a star where you aim.",
     "Catch it in the bucket to get it back.",
     "Green pegs give a power-up.",
+    "Earn an extra star at 25,000, 75,000 and 125,000 points in a single shot.",
 }
 
 -- ---------------------------------------------------------------- small helpers
@@ -375,6 +376,7 @@ local function outline(fs)
 end
 -- a ring that spreads out from a peg when it is lit
 local function ripple(x, y, col)
+    if not Games.Motion() then return end
     local r
     for i = 1, #ripples do if not ripples[i].on then r = ripples[i] break end end
     if not r then
@@ -401,6 +403,7 @@ local function takeSpark()
     return s
 end
 local function burst(x, y, col, n, speed, life, size)
+    if not Games.Motion() then return end
     local R = math.random
     for _ = 1, n do
         local s = takeSpark()
@@ -518,10 +521,11 @@ end
 local function pickPurple(g)
     if g.purple and not g.purple.gone and g.purple.kind == "purple" then g.purple.kind = "blue" paintPeg(g.purple) end
     g.purple = nil
-    local blues = {}
-    for _, p in ipairs(g.pegs) do if p.kind == "blue" and not p.lit and not p.gone then blues[#blues + 1] = p end end
-    if #blues > 0 then
-        local p = blues[math.random(#blues)]
+    local blues = g.bluePool
+    local n = 0
+    for _, p in ipairs(g.pegs) do if p.kind == "blue" and not p.lit and not p.gone then n = n+1; blues[n] = p end end
+    if n > 0 then
+        local p = blues[g.roll(1,n)]
         p.kind = "purple"
         g.purple = p
         paintPeg(p)
@@ -559,6 +563,9 @@ local function newGame(mode, levelIndex)
     end
     game = {
         mode = mode, level = lv, def = def, pegs = pegs, balls = BALLS, score = 0, shown = 0,
+        -- Daily purple pegs and bounce jitter use the board seed. Cosmetic
+        -- effects and other addons cannot change a guildmate's opening shot.
+        day = s.day, bluePool = {}, roll = mode == "daily" and R or math.random,
         orangeTotal = nOrange, orangeLeft = nOrange, state = "aim", aimA = math.pi / 2, live = {},
         bucketT = 0, shot = nil, guideShots = 0, time = 0, zoom = 1, slow = 1, launcherDirty = true,
     }
@@ -637,7 +644,7 @@ local function stepBall(g, b, dt, live, onHit)
                     local tx, ty = -ny, nx
                     local vt = b.vx * tx + b.vy * ty
                     if abs(vt) < 20 then
-                        local push = (live and (math.random() < 0.5 and -1 or 1) or (nx >= 0 and 1 or -1)) * 25
+                        local push = (live and (g.roll() < 0.5 and -1 or 1) or (nx >= 0 and 1 or -1)) * 25
                         b.vx, b.vy = b.vx + tx * push, b.vy + ty * push
                     end
                 end
@@ -750,7 +757,7 @@ local function addScore(g, pts, x, y, col)
 end
 local function freeBall(g, why)
     g.balls = g.balls + 1
-    snd("sf-freeball")
+    snd("arc-coin")
     popup(W / 2, H / 2, "Free Star!" .. (why and ("  " .. why) or ""), KINDS.green.lit, true)
     paintHud()
 end
@@ -812,7 +819,7 @@ function usePower(g, p, b)
     if key == "sight" then
         g.guideShots = g.guideShots + 3
     elseif key == "twin" and b then
-        local nb = { x = p.x, y = p.y - PEG_R - BALL_R - 1, vx = -b.vx * 0.8 + (math.random() * 60 - 30), vy = -abs(b.vy) * 0.6 - 120, trail = {}, twin = true }
+        local nb = { x = p.x, y = p.y - PEG_R - BALL_R - 1, vx = -b.vx * 0.8 + (g.roll() * 60 - 30), vy = -abs(b.vy) * 0.6 - 120, trail = {}, twin = true }
         g.live[#g.live + 1] = nb
     elseif key == "nova" then
         win.ringAt, win.ringAge = { p.x, p.y }, 0
@@ -830,6 +837,8 @@ local function fire()
     local g = game
     if not g or g.state ~= "aim" or g.balls <= 0 or (win and win.paused) then return end
     g.balls = g.balls - 1
+    win.bannerAge = nil
+    win.bannerBox:Hide()
     local a = g.aimA
     local b = { x = LAUNCH_X + cos(a) * 30, y = LAUNCH_Y + sin(a) * 30, vx = cos(a) * LAUNCH, vy = sin(a) * LAUNCH, trail = {} }
     g.live = { b }
@@ -839,7 +848,7 @@ local function fire()
     if g.guideShots > 0 then g.guideShots = g.guideShots - 1 end
     g.guideDirty = nil
     drawGuide(g, false)
-    win.launchKick = 0
+    win.launchKick = Games.Motion() and 0 or nil
     burst(b.x, b.y, KINDS.blue.lit, 10, 120, 0.35, 10)
     snd("sf-launch")
     paintHud()
@@ -859,7 +868,12 @@ local function endShot()
     for _, t in ipairs({ 25000, 75000, 125000 }) do
         if sc >= t then g.shot.free = g.shot.free + 1 end
     end
-    if g.shot.free > 0 then for _ = 1, g.shot.free do freeBall(g, commas(sc)) end end
+    if g.shot.free > 0 then
+        g.balls = g.balls + g.shot.free
+        snd("arc-coin")
+        popup(W / 2, H / 2, (g.shot.free == 1 and "+1 star" or "+"..g.shot.free.." stars").."  ·  "..commas(sc), KINDS.green.lit, true)
+        paintHud()
+    end
     if g.shot.hits == 0 and not g.fever then
         popup(W / 2, H / 2, "Missed!", SOFT, true)
     end
@@ -899,8 +913,12 @@ local function finish(won)
     local newBest = false
     local buttons
     if g.mode == "daily" then
-        if g.score > (s.dailyBest or 0) then s.dailyBest = g.score newBest = true share(true) end
-        lines[#lines + 1] = (newBest and "" or ("Best today " .. commas(s.dailyBest or 0) .. "  ·  ")) .. "Next in " .. nextIn()
+        if g.day == s.day then
+            if g.score > (s.dailyBest or 0) then s.dailyBest = g.score newBest = true share(true) end
+            lines[#lines + 1] = (newBest and "" or ("Best today " .. commas(s.dailyBest or 0) .. "  ·  ")) .. "Next in " .. nextIn()
+        else
+            lines[#lines + 1] = "Daily board ended. Today's board is ready."
+        end
         buttons = {
             { "Leaderboard", function() win.tabs:Select("board") end },
             { won and "Play again" or "Try again", function() newGame("daily") end },
@@ -948,8 +966,10 @@ local function startFever()
     win.feverAge = 0
     win.feverBox:SetAlpha(1)
     win.feverBox:Show()
-    win.sweepAge, win.sweepOut = 0, nil
-    win.sweep:Show()
+    if Games.Motion() then
+        win.sweepAge, win.sweepOut = 0, nil
+        win.sweep:Show()
+    end
     for i = 1, 6 do burst(math.random(40, W - 40), math.random(140, 360), FEVER_HUES[i % 5 + 1], 16, 220, 1.1, 16) end
     -- hold the slow-motion close-up on the last peg for a moment
     g.zoomHold = 1.1
@@ -1085,7 +1105,7 @@ local function stuckCheck(g, dt)
                     if ex * ex + ey * ey < 40 * 40 then popOne(g, p) cleared = true end
                 end
             end
-            if not cleared then b.vy = b.vy - 220 b.vx = b.vx + (math.random() < 0.5 and -90 or 90) end
+            if not cleared then b.vy = b.vy - 220 b.vx = b.vx + (g.roll() < 0.5 and -90 or 90) end
         end
         g.still[1], g.still[2], g.stillT = b.x, b.y, 0
     end
@@ -1094,6 +1114,7 @@ end
 local function zoomTo(g, dt, want, fx, fy)
     if want == 1 and g.zoom == 1 and (g.zx or 0) == 0 and (g.zy or 0) == 0 and g.placed then return end
     g.placed = true
+    if not Games.Motion() then want = 1 end
     g.zoom = g.zoom + (want - g.zoom) * min(1, dt * 4)
     if want == 1 and abs(g.zoom - 1) < 0.002 then g.zoom = 1 end
     local z = g.zoom
@@ -1195,13 +1216,13 @@ local function animate(g, dt, real)
             busy = true
             f.age = f.age + real
             local life = f.big and 1.3 or 0.8
-            place(f, f.x, f.y - f.age * (f.big and 14 or 26))
+            if Games.Motion() then place(f, f.x, f.y - f.age * (f.big and 14 or 26)) end
             f:SetAlpha(max(0, 1 - max(0, f.age - life * 0.5) / (life * 0.5)))
             if f.age >= life then f.on = nil f:Hide() end
         end
     end
     -- pegs: flash when hit, pop when cleared
-    local now = win.clock or 0
+    local now = Games.Motion() and win.clock or 0
     local pegs = g.pegs
     for i = 1, #pegs do
         local p = pegs[i]
@@ -1258,7 +1279,7 @@ local function animate(g, dt, real)
         if b.count < TRAIL then b.count = b.count + 1 end
         for i = 1, TRAIL do
             local t = slot.trail[i]
-            if i <= b.count then
+            if i <= b.count and Games.Motion() then
                 local j = (b.head - i) % TRAIL + 1
                 place(t, b.hx[j], b.hy[j])
                 t:Show()
@@ -1318,6 +1339,7 @@ local function animate(g, dt, real)
         win.ring:SetShown(k < 1)
         if k >= 1 then win.ringAge = nil end
     end
+    if win.bannerAge and hover then win.bannerAge = nil; win.bannerBox:Hide() end
     if win.bannerAge then
         busy = true
         win.bannerAge = win.bannerAge + real
@@ -1335,7 +1357,7 @@ local function animate(g, dt, real)
         busy = true
         win.feverAge = win.feverAge + real
         local t = win.feverAge
-        win.feverBox:SetScale(t < 0.25 and (0.4 + t / 0.25 * 0.9) or max(1, 1.3 - (t - 0.25) * 0.6))
+        win.feverBox:SetScale(not Games.Motion() and 1 or t < 0.25 and (0.4 + t / 0.25 * 0.9) or max(1, 1.3 - (t - 0.25) * 0.6))
         local hue = now * 3
         win.feverWord:SetTextColor(0.6 + 0.4 * sin(hue), 0.6 + 0.4 * sin(hue + 2.1), 0.6 + 0.4 * sin(hue + 4.2))
         win.feverBox:SetAlpha(t < 2.4 and 1 or max(0, 1 - (t - 2.4) / 0.6))
@@ -1345,7 +1367,7 @@ local function animate(g, dt, real)
         busy = true
         win.feverSlotAge = win.feverSlotAge + real
         for i, cellF in ipairs(win.feverCells) do
-            local lit = i == win.feverSlot and (floor(win.feverSlotAge * 8) % 2 == 0)
+            local lit = i == win.feverSlot and (not Games.Motion() or floor(win.feverSlotAge * 8) % 2 == 0)
             cellF.fill:SetAlpha(lit and 0.65 or 0.25)
         end
         if win.feverSlotAge > 2.5 then win.feverSlotAge = nil end
@@ -1480,7 +1502,10 @@ function paintHud()
     end
     local m = multiplier(g)
     if win.multM ~= m or win.multLine ~= g then
-        if win.multM and m > win.multM and win.multLine == g then Games.Pop(win.multText, 1.4, 0.3) end
+        if win.multM and m > win.multM and win.multLine == g then
+            Games.Pop(win.multText, 1.2, .21)
+            Games.Glint(win.multText, "violet", 38, true)
+        end
         win.multM, win.multLine = m, g
         win.multText:SetText("x" .. m)
         if m == 1 then win.multText:SetTextColor(SOFT[1], SOFT[2], SOFT[3])
@@ -1493,20 +1518,37 @@ function paintHud()
     local s = store()
     local line, best
     if g.mode == "daily" then
-        line, best = ("Daily board #%d"):format(Games.Number(s.day, EPOCH)), s.dailyBest or 0
+        line, best = ("Daily board #%d"):format(Games.Number(g.day, EPOCH)), g.day == s.day and s.dailyBest or 0
     else
         line, best = ("Level %d of %d  ·  %s"):format(g.level, #LEVELS, g.def.name), s.best[g.level] or 0
     end
     if best > 0 then line = line .. "  ·  Best " .. commas(best) end
     local pw = POWERS[g.def.power]
     local hint
+    local shot = g.shot
     if win.powerSay then
         hint = win.powerSay
+    elseif shot and not g.over then
+        local points = shot.score
+        local goal = points < 25000 and 25000 or points < 75000 and 75000 or points < 125000 and 125000
+        hint = ("%d %s   ·   %s   ·   %s"):format(shot.hits,shot.hits==1 and "hit" or "hits",commas(points),
+            goal and ("Next star at "..commas(goal)) or "All 3 stars earned")
     elseif g.guideShots > 0 then
         hint = g.guideShots == 1 and "Starsight: 1 shot left" or ("Starsight: " .. g.guideShots .. " shots left")
     else
         hint = FDJ.Paint("good", "Green pegs") .. " give " .. pw.name
     end
+    win.shotBar:SetShown(shot ~= nil and not g.over)
+    if shot and not g.over then
+        local sc = shot.score
+        local start, goal = 0, 25000
+        if sc >= 75000 then start, goal = 75000, 125000 elseif sc >= 25000 then start, goal = 25000, 75000 end
+        win.shotBar:SetWidth(max(1, min(311, 311 * (sc-start) / (goal-start))))
+        if win.shotStart ~= start then
+            if start > 0 then Games.Glint(win.shotBar, "gold", 31) end
+            win.shotStart = start
+        end
+    else win.shotStart = nil end
     if win.subShown ~= line then win.subShown = line win.sub:SetText(line) end
     if win.hintShown ~= hint then win.hintShown = hint win.powerText:SetText(hint) end
 end
@@ -1737,9 +1779,9 @@ local function build()
     f.ring:SetVertexColor(1, 0.55, 0.3)
     f.ring:Hide()
     f.guideHalo = world:CreateTexture(nil, "OVERLAY", nil, 1)
-    f.guideHalo:SetTexture(MEDIA .. "sf-ring")
+    f.guideHalo:SetTexture(MEDIA .. "sf-aim",nil,nil,"TRILINEAR")
     f.guideHalo:SetBlendMode("ADD")
-    f.guideHalo:SetSize(24, 24)
+    f.guideHalo:SetSize(30, 30)
     f.guideHalo:SetVertexColor(1, 0.9, 0.55, 0.85)
     f.guideHalo:Hide()
     -- finale buckets along the bottom
@@ -1796,9 +1838,19 @@ local function build()
     f.bannerBox:Hide()
 
     field:EnableMouse(true)
-    field:SetScript("OnMouseDown", function(_, button) if button == "LeftButton" then fire() end end)
+    field:SetScript("OnMouseDown", function(_, button)
+        if button == "LeftButton" and not f.paused and game and game.state == "aim" then
+            hover = true
+            updateAim(game,0)
+            fire()
+        end
+    end)
     -- the launcher follows the mouse only while it is over the field; away from it the window rests
-    field:SetScript("OnEnter", function() hover = true wake() end)
+    field:SetScript("OnEnter", function()
+        hover = true
+        if game and game.state == "aim" and f.bannerAge then f.bannerAge = nil; f.bannerBox:Hide() end
+        wake()
+    end)
     field:SetScript("OnLeave", function() hover = false end)
 
     f.card = Games.ResultCard(field)
@@ -1818,6 +1870,11 @@ local function build()
     f.sub = Kit.Text(foot, 12, C.white, "LEFT")
     f.sub:SetPoint("TOPLEFT", 12, -7)
     f.sub:SetPoint("RIGHT", f.levels, "LEFT", -10, 0)
+    f.shotBar = foot:CreateTexture(nil,"ARTWORK")
+    f.shotBar:SetHeight(2)
+    f.shotBar:SetPoint("BOTTOMLEFT", 12, 1)
+    f.shotBar:SetColorTexture(1,.73,.28,.92)
+    f.shotBar:Hide()
     f.powerText = Kit.Text(foot, 12, SOFT, "LEFT")
     f.powerText:SetPoint("BOTTOMLEFT", 12, 7)
     f.powerText:SetPoint("RIGHT", f.levels, "LEFT", -10, 0)
@@ -1879,7 +1936,7 @@ local function build()
         local veil = f.pausable.veil
         if veil then veil:SetShown(f.paused and k ~= "board") end
         if k == "board" then refreshBoard()
-        elseif k == "daily" then if not (game and game.mode == "daily" and not game.over) then newGame("daily") end
+        elseif k == "daily" then if not (game and game.mode == "daily" and not game.over and game.day == today()) then newGame("daily") end
         else if not (game and game.mode == "adventure" and not game.over) then newGame("adventure", store().unlocked) end end
         if k ~= "board" then wake() end
     end)
@@ -1891,7 +1948,9 @@ local function build()
     -- coming back to the window: carry on anything that was still settling, and pick the mouse up again
     f:HookScript("OnShow", function()
         hover = field.IsMouseOver and field:IsMouseOver() and true or false
-        if game then game.guideDirty = game.state == "aim" or nil end
+        if game and game.mode == "daily" and game.day ~= today() and game.state == "aim" and f.tabs.current == "daily" then
+            newGame("daily")
+        elseif game then game.guideDirty = game.state == "aim" or nil end
         wake()
     end)
     f:HookScript("OnHide", function() hover = false end)

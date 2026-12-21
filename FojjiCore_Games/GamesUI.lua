@@ -21,7 +21,7 @@ local function native() return Addon.Native and Addon.Skin ~= nil end
 
 -- ---------------------------------------------------------------- Games.Loop
 -- local loop = Games.Loop(f, step, hz)
---   step(dt, loop) runs every frame while the loop is started; dt is never more than 0.05.
+--   step(dt, loop) runs every frame while the loop is started. The default step cap is 0.05.
 --   With hz, step runs at that fixed rate instead (dt = 1 / hz), catching up to 5 steps a frame.
 --   loop:Start()  loop:Stop()  loop:On()  loop:Tick(dt) (one manual update, for tests)
 -- The loop stops itself when the window is hidden and does NOT restart on show: start it when
@@ -35,7 +35,8 @@ function Games.Loop(f, step, hz)
         raw = raw or 0
         local p = loop.pauser
         if p and p.pauseTick and p.pauseTick(raw) then return end
-        local dt = raw > 0.05 and 0.05 or raw
+        local cap = loop.maxStep or 0.05
+        local dt = raw > cap and cap or raw
         if slice then
             local acc, n = loop.acc + dt, 0
             while acc >= slice and n < 5 and loop.on do
@@ -105,6 +106,7 @@ function Games.Keys(f, onDown, onUp, wants)
     function k:Held(key) return self.down[key] == true end
     function k:Live() return self.live end
     local function release()
+        k.pauseHeld = nil
         for key in pairs(k.down) do
             k.down[key] = nil
             if k.onUp then k.onUp(key) end
@@ -143,8 +145,13 @@ function Games.Keys(f, onDown, onUp, wants)
     end)
     catcher:SetScript("OnKeyDown", function(self, key)
         if InCombatLockdown and InCombatLockdown() then return end
+        -- Typing, invites and chat own their keystrokes (including P for pause).
+        local focused = GetCurrentKeyBoardFocus and GetCurrentKeyBoardFocus()
+        if not focused and C_KeyBindings and C_KeyBindings.GetCurrentKeyBoardFocus then
+            focused = C_KeyBindings.GetCurrentKeyBoardFocus()
+        end
         local take = false
-        if key ~= "ESCAPE" then
+        if not focused and key ~= "ESCAPE" then
             if key == "P" and f.pauseKey and f.TogglePause and (f.paused or f.pauseRunning()) then
                 take = "pause"
             elseif not f.paused and k.wants and k.wants(key) then
@@ -152,7 +159,9 @@ function Games.Keys(f, onDown, onUp, wants)
             end
         end
         if self.SetPropagateKeyboardInput then self:SetPropagateKeyboardInput(not take) end
+        if k.down[key] or (key == "P" and k.pauseHeld) then return end
         if take == "pause" then
+            k.pauseHeld = true
             f:TogglePause()
         elseif take then
             k.down[key] = true
@@ -160,6 +169,7 @@ function Games.Keys(f, onDown, onUp, wants)
         end
     end)
     catcher:SetScript("OnKeyUp", function(_, key)
+        if key == "P" then k.pauseHeld = nil end
         if k.down[key] then
             k.down[key] = nil
             if k.onUp then k.onUp(key) end
@@ -435,6 +445,7 @@ local function toolButton(parent, glyph, tip, onClick)
     end)
     b:SetScript("OnClick", function(self)
         if onClick then onClick(self) end
+        if self.icon and self:IsVisible() then Games.Pop(self.icon, 1.11, .15) end
         if self.hot and self:GetScript("OnEnter") then self:GetScript("OnEnter")(self) end
     end)
     b:SetGlyph(glyph)
@@ -548,7 +559,7 @@ function Games.HeaderTools(f, opts)
     tools.watcher = watcher
     -- Games start and stop in many places, so the End game button looks for itself a few times a
     -- second. Only while the window is open: closed, nothing of it is left running.
-    if tools.endGame then
+    if tools.endGame and not opts.endGame.manualSync then
         local wait, button = 0, tools.endGame
         local function watch(_, dt)
             wait = wait + dt
@@ -611,10 +622,10 @@ function Games.Hud(parent, defs)
         used[side] = n + 1
         local x = side == "LEFT" and (14 + n * STEP) or side == "RIGHT" and -(14 + n * STEP) or (n == 0 and 0 or (n % 2 == 1 and 1 or -1) * math.ceil(n / 2) * STEP)
         local label = Kit.Text(hud, "tiny", C.muted, side)
-        label:SetPoint("TOP" .. (side == "CENTER" and "" or side), hud, "TOP" .. (side == "CENTER" and "" or side), x, -5)
+        label:SetPoint("TOP" .. (side == "CENTER" and "" or side), hud, "TOP" .. (side == "CENTER" and "" or side), x, -3)
         label:SetText(d[1] or "")
         local value = Kit.Text(hud, "huge", C.white, side)
-        value:SetPoint("BOTTOM" .. (side == "CENTER" and "" or side), hud, "BOTTOM" .. (side == "CENTER" and "" or side), x, 4)
+        value:SetPoint("BOTTOM" .. (side == "CENTER" and "" or side), hud, "BOTTOM" .. (side == "CENTER" and "" or side), x, 2)
         value:SetText("")
         hud.blocks[d[2]] = { label = label, value = value }
     end
@@ -642,6 +653,7 @@ end
 -- Games.Pop(region [, scale, seconds]) plays a quick grow-and-settle on a frame, texture or text.
 -- The animation is made once per region and reused.
 function Games.Pop(region, scale, seconds)
+    if not Games.Motion() then return end
     if not (region and region.CreateAnimationGroup) then return end
     local g = region.gamesPop
     if not g then
@@ -856,7 +868,12 @@ function Games.ResultCard(parent)
         box:SetHeight(math.max(190, -y + 54))
         scrim:Show()
         if box.anim:IsPlaying() then box.anim:Stop() end
-        box.anim:Play()
+        if Games.Motion() then
+            box.anim:Play()
+            if spec.best or spec.tone == "win" then
+                Games.Glint(spec.best and box.ribbon.text or stars and stars > 0 and box.stars[math.min(3, stars)] or box.title, "gold", 51, true)
+            end
+        end
         self.open = true
     end
     function card:Close()

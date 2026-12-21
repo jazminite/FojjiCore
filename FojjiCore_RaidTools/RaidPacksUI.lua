@@ -325,9 +325,10 @@ local function rows(list)
     return out
 end
 local function soundRows(sw, mode, say, file, speak, extra)
+    local label = sw == "tts" and "On cast" or sw == "ttsPrewarn" and "Pre-Warning" or "Sound"
     local t = {
-        { t = "sound3", f = mode, sw = sw, label = "Sound", half = true },
-        { t = "input", f = say, label = "Voice says", dep = sw, depEq = { mode, 1 }, speak = speak, half = true },
+        { t = "sound3", f = mode, sw = sw, label = label, half = true },
+        { t = "input", f = say, label = "Spoken Text", dep = sw, depEq = { mode, 1 }, speak = speak, half = true },
         { t = "sound", f = file, label = "Sound file", dep = sw, depEq = { mode, 2 }, half = true },
     }
     for k, v in pairs(extra or {}) do for _, r in ipairs(t) do r[k] = v end end
@@ -344,17 +345,15 @@ local TIMER_PARTS = {
 local TABS = {
     { key = "display", name = "Display", sws = { "alert", "cast" }, also = { "style", "castStyle" }, rules = true, rows = rows({
         { t = "chips", f = "display", label = "Show as" },
-        { t = "showfor", f = "display", label = "Stays for", half = true, look = true },
-        { t = "spacer", f = "display", half = true, look = true, both = true },
+        { t = "showfor", f = "display", label = "Timing", half = true, look = true },
         { t = "input", f = "alertText", label = "Text", half = true, look = true, mode = "alert" },
         { t = "input", f = "castText", label = "Text", half = true, look = true, mode = "cast" },
         { t = "color", f = "textColor", label = "Text colour", half = true, look = true, whenLook = { "display", TEXT_LOOKS } },
         { t = "color", f = "castColor", label = "Bar colour", half = true, look = true, mode = "cast", whenLook = { "display", CAST_BAR_LOOKS } },
         { extras = lookExtras("display") },
         { t = "percent", f = "alpha", label = "Opacity", half = true, look = true },
-        { t = "stepper", f = "displayTime", label = "Duration", min = 0, max = 60, step = 0.5, zero = "Pack time", half = true, look = true },
+        { t = "stepper", f = "displayTime", label = "Duration", min = 0, max = 60, step = 0.5, zero = "Default duration", half = true, look = true },
         { t = "input", f = "tauntText", label = "Off-tank text", half = true, look = true, mode = "alert" },
-        { t = "info", f = "castInfo", look = true, mode = "cast" },
         { t = "check", f = "who", label = "Show who it targets" },
         { t = "head", text = "Sound", needs = { "tts" } },
         { extras = soundRows("tts", "castAudio", "ttsText", "castSoundFile", "") },
@@ -386,7 +385,6 @@ local TABS = {
     } },
     { key = "load", name = "Load", rows = {
         { t = "note", text = "|cFFffe066Load needs a newer version of this raid pack: import its latest version.|r", missing = { "loadRole", "roleOnly" } },
-        { t = "note", text = "Nothing picked = everyone.", needs = { "loadRole" } },
         { t = "pills", f = "loadRole", label = "Role", items = "roles" },
         { t = "classspec", f = "loadClass", label = "Class and specialization" },
         { t = "head", text = "Display", needs = { "roleOnly" } },
@@ -448,7 +446,6 @@ local function Flash(b)
 end
 
 local CTRL_H = K.Style.height.compact
-local PICK_H = 21
 
 local function CustomColor(parent, onChange)
     local b = CreateFrame("Button", nil, parent)
@@ -861,7 +858,7 @@ local OPACITY_FIELDS = { alpha = true, pwAlpha = true, timerAlpha = true, displa
 
 local function allowed(ab, field)
     if not field then return true end
-    if field == "castInfo" or field == "timerPart" or field == "display" then return true end
+    if field == "timerPart" or field == "display" then return true end
     if field == "soundDelay" then field = "tts" end
     if field == "mapTo" then return ab.duration ~= nil end
     if not ab.fields then return not OPACITY_FIELDS[field] end
@@ -869,73 +866,172 @@ local function allowed(ab, field)
     return false
 end
 
--- The displays of a part, in a row. A click picks one; the settings under the row, with its
--- Enabled switch, are then that display's own. A display that is on carries a line.
-local RAIL_W, RAIL_H = 160, 26
+-- The rim marks the format being edited. Each check marks an enabled format.
+-- The switch in the editor controls availability independently of the selection.
+local RAIL_H = 26
 local function LookChips(parent, onToggle, onSelect)
     local c = CreateFrame("Frame", nil, parent)
     c:SetHeight(RAIL_H)
-    c.chips = {}
+    c.chips, c.pool = {}, {}
     c.onToggle = onToggle
-    function c:Build(looks)
-        local sig = ""
-        for _, look in ipairs(looks) do sig = sig .. look.key .. "," end
-        if self.built == sig then return end
-        for _, chip in ipairs(self.chips) do chip:Hide() end
-        self.chips = {}
-        for i, look in ipairs(looks) do
-            local b = CreateFrame("Button", nil, self)
-            b.key = look.key
-            b.bg = b:CreateTexture(nil, "BACKGROUND", nil, 1)
-            b.bg:SetTexture(WHITE)
-            b.bg:SetAllPoints()
-            b.dot = b:CreateTexture(nil, "ARTWORK")
-            b.dot:SetTexture(WHITE)
-            b.dot:SetSize(6, 6)
-            b.dot:SetPoint("LEFT", 10, 0)
-            b.t = T(b, 13, "dim", "LEFT")
-            b.t:SetText(look.name)
-            function b:Paint()
-                local r, g, bl = C("accent")
-                self.dot:SetShown(self.dots and true or false)
-                if self.on then self.dot:SetVertexColor(r, g, bl, 1) else self.dot:SetVertexColor(1, 1, 1, 0.16) end
-                if self.picked then self.bg:SetVertexColor(r, g, bl, 0.22)
-                else self.bg:SetVertexColor(1, 1, 1, self.hover and 0.07 or 0.035) end
-                self.t:SetColorName(self.picked and "white" or ((self.on or self.hover) and "text" or "dim"))
-            end
-            b:SetScript("OnEnter", function(self) self.hover = true; self:Paint() end)
-            b:SetScript("OnLeave", function(self) self.hover = false; self:Paint() end)
-            b:SetScript("OnClick", function(self) onSelect(self.key) end)
-            self.chips[i] = b
+
+    -- Static samples. Only the spell texture changes between abilities.
+    local function sample(b, prewarn)
+        local k = b.key
+        local function box(x, y, w, h, colour, alpha, sub)
+            local t = solid(b:CreateTexture(nil, "ARTWORK", nil, sub or 0), colour, alpha)
+            K.SnapTexture(t)
+            t:SetSize(w, h)
+            t:SetPoint("CENTER", b, "TOP", x, y - 17)
         end
-        self.built = sig
+        local function spell(x, size)
+            local t = b:CreateTexture(nil, "ARTWORK", nil, 3)
+            K.Crop(t)
+            t:SetSize(size, size)
+            t:SetPoint("CENTER", b, "TOP", x, -17)
+            b.image = t
+        end
+        local function letters(label, size, colour)
+            local t = T(b, size, colour, "CENTER")
+            t:SetPoint("CENTER", b, "TOP", 0, -17)
+            t:SetText(label)
+        end
+        if k == "icon" or k == "largeicon" then
+            local size = k == "icon" and 16 or 24
+            box(0, 0, size + 2, size + 2, "border", 1)
+            spell(0, size)
+        elseif k == "text" or k == "soon" then
+            letters(prewarn and k == "text" and "Aa  3" or "Aa", 17, "white")
+        elseif k == "circle" then
+            Glyph(b, "ui-ring", 24, "accent"):SetPoint("CENTER", b, "TOP", 0, -17)
+            letters("3", 12, "white")
+        elseif k == "count" then
+            letters("3  2  1", 15, "warning")
+        elseif k == "list" then
+            for i = 0, 2 do
+                local y, width = 7 - i * 7, 30 - i * 5
+                box(-16, y, 5, 5, "accent", 1 - i * 0.2)
+                box(-10 + width / 2, y, width, 3, "text", 0.85 - i * 0.2)
+            end
+        else
+            local width, height, colour, fill = 44, 10, "accent", 0.65
+            if k == "barlarge" then width, height = 54, 14
+            elseif k == "barsmall" then width, height = 36, 7
+            elseif k == "special" then width, height, colour = 52, 12, "warning"
+            elseif k == "timer" then width, height, fill = 52, 10, 0.8
+            elseif k == "emph" then width, height, colour, fill = 54, 14, "warning", 0.42
+            elseif k == "active" then width, height, colour = 50, 10, "accent2"
+            elseif k ~= "bar" then
+                Glyph(b, "icon-layout", 18, "dim"):SetPoint("CENTER", b, "TOP", 0, -17)
+                return
+            end
+            local track = width - height - 2
+            local progress = math.floor(track * fill)
+            local left = width / 2 - track
+            box(0, 0, width + 2, height + 2, "border", 0.7)
+            box(left + track / 2, 0, track, height, "frame", 1, 1)
+            box(left + progress / 2, 0, progress, height, colour, 0.95, 2)
+            spell((height - width) / 2, height)
+        end
+    end
+
+    local function makeChip(key, prewarn)
+        local b = CreateFrame("Button", nil, c)
+        b.key = key
+        Surface(b, "field", 0.85, "borderDim", 1)
+        b.wash = solid(b:CreateTexture(nil, "BACKGROUND", nil, 1), "accent", 1)
+        b.wash:SetAllPoints()
+        b.t = T(b, onToggle and 12 or 13, "dim", "CENTER")
+        b.t:SetWordWrap(true)
+        if b.t.SetNonSpaceWrap then b.t:SetNonSpaceWrap(true) end
+        if onToggle then
+            sample(b, prewarn)
+            b.check = K.Crispen(b:CreateTexture(nil, "OVERLAY"))
+            b.check:SetTexture(K.TEX .. "icon-check")
+            b.check:SetSize(14, 14)
+            b.check:SetPoint("TOPRIGHT", -4, -3)
+            b.t:SetPoint("TOP", 0, -32)
+        else
+            b.t:SetPoint("CENTER")
+        end
+        function b:Paint()
+            if self.check then self.check:SetShown(self.on) end
+            self.wash:SetAlpha(self.picked and (self.hover and 0.18 or 0.12) or (self.hover and 0.07 or 0))
+            self.bd:Set(self.picked and "accent" or (self.hover and "border" or "borderDim"), 1)
+            self.t:SetColorName(self.picked and "white" or ((self.on or self.hover) and "text" or "dim"))
+        end
+        b:SetScript("OnEnter", function(self) self.hover = true; self:Paint() end)
+        b:SetScript("OnLeave", function(self) self.hover = false; self:Paint() end)
+        b:SetScript("OnHide", function(self) self.hover = false end)
+        b:SetScript("OnClick", function(self) onSelect(self.key) end)
+        return b
+    end
+    function c:Build(looks, icon, prewarn)
+        -- A pack may omit or reorder formats. Keep a single button for each key.
+        for _, b in ipairs(self.chips) do b.used = false end
+        for i, look in ipairs(looks) do
+            local b = self.pool[look.key]
+            if not b then
+                b = makeChip(look.key, prewarn)
+                self.pool[look.key] = b
+            end
+            if b.image and b.texture ~= icon then
+                b.image:SetTexture(icon)
+                b.texture = icon
+            end
+            b.t:SetText(look.name)
+            self.chips[i], b.used = b, true
+            b:Show()
+        end
+        for _, b in pairs(self.pool) do if not b.used then b:Hide() end end
+        for i = #self.chips, #looks + 1, -1 do self.chips[i] = nil end
     end
     function c:Layout(w)
         local n = #self.chips
-        if n == 0 then return end
-        local H = self.cellH or RAIL_H
-        w = w or self:GetWidth() or 400
+        w = math.floor(w or self:GetWidth() or 400)
         if w < 50 then w = 400 end
-        local x, line = 0, 0
-        for _, b in ipairs(self.chips) do
-            local lead = b.dots ~= false and 24 or 12
-            local bw = math.ceil((b.t:GetStringWidth() or 0) + lead + 12)
-            if x > 0 and x + bw > w then x, line = 0, line + 1 end
-            b.t:ClearAllPoints()
-            b.t:SetPoint("LEFT", lead, 0)
-            b:ClearAllPoints()
-            b:SetPoint("TOPLEFT", x, -line * (H + 4))
-            b:SetSize(bw, H)
-            x = x + bw + 4
+        local gap, i, y = 5, 1, 0
+        local capacity = math.max(1, math.floor((w + gap) / (94 + gap)))
+        while i <= n do
+            -- Balance the last two rows. Short text selectors use natural widths.
+            local count, height = 0, self.cellH or RAIL_H
+            if onToggle then
+                local left = n - i + 1
+                count = math.ceil(left / math.ceil(left / capacity))
+            else
+                local used = 0
+                for j = i, n do
+                    local b = self.chips[j]
+                    b.natural = math.min(w, math.ceil(K.TextWidth(b.t:GetText(), 13)) + 24)
+                    if j > i and used + b.natural > w then break end
+                    used, count = used + b.natural + gap, count + 1
+                end
+            end
+            local x = 0
+            for j = 1, count do
+                local b = self.chips[i + j - 1]
+                local bw = onToggle and (math.floor(j * (w + gap) / count) - x - gap) or b.natural
+                b:ClearAllPoints()
+                b:SetPoint("TOPLEFT", x, -y)
+                b:SetWidth(bw)
+                b.t:SetWidth(math.max(1, bw - 10))
+                height = math.max(height, (onToggle and 39 or 10) + math.ceil(b.t:GetStringHeight() or 12))
+                x = x + bw + gap
+            end
+            for j = i, i + count - 1 do self.chips[j]:SetHeight(height) end
+            i, y = i + count, y + height + gap
         end
-        self.h = (line + 1) * (H + 4) - 4
+        self.h = math.max(1, y - gap)
         self:SetHeight(self.h)
     end
-    function c:SetValue(have, picked, dots)
+    function c:SetValue(have, picked, disabled)
         for _, b in ipairs(self.chips) do
             b.on = have[b.key] and true or false
+            if b.check then
+                if disabled then b.check:SetVertexColor(C("dim"))
+                else b.check:SetVertexColor(0.36, 0.9, 0.5, 1) end
+            end
             b.picked = b.key == picked
-            b.dots = dots ~= false
             b:Paint()
         end
     end
@@ -948,18 +1044,7 @@ function Addon.CreateRaidPackPage(page, UI)
     -- mode: the list shows "abilities" (bosses with their abilities) or "sounds" (bosses for their aura sounds)
     local st = { pack = nil, sel = nil, query = "", tab = "display", mode = "abilities", collapsed = {}, variant = {}, expanded = {}, lookMode = {} }
     st.varTabs = { display = st.variant }
-    function st.timesLabel(spec)
-        spec = tostring(spec or ""):gsub("%s+", "")
-        if spec == "odd" then return "Odd times" end
-        if spec == "even" then return "Even times" end
-        local n = tonumber(spec)
-        if n then
-            local last, teen = n % 10, n % 100
-            local suffix = (teen >= 11 and teen <= 13) and "th" or (last == 1 and "st") or (last == 2 and "nd") or (last == 3 and "rd") or "th"
-            return n .. suffix .. " time"
-        end
-        return "Times " .. spec:gsub(",", ", ")
-    end
+    function st.timesLabel(spec) return RP:CastsLabel(spec) end
     function st.setTab(key)
         st.tab = key
         st.varTabs[key] = st.varTabs[key] or {}
@@ -1011,10 +1096,10 @@ function Addon.CreateRaidPackPage(page, UI)
     packCap:SetPoint("TOPLEFT", 0, -61)
     packCap:SetText("")
     packCap:Hide()
-    local packDD = W.Dropdown(page, 240, function(self)
+    local packDD = W.Dropdown(page, 260, function(self)
         local entries = {}
         if st.pack then
-            entries[1] = { text = "All packs", selected = st.all and true or false, onClick = function()
+            entries[1] = { text = "All packs", menuIcon = self:Artwork(), selected = st.all and true or false, onClick = function()
                 st.all = true
                 if not (st.sel and st.sel.kind == "pack") then
                     st.lastSel = st.sel
@@ -1025,13 +1110,48 @@ function Addon.CreateRaidPackPage(page, UI)
         end
         for _, p in ipairs(RP:GetPacks()) do
             local key = p.key
-            entries[#entries + 1] = { text = p.name or key, tag = p.version and ("v" .. p.version) or nil, selected = st.pack == key and not st.all,
+            entries[#entries + 1] = { text = p.name or key, menuIcon = self:Artwork(p), tag = p.version and ("v" .. p.version) or nil,
+                selected = st.pack == key and not st.all,
                 onClick = function() st.all = nil; st.pack = key; st.sel = nil; st.lastSel = nil; refresh() end }
         end
-        openMenu(self, entries)
+        Addon.OptionsMenu.Open(self, entries, { width = self.ideal or 260, maxRows = 10, singleLine = true })
     end)
     packDD:SetPoint("TOPLEFT", 0, -54)
     packDD:SetHeight(CTRL_H)
+    packDD.packIcon = packDD:CreateTexture(nil, "ARTWORK")
+    packDD.packIcon:SetSize(16, 16)
+    packDD.packIcon:SetPoint("LEFT", 8, 0)
+    K.Crop(packDD.packIcon)
+    packDD.version = T(packDD, 11, "dim", "RIGHT")
+    packDD.version:SetPoint("RIGHT", -32, 0)
+    packDD.label:SetWordWrap(false)
+    function packDD:Artwork(p)
+        if not p then return K.TEX .. "icon-raid" end
+        if p.icon and p.icon ~= 0 and p.icon ~= "" then return p.icon end
+        if p.instance == 2981 then return "Interface\\Icons\\Spell_Nature_Tranquility" end
+        if p.instance == 3052 then return "Interface\\Icons\\Spell_Shadow_Twilight" end
+        if p.instance == 249 then return "Interface\\Icons\\INV_Misc_Head_Dragon_01" end
+        return "Interface\\Icons\\INV_Misc_Book_09"
+    end
+    function packDD:Sync(p, packs)
+        local version = p and not st.all and p.version and ("v" .. p.version)
+        self.packIcon:SetShown(p ~= nil)
+        if p then self.packIcon:SetTexture(self:Artwork(not st.all and p or nil)) end
+        self.version:SetText(version or "")
+        self.version:SetShown(version and true or false)
+        self.label:ClearAllPoints()
+        self.label:SetPoint("LEFT", p and 32 or 9, 0)
+        if version then self.label:SetPoint("RIGHT", self.version, "LEFT", -10, 0)
+        else self.label:SetPoint("RIGHT", -32, 0) end
+        self:SetText(not p and "No packs detected" or st.all and "All packs" or p.name or p.key)
+        -- Reserve room for the widest pack so the adjacent buttons stay put.
+        local want = p and 260 or 170
+        for _, item in ipairs(packs) do
+            local tag = item.version and K.TextWidth("v" .. item.version, 11) or 0
+            want = math.max(want, K.TextWidth(Addon.Tr(item.name or item.key), 12) + tag + 102)
+        end
+        self.ideal = math.min(460, math.ceil(want))
+    end
     local search = W.Search(page, LIST_W, function(text) st.query = (text or ""):lower(); refresh() end)
     search:SetPoint("TOPLEFT", 0, -102)
     search:SetHeight(CTRL_H)
@@ -1501,7 +1621,7 @@ function Addon.CreateRaidPackPage(page, UI)
         end
         refresh()
     end)
-    local resetOne = W.Button(head.btns, "", CTRL_H, CTRL_H, nil, "icon-reset")
+    local resetOne = W.Button(head.btns, "Reset ability", 124, CTRL_H, nil, "icon-reset")
     local demoBoss = W.Button(head.btns, "Demo", 82, CTRL_H, nil, "icon-play")
     local resetBoss = W.Button(head.btns, "Reset boss", 104, CTRL_H, nil, "icon-reset")
     local forgetBoss = W.Button(head.btns, "Forget boss", 112, CTRL_H, nil, "icon-minus")
@@ -1512,7 +1632,7 @@ function Addon.CreateRaidPackPage(page, UI)
         W.AskBox("Reset aura sounds", "Every aura sound of " .. (boss.name or boss.key) .. " goes back to the pack's defaults.", "Reset",
             function() RP:ResetBoss(st.pack, boss.key, true) end)
     end)
-    Tip(resetOne, "Reset")
+    Tip(resetOne, "Reset ability", "Restore all pack defaults for this ability, including its cast rules.")
     local function VolumeControl(parent, label, read, setOn, setVolume)
         local dg = CreateFrame("Frame", nil, parent)
         local BAR_W = 150
@@ -1591,13 +1711,10 @@ function Addon.CreateRaidPackPage(page, UI)
     st.ttsControl = function(parent)
         return VolumeControl(parent, nil,
             function()
-                if FojjiCore.DialogueEnabled then return FojjiCore.DialogueEnabled(), GetCVar("Sound_DialogVolume") end
-                return GetCVar("Sound_EnableDialog") == "1", GetCVar("Sound_DialogVolume")
+                -- Voice alerts share the Audio & Voices preference. Ctrl+S only changes game audio.
+                return not (FojjiCoreDB and FojjiCoreDB.disableTTS), GetCVar("Sound_DialogVolume")
             end,
-            function(v)
-                if FojjiCore.SetDialogueEnabled then FojjiCore.SetDialogueEnabled(v)
-                else SetCVar("Sound_EnableDialog", v and "1" or "0") end
-            end,
+            function(v) if FojjiCoreDB then FojjiCoreDB.disableTTS = not v end end,
             function(v)
                 SetCVar("Sound_DialogVolume", v)
                 if FojjiCore.ApplyTTSSettings then FojjiCore:ApplyTTSSettings() end
@@ -1628,6 +1745,18 @@ function Addon.CreateRaidPackPage(page, UI)
         demoBoss:SetAlpha(ok and 1 or 0.45)
         return ok, has
     end
+    function head:FitAction(b, minW, maxW)
+        local label = b.label
+        local need = math.ceil(math.max(K.TextWidth(label:GetText(), 12), label:GetStringWidth())) + 4
+        local icon = b.icon and need + 34 <= maxW
+        if b.icon then
+            b.icon:SetShown(icon)
+            label:ClearAllPoints()
+            label:SetPoint("LEFT", icon and 28 or 6, 0)
+            label:SetPoint("RIGHT", -6, 0)
+        end
+        b:SetWidth(math.min(maxW, math.max(minW, need + (icon and 34 or 12))))
+    end
     local function placeButtons(list_)
         local x = 0
         for _, b in ipairs({ preview, view, resetOne, demoBoss, resetBoss, forgetBoss, resetDs, head.master, head.aura }) do b:Hide() end
@@ -1654,6 +1783,7 @@ function Addon.CreateRaidPackPage(page, UI)
         -- when the name and its tags don't fit beside the buttons, the buttons go on a line of their own
         local nameW = head.name.GetUnboundedStringWidth and head.name:GetUnboundedStringWidth() or head.name:GetStringWidth() or 0
         local subW = head.sub.GetUnboundedStringWidth and head.sub:GetUnboundedStringWidth() or head.sub:GetStringWidth() or 0
+        if head.master:IsShown() then subW = 0 end
         local wrap = hw > 0 and x > 0 and (hw - 44 - x - 8 < math.max(nameW, subW))
         head.btns:ClearAllPoints()
         head.name:ClearAllPoints()
@@ -1676,21 +1806,21 @@ function Addon.CreateRaidPackPage(page, UI)
     local rulesBar = CreateFrame("Frame", nil, editor)
     rulesBar:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -8)
     rulesBar:SetPoint("TOPRIGHT", head, "BOTTOMRIGHT", 0, -8)
-    rulesBar:SetHeight(24)
-    rulesBar.btns = {}
-    local addRule = W.Button(rulesBar, "Cast rule", 96, 24, nil, "icon-plus")
-    local removeRule = W.Button(rulesBar, "Remove rule", 110, 24, "danger", "icon-minus")
+    rulesBar:SetHeight(CTRL_H)
+    local addRule = W.Button(rulesBar, "Add rule", 96, CTRL_H, nil, "icon-plus")
+    local removeRule = W.Button(rulesBar, "Reset cast rule", 132, CTRL_H, nil, "icon-reset")
+    removeRule:SetPoint("LEFT", addRule, "RIGHT", 6, 0)
     local ruleRow = CreateFrame("Frame", nil, editor)
     ruleRow:SetHeight(58)
     local ruleInput = W.Input(ruleRow, nil)
     ruleInput:SetHeight(26)
     ruleInput:SetPoint("TOPLEFT", 0, 0)
-    ruleInput:SetPoint("TOPRIGHT", -62, 0)
+    ruleInput:SetPoint("TOPRIGHT", -78, 0)
     local ruleHint = T(ruleInput, 12, "dim")
     ruleHint:SetPoint("LEFT", 9, 0)
-    ruleHint:SetText("Which times, such as 1, 3 or 2-4 or 3+")
+    ruleHint:SetText("Casts (1, 3 or 2-4 or 3+)")
     ruleInput.box:SetScript("OnTextChanged", function(self) ruleHint:SetShown(self:GetText() == "") end)
-    local ruleAdd = W.Button(ruleRow, "Add", 56, 26, "primary")
+    local ruleAdd = W.Button(ruleRow, "Add", 72, 26, "primary")
     ruleAdd:SetPoint("TOPRIGHT", 0, 0)
     local ruleOdd = W.Button(ruleRow, "Odd", 56, 26)
     ruleOdd:SetPoint("BOTTOMLEFT", 0, 0)
@@ -1698,65 +1828,53 @@ function Addon.CreateRaidPackPage(page, UI)
     ruleEven:SetPoint("LEFT", ruleOdd, "RIGHT", 6, 0)
     local ruleCancel = W.Button(ruleRow, "Cancel", 70, 26)
     ruleCancel:SetPoint("LEFT", ruleEven, "RIGHT", 10, 0)
-    ruleCancel:SetScript("OnClick", function() st.addingRule = nil; refresh() end)
+    ruleCancel:SetScript("OnClick", function() st.addingRule = nil; ruleInput.box:ClearFocus(); ruleInput:SetValue(""); refresh() end)
 
     local tabBar = CreateFrame("Frame", nil, editor)
     tabBar:SetHeight(35)
     local tabLine = solid(tabBar:CreateTexture(nil, "BACKGROUND"), "borderDim", 1)
     Addon.UIKit.PixelLine(tabLine)
     tabLine:SetPoint("BOTTOMLEFT"); tabLine:SetPoint("BOTTOMRIGHT")
-    removeRule:Hide()
     local rulesDD = W.Dropdown(rulesBar, 150, function(self)
         local ab = current()
         if not ab then return end
         local vi = layer(ab)
-        local entries = { { text = "Every time", selected = vi == nil, onClick = function() st.variant[ab.key] = nil; refresh() end } }
+        local entries = { { text = "All casts", selected = vi == nil, onClick = function() st.variant[ab.key] = nil; refresh() end } }
         for i, v in ipairs(RP:GetVariants(st.pack, ab.key)) do
             local set_ = RP:IsVariantSet(st.pack, ab.key, i)
             entries[#entries + 1] = { text = st.timesLabel(v.casts), tag = (not set_) and "empty" or nil, selected = vi == i,
                 onClick = function() st.variant[ab.key] = i; refresh() end }
         end
-        if vi then
-            entries[#entries + 1] = { text = "|cFFff8080Remove this rule|r", onClick = function()
-                for _, f in ipairs(st.tabFields and st.tabFields[st.tab] or {}) do
-                    RP:SetVariantField(st.pack, ab.key, vi, f, nil)
-                end
-                if RP:IsVariantSet(st.pack, ab.key, vi) then
-                    st.variant[ab.key] = nil
-                else
-                    RP:RemoveVariant(st.pack, ab.key, vi)
-                    for _, t in pairs(st.varTabs) do t[ab.key] = nil end
-                end
-                refresh()
-            end }
-        end
         openMenu(self, entries)
     end)
-    rulesDD:SetHeight(PICK_H + 2)
-    rulesBar:SetHeight(PICK_H + 2)
     local rulesCap = T(rulesBar, 12, "dim", "LEFT")
-    rulesCap:SetPoint("LEFT", 0, 0)
     rulesCap:SetText("Applies to")
-    rulesDD:SetPoint("LEFT", rulesBar, "LEFT", math.ceil(rulesCap:GetStringWidth() or 60) + 10, 0)
-    addRule.label:SetText("Add rule")
-    addRule:SetHeight(PICK_H + 2)
-    addRule:SetPoint("LEFT", rulesDD, "RIGHT", 8, 0)
+    rulesBar:Hide()
+    ruleRow:Hide()
     local tabBtns = {}
     local function placeTabs(w)
         w = (w and w > 50) and w or 600
-        local rw = 0
-        local x, line, limit = 0, 0, w - rw
+        local total, widest = 0, 0
         for _, b in ipairs(tabBtns) do
             if b:IsShown() then
-                local bw = b.want or 80
-                if x > 0 and x + bw > limit then x, line, limit = 0, line + 1, w end
-                b:SetWidth(math.min(bw, w))
-                b:ClearAllPoints()
-                b:SetPoint("TOPLEFT", x, -(6 + line * (PICK_H + 4)))
-                x = x + bw + 2
+                total = total + 1
+                widest = math.max(widest, b.want or 84)
             end
         end
-        return 6 + (line + 1) * (PICK_H + 4) - 4
+        if total == 0 then return 1 end
+        local cols = (widest * total <= w) and total or math.min(2, total)
+        local n = 0
+        for _, b in ipairs(tabBtns) do
+            if b:IsShown() then
+                local col, row = n % cols, math.floor(n / cols)
+                local x = math.floor(w * col / cols)
+                b:SetWidth(math.floor(w * (col + 1) / cols) - x)
+                b:ClearAllPoints()
+                b:SetPoint("TOPLEFT", x, -row * (CTRL_H + 2))
+                n = n + 1
+            end
+        end
+        return math.ceil(n / cols) * (CTRL_H + 2) - 2
     end
     tabBar:SetScript("OnSizeChanged", function(self, w)
         if self:GetParent() == editor and self:GetHeight() > 2 then
@@ -1766,12 +1884,12 @@ function Addon.CreateRaidPackPage(page, UI)
     end)
     for i, tab in ipairs(TABS) do
         local b = CreateFrame("Button", nil, tabBar)
-        b:SetHeight(PICK_H)
+        b:SetHeight(CTRL_H)
         Surface(b, "frame", 1, "border", 1)
         b.t = T(b, 12, "dim", "CENTER")
         b.t:SetPoint("CENTER", 0, 0)
         b.t:SetText(tab.name)
-        -- a green dot when this moment is switched on, a yellow one when it differs from the pack
+        -- Reserve both indicator positions even when off, so edits never move the tabs.
         b.dot = b:CreateTexture(nil, "OVERLAY")
         b.dot:SetTexture(WHITE)
         b.dot:SetSize(5, 5)
@@ -1787,6 +1905,19 @@ function Addon.CreateRaidPackPage(page, UI)
         for _, r in ipairs(tab.rows or {}) do
             if (r.t == "head" or r.t == "sound3") and r.sw then b.sws[#b.sws + 1] = r.sw end
             if r.sw then b.fields[#b.fields + 1] = r.sw end
+            if r.f == "timerPart" then
+                -- The timer tab has four independent switches, including its main switch.
+                for _, part in ipairs(r.items) do
+                    if part.sw ~= tab.sw then
+                        b.sws[#b.sws + 1] = part.sw
+                        b.fields[#b.fields + 1] = part.sw
+                    end
+                end
+            elseif r.t == "classspec" then
+                b.fields[#b.fields + 1] = "loadSpec"
+            elseif r.t == "sounds" then
+                b.sws[#b.sws + 1] = r.f
+            end
             if r.f and r.f ~= "display" then b.fields[#b.fields + 1] = r.f end
         end
         for _, f in ipairs(tab.sws or {}) do b.sws[#b.sws + 1] = f; b.fields[#b.fields + 1] = f end
@@ -1800,14 +1931,15 @@ function Addon.CreateRaidPackPage(page, UI)
                 self.line = self:CreateTexture(nil, "OVERLAY")
                 self.line:SetTexture(WHITE)
                 self.line:SetHeight(2)
-                self.line:SetPoint("TOPLEFT", 0, 0)
-                self.line:SetPoint("TOPRIGHT", 0, 0)
+                self.line:SetPoint("BOTTOMLEFT", 0, 0)
+                self.line:SetPoint("BOTTOMRIGHT", 0, 0)
             end
             local pr, pg, pb = C("panel")
-            if on then self.bg:SetVertexColor(pr, pg, pb, 1)
+            if on then
+                local ar, ag, ab = C("accent")
+                self.bg:SetVertexColor(pr + (ar - pr) * 0.11, pg + (ag - pg) * 0.11, pb + (ab - pb) * 0.11, 1)
             else self.bg:SetVertexColor(1, 1, 1, self.hover and 0.06 or 0.025) end
-            self.bd:Set("borderDim", on and 1 or 0)
-            self.bd[2]:SetShown(not on)
+            self.bd:Set("borderDim", 0)
             self.line:SetShown(on)
             self.line:SetVertexColor(C("accent"))
             self.t:SetColorName(on and "white" or (self.hover and "text" or "dim"))
@@ -1844,6 +1976,46 @@ function Addon.CreateRaidPackPage(page, UI)
         local vi = st.variant[ab.key]
         if vi and not RP:GetVariants(st.pack, ab.key)[vi] then st.variant[ab.key] = nil; vi = nil end
         return vi
+    end
+    -- Scope is part of the fixed header. Display and Pre-Warning keep separate selections.
+    function rulesBar:Place(ab)
+        self:Hide()
+        ruleRow:Hide()
+        if st.addingRule and (not ab or st.addingRule ~= ab.key or st.addingTab ~= st.tab) then
+            st.addingRule = nil
+            ruleInput.box:ClearFocus()
+            ruleInput:SetValue("")
+        end
+        if not ab then return head end
+        if st.addingRule then
+            ruleRow:ClearAllPoints()
+            ruleRow:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -8)
+            ruleRow:SetPoint("TOPRIGHT", head, "BOTTOMRIGHT", 0, -8)
+            ruleRow:Show()
+            return ruleRow
+        end
+        local vi = layer(ab)
+        local v = vi and RP:GetVariants(st.pack, ab.key)[vi]
+        local w, h = head:GetWidth(), CTRL_H
+        head:FitAction(addRule, 96, math.floor(w * 0.43))
+        if v then head:FitAction(removeRule, 132, w - addRule:GetWidth() - 6) end
+        local label = math.ceil(rulesCap:GetStringWidth()) + 10
+        local buttons = addRule:GetWidth() + (v and (removeRule:GetWidth() + 6) or 0)
+        local wrap = w < label + 120 + 8 + buttons
+        local space = w - label - (wrap and 0 or buttons + 8)
+        self:SetHeight(wrap and (2 * h + 6) or h)
+        rulesCap:ClearAllPoints()
+        rulesCap:SetPoint("LEFT", self, "TOPLEFT", 0, -h / 2)
+        rulesDD:ClearAllPoints()
+        rulesDD:SetPoint("TOPLEFT", label, 0)
+        rulesDD:SetSize(wrap and space or math.min(196, space), h)
+        rulesDD:SetText(v and ("|cFFffe066" .. st.timesLabel(v.casts) .. "|r") or "All casts")
+        addRule:ClearAllPoints()
+        if wrap then addRule:SetPoint("TOPLEFT", 0, -h - 6)
+        else addRule:SetPoint("LEFT", rulesDD, "RIGHT", 8, 0) end
+        removeRule:SetShown(v ~= nil)
+        self:Show()
+        return self
     end
     local function get(ab, field)
         local vi = layer(ab)
@@ -1941,6 +2113,7 @@ function Addon.CreateRaidPackPage(page, UI)
         if viewTimer then viewTimer:Cancel() end
         viewTimer = C_Timer.NewTimer(0.15, function()
             viewTimer = nil
+            if not RP:IsViewing() then return end
             local ab = page:IsVisible() and current()
             if not ab then RP:StopView() return end
             local vi = layer(ab)
@@ -2040,11 +2213,6 @@ function Addon.CreateRaidPackPage(page, UI)
             end
             return r
         end
-        if def.t == "spacer" then
-            r.h = CTRL_H + CAP_TOP
-            function r:Bind() end
-            return r
-        end
         if def.t == "note" then
             r.h = 18
             r.text = T(r, 11, "dim")
@@ -2053,17 +2221,6 @@ function Addon.CreateRaidPackPage(page, UI)
             r.text:SetWordWrap(true)
             r.text:SetText(def.text)
             function r:Bind() end
-            return r
-        end
-        if def.t == "info" then
-            r.h = 18
-            r.text = T(r, 11, "dim")
-            r.text:SetPoint("LEFT", 0, 0)
-            r.text:SetPoint("RIGHT")
-            function r:Bind(ab)
-                local cast = castTime(ab)
-                self.text:SetText(cast and ("Cast time %.1fs%s"):format(cast, ab.castTime and "" or " (seen in combat)") or "")
-            end
             return r
         end
         if def.t == "check" then
@@ -2161,10 +2318,13 @@ function Addon.CreateRaidPackPage(page, UI)
             r.cap:Hide()
             function r:Bind(ab)
                 local looks = st.choices(ab, def.f)
-                self.w:Build(looks)
+                local vi = layer(ab)
+                local v = vi and RP:GetVariants(st.pack, ab.key)[vi]
+                local icon = RP:IconFor(st.pack, ab.key, v and RP:CastsExample(v.casts) or nil)
+                self.w:Build(looks, icon or ab.icon or QUESTION, def.f == "pwStyle")
                 self.w:SetWidth(self:GetWidth())
                 self.w:Layout(self:GetWidth())
-                self.w:SetValue(st.looksOn(ab, def.f), (st.pickLook(ab, def.f)))
+                self.w:SetValue(st.looksOn(ab, def.f), (st.pickLook(ab, def.f)), RP:IsOff(st.pack, ab.key))
                 self.reset:Hide()
                 self.h = self.w.h or RAIL_H
             end
@@ -2202,7 +2362,7 @@ function Addon.CreateRaidPackPage(page, UI)
             r.w.cellH = CTRL_H
             r.w:SetPoint("TOPLEFT", 0, -CAP_TOP)
             function r:Bind(ab)
-                self.w:Build({ { key = "alert", name = "A moment" }, { key = "cast", name = "Until it ends" } })
+                self.w:Build({ { key = "alert", name = "On cast" }, { key = "cast", name = "During cast" } })
                 self.w:SetWidth(self:GetWidth())
                 self.w:SetValue({}, st.modeOf(ab, (st.pickLook(ab, "display"))), false)
                 self.w:Layout(self:GetWidth())
@@ -2211,6 +2371,8 @@ function Addon.CreateRaidPackPage(page, UI)
             end
         elseif def.t == "sounds" then
             local MAX, GAP_Y = 6, 4
+            local MODE_W, TIME_W = 104, 176
+            local ACTION_W = 2 * CTRL_H + 8
             r.lines = {}
             local function stored(b)
                 local cur
@@ -2232,8 +2394,7 @@ function Addon.CreateRaidPackPage(page, UI)
             local function num(v) return (v % 1 == 0) and ("%d"):format(v) or ("%.1f"):format(v) end
             local function line(i)
                 local l = CreateFrame("Frame", nil, r)
-                l:SetHeight(CTRL_H)
-                l.mode = W.Dropdown(l, 104, function(self)
+                l.mode = W.Dropdown(l, MODE_W, function(self)
                     local e = r.bound and stored(r.bound)[i]
                     if not e then return end
                     openMenu(self, {
@@ -2242,9 +2403,9 @@ function Addon.CreateRaidPackPage(page, UI)
                     })
                 end)
                 l.mode:SetHeight(CTRL_H)
-                l.mode:SetPoint("LEFT")
+                l.mode:SetPoint("TOPLEFT")
                 l.del = W.Button(l, "", CTRL_H, CTRL_H, nil, "icon-minus")
-                l.del:SetPoint("RIGHT")
+                l.del:SetPoint("BOTTOMRIGHT")
                 Tip(l.del, "Remove")
                 l.del:SetScript("OnClick", function() change(i, function(list) table.remove(list, i) end) end)
                 l.play = W.Button(l, "", CTRL_H, CTRL_H, nil, "icon-play")
@@ -2267,7 +2428,7 @@ function Addon.CreateRaidPackPage(page, UI)
                         if v < 0 then row.from, row.at = "end", -v - 0.5 else row.from, row.at = "start", v end
                     end)
                 end)
-                l.when:SetSize(176, CTRL_H)
+                l.when:SetHeight(CTRL_H)
                 l.when.minus:SetSize(22, CTRL_H - 2); l.when.plus:SetSize(22, CTRL_H - 2)
                 l.when:SetPoint("RIGHT", l.play, "LEFT", -4, 0)
                 l.when.format = function(v)
@@ -2279,8 +2440,6 @@ function Addon.CreateRaidPackPage(page, UI)
                 l.say = W.Input(l, function(v) change(i, function(_, row) if not row then return false end row.text = v end) end)
                 l.say:SetHeight(CTRL_H)
                 inputs[#inputs + 1] = l.say
-                l.say:SetPoint("LEFT", l.mode, "RIGHT", 4, 0)
-                l.say:SetPoint("RIGHT", l.when, "LEFT", -4, 0)
                 l.file = W.Dropdown(l, 120, function(self)
                     local b = r.bound
                     local e = b and stored(b)[i]
@@ -2290,8 +2449,6 @@ function Addon.CreateRaidPackPage(page, UI)
                         onPick = function(v) change(i, function(_, row) if not row then return false end row.file = v end) end })
                 end)
                 l.file:SetHeight(CTRL_H)
-                l.file:SetPoint("LEFT", l.mode, "RIGHT", 4, 0)
-                l.file:SetPoint("RIGHT", l.when, "LEFT", -4, 0)
                 return l
             end
             r.add = W.Button(r, "Add sound", 116, CTRL_H, nil, "icon-plus")
@@ -2304,13 +2461,29 @@ function Addon.CreateRaidPackPage(page, UI)
             function r:Bind(ab)
                 self.bound = { pack = st.pack, key = ab.key, vi = layer(ab) }
                 local list = stored(self.bound)
+                -- Keep every cue in the same columns. In a narrow panel give
+                -- timing and its two actions their own line below the value.
+                local width, valueW = self:GetWidth(), 144
+                for _, e in ipairs(list) do
+                    if e.mode == "file" then valueW = math.max(valueW, K.TextWidth(soundLabel(e.file), 12) + 44) end
+                end
+                local stacked = width < MODE_W + valueW + TIME_W + ACTION_W + 8
+                local lineH = stacked and (CTRL_H * 2 + 4) or CTRL_H
+                local gap = stacked and 10 or GAP_Y
                 local y = CAP_TOP
                 for i, e in ipairs(list) do
                     local l = self.lines[i]
                     if not l then l = line(i); self.lines[i] = l end
                     l:ClearAllPoints()
                     l:SetPoint("TOPLEFT", 0, -y)
-                    l:SetPoint("RIGHT")
+                    l:SetPoint("TOPRIGHT", 0, -y)
+                    l:SetHeight(lineH)
+                    l.when:SetWidth(stacked and (width - ACTION_W) or TIME_W)
+                    local value = e.mode == "file" and l.file or l.say
+                    value:ClearAllPoints()
+                    value:SetPoint("TOPLEFT", l.mode, "TOPRIGHT", 4, 0)
+                    if stacked then value:SetPoint("TOPRIGHT")
+                    else value:SetPoint("TOPRIGHT", l.when, "TOPLEFT", -4, 0) end
                     l.mode:SetText(e.mode == "file" and "Sound file" or "Voice")
                     l.say:SetShown(e.mode ~= "file")
                     l.file:SetShown(e.mode == "file")
@@ -2318,13 +2491,13 @@ function Addon.CreateRaidPackPage(page, UI)
                     l.file:SetText(soundLabel(e.file))
                     l.when:SetValue(e.from == "end" and (-e.at - 0.5) or e.at)
                     l:Show()
-                    y = y + CTRL_H + GAP_Y
+                    y = y + lineH + gap
                 end
                 for i = #list + 1, #self.lines do self.lines[i]:Hide() end
                 self.add:ClearAllPoints()
                 self.add:SetPoint("TOPLEFT", 0, -y)
                 self.add:SetShown(#list < MAX)
-                if #list < MAX then y = y + CTRL_H else y = y - GAP_Y end
+                if #list < MAX then y = y + CTRL_H else y = y - gap end
                 self.reset:SetShown(isCustom(ab, def.f))
                 self.h = y
             end
@@ -2337,7 +2510,7 @@ function Addon.CreateRaidPackPage(page, UI)
             end
         elseif def.t == "stepper" then
             r.w = W.Stepper(r, def.min, def.max, def.step, onChange, def.suffix)
-            r.w:SetSize(110, CTRL_H)
+            r.w:SetSize(def.zero and 178 or 110, CTRL_H)
             r.w.minus:SetSize(22, CTRL_H - 2); r.w.plus:SetSize(22, CTRL_H - 2)
             r.w:SetPoint("TOPLEFT", 0, -CAP_TOP)
             if def.zero then
@@ -2515,12 +2688,13 @@ function Addon.CreateRaidPackPage(page, UI)
 
     local function rowVisible(ab, def)
         if def.needsCast and not castTime(ab) then return false end
+        if def.t == "chips" and not st.pickLook(ab, def.f) then return false end
         if def.t == "sound3" and not allowed(ab, def.sw) then return false end
-        if def.mode or def.t == "showfor" or def.both then
+        if def.mode or def.t == "showfor" then
             local key = st.pickLook(ab, "display")
             if not key then return false end
             if def.mode and st.modeOf(ab, key) ~= def.mode then return false end
-            if def.t == "showfor" or def.both then
+            if def.t == "showfor" then
                 local m = st.modes(ab, key)
                 if key == "text" or not (m.alert and m.cast) then return false end
             end
@@ -3459,11 +3633,44 @@ function Addon.CreateRaidPackPage(page, UI)
     pv.gosForget = pv.button(pv.gossipRow, "Forget gossip choices", "icon-reset")
     pv.gosForget:SetScript("OnClick", function() if st.pack then RP:ForgetGossip(st.pack) end end)
 
-    pv.export = pv.button(pv.head, "Export", "icon-export", "Reset all")
+    pv.import = pv.button(pv.head, "Import", "icon-import")
+    pv.import:SetScript("OnClick", function()
+        local pack = st.pack
+        local p = RP.packs[pack]
+        if st.all or not p then return end
+        commitFocus()
+        local name = p.name or pack
+        W.PasteBox("Import pack settings", "Paste the settings exported from " .. name .. ".", "Review", function(text)
+            local summary, err = RP:ReviewImport(pack, text)
+            if not summary then
+                local box = _G.FojjiCoreCopyBox
+                if box and box.note then box.note:SetText("|cffff9966" .. err .. "|r")
+                elseif Addon.Print then Addon.Print(err) end
+                return false
+            end
+            W.AskBox("Import pack settings", summary, "Import", function()
+                if st.all or st.pack ~= pack or RP.packs[pack] ~= p then
+                    if Addon.Print then Addon.Print("Pack selection changed. No settings were imported.") end
+                    return
+                end
+                local ok, reason = RP:ImportDefaults(pack, text)
+                if ok then
+                    for _, rules in pairs(st.varTabs) do
+                        for key in pairs(rules) do if p.abilities[key] then rules[key] = nil end end
+                    end
+                end
+                if Addon.Print then Addon.Print(ok and ("Imported settings for " .. name .. ".") or reason) end
+            end)
+            -- The confirmation reuses the paste window.
+            return false
+        end)
+    end)
+    pv.export = pv.button(pv.head, "Export", "icon-export")
     pv.export:SetScript("OnClick", function()
-        if not st.pack then return end
+        if st.all or not st.pack then return end
+        commitFocus()
         local text = RP:ExportDefaults(st.pack)
-        if text then K.CopyBox("Export: " .. (RP.packs[st.pack].name or st.pack), text, nil, false) end
+        if text then K.CopyBox("Export pack settings", text, RP.packs[st.pack].name or st.pack, true) end
     end)
     pv.resetAll = pv.button(pv.head, "Reset all", "icon-reset")
     pv.resetAll:SetScript("OnClick", function()
@@ -3487,8 +3694,10 @@ function Addon.CreateRaidPackPage(page, UI)
         local hasIcon = head.icon:IsShown()
         local tx = hasIcon and 44 or 0
         for _, widget in ipairs(pv.fits) do widget:fit() end
+        pv.import:SetShown(not st.all)
         pv.export:SetShown(not st.all)
-        local bw = (st.all and 0 or (pv.export:GetWidth() + 6)) + pv.resetAll:GetWidth()
+        local bw = pv.resetAll:GetWidth()
+        if not st.all then bw = bw + pv.import:GetWidth() + pv.export:GetWidth() + 12 end
         local nameNeed = math.max(K.TextWidth(head.name:GetText() or "", 16), K.TextWidth((head.sub:GetText() or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""), 12))
         local beside = width - tx - bw - 16 >= math.min(nameNeed, 260)
         local textW = beside and (width - tx - bw - 16) or (width - tx)
@@ -3500,19 +3709,18 @@ function Addon.CreateRaidPackPage(page, UI)
         head.sub:SetPoint("TOPLEFT", tx, -(nameH + 6))
         head.sub:SetWidth(textW)
         local headH = math.ceil(math.max(hasIcon and 34 or 0, nameH + 6 + (tonumber(head.sub:GetStringHeight()) or 12)))
-        pv.export:ClearAllPoints()
-        pv.resetAll:ClearAllPoints()
-        if beside then
-            pv.resetAll:SetPoint("TOPRIGHT", 0, -4)
-            pv.export:SetPoint("RIGHT", pv.resetAll, "LEFT", -6, 0)
-        elseif st.all then
-            pv.resetAll:SetPoint("TOPLEFT", 0, -(headH + 8))
-            headH = headH + 8 + pv.CH
-        else
-            pv.export:SetPoint("TOPLEFT", 0, -(headH + 8))
-            pv.resetAll:SetPoint("LEFT", pv.export, "RIGHT", 6, 0)
-            headH = headH + 8 + pv.CH
+        local x, top = beside and (width - bw) or 0, beside and 4 or (headH + 8)
+        for _, b in ipairs(head.items) do
+            b:ClearAllPoints()
+            if b:IsShown() then
+                if not beside and x > 0 and x + b:GetWidth() > width then
+                    x, top = 0, top + pv.CH + 6
+                end
+                b:SetPoint("TOPLEFT", x, -top)
+                x = x + b:GetWidth() + 6
+            end
         end
+        headH = math.max(headH, top + pv.CH)
         head:ClearAllPoints()
         head:SetPoint("TOPLEFT", 0, -2)
         head:SetSize(width, headH)
@@ -3925,25 +4133,26 @@ function Addon.CreateRaidPackPage(page, UI)
     Surface(abPlate, "panel", 0.6, "borderDim", 1)
     abPlate:SetFrameLevel(math.max(0, body:GetFrameLevel()))
     abPlate:Hide()
-    -- How it looks: a still drawing of the part whose tab is open, showing the display being
-    -- edited.
-    local strip = CreateFrame("Frame", nil, body)
+    -- The sample and its playback buttons stay above the settings scroll frame.
+    local strip = CreateFrame("Frame", nil, editor)
+    Surface(strip, "frame", 0.84, "borderDim", 1)
     strip:Hide()
     strip.cells = {}
-    strip.H = 170
     strip.moments = {
-        { key = "display", sw = "alert", f = "display", name = "DISPLAY" },
-        { key = "prewarn", sw = "prewarn", f = "pwStyle", text = "pwText", name = "PRE-WARNING" },
-        { key = "timer", sw = "timer", f = "timerPart", name = "TIMER" },
+        display = { key = "display", f = "display" },
+        prewarn = { key = "prewarn", f = "pwStyle", text = "pwText" },
+        timer = { key = "timer", f = "timerPart" },
     }
+    strip.title = T(strip, 12, "text")
+    strip.title:SetPoint("LEFT", strip, "TOPLEFT", 12, -(CTRL_H / 2 + 6))
+    strip.title:SetWordWrap(false)
+    Tip(view, "View", "Keep the alert on screen while you edit.")
+    Tip(preview, "Preview", "Play the ability once with its sounds and timing.")
     function strip.cell(i)
         local c = strip.cells[i]
         if c then return c end
-        c = CreateFrame("Button", nil, strip)
-        Surface(c, "panel", 0.6, "borderDim", 1)
+        c = CreateFrame("Frame", nil, strip)
         c:SetClipsChildren(true)
-        c.cap = T(c, 11, "dim")
-        c.cap:SetPoint("TOPLEFT", 10, -8)
         c.text = T(c, 20, "white", "CENTER")
         c.text.colorName = nil
         c.icons = { Icon(c, 30), Icon(c, 42) }
@@ -3974,9 +4183,6 @@ function Addon.CreateRaidPackPage(page, UI)
         c.list = T(c, 11, "text")
         c.list:SetWordWrap(true)
         c.list:SetJustifyH("LEFT")
-        c:SetScript("OnEnter", function(self) self.bd:Set("accent", 0.7) end)
-        c:SetScript("OnLeave", function(self) self.bd:Set("borderDim", 1) end)
-        c:SetScript("OnClick", function(self) if self.key then st.setTab(self.key); refresh() end end)
         strip.cells[i] = c
         return c
     end
@@ -3991,7 +4197,7 @@ function Addon.CreateRaidPackPage(page, UI)
         end
     end
 
-    -- beside the list of displays: the picked display's name and its own on/off switch
+    -- The selected format has its own switch beneath the thumbnails.
     function strip.layLookHead(ab, rail, x, y, w)
         local h = strip.head
         if not h then
@@ -4225,7 +4431,7 @@ function Addon.CreateRaidPackPage(page, UI)
         local host = c.host
         host.bg:Hide(); host.fill:Hide(); host.icon:Hide()
         for _, fs in ipairs(host.subs or {}) do fs:Hide() end
-        local y = 30 + (c.yOff or 0)
+        local y = 6
         if kind == "text" then
             host:Hide()
             local tc = picked
@@ -4256,7 +4462,7 @@ function Addon.CreateRaidPackPage(page, UI)
                 side:SetPoint("CENTER", c.text, "CENTER", i == 1 and -half or half, 0)
                 side:Show()
             end
-            return y + th + 12
+            return y + th + 6
         end
         host:Show()
         local hw, hh = tonumber(d.width) or 200, tonumber(d.height) or 24
@@ -4322,14 +4528,14 @@ function Addon.CreateRaidPackPage(page, UI)
             end
         end
         local above, below = strip.subtexts(host, d, words)
-        local room = strip.H - 30 - 12
+        local room = strip.H - 12
         if (above + hh + below) * scale > room then
             scale = room / (above + hh + below)
             host:SetScale(scale)
         end
         host:ClearAllPoints()
         host:SetPoint("TOP", c, "TOP", 0, -(y / scale + above))
-        return y + (above + hh + below) * scale + 12
+        return y + (above + hh + below) * scale + 6
     end
 
     -- draws one part into a cell of the given width; returns the height it needs
@@ -4348,33 +4554,28 @@ function Addon.CreateRaidPackPage(page, UI)
         local v = vi and RP:GetVariants(st.pack, ab.key)[vi]
         local name = RP:GetName(st.pack, ab.key)
         local icon = RP:IconFor(st.pack, ab.key, v and RP:CastsExample(v.casts) or nil) or ab.icon
-        local have = {}
-        if m.key == "timer" then have.timerbar = true
-        elseif m.f then for part in (get(ab, st.realField(ab, m.f)) or ""):gmatch("[^,]+") do have[part] = true end end
-        c.key = m.key
-        c.cap:SetText("PREVIEW")
-        c:SetAlpha(1)
-        for _, side in ipairs(c.sides or {}) do side:Hide() end
-        if m.f and m.key == st.tab then
-            -- the open tab shows the display being edited (faded while that display is off)
-            local k, isOn = st.pickLook(ab, m.f)
-            if k then
-                have = { [k] = true, timerbar = m.key == "timer" or nil }
-                c.cap:SetText("PREVIEW  ·  " .. (LOOK_NAME[k] or k):upper())
-                c:SetAlpha(isOn and 1 or 0.4)
-                local mm = m
-                if m.f == "display" then
-                    local rf = st.realField(ab, "display")
-                    mm = { key = "display", f = rf, text = rf == "castStyle" and "castText" or "alertText" }
-                end
-                local rh = strip.real(c, ab, mm, k, w)
-                if rh then strip.fade(c, ab, m, k) return rh end
-            end
+        local k, isOn = st.pickLook(ab, m.f)
+        local have = { [k] = true, timerbar = m.key == "timer" and k ~= "count" or nil }
+        local label = LOOK_NAME[k] or k
+        if m.f == "display" then
+            local cast = st.modeOf(ab, k) == "cast"
+            m = { key = "display", f = cast and "castStyle" or "style", text = cast and "castText" or "alertText" }
+            label = (cast and "During cast" or "On cast") .. "  ·  " .. label
         end
+        strip.title:SetText(label)
+        c:SetAlpha((isOn and not RP:IsOff(st.pack, ab.key)) and 1 or 0.45)
+        for _, side in ipairs(c.sides or {}) do side:Hide() end
+        if k ~= "count" then
+            local rh = strip.real(c, ab, m, k, w)
+            if rh then strip.fade(c, ab, m, k) return rh end
+        end
+        -- A pack can offer a format without an installed renderer.
         if c.host then c.host:Hide() end
-        local barC = RP:GetBarColor(st.pack, ab.key) or RP:GetTypeColor(st.pack, RP:GetKind(st.pack, ab.key))
+        local displayName = m.text and get(ab, m.text)
+        if type(displayName) ~= "string" or displayName == "" then displayName = name end
+        local barC = RP:GetBarColor(st.pack, ab.key, k == "emph") or RP:GetTypeColor(st.pack, RP:GetKind(st.pack, ab.key))
         if type(barC) ~= "table" then barC = { 0.3, 0.55, 1 } end
-        local y = 28 + (c.yOff or 0)
+        local y = 6
         local line = {}
         c.icons[1]:SetShown(have.icon and true or false)
         c.icons[2]:SetShown(have.largeicon and true or false)
@@ -4404,12 +4605,13 @@ function Addon.CreateRaidPackPage(page, UI)
             if have.circle then c.ringBg:ClearAllPoints(); c.ringBg:SetPoint("CENTER", c.ring, "CENTER") end
             y = y + 42 + 8
         end
-        c.text:SetShown(have.text and true or false)
-        if have.text then
-            local txt = get(ab, m.text)
+        c.text:SetShown((have.text or have.soon or have.count) and true or false)
+        if have.text or have.soon or have.count then
+            local txt = have.count and tostring(get(ab, "countdownFrom") or 5) or (m.text and get(ab, m.text))
             if type(txt) ~= "string" or txt == "" then txt = name end
             local tc = get(ab, pw and "pwTextColor" or "textColor")
             if not (type(tc) == "table" and tc[1]) then tc = { 1, 1, 1 } end
+            setFont(c.text, 20)
             c.text:SetTextColor(tc[1], tc[2], tc[3])
             c.text:SetWordWrap(true)
             c.text:SetWidth(w - 20)
@@ -4424,7 +4626,7 @@ function Addon.CreateRaidPackPage(page, UI)
             if not show then return end
             local bw = math.min(300, w - 20)
             b.t:SetWidth(bw - 26 - 44)
-            b.t:SetText(name)
+            b.t:SetText(displayName)
             h = math.max(h, math.ceil(tonumber(b.t:GetStringHeight()) or 12) + 8)
             b:ClearAllPoints()
             b:SetPoint("TOP", c, "TOP", 0, -y)
@@ -4439,150 +4641,130 @@ function Addon.CreateRaidPackPage(page, UI)
             b.time:SetText(time)
             y = y + h + 8
         end
-        local castC = m.f == "display" and not have.timerbar and st.realField(ab, "display") == "castStyle" and get(ab, "castColor")
+        local castC = m.f == "castStyle" and get(ab, "castColor")
         if type(castC) ~= "table" or not castC[1] then castC = barC end
         bar(1, have.special, 26, "2.1", barC)
         bar(2, have.bar or have.barlarge or have.barsmall or have.timerbar, 22, have.timerbar and "0:24" or "2.1", castC)
         c.list:SetShown(have.list and true or false)
         if have.list then
             c.list:SetWidth(w - 20)
-            c.list:SetText(name .. "   2.1")
+            c.list:SetText(displayName .. "   2.1")
             c.list:ClearAllPoints()
             c.list:SetPoint("TOPLEFT", 10, -y)
             y = y + math.ceil(tonumber(c.list:GetStringHeight()) or 12) + 8
         end
-        strip.fade(c, ab, m)
-        return y + 4
+        strip.fade(c, ab, m, k)
+        return y - 2
     end
-    -- lays the strip out at the given top and width; returns its height (0 when nothing is on)
-    function strip.lay(ab, top, w)
-        local on = {}
-        if not (ab.duration and RP:GetDurationMap(st.pack, ab.boss, ab.duration)) then
-            for _, m in ipairs(strip.moments) do
-                -- only the part whose tab is open
-                local ok = m.key == st.tab and allowed(ab, m.sw)
-                if m.needsCast and not castTime(ab) then ok = false end
-                if m.key == "timer" and layer(ab) then ok = false end
-                if ok then on[#on + 1] = m end
+    function strip:LoadLabel(ab)
+        local names = {}
+        local function add(field, items)
+            local value = get(ab, field)
+            if not value or value == "" then return end
+            local list = "," .. value .. ","
+            for _, item in ipairs(items) do
+                if list:find("," .. item.key .. ",", 1, true) then names[#names + 1] = item.name end
             end
         end
-        for i = #on + 1, #strip.cells do strip.cells[i]:Hide() end
-        if #on == 0 then strip:Hide() return 0 end
-        local per = (w >= 420 and #on > 1) and 2 or 1
-        local GAP = 6
-        local y, i = 0, 1
-        while i <= #on do
-            -- a part left alone on the last line takes the whole width
-            local n = math.min(per, #on - i + 1)
-            local cw = math.floor((w - (n - 1) * GAP) / n)
-            -- one fixed height, so nothing below it moves when the display changes; what is
-            -- drawn sits in the middle
-            local h = strip.H
-            for k = 0, n - 1 do
-                local c = strip.cell(i + k)
-                c.yOff = 0
-                local need = strip.draw(c, ab, on[i + k], cw)
-                c.yOff = math.max(0, math.floor((h - need) / 2))
-                if c.yOff > 0 then strip.draw(c, ab, on[i + k], cw) end
-            end
-            for k = 0, n - 1 do
-                local c = strip.cells[i + k]
-                c:ClearAllPoints()
-                c:SetPoint("TOPLEFT", k * (cw + GAP), -y)
-                c:SetSize(cw, h)
-                c:Show()
-            end
-            y = y + h + GAP
-            i = i + n
+        add("loadRole", LOAD_ITEMS.roles(RP.packs[st.pack]))
+        add("loadClass", LOAD_ITEMS.classes)
+        local specs = get(ab, "loadSpec")
+        if specs and specs ~= "" then
+            self.specNames = self.specNames or LOAD_ITEMS.specs("")
+            add("loadSpec", self.specNames)
         end
-        strip:ClearAllPoints()
-        strip:SetPoint("TOPLEFT", 0, -top)
-        strip:SetSize(w, y - GAP)
-        strip:Show()
-        return y - GAP
+        return #names > 0 and table.concat(names, "  ·  ") or "Everyone"
+    end
+
+    function strip:Place(ab)
+        self:ClearAllPoints()
+        self:SetPoint("TOPLEFT", tabBar, "BOTTOMLEFT", 0, -6)
+        self:SetPoint("TOPRIGHT", tabBar, "BOTTOMRIGHT", 0, -6)
+        local w = math.max(250, editor:GetWidth())
+        local m = self.moments[st.tab]
+        if ab.duration and RP:GetDurationMap(st.pack, ab.boss, ab.duration) then m = nil end
+        if m and not st.pickLook(ab, m.f) then m = nil end
+        local barH = CTRL_H + 12
+        local room = editor:GetHeight() - head:GetHeight() - tabBar:GetHeight() - barH - 24
+        if rulesBar:IsShown() then room = room - rulesBar:GetHeight() - 8 end
+        if ruleRow:IsShown() then room = room - ruleRow:GetHeight() - 8 end
+        local h = m and room > 160 and math.floor(math.max(56, math.min(92, room * 0.19))) or 0
+        self.H = h
+        self:SetHeight(barH + h)
+        head:FitAction(view, 70, math.floor(w * 0.35))
+        head:FitAction(preview, 86, math.floor(w * 0.4))
+        self.title:SetPoint("RIGHT", self, "TOPRIGHT", -view:GetWidth() - preview:GetWidth() - 22, -barH / 2)
+        if preview:GetParent() ~= self then preview:SetParent(self) end
+        preview:ClearAllPoints()
+        preview:SetPoint("TOPRIGHT", -6, -6)
+        if view:GetParent() ~= self then view:SetParent(self) end
+        view:ClearAllPoints()
+        view:SetPoint("RIGHT", preview, "LEFT", -6, 0)
+        preview:Show()
+        view:Show()
+        local c = self.cells[1]
+        if m and h > 0 then
+            c = c or self.cell(1)
+            local need = self.draw(c, ab, m, w)
+            local offset = math.max(0, math.floor((h - need) / 2))
+            c:ClearAllPoints()
+            c:SetPoint("TOPLEFT", 0, -barH - offset)
+            c:SetSize(w, h - offset)
+            c:Show()
+        else
+            if c then c:Hide() end
+            self.title:SetText(st.tab == "load" and allowed(ab, "loadRole") and self:LoadLabel(ab) or RP:GetName(st.pack, ab.key))
+        end
+        self:Show()
     end
 
     function layAbility(ab, y, width, x0)
         x0 = x0 or 0
         st.laying = true
-        local GAP, COLGAP = 8, 16
+        local GAP, COLGAP = 10, 16
         abPlate.split = nil
-        -- rows go into a zone: the whole width, or (beside the list of displays) the part to its right
-        local zoneX, zoneW = x0, width
-        local colW = math.floor((zoneW - COLGAP) / 2)
-        local col, lineTop, lineH = 0, y, 0
-        local any = false
-        local rail, railTop, stacked
+        local colW = math.floor((width - COLGAP) / 2)
+        local paired = colW >= 204
+        local col, lineH = 0, 0
+        local any, audio = false, false
         local function newLine()
-            if col > 0 then y = lineTop + lineH + GAP end
+            if col > 0 then y = y + lineH + GAP end
             col, lineH = 0, 0
-        end
-        -- after the picked display's own settings come its style settings; then back to full width
-        local function endRail()
-            if not rail then return end
-            newLine()
-            if not stacked then y = math.max(y, railTop + rail.h + GAP) end
-            rail = nil
-            zoneX, zoneW = x0, width
-            colW = math.floor((zoneW - COLGAP) / 2)
         end
         strip.hideStyle()
         for _, r in ipairs(tabRows[st.tab] or {}) do
-            if rowVisible(ab, r.def) then
-                local def = r.def
-                if rail and not def.look then endRail() end
-                r:SetAlpha((def.look and strip.lookOff) and 0.4 or 1)
-                if def.t == "chips" then
+            local def = r.def
+            if rowVisible(ab, def) then
+                local half = def.half and paired
+                if not half then newLine() end
+                if not audio and (def.t == "sound3" or def.t == "sounds" or
+                    (def.t == "head" and (def.text == "Sound" or def.needsCast))) then
                     newLine()
-                    r:ClearAllPoints()
-                    r:SetPoint("TOPLEFT", x0, -y)
-                    r:SetWidth(width)
-                    r.w:SetWidth(width)
-                    r:Bind(ab)
-                    r:SetHeight(r.h)
-                    r:Show()
-                    rail, railTop = r, y
-                    -- too narrow for the list and its settings side by side: the settings go under it
-                    stacked = true
-                    if stacked then
-                        y = y + r.h + GAP
-                    else
-                        zoneX, zoneW = x0 + RAIL_W + 14, width - RAIL_W - 14
-                        colW = math.floor((zoneW - COLGAP) / 2)
+                    audio = true
+                    if any then
+                        abPlate.split = y + 2
+                        y = y + 24
                     end
-                    y = strip.layLookHead(ab, r, zoneX, y, zoneW)
-                    any = true
-                elseif def.half then
-                    if col == 0 then lineTop = y end
-                    any = true
-                    r:ClearAllPoints()
-                    r:SetPoint("TOPLEFT", zoneX + col * (colW + COLGAP), -lineTop)
-                    r:SetWidth(colW)
-                    r:Bind(ab)
-                    r:SetHeight(r.h)
-                    r:Show()
+                elseif def.t == "head" and any then y = y + 4 end
+                r:SetAlpha((def.look and strip.lookOff) and 0.48 or 1)
+                r:ClearAllPoints()
+                r:SetPoint("TOPLEFT", x0 + col * (colW + COLGAP), -y)
+                r:SetWidth(half and colW or width)
+                if def.t == "chips" then r.w:SetWidth(width) end
+                r:Bind(ab)
+                r:SetHeight(r.h)
+                r:Show()
+                any = true
+                if half then
                     lineH = math.max(lineH, r.h)
                     col = col + 1
-                    if col == 2 then y = lineTop + lineH + GAP; col, lineH = 0, 0 end
+                    if col == 2 then newLine() end
                 else
-                    newLine()
-                    if def.t == "head" and def.text == "Sound" and any then
-                        -- sound gets a panel of its own under the displays
-                        abPlate.split = y + 6
-                        y = y + 28
-                    elseif def.t == "head" and def.text then y = y + 4 end
-                    r:ClearAllPoints()
-                    r:SetPoint("TOPLEFT", zoneX, -y)
-                    r:SetWidth(zoneW)
-                    r:Bind(ab)
-                    r:SetHeight(r.h)
-                    r:Show()
                     y = y + r.h + GAP
-                    any = true
+                    if def.t == "chips" then y = strip.layLookHead(ab, r, x0, y, width) end
                 end
             end
         end
-        endRail()
         newLine()
         st.laying = false
         if not any then
@@ -4609,15 +4791,10 @@ function Addon.CreateRaidPackPage(page, UI)
         secN = 0
         abPlate:Hide()
         if abPlate.second then abPlate.second:Hide() end
-        if abPlate.rules then abPlate.rules:Hide() end
-        strip:Hide()
         strip.hideStyle()
         if sel and sel.kind == "ability" then
             local ab = current()
             if ab then
-                local sh = strip.lay(ab, y, width)
-                if sh > 0 then y = y + sh + 10 end
-                -- the settings of the open tab sit on one panel
                 local top = y
                 y = layAbility(ab, y + 12, width - 24, 12) + 4
                 local split = abPlate.split
@@ -4637,34 +4814,6 @@ function Addon.CreateRaidPackPage(page, UI)
                     abPlate.second:Show()
                 end
                 y = y + 10
-                local ruled = false
-                for _, t in ipairs(TABS) do if t.key == st.tab and t.rules then ruled = true end end
-                if ruled then
-                    local rp = abPlate.rules
-                    if not rp then
-                        rp = CreateFrame("Frame", nil, body)
-                        Surface(rp, "panel", 0.6, "borderDim", 1)
-                        rp.title = T(rp, 13, "accent")
-                        rp.title:SetPoint("TOPLEFT", 12, -12)
-                        rp.title:SetText("Cast rule")
-                        rulesBar:SetParent(rp)
-                        ruleRow:SetParent(rp)
-                        abPlate.rules = rp
-                    end
-                    local adding = st.addingRule == ab.key
-                    rulesBar:SetShown(not adding)
-                    ruleRow:SetShown(adding)
-                    local row = adding and ruleRow or rulesBar
-                    row:ClearAllPoints()
-                    row:SetPoint("TOPLEFT", 12, -38)
-                    row:SetPoint("RIGHT", -12, 0)
-                    local rh = 38 + (row:GetHeight() or 26) + 14
-                    rp:ClearAllPoints()
-                    rp:SetPoint("TOPLEFT", 0, -y)
-                    rp:SetSize(width, rh)
-                    rp:Show()
-                    y = y + rh + 10
-                end
             end
         elseif sel and sel.kind == "dsounds" then
             if #RP:GetDebuffs(st.pack, sel.key) == 0 then
@@ -4705,6 +4854,45 @@ function Addon.CreateRaidPackPage(page, UI)
     end
 
     local previewTimer, previewDone
+    -- Each tab remembers its own cast rule. Looking at a rule on one tab must
+    -- not change the indicators on the others, or mask their base settings.
+    function st.tabState(ab, b)
+        local pack, key = st.pack, ab.key
+        local rules = b.def.rules and st.varTabs[b.def.key]
+        local vi = rules and rules[key]
+        if vi and not RP:GetVariants(pack, key)[vi] then vi = nil end
+        local on = false
+        if not RP:IsOff(pack, key) then
+            for _, f in ipairs(b.sws) do
+                if allowed(ab, f) and ((f ~= "cast" and f ~= "endAudio") or castTime(ab)) then
+                    local value
+                    if vi then value = RP:GetVariantValue(pack, key, vi, f)
+                    else value = RP:Get(pack, key, f, true, true) end
+                    if f == "sounds" then
+                        -- A newly added empty cue has nothing to play yet.
+                        if type(value) == "table" then
+                            for _, cue in ipairs(value) do
+                                local text = cue.text
+                                if cue.mode == "file" then text = cue.file end
+                                if type(text) == "string" and text:find("%S") and (cue.mode ~= "file" or text ~= "none") then
+                                    on = true
+                                    break
+                                end
+                            end
+                        end
+                    elseif value then on = true end
+                    if on then break end
+                end
+            end
+        end
+        for _, f in ipairs(b.fields) do
+            if vi then
+                if RP:IsVariantSet(pack, key, vi, f) then return on, true end
+            elseif RP:IsCustomized(pack, key, f) then return on, true end
+        end
+        return on, false
+    end
+
     local function bindHeader()
         local sel, pack = st.sel, st.pack
         local p = RP.packs[pack]
@@ -4725,15 +4913,17 @@ function Addon.CreateRaidPackPage(page, UI)
             head.master.sw:SetValue(not off)
             head.master.t:SetText(off and "Disabled" or "Enabled")
             head.master.t:SetColorName(off and "dim" or "white")
-            head.master:SetWidth(math.ceil(K.TextWidth(off and "Disabled" or "Enabled", 13)) + 18 + (head.master.sw:GetWidth() or 34))
+            head.master:SetWidth(math.ceil(math.max(K.TextWidth(Addon.Tr("Disabled"), 13), K.TextWidth(Addon.Tr("Enabled"), 13), head.master.t:GetStringWidth())) + 18 + (head.master.sw:GetWidth() or 34))
             if st.previewing and st.previewing ~= ab.key then previewDone() end
             preview.label:SetText(st.previewing and "Stop" or "Preview")
             preview:SetKind(st.previewing and "primary" or "ghost")
             view.label:SetText(RP:IsViewing() and "Hide" or "View")
             view:SetKind(RP:IsViewing() and "primary" or "ghost")
-            local btns = { head.master, view, preview }
-            if RP:IsCustomized(pack, ab.key) then btns[#btns + 1] = resetOne end
-            placeButtons(btns)
+            local changed = RP:IsCustomized(pack, ab.key)
+            head:FitAction(resetOne, 124, math.max(100, head:GetWidth() - head.master:GetWidth() - 6))
+            resetOne:SetEnabled(changed)
+            resetOne:SetAlpha(changed and 1 or 0.45)
+            placeButtons({ head.master, resetOne })
             showRules, showTabs = true, true
         elseif sel.kind == "dsounds" then
             local boss = p.bosses[sel.key]
@@ -4764,9 +4954,10 @@ function Addon.CreateRaidPackPage(page, UI)
             if d.mythic then tags[#tags + 1] = { text = "Mythic", color = ORANGE } end
             if RP:IsCustomized(pack, d.key) then tags[#tags + 1] = { text = "Changed", color = YELLOW } end
             head.sub:SetTags(tags)
-            local btns = { preview }
-            if RP:IsCustomized(pack, d.key) then btns[#btns + 1] = resetOne end
-            placeButtons(btns)
+            preview:SetParent(head.btns)
+            resetOne:SetEnabled(true)
+            resetOne:SetAlpha(1)
+            placeButtons(RP:IsCustomized(pack, d.key) and { preview, resetOne } or { preview })
         elseif sel.kind == "all" then
             head.icon:SetIcon(p.icon or QUESTION)
             head.name:SetText("All bosses")
@@ -4808,13 +4999,8 @@ function Addon.CreateRaidPackPage(page, UI)
         local ab = showRules and current()
         local ruled = false
         for _, t in ipairs(TABS) do if t.key == st.tab and t.rules then ruled = ab and true or false end end
-        if not abPlate.rules then rulesBar:Hide(); ruleRow:Hide() end
-        if ab then
-            local vi = layer(ab)
-            local v = vi and RP:GetVariants(pack, ab.key)[vi]
-            rulesDD:SetText(v and ("|cFFffe066" .. st.timesLabel(v.casts) .. "|r") or "Every time")
-        end
-        local top = head
+        local top = rulesBar:Place(ruled and ab or nil)
+        strip:Hide()
         scroll:ClearAllPoints()
         scroll:SetPoint("BOTTOMRIGHT", 0, 0)
         if sel.kind == "boss" then
@@ -4826,12 +5012,11 @@ function Addon.CreateRaidPackPage(page, UI)
         else
             tabBar:SetParent(editor)
             tabBar:ClearAllPoints()
-            tabBar:SetPoint("TOPLEFT", top, "BOTTOMLEFT", 0, -4)
-            tabBar:SetPoint("TOPRIGHT", top, "BOTTOMRIGHT", 0, -4)
-            tabBar:SetHeight(showTabs and 35 or 1)
-            scroll:SetPoint("TOPLEFT", tabBar, "BOTTOMLEFT", 0, -8)
+            tabBar:SetPoint("TOPLEFT", top, "BOTTOMLEFT", 0, -9)
+            tabBar:SetPoint("TOPRIGHT", top, "BOTTOMRIGHT", 0, -9)
+            tabBar:SetHeight(showTabs and CTRL_H or 1)
+            if not showTabs then scroll:SetPoint("TOPLEFT", tabBar, "BOTTOMLEFT", 0, -8) end
         end
-        local x = 0
         for _, b in ipairs(tabBtns) do
             local show = showTabs and (not b.def.needsField or allowed(ab, b.def.needsField))
             if show and b.def.needsCast and not castTime(ab) then show = false end
@@ -4841,14 +5026,11 @@ function Addon.CreateRaidPackPage(page, UI)
             end
             b:SetShown(show and true or false)
             if show then
-                local on, changed = false, false
-                for _, f in ipairs(b.sws) do if get(ab, f) then on = true end end
-                for _, f in ipairs(b.fields) do if isCustom(ab, f) then changed = true end end
+                local on, changed = st.tabState(ab, b)
                 b.dot:SetShown(on)
                 b.dot:SetVertexColor(0.36, 0.9, 0.5, 1)
                 b.mark:SetShown(changed)
-                b.want = math.max(64, math.floor(b.t:GetStringWidth() + 26 + (on and 11 or 0) + (changed and 11 or 0)))
-                x = x + b.want + 3
+                b.want = math.max(64, math.floor(b.t:GetStringWidth() + 38))
                 b:Paint()
             end
         end
@@ -4857,14 +5039,18 @@ function Addon.CreateRaidPackPage(page, UI)
             local okTab = false
             for _, b in ipairs(tabBtns) do if b:IsShown() and b.def.key == st.tab then okTab = true end end
             if not okTab then st.setTab("display"); for _, b in ipairs(tabBtns) do b:Paint() end end
+            strip:Place(ab)
+            scroll:SetPoint("TOPLEFT", strip, "BOTTOMLEFT", 0, -4)
         end
     end
 
     addRule:SetScript("OnClick", function()
         local ab = current()
         if not ab then return end
-        st.addingRule = st.addingRule ~= ab.key and ab.key or nil
+        st.addingRule, st.addingTab = ab.key, st.tab
+        ruleInput:SetValue("")
         refresh()
+        ruleInput.box:SetFocus()
     end)
     local function commitRule(spec)
         local ab = current()
@@ -4884,12 +5070,31 @@ function Addon.CreateRaidPackPage(page, UI)
     ruleOdd:SetScript("OnClick", function() commitRule("odd") end)
     ruleEven:SetScript("OnClick", function() commitRule("even") end)
     removeRule:SetScript("OnClick", function()
-        local ab = current()
-        local vi = ab and st.variant[ab.key]
-        if not vi then return end
-        RP:RemoveVariant(st.pack, ab.key, vi)
-        st.variant[ab.key] = nil
-        refresh()
+        commitFocus()
+        local ab, pack, tab = current(), st.pack, st.tab
+        local vi = ab and layer(ab)
+        local rule = vi and RP:GetVariants(pack, ab.key)[vi]
+        if not rule then return end
+        local scope = tab == "prewarn" and "Pre-Warning" or "Display"
+        local label = st.timesLabel(rule.casts)
+        W.AskBox("Reset cast rule", "Reset " .. scope .. " for " .. label .. " on " .. RP:GetName(pack, ab.key) ..
+            "?\n\nThis restores the All casts settings for this tab. Other tabs are unchanged.", "Reset cast rule", function()
+            if st.pack ~= pack or current() ~= ab or st.tab ~= tab or layer(ab) ~= vi or RP:GetVariants(pack, ab.key)[vi] ~= rule then return end
+            for _, field in ipairs(st.tabFields[tab]) do
+                if rule.set[field] ~= nil then RP:SetVariantField(pack, ab.key, vi, field, nil) end
+            end
+            st.variant[ab.key] = nil
+            if not RP:IsVariantSet(pack, ab.key, vi) then
+                RP:RemoveVariant(pack, ab.key, vi)
+                -- The remaining rules moved up one index, including selections on other tabs.
+                for _, selected in pairs(st.varTabs) do
+                    local index = selected[ab.key]
+                    if index == vi then selected[ab.key] = nil
+                    elseif index and index > vi then selected[ab.key] = index - 1 end
+                end
+            end
+            refresh()
+        end)
     end)
     function previewDone()
         if previewTimer then previewTimer:Cancel(); previewTimer = nil end
@@ -4920,7 +5125,22 @@ function Addon.CreateRaidPackPage(page, UI)
         end
         refresh()
     end)
-    resetOne:SetScript("OnClick", function() if st.sel then RP:ResetAbility(st.pack, st.sel.key) end end)
+    resetOne:SetScript("OnClick", function()
+        commitFocus()
+        local pack, sel = st.pack, st.sel
+        if not sel then return end
+        if sel.kind == "debuff" then RP:ResetAbility(pack, sel.key); return end
+        local ab = current()
+        if not ab then return end
+        W.AskBox("Reset ability", "Restore the pack defaults for " .. RP:GetName(pack, ab.key) ..
+            "?\n\nThis clears all changes to this ability, including every cast rule.", "Reset ability", function()
+            if st.pack ~= pack or current() ~= ab then return end
+            for _, selected in pairs(st.varTabs) do selected[ab.key] = nil end
+            st.addingRule = nil
+            RP:ResetAbility(pack, ab.key)
+            refresh()
+        end)
+    end)
     demoBoss:SetScript("OnClick", function()
         local boss = selectedBoss()
         if boss then
@@ -4972,6 +5192,12 @@ function Addon.CreateRaidPackPage(page, UI)
         if RP.IsTimerPreview and RP:IsTimerPreview() and not (st.sel and st.sel.kind == "pack") then
             C_Timer.After(0, function() RP:StopTimerPreview() end)
         end
+        if st.rulePack ~= st.pack then
+            st.rulePack = st.pack
+            st.varTabs, st.lookMode = {}, {}
+            st.setTab(st.tab)
+            st.addingRule = nil
+        end
         local has = st.pack ~= nil
         none:SetShown(not has)
         list:SetShown(has)
@@ -4981,13 +5207,13 @@ function Addon.CreateRaidPackPage(page, UI)
         layoutBtn:SetShown(has)
         modeSeg.rule:SetShown(has)
         if not has then
-            packDD:SetText("No packs detected")
+            packDD:Sync(nil, packs)
             relayout()
             return
         end
         local p = RP.packs[st.pack]
         if st.all and not (st.sel and st.sel.kind == "pack") then st.all = nil end
-        packDD:SetText(st.all and "All packs" or ((p.name or p.key) .. (p.version and ("   |cFF8a8f98v" .. p.version .. "|r") or "")))
+        packDD:Sync(p, packs)
         relayout()
         local inSettings = st.sel and st.sel.kind == "pack"
         settingsBtn:SetKind(inSettings and "primary" or "ghost")
@@ -5015,7 +5241,7 @@ function Addon.CreateRaidPackPage(page, UI)
         refreshList()
         relayout()
         if sel.kind == "pack" then
-            head:Hide(); rulesBar:Hide(); ruleRow:Hide(); tabBar:Hide(); scroll:Hide()
+            strip:Hide(); head:Hide(); rulesBar:Hide(); ruleRow:Hide(); tabBar:Hide(); scroll:Hide()
             packView:Show()
             refreshPackView()
             return
@@ -5025,6 +5251,10 @@ function Addon.CreateRaidPackPage(page, UI)
         bindHeader()
         if sel.kind == "debuff" then bindDebuff(p.debuffs[sel.key]) end
         layoutEditor()
+        if st.lastPack ~= st.pack or st.lastKind ~= sel.kind or st.lastKey ~= sel.key or st.lastTab ~= st.tab then
+            st.lastPack, st.lastKind, st.lastKey, st.lastTab = st.pack, sel.kind, sel.key, st.tab
+            scroll:SetVerticalScroll(0)
+        end
     end
     page.Refresh = refresh
     Addon.RaidPackPage = page
@@ -5050,7 +5280,7 @@ function Addon.CreateRaidPackPage(page, UI)
         -- the pack name is never cut: the picker is as wide as its text, up to the room left
         local right = layoutBtn:GetWidth() + 18 + 16 + modeSeg:GetWidth() + 22
         local room = w - right
-        local want = math.ceil((packDD.label:GetStringWidth() or 150) + 40)
+        local want = packDD.ideal or 260
         packDD:SetWidth(math.max(150, math.min(want, room)))
         list:SetWidth(lw)
         search:SetWidth(lw)
@@ -5090,6 +5320,7 @@ function Addon.CreateRaidPackPage(page, UI)
     end
     RP:RegisterCallback(function() if page:IsVisible() then queueRefresh() end end)
     page:HookScript("OnHide", function()
+        if viewTimer then viewTimer:Cancel(); viewTimer = nil end
         if RP.IsViewing and RP:IsViewing() then RP:StopView() end
         if RP.IsTimerPreview and RP:IsTimerPreview() then RP:StopTimerPreview() end
     end)

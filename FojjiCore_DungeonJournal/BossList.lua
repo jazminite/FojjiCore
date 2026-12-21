@@ -24,7 +24,9 @@ function BossList.New(parent, wide)
     local self = setmetatable({}, BossList)
     self.open = {}
     self.pendingLoot = {}
+    self.visibleSpells = {}
     local lootKey = "bosslist" .. tostring(self)
+    local spellKey = "bossspell" .. tostring(self)
     self.wide = wide
     self.filter = ""
     local frame = CreateFrame("Frame", nil, parent)
@@ -70,26 +72,20 @@ function BossList.New(parent, wide)
     end
     FDJ:On("GET_ITEM_INFO_RECEIVED", itemChanged)
     FDJ:On("ITEM_DATA_LOAD_RESULT", itemChanged)
-    FDJ:On("SPELL_DATA_LOAD_RESULT", function()
-        if frame:IsVisible() then FDJ.Debounce("bossspell" .. tostring(self), 0.05, refresh) end
+    FDJ:On("SPELL_DATA_LOAD_RESULT", function(id)
+        if issecretvalue and issecretvalue(id) then return end
+        if self.visibleSpells[id] and frame:IsVisible() then FDJ.Debounce(spellKey, 0.05, refresh) end
     end)
     frame:SetScript("OnShow", function() self:Refresh() end)
     return self
 end
 
--- ask the game for every boss ability up front, so descriptions are ready when a boss is opened
--- (the first read of a spell's description is empty until the client has loaded it)
+-- Only request spells when an encounter is opened or its share menu is shown.
 local warmed = {}
-local function warmSpells(d)
-    if not (d and C_Spell and C_Spell.RequestLoadSpellData) then return end
-    for _, b in ipairs(d.bosses or {}) do
-        for _, spell in ipairs(b.spells or {}) do
-            if not warmed[spell] then
-                warmed[spell] = true
-                pcall(C_Spell.RequestLoadSpellData, spell)
-            end
-        end
-    end
+local function warmSpell(spell)
+    if warmed[spell] or not (C_Spell and C_Spell.RequestLoadSpellData) then return end
+    warmed[spell] = true
+    pcall(C_Spell.RequestLoadSpellData, spell)
 end
 
 function BossList:SetDungeon(d)
@@ -98,7 +94,6 @@ function BossList:SetDungeon(d)
         self.retries = 0
         self.open = {}
         self.scroll:To(0)
-        self.warmPending = true
     end
     if self.frame:IsVisible() then self:Refresh() end
 end
@@ -144,7 +139,7 @@ local function spellRow(parent, wide)
     b.icon:SetPoint("TOPLEFT", 0, wide and -2 or -1)
     b.name = Kit.Text(b, "small", C.white)
     b.name:SetPoint("TOPLEFT", b.icon, "TOPRIGHT", 10, wide and -1 or -3)
-    b.name:SetPoint("RIGHT")
+    b.name:SetWordWrap(true)
     if wide then
         b.desc = Kit.Text(b, "small", C.muted)
         b.desc:SetPoint("TOPLEFT", b.name, "BOTTOMLEFT", 0, -4)
@@ -249,7 +244,7 @@ local function lootRow(parent)
         if tag == "added" then bits[#bits + 1] = FDJ.Paint("good", L.TAG_ADDED) end
         if FDJ.QuestNeeds[itemID] then bits[#bits + 1] = FDJ.Paint("quest", L.QUEST_ITEM) end
         self.kind:SetText(table.concat(bits, FDJ.Paint("dim", "  ·  ")))
-        self.odds:SetText(odds and (odds .. "%") or "")
+        self.odds:SetText(odds and (FDJ.DropPercent(odds) .. "%") or "")
         Runs.PaintMark(self.star, itemID)
     end
     return row
@@ -323,14 +318,6 @@ function BossList:MakeRow()
     row.check:SetTexture("Interface\\RaidFrame\\ReadyCheck-Ready")
     row.chev = Kit.Glyph(head, "fc:icon-chevron-down", 12, C.dim)
     row.chev:SetPoint("RIGHT", -10, 0)
-    row.spells = {}
-    if wide then
-        for i = 1, 6 do
-            local s = Kit.SpellIcon(head, 26)
-            if i == 1 then s:SetPoint("RIGHT", row.chev, "LEFT", -16, 0) else s:SetPoint("RIGHT", row.spells[i - 1], "LEFT", -4, 0) end
-            row.spells[i] = s
-        end
-    end
     row.lootIcons = {}
     if wide then
         for i = 1, 8 do
@@ -368,7 +355,6 @@ function BossList:MakeRow()
         row.div:SetColorTexture(C.border[1], C.border[2], C.border[3], 0.9)
         row.div:SetPoint("RIGHT", row.chev, "LEFT", -12, 0)
     end
-    local right = wide and row.spells[6] or row.chev
     row.name = Kit.Text(head, wide and 12 or "small", C.white)
     row.meta = Kit.Text(head, wide and 11 or "tiny", C.muted)
     if wide then
@@ -379,11 +365,12 @@ function BossList:MakeRow()
         row.name:SetPoint("TOPLEFT", row.portrait, "TOPRIGHT", 9, -1)
         row.meta:SetPoint("TOPLEFT", row.name, "BOTTOMLEFT", 0, -4)
     end
-    row.name:SetPoint("RIGHT", right, "LEFT", -10, 0)
-    row.meta:SetPoint("RIGHT", right, "LEFT", -10, 0)
+    row.name:SetPoint("RIGHT", row.chev, "LEFT", -10, 0)
+    row.meta:SetPoint("RIGHT", row.chev, "LEFT", -10, 0)
     head:SetScript("OnClick", function(_, button)
         local boss = row.boss
         if button == "RightButton" then
+            for _, spell in ipairs(boss.spells or {}) do warmSpell(spell) end
             Kit.Menu(head, {
                 { text = boss.n, title = true },
                 { text = L.SHOW_BOSS_MAP, disabled = boss.trash or boss.dungeon.raid, onClick = function() FDJ.Journal.Open(boss.dungeon, "map", boss) end },
@@ -434,21 +421,27 @@ function BossList:Body(row, boss)
     local body = row.body
     local wide = self.wide
     local inset = wide and 56 or 14
-    local width = math.max(160, self.scroll.content:GetWidth() - inset - 14)
+    local width = math.max(1, self.scroll.content:GetWidth() - inset - 14)
     local y = 12
     for _, s in ipairs(row.spellRows) do s:Hide() end
     for _, l in ipairs(row.loot) do l:Hide() end
     if row.unlock then row.unlock:Hide() end
-    if boss.secret and byName then
+    if byName and (boss.tip or boss.secret) then
         if not row.unlock then
             row.unlock = Kit.Text(body, "small", C.text)
             row.unlock:SetJustifyH("LEFT")
             row.unlock:SetWordWrap(true)
+            row.unlock:SetSpacing(2)
         end
         row.unlock:ClearAllPoints()
         row.unlock:SetPoint("TOPLEFT", inset, -y)
         row.unlock:SetWidth(width)
-        row.unlock:SetText("Resurrect Sonya Darkhallow after defeating her to open the way to Umbrinoth.")
+        local tip = boss.tip
+        if boss.secret then
+            local unlock = "Resurrect Sonya Darkhallow after defeating her to open the way to Umbrinoth."
+            tip = tip and (unlock .. "\n" .. tip) or unlock
+        end
+        row.unlock:SetText(tip)
         row.unlock:Show()
         y = y + math.ceil(row.unlock:GetStringHeight()) + 10
     end
@@ -457,21 +450,27 @@ function BossList:Body(row, boss)
         row.abilityTitle:SetPoint("TOPLEFT", inset, -y)
         row.abilityTitle:Show()
         y = y + 18
+        local textWidth = math.max(1, width - (wide and 36 or 30))
         for i, spell in ipairs(boss.spells) do
+            self.visibleSpells[spell] = true
+            warmSpell(spell)
             local s = row.spellRows[i]
             if not s then
                 s = spellRow(body, wide)
                 row.spellRows[i] = s
             end
             s.icon:SetSpell(spell)
+            s.name:SetWidth(textWidth)
             s.name:SetText(C_Spell.GetSpellName(spell) or ("#" .. spell))
-            local h = 24
+            local nameHeight = math.ceil(s.name:GetStringHeight())
+            local h = math.max(24, nameHeight + 8)
             if wide then
                 local desc = C_Spell.GetSpellDescription and C_Spell.GetSpellDescription(spell) or ""
                 if type(desc) ~= "string" then desc = "" end
-                s.desc:SetWidth(width - 40)
+                s.desc:SetWidth(textWidth)
                 s.desc:SetText(desc)
-                h = math.max(32, 20 + (desc ~= "" and s.desc:GetStringHeight() or 0)) + 8
+                local descHeight = desc ~= "" and math.ceil(s.desc:GetStringHeight()) or 0
+                h = math.max(32, nameHeight + 7 + descHeight) + 8
             end
             s:SetHeight(h)
             s:ClearAllPoints()
@@ -522,8 +521,9 @@ function BossList:Body(row, boss)
             b:SetPoint("TOPLEFT", inset + col * (ICON + GAP), -(y + line * (ICON + GAP)))
             b:SetItem(entry[1])
             Runs.PaintMark(b.star, entry[1])
-            b.odds:SetText(entry[2] and (math.floor(entry[2] + 0.5) .. "%") or "")
-            b.oddsBack:SetShown(entry[2] ~= nil)
+            local chance = entry[2]
+            b.odds:SetText(chance and (chance > 0 and chance < 1 and "<1%" or math.floor(chance + 0.5) .. "%") or "")
+            b.oddsBack:SetShown(entry[2] and true or false)
             b:Show()
         end
         y = y + math.ceil(#items / perRow) * (ICON + GAP) + 10
@@ -533,10 +533,7 @@ function BossList:Body(row, boss)
 end
 
 function BossList:Refresh()
-    if self.warmPending and self.frame:IsVisible() then
-        self.warmPending = nil
-        warmSpells(self.dungeon)
-    end
+    wipe(self.visibleSpells)
     self.rows:Reset()
     wipe(self.pendingLoot)
     local d = self.dungeon
@@ -548,11 +545,9 @@ function BossList:Refresh()
     local lastFloor
     local floorHeads = false
     local shownBefore, lastShown
-    local maxSpells = 0
     -- trash drops sit above the bosses, apart from the boss path
     local bosses = d.lootRows or d.bosses
     local trashShown, bossHead = false, false
-    for _, b in ipairs(d.bosses) do maxSpells = math.max(maxSpells, b.spells and #b.spells or 0) end
     for _, b in ipairs(d.bosses) do
         local ok = bossMatches(b, self.filter)
         if not ok then for _, itemID in ipairs(b.loot) do if itemMatches(itemID, self.filter) then ok = true break end end end
@@ -648,7 +643,8 @@ function BossList:Refresh()
                 bits[#bits + 1] = lvText
             end
             if boss.rare and not self.wide then bits[#bits + 1] = FDJ.Paint("info", L.RARE) end
-            if boss.reward then bits[#bits + 1] = "Quest rewards"
+            if boss.sourceLabel then bits[#bits + 1] = boss.sourceLabel
+            elseif boss.reward then bits[#bits + 1] = "Quest rewards"
             elseif boss.secret then bits[#bits + 1] = "Secret encounter"
             elseif boss.unverified then bits[#bits + 1] = "Possible raid items"
             elseif boss.uncertain then bits[#bits + 1] = "Reported loot"
@@ -661,7 +657,6 @@ function BossList:Refresh()
             for _, item in ipairs(boss.loot) do if Runs.IsWished(item) then wished = wished + 1 end end
             if wished > 0 then bits[#bits + 1] = FDJ.Paint("amber", L.WISHED_N:format(wished)) end
             row.meta:SetText(table.concat(bits, self.wide and CARD_DOT or FDJ.Paint("dim", DOT)))
-            for _, s in ipairs(row.spells) do s:Hide() end
             -- the loot reads left to right in drop order, closed off from the chevron by a hairline
             local shownLoot = math.min(#boss.loot, #row.lootIcons)
             local edge = shownLoot > 0 and row.div or row.chev

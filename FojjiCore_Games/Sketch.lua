@@ -78,7 +78,7 @@ local DOTS = { "", ".", "..", "..." }
 
 Games.Themes.sketch = Games.Themes.sketch or { path = MEDIA .. "da-desk", accent = ACCENT, head = { 0.11, 0.06, 0.05 } }
 
-local SND = { pop = "da-pop", got = "da-got", yes = "da-yes", close = "da-close", turn = "da-turn", pick = "da-pick",
+local SND = { pop = "arc-ink", got = "da-got", yes = "da-yes", close = "da-close", turn = "da-turn", pick = "arc-chalk",
     tick = "sk-count", whoosh = "sk-whoosh", done = "sk-done" }
 for k, v in pairs(SND) do SND[k] = MEDIA .. v .. ".ogg" end
 
@@ -613,6 +613,17 @@ FDJ:On("PLAYER_LOGIN", function()
 end)
 
 -- ---------------------------------------------------------------- messages
+-- Only the artist can replay a missing stroke. A group message already costs
+-- one send, but in a whisper lobby asking everyone multiplies retries.
+local function requestStroke(g, at)
+    local artist = g.players[g.artist]
+    if artist and plobby:Reach() > 1 then
+        spend()
+        plobby:Whisper(artist, "Q", g.n, at)
+    else
+        send("Q", g.n, at)
+    end
+end
 local onMessage = {}
 function onMessage.T(g, rest, seat)
     if not seat or seat ~= g.hostSeat or g.host then return end
@@ -779,13 +790,15 @@ function onMessage.Y(g, rest, seat)
         -- a turn is on. If it is being drawn, ask the artist for the word's shape and the drawing so far
         resetTurn(fresh)
         fresh.phase = "pick"
-        if live == "1" then send("Q", n, 0) end
+        if live == "1" then requestStroke(fresh, 0) end
     end
     say("You are back in the game.", SOFT)
     if ui then paintAll() end
 end
 
 plobby = Games.Party.Make("SKT", "Draw Aggro", {
+    -- Send the word and first strokes in order for whisper groups.
+    fastRelay = true,
     onLobby = function() if ui and not game then paintAll() end end,
     onJoined = function()
         SKT.Show()
@@ -1220,7 +1233,7 @@ function paintSide()
         local inLobby = L:Active() and not L.started
         local players = inLobby and L:Players() or {}
         ui.sideTitle:SetText(inLobby and "In the lobby" or "Free draw")
-        ui.sideSub:SetText(inLobby and (#players .. " of " .. MAX_PLAYERS .. " seats taken") or "The page is yours")
+        ui.sideSub:SetText(inLobby and (#players .. " of " .. MAX_PLAYERS .. " seats taken") or "Shift-drag for a straight line")
         for i = 1, MAX_PLAYERS do
             local row = rows[i]
             local name = players[i]
@@ -1627,7 +1640,8 @@ local function finalStep(dt)
                 col.fin = true
                 col.place:Show()
                 FX.PopIn(col.place, 0, 1.3)
-                Games.Pop(col.score, col.win and 1.35 or 1.15, 0.25)
+                Games.Pop(col.score, col.win and 1.22 or 1.12, 0.25)
+                if col.win then Games.Glint(col.score, "gold", 47, true) end
                 if col.win then
                     col.crown:Show()
                     FX.PopIn(col.crown, 0, 1.5)
@@ -1824,9 +1838,13 @@ local function cursor()
     if s <= 0 then s = 1 end
     return x / s - (page:GetLeft() or 0), y / s - (page:GetBottom() or 0)
 end
-local function penDown(x, y)
-    if not canDraw() then return false end
-    local ok = pen:Down(x, y, tool.eraser and 0 or tool.colour, tool.size)
+local function penDown(x, y, button)
+    if pen.down or not canDraw() then return false end
+    local ok = pen:Down(x, y, (button == "RightButton" or tool.eraser) and 0 or tool.colour, tool.size)
+    if ok then
+        pen.button = button or "LeftButton"
+        pen.straight = IsShiftKeyDown and IsShiftKeyDown()
+    end
     ui.sx, ui.sy = x, y
     if ui.full:IsShown() ~= pen.full then ui.full:SetShown(pen.full) end
     return ok
@@ -1837,10 +1855,16 @@ local function brush()
     if over then
         local x, y = cursor()
         local px = SKT.Sizes[tool.size] * 32 / 28
-        ui.ring:SetSize(px + 3, px + 3)
-        ui.ring:SetPoint("CENTER", canvas.frame, "BOTTOMLEFT", x, y)
-        ui.ringDot:SetSize(px, px)
-        ui.ringDot:SetPoint("CENTER", canvas.frame, "BOTTOMLEFT", x, y)
+        if ui.ringPx ~= px then
+            ui.ringPx = px
+            ui.ring:SetSize(px + 3, px + 3)
+            ui.ringDot:SetSize(px, px)
+        end
+        if ui.ringX ~= x or ui.ringY ~= y then
+            ui.ringX, ui.ringY = x, y
+            ui.ring:SetPoint("CENTER", canvas.frame, "BOTTOMLEFT", x, y)
+            ui.ringDot:SetPoint("CENTER", canvas.frame, "BOTTOMLEFT", x, y)
+        end
         local key = tool.eraser and 0 or tool.colour
         if ui.ringKey ~= key then
             ui.ringKey = key
@@ -1859,11 +1883,11 @@ local function tick(dt)
     local g = game
     -- the pen
     if pen.down then
-        if not canDraw() or (IsMouseButtonDown and not IsMouseButtonDown("LeftButton")) then
+        if not canDraw() or (IsMouseButtonDown and not IsMouseButtonDown(pen.button or "LeftButton")) then
             pen:Up()
         else
             local x, y = cursor()
-            local k = 1 - math.exp(-dt * 45)
+            local k = pen.straight and 1 or 1 - math.exp(-dt * 45)
             ui.sx, ui.sy = ui.sx + (x - ui.sx) * k, ui.sy + (y - ui.sy) * k
             pen:Move(ui.sx, ui.sy)
             if pen.full then ui.full:Show() end
@@ -1884,7 +1908,8 @@ local function tick(dt)
             row.score:SetText(Games.Commas(floor(row.from + (row.to - row.from) * SK.Ease(k) + 0.5)))
             if k >= 1 then
                 row.counting = false
-                Games.Pop(row.score, 1.25, 0.2)
+                Games.Pop(row.score, 1.16, 0.19)
+                if row.to > row.from then Games.Glint(row.score, "mint", 34) end
             end
         end
     end
@@ -1948,7 +1973,7 @@ local function tick(dt)
     -- a piece of the drawing is missing: ask for it, a few times at most
     if g.gapAt and g.seat ~= g.artist and now - g.gapAt > GAP_WAIT and now - (g.askedAt or -10) > 6 and g.asks < 6 then
         g.askedAt, g.asks = now, g.asks + 1
-        send("Q", g.n, inbox.have)
+        requestStroke(g, inbox.have)
     end
     if g.host then
         t = now - g.t0
@@ -2291,12 +2316,12 @@ function make.page(f)
     canvas.frame:EnableMouse(true)
     canvas.frame:SetScript("OnMouseDown", function(_, button)
         ui.input:ClearFocus()
-        if button ~= "LeftButton" then return end
+        if button ~= "LeftButton" and button ~= "RightButton" then return end
         local x, y = cursor()
-        penDown(x, y)
+        penDown(x, y, button)
     end)
     canvas.frame:SetScript("OnMouseUp", function(_, button)
-        if button == "LeftButton" and pen.down then
+        if pen.down and button == pen.button then
             local x, y = cursor()
             pen:Move(x, y)
             pen:Up()
@@ -2631,9 +2656,9 @@ function make.dock(f)
         ui.sizes[i + 1] = b
     end
     rule(362)
-    ui.penBtn = toolButton(tools, "da-i-pencil", "Pencil", function() tool.eraser = false end)
+    ui.penBtn = toolButton(tools, "da-i-pencil", "Pencil  ·  Shift-drag for a line", function() tool.eraser = false end)
     ui.penBtn:SetPoint("TOPLEFT", 368, -16)
-    ui.eraser = toolButton(tools, "da-i-eraser", "Rubber", function() tool.eraser = true end)
+    ui.eraser = toolButton(tools, "da-i-eraser", "Eraser  ·  Right-drag", function() tool.eraser = true end)
     ui.eraser:SetPoint("TOPLEFT", 397, -16)
     ui.fillBtn = toolButton(tools, "da-i-fill", "Fill", function()
         if canDraw() then pen:Fill(tool.colour) end
@@ -2641,11 +2666,11 @@ function make.dock(f)
     ui.fillBtn:SetPoint("TOPLEFT", 426, -16)
     rule(459)
     ui.undo = toolButton(tools, "da-i-undo", "Undo", function()
-        if canDraw() then pen:Undo() end
+        if canDraw() then pen:Undo() ui.full:Hide() end
     end)
     ui.undo:SetPoint("TOPLEFT", 465, -16)
     ui.clear = toolButton(tools, "da-i-clear", "Clear", function()
-        if canDraw() then pen:Clear() end
+        if canDraw() then pen:Clear() ui.full:Hide() end
     end)
     ui.clear:SetPoint("TOPLEFT", 494, -16)
 
@@ -2779,7 +2804,7 @@ function make.setup(right)
     s.msg:SetPoint("TOPLEFT", 14, -358)
     s.msg:SetWidth(wide)
     s.msg:SetWordWrap(true)
-    s.word = make.pill(s, "Give me a word to practise", wide, 32, function()
+    s.word = make.pill(s, "Practice word", wide, 32, function()
         local tier = math.random(1, 3)
         local list = SKT.WordList(setSet(), tier)
         ui.practice = list[math.random(1, #list)]
@@ -2887,7 +2912,8 @@ local function build()
     loop = Games.Loop(f, tick)
     Games.HeaderTools(f, {
         help = { "One player draws a word. Everyone else guesses it.", "The quicker you guess, the more points.",
-            "The artist earns more the more of you get it.", "Harder words are worth more." },
+            "More correct guesses earn the artist more points.",
+            "Shift-drag for a straight line. Right-drag to erase.", "Harder words are worth more." },
         sound = "sketch",
         endGame = {
             active = function() return game ~= nil and not game.over end,

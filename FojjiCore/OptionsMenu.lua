@@ -12,6 +12,7 @@ Addon.Menu = Menu
 local FONT = Addon.LocalFont("Interface\\AddOns\\FojjiCore\\font\\Expressway.ttf")
 local DISC = "Interface\\AddOns\\FojjiCore\\textures\\UI\\ui-disc"
 local ROW_H, DEFAULT_ROWS = 27, 10
+local ICON_SIZE, ICON_SPACE = 16, 24
 local TYPE, INSET, PAD, RAIL, CHECK = 12, 9, 5, 9, 20
 
 local function Color(name, alpha)
@@ -298,6 +299,21 @@ function Render()
             mark:Show()
         end
 
+        local inset = INSET
+        if entry.menuIcon and not head then
+            if not row.menuIcon then
+                row.menuIcon = row:CreateTexture(nil, "ARTWORK")
+                row.menuIcon:SetPoint("LEFT", INSET, 0)
+                K.Crop(row.menuIcon)
+            end
+            local side = K.Round(ICON_SIZE, unit)
+            row.menuIcon:SetSize(side, side)
+            row.menuIcon:SetTexture(entry.menuIcon)
+            row.menuIcon:Show()
+            inset = inset + ICON_SPACE
+        elseif row.menuIcon then row.menuIcon:Hide() end
+        row.label:SetWordWrap(not m.singleLine)
+        row.tag:SetWordWrap(not m.singleLine)
         local stacked = m.stacked[at]
         local note = not head and noteOf(entry)
         local tail = head and INSET or m.endX
@@ -308,8 +324,8 @@ function Render()
             row.tag:SetTextColor(Color(active and "text" or "dim", entry.disabled and 0.58 or 1))
             row.tag:SetJustifyH(stacked and "LEFT" or "RIGHT")
             if stacked then
-                row.tag:SetPoint("BOTTOMLEFT", INSET, 5)
-                row.tag:SetWidth(math.max(1, inner - INSET - tail))
+                row.tag:SetPoint("BOTTOMLEFT", inset, 5)
+                row.tag:SetWidth(math.max(1, inner - inset - tail))
             else
                 row.tag:SetPoint("RIGHT", -tail, 0)
                 row.tag:SetWidth(m.notes[at])
@@ -320,9 +336,9 @@ function Render()
             row.tag:SetText("")
             row.tag:Hide()
         end
-        if stacked then row.label:SetPoint("TOPLEFT", INSET, -5)
-        else row.label:SetPoint("LEFT", INSET, 0) end
-        row.label:SetWidth(math.max(1, inner - INSET - tail))
+        if stacked then row.label:SetPoint("TOPLEFT", inset, -5)
+        else row.label:SetPoint("LEFT", inset, 0) end
+        row.label:SetWidth(math.max(1, inner - inset - tail))
         row:Show()
         if row.hot then hoverRow(row) end
     end
@@ -504,7 +520,8 @@ local function layout(m, opening)
             if removeOf(e) or e.onFavorite then actions = true end
             local note = noteOf(e)
             if note then m.notes[i] = widthOf(note, m.type - 1) + 3 end
-            widest = math.max(widest, name + (note and (m.notes[i] + 12) or 0))
+            local icon = e.menuIcon and ICON_SPACE or 0
+            widest = math.max(widest, icon + name + (note and (m.notes[i] + 12) or 0))
         end
     end
     -- The same right edge for counts, ticks and secondary actions on every row.
@@ -526,15 +543,15 @@ local function layout(m, opening)
     local total, start, maximum = 0, 1, m.requested
     for i, e in ipairs(list) do
         local head = isHead(e)
-        local textRoom = head and (inner - 2 * INSET) or available
+        local textRoom = head and (inner - 2 * INSET) or available - (e.menuIcon and ICON_SPACE or 0)
         local h = head and not scrolling and m.headH or m.rowH
         local note = m.notes[i]
-        local stack = note and (note + 12 + m.names[i] > textRoom or multiline(noteOf(e)))
+        local stack = not m.singleLine and note and (note + 12 + m.names[i] > textRoom or multiline(noteOf(e)))
         m.stacked[i] = stack
         if stack then
             h = wrappedHeight(textOf(e), m.type, textRoom)
                 + wrappedHeight(noteOf(e), m.type - 1, textRoom) + 13
-        elseif m.names[i] > textRoom or multiline(textOf(e)) then
+        elseif not m.singleLine and (m.names[i] > textRoom or multiline(textOf(e))) then
             h = math.max(h, wrappedHeight(textOf(e), head and m.heading or m.type, textRoom) + 10)
         end
         h = math.ceil(h / unit - 0.0001) * unit
@@ -586,6 +603,7 @@ function Menu.Refresh()
     layout(current)
 end
 
+-- menuIcon reserves an icon column. singleLine keeps short tags beside the label.
 -- opts: width (the least it may be), maxRows, openUp, tone ({ r, g, b } for its headings and dots),
 -- quiet (rows that aren't on or actions are greyed, as in the cog menus), bare (clicks are
 -- called with no entry)
@@ -612,6 +630,7 @@ function Menu.Open(owner, entries, opts)
     local unit = K.PixelUnit(popup)
     current = {
         owner = owner, source = entries, entries = list, offset = 0, tone = opts.tone, quiet = opts.quiet, bare = opts.bare,
+        singleLine = opts.singleLine,
         minWidth = opts.width or 0, requested = math.max(4, math.floor(opts.maxRows or DEFAULT_ROWS)), openUp = opts.openUp,
         type = size, heading = math.max(K.Style.type.section, size + 1), unit = unit,
         pad = K.Round(Addon.Native and 7 or PAD, unit), gutter = K.Round(RAIL, unit),

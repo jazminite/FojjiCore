@@ -1,7 +1,7 @@
 local Addon = FojjiCoreNS
 if not (Addon and Addon.Games) then return end
 
--- Credit: the first eight strength settings are Chess Craft's bot levels (MIT licence); 9-12 give the full
+-- Bot settings adapted from Chess Craft (MIT licence). Ratings are tuning targets.
 local ICONS = "Interface\\AddOns\\FojjiCore\\textures\\Speedrun\\boss\\"
 
 -- pips (1 to 5) and flavour are only shown on the setup page: how hard this opponent is, and one
@@ -10,9 +10,9 @@ Addon.Games.ChessDifficulty = { "Very easy", "Easy", "Medium", "Hard", "Very har
 Addon.Games.ChessBosses = {
     {
         id = "patchwerk", name = "Patchwerk", where = "Naxxramas", icon = ICONS .. "n1118",
-        pips = 1, flavour = "Moves almost at random. A gentle first game.",
+        target = 400, pips = 1, flavour = "Chases captures and often leaves pieces loose.",
         intro = "Little pieces! Patchwerk squish them all, one by one, until nobody left.",
-        params = { maxDepth = 1, quiesce = false, multiRoot = true, noise = 320, blunder = 0.35, blunderMargin = 100000, cpuMs = 300, book = 0, delay = { 0.5, 1.0 } },
+        params = { maxDepth = 1, quiesce = false, multiRoot = true, noise = 470, blunder = 0.5, blunderMargin = 100000, cpuMs = 150, book = 0, slice = 3, delay = { 0.55, 1.15 } },
         quips = {
             capture = { "Squish!", "Patchwerk keep this one." },
             lostPiece = { "Hey! That was Patchwerk's!", "No fair, give back!" },
@@ -24,9 +24,9 @@ Addon.Games.ChessBosses = {
     },
     {
         id = "gruul", name = "Gruul the Dragonkiller", short = "Gruul", where = "Gruul's Lair", icon = ICONS .. "gruul",
-        pips = 1, flavour = "Grabs what he can reach.",
+        target = 550, pips = 1, flavour = "Likes to attack. Watch for an undefended piece.",
         intro = "You come to Gruul's board? Gruul break the board. Then you.",
-        params = { maxDepth = 1, quiesce = true, multiRoot = true, noise = 230, blunder = 0.28, blunderMargin = 700, cpuMs = 400, book = 2, delay = { 0.5, 1.1 } },
+        params = { maxDepth = 1, quiesce = false, multiRoot = true, noise = 385, blunder = 0.42, blunderMargin = 1000, cpuMs = 165, book = 0, slice = 3, delay = { 0.55, 1.15 } },
         quips = {
             capture = { "Smash.", "Gruul take." },
             lostPiece = { "Grrr. Small trick.", "Gruul not like that." },
@@ -38,9 +38,9 @@ Addon.Games.ChessBosses = {
     },
     {
         id = "thaddius", name = "Thaddius", where = "Naxxramas", icon = ICONS .. "n1120",
-        pips = 2, flavour = "Spots easy captures. Misses most threats.",
+        target = 675, pips = 1, flavour = "Finds simple captures but overlooks threats.",
         intro = "Positive, negative, it is all the same to me. Your pieces will conduct beautifully.",
-        params = { maxDepth = 1, quiesce = true, multiRoot = true, noise = 200, blunder = 0.24, blunderMargin = 600, cpuMs = 500, book = 4, delay = { 0.6, 1.3 } },
+        params = { maxDepth = 1, quiesce = true, multiRoot = true, noise = 390, blunder = 0.41, blunderMargin = 990, cpuMs = 180, book = 2, slice = 3, delay = { 0.55, 1.15 } },
         quips = {
             capture = { "Grounded.", "A short circuit." },
             lostPiece = { "A spark of luck.", "The charge shifts..." },
@@ -52,9 +52,9 @@ Addon.Games.ChessBosses = {
     },
     {
         id = "magtheridon", name = "Magtheridon", where = "Magtheridon's Lair", icon = ICONS .. "magtheridon",
-        pips = 2, flavour = "Thinks a move ahead. Still makes the odd big slip.",
+        target = 800, pips = 2, flavour = "Checks exchanges but can lose track of a piece.",
         intro = "Chained for an age, and you bring me a board game. Very well. Make your move, mortal.",
-        params = { maxDepth = 2, quiesce = true, multiRoot = true, noise = 150, blunder = 0.18, blunderMargin = 500, cpuMs = 600, book = 6, delay = { 0.7, 1.4 } },
+        params = { maxDepth = 1, quiesce = true, multiRoot = true, noise = 322, blunder = 0.36, blunderMargin = 810, cpuMs = 205, book = 2, slice = 3, delay = { 0.55, 1.15 } },
         quips = {
             capture = { "Another chain broken.", "Mine." },
             lostPiece = { "You will pay for that.", "A minor annoyance." },
@@ -66,9 +66,9 @@ Addon.Games.ChessBosses = {
     },
     {
         id = "vashj", name = "Lady Vashj", where = "Serpentshrine Cavern", icon = ICONS .. "vashj",
-        pips = 3, flavour = "Plays sensibly. Punishes loose pieces.",
+        target = 900, pips = 2, flavour = "Takes free pieces. Watch for a chance to fork.",
         intro = "Patience, landwalker. The tide does not hurry, and still it takes everything.",
-        params = { maxDepth = 2, quiesce = true, multiRoot = true, noise = 105, blunder = 0.12, blunderMargin = 330, cpuMs = 900, book = 8, delay = { 0.8, 1.5 } },
+        params = { maxDepth = 1, quiesce = true, multiRoot = true, noise = 268, blunder = 0.31, blunderMargin = 730, cpuMs = 215, book = 3, slice = 3, delay = { 0.55, 1.15 } },
         quips = {
             capture = { "Swept away.", "The deep claims it." },
             lostPiece = { "A ripple, nothing more.", "Clever. For now." },
@@ -80,9 +80,9 @@ Addon.Games.ChessBosses = {
     },
     {
         id = "kaelthas", name = "Kael'thas Sunstrider", short = "Kael'thas", where = "Tempest Keep", icon = ICONS .. "kaelthas",
-        pips = 3, flavour = "Knows his openings and sees short tricks coming.",
+        target = 1000, pips = 2, flavour = "Knows the opening but can miss a double attack.",
         intro = "I have studied with the greatest minds in this world and beyond. Let us see what you have studied.",
-        params = { maxDepth = 3, quiesce = true, multiRoot = true, noise = 60, blunder = 0.07, blunderMargin = 220, cpuMs = 600, book = 10, delay = { 0.8, 1.6 } },
+        params = { maxDepth = 1, quiesce = true, multiRoot = true, noise = 204, blunder = 0.25, blunderMargin = 550, cpuMs = 240, book = 4, slice = 3, delay = { 0.55, 1.15 } },
         quips = {
             capture = { "Elegant, wasn't it?", "Consumed by the flame." },
             lostPiece = { "A calculated sacrifice.", "Interesting." },
@@ -94,9 +94,9 @@ Addon.Games.ChessBosses = {
     },
     {
         id = "zuljin", name = "Zul'jin", where = "Zul'Aman", icon = ICONS .. "zuljin",
-        pips = 4, flavour = "Rarely gives anything away. A solid club player.",
+        target = 1100, pips = 3, flavour = "Looks for your reply before committing.",
         intro = "One arm, one eye, and still more than enough for you. Come, play the warlord's game.",
-        params = { maxDepth = 3, multiRoot = true, noise = 30, blunder = 0.04, blunderMargin = 160, cpuMs = 800, book = 14, delay = { 0.8, 1.6 } },
+        params = { maxDepth = 2, quiesce = true, multiRoot = true, noise = 192, blunder = 0.235, blunderMargin = 505, cpuMs = 300, book = 5, slice = 3, delay = { 0.55, 1.15 } },
         quips = {
             capture = { "Dat one mine now.", "Too slow, mon." },
             lostPiece = { "Lucky. Don't get used to it.", "Ya pay for dat." },
@@ -108,9 +108,9 @@ Addon.Games.ChessBosses = {
     },
     {
         id = "malchezaar", name = "Prince Malchezaar", short = "Malchezaar", where = "Karazhan", icon = ICONS .. "malchezar",
-        pips = 4, flavour = "Plans several moves deep. No careless mistakes.",
+        target = 1200, pips = 3, flavour = "Spots short combinations. Can misjudge a trade.",
         intro = "Medivh's tower has a fine board, and I have all the time in the Nether. Shall we?",
-        params = { maxDepth = 5, cpuMs = 1400, book = 20, delay = { 0.6, 1.2 } },
+        params = { maxDepth = 2, quiesce = true, multiRoot = true, noise = 142, blunder = 0.16, blunderMargin = 374, cpuMs = 350, book = 6, slice = 3, delay = { 0.55, 1.15 } },
         quips = {
             capture = { "How delightful.", "Into the Nether with it." },
             lostPiece = { "A trifle.", "You amuse me." },
@@ -122,9 +122,9 @@ Addon.Games.ChessBosses = {
     },
     {
         id = "illidan", name = "Illidan Stormrage", short = "Illidan", where = "Black Temple", icon = ICONS .. "illidan",
-        pips = 5, flavour = "Full strength. Thinks for a few seconds.",
+        target = 1350, pips = 3, flavour = "Looks for tactics and protects loose pieces.",
         intro = "I have waited ten thousand years for a worthy opponent. You will have to do.",
-        params = { maxDepth = 40, cpuMs = 3000, book = 24, delay = { 0.5, 1.0 }, slice = 8 },
+        params = { maxDepth = 2, quiesce = true, multiRoot = true, noise = 116, blunder = 0.14, blunderMargin = 320, cpuMs = 400, book = 7, slice = 3, delay = { 0.55, 1.15 } },
         quips = {
             capture = { "Too slow.", "I see everything." },
             lostPiece = { "You think that matters?", "A sting. Nothing more." },
@@ -136,9 +136,9 @@ Addon.Games.ChessBosses = {
     },
     {
         id = "kelthuzad", name = "Kel'Thuzad", where = "Naxxramas", icon = ICONS .. "n1114",
-        pips = 5, flavour = "Full strength. Takes his time.",
+        target = 1500, pips = 4, flavour = "Sees forcing lines but can misplay quiet moves.",
         intro = "Every piece you lose will rise again on my side of the board. Begin.",
-        params = { maxDepth = 40, cpuMs = 4300, book = 28, delay = { 0.5, 1.0 }, slice = 9 },
+        params = { maxDepth = 2, quiesce = true, multiRoot = true, noise = 84, blunder = 0.1, blunderMargin = 260, cpuMs = 480, book = 8, slice = 3, delay = { 0.55, 1.15 } },
         quips = {
             capture = { "Another for the Scourge.", "Rise, and serve." },
             lostPiece = { "It will serve me again soon enough.", "A temporary loss." },
@@ -150,9 +150,9 @@ Addon.Games.ChessBosses = {
     },
     {
         id = "archimonde", name = "Archimonde", where = "Hyjal Summit", icon = ICONS .. "archimonde",
-        pips = 5, flavour = "Thinks longer and deeper than almost anyone.",
+        target = 1700, pips = 4, flavour = "Punishes most tactical mistakes.",
         intro = "I have burned a thousand worlds. One small board will not take long.",
-        params = { maxDepth = 40, cpuMs = 5600, book = 34, delay = { 0.4, 0.8 }, slice = 10 },
+        params = { maxDepth = 3, quiesce = true, multiRoot = true, noise = 54, blunder = 0.07, blunderMargin = 205, cpuMs = 620, book = 10, slice = 3, delay = { 0.55, 1.15 } },
         quips = {
             capture = { "Ash.", "Nothing endures." },
             lostPiece = { "Insignificant.", "It changes nothing." },
@@ -164,9 +164,9 @@ Addon.Games.ChessBosses = {
     },
     {
         id = "kiljaeden", name = "Kil'jaeden", where = "Sunwell Plateau", icon = ICONS .. "kiljaedan",
-        pips = 5, flavour = "The strongest opponent here. Bring your best game.",
+        target = 1950, pips = 5, flavour = "Looks several moves ahead. Rarely misses a tactic.",
         intro = "I planned this game before your world had a name. Every move you make, I have already answered.",
-        params = { maxDepth = 40, cpuMs = 7000, book = 40, delay = { 0.4, 0.8 }, slice = 12 },
+        params = { maxDepth = 3, quiesce = true, multiRoot = true, noise = 27, blunder = 0.04, blunderMargin = 156, cpuMs = 850, book = 12, slice = 3, delay = { 0.55, 1.15 } },
         quips = {
             capture = { "Foreseen.", "Exactly as planned." },
             lostPiece = { "A sacrifice I chose.", "Let it go. It served its purpose." },

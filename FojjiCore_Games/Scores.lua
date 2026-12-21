@@ -64,7 +64,7 @@ local function share(B, force)
     local gap = time() - (d.sent or 0)
     if gap < (force and 20 or 3600) then return end
     d.sent = time()
-    FDJ.Comm.Send(B.kind, ("B~%s~%d~%d~%s"):format(B.sub, B.daily and d.day or 0, d.v, d.x or ""), "GUILD")
+    FDJ.Comm.Send(B.kind, ("B~%s~%d~%.0f~%s"):format(B.sub, B.daily and d.day or 0, d.v, d.x or ""), "GUILD")
 end
 -- any game window opening is a good moment to share again, at most hourly
 table.insert(Games.onOpen, function()

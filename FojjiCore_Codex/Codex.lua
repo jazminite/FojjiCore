@@ -86,20 +86,9 @@ end
 
 -- a rare boss's name carries a small tag
 function Codex.SecTitle(sec)
-    if sec.summoned then return sec.title .. "  |cffa9b4c8Summoned|r" end
+    if sec.sourceLabel then return sec.title .. "  |cffa9b4c8" .. sec.sourceLabel .. "|r" end
     return sec.rare and (sec.title .. "  |cffa9b4c8Rare|r") or sec.title
 end
-
--- loot the journal doesn't list as a boss: chests
-Codex.Extra = {
-    dm_north = { { title = "Gordok Tribute", icon = "Interface\\Icons\\INV_Box_01", loot = {18500,18476,18480,18477,18482,18528,18475,18499,18479,18478,18481,18529,18530,18531,18495,18534,18533,18532,18537,18655,18538}, odds = {25.2,21.1,21.1,20.3,16.3,14.6,13.8,13.8,12.2,12.2,11.4,10.6,9.8,9.8,8.9,8.9,8.1,8.1,4.1,2.4,0.5} } },
-    lbrs = { { title = "Mor Grayhoof", summoned = true, icon = "Interface\\Icons\\Spell_Shadow_RaiseDead", loot = {22398,22322,22325,22306,22319,249519}, odds = {22.1,21.1,19.4,18.4,17.8,16.8} } },
-    dm_east = { { title = "Isalien", summoned = true, icon = "Interface\\Icons\\Spell_Shadow_RaiseDead", loot = {22304,22314,22315,22345,22401,22472}, odds = {20.5,19.0,16.5,16.0,14.0,10.5} } },
-    strat_live = { { title = "Jarien and Sothos", summoned = true, icon = "Interface\\Icons\\Spell_Shadow_RaiseDead", loot = {22328,22301,22334,22327,22329}, odds = {29.8,20.2,20.2,16.3,13.5} } },
-    scholomance = { { title = "Kormok", summoned = true, icon = "Interface\\Icons\\Spell_Shadow_RaiseDead", loot = {22326,22303,22333,22331,22332}, odds = {22.8,20.4,19.7,18.0,17.8} } },
-    ubrs = { { title = "Lord Valthalak", summoned = true, icon = "Interface\\Icons\\Spell_Shadow_RaiseDead", loot = {22340,22337,22339,22343,22336,22335,22342,22302}, odds = {26.3,23.7,23.4,23.1,23.0,22.9,22.9,22.2} } },
-    brd = { { title = "Theldren", summoned = true, icon = "Interface\\Icons\\Spell_Shadow_RaiseDead", loot = {22317,22318,22330,22305}, odds = {30.7,24.5,23.3,21.5} } },
-}
 
 -- dungeons come straight from the journal, a section per boss
 local dungeonLists
@@ -122,10 +111,10 @@ local function buildDungeons()
                     face = boss.face or face
                 end
             end
-            for _, x in ipairs(not half[1] and Codex.Extra[d.key] or {}) do
+            for _, x in ipairs(not half[1] and d.extras or {}) do
                 local odds = {}
-                for i, id in ipairs(x.loot) do odds[id] = x.odds[i] end
-                sections[#sections + 1] = { title = x.title, items = x.loot, odds = odds, icon = x.icon, boss = true, summoned = x.summoned }
+                for i, id in ipairs(x.loot) do odds[id] = x.odds and x.odds[i] end
+                sections[#sections + 1] = { title = x.n, items = x.loot, odds = odds, icon = x.icon, boss = true, summoned = x.summoned, sourceLabel = x.sourceLabel }
             end
             if d.trash and #d.trash > 0 then table.insert(sections, 1, { title = "Trash", items = d.trash, trash = true }) end
             if #sections > 0 then
@@ -629,8 +618,15 @@ local function readSet(set)
     return hit
 end
 Codex.ReadSet = readSet
+local Loot = {}
 Codex.classFit = {}
 function Codex.ClassFits(id)
+    local token = Loot.tokens and Loot.tokens[id]
+    if token then
+        local _, me = UnitClass("player")
+        for _, class in ipairs(token.classes) do if class == me then return true end end
+        return not me
+    end
     local hit = Codex.classFit[id]
     if hit ~= nil then return hit end
     if not (C_TooltipInfo and C_TooltipInfo.GetItemByID) or not C_Item.GetItemInfo(id) then return true end
@@ -996,6 +992,57 @@ local function searchName(id)
     return n, got ~= nil and got ~= false
 end
 
+-- Loot views share one navigation model, including the old raid overview preference.
+function Loot.Mode(list, which)
+    if not list or list.sets or list.vendors then return nil end
+    local s = saved()
+    if s.lootView == "list" or s.lootView == "icons" or s.lootView == "compact" then return s.lootView end
+    if s.compact == false then return "list" end
+    return list.raid and which == 0 and "icons" or "compact"
+end
+
+-- The client reports a token as a quest item. Use the slot it redeems for.
+Loot.tokens = {}
+do
+    local families = {
+        { "DRUID", "MAGE", "HUNTER" }, { "PRIEST", "PALADIN", "ROGUE" }, { "WARLOCK", "WARRIOR", "SHAMAN" },
+    }
+    for start, loc in pairs({ [279024] = "INVTYPE_CHEST", [279028] = "INVTYPE_SHOULDER", [279031] = "INVTYPE_HEAD",
+        [279034] = "INVTYPE_HAND", [279037] = "INVTYPE_LEGS", [279040] = "INVTYPE_FEET" }) do
+        for i, classes in ipairs(families) do
+            Loot.tokens[start + i - 1] = { loc = loc, classes = classes }
+        end
+    end
+end
+function Loot.Count(n)
+    return n == 1 and "1 item" or n .. " items"
+end
+function Loot.Slot(id)
+    local token = Loot.tokens[id]
+    if token then return token.loc end
+    return select(4, instant(id))
+end
+function Loot.Kind(id, loc, kind, cid, family)
+    local token = Loot.tokens[id]
+    if token then
+        local f = token.classes
+        return className(f[1]) .. ", " .. className(f[2]) .. ", " .. className(f[3])
+    end
+    if cid == 12 then return "Quest item" end
+    if cid == 9 then return kind ~= "" and kind or "Recipe" end
+    if cid == 15 or (cid == 4 and family == 0) or kind == "Miscellaneous" then
+        return (not loc or loc == "") and "Other" or nil
+    end
+    if kind and kind ~= "" then return kind end
+end
+function Loot.Details(id, loc, kind, cid, family)
+    if Loot.tokens[id] then loc = Loot.tokens[id].loc end
+    local slot = loc and loc ~= "" and _G[loc]
+    if type(slot) ~= "string" or slot == "" then slot = nil end
+    if Loot.tokens[id] then slot = slot and (slot .. " token") or "Tier token" end
+    return slot, Loot.Kind(id, loc, kind, cid, family)
+end
+
 -- slot groups for the slot filter
 local SLOT_FILTER = {
     { "head", "Head", { INVTYPE_HEAD = true } }, { "neck", "Neck", { INVTYPE_NECK = true } },
@@ -1010,7 +1057,7 @@ local SLOT_FILTER = {
 }
 local function slotFits(id)
     if not slotFilter then return true end
-    local _, _, _, loc = instant(id)
+    local loc = Loot.Slot(id)
     for _, s in ipairs(SLOT_FILTER) do if s[1] == slotFilter then return s[3][loc] == true end end
     return true
 end
@@ -1037,10 +1084,12 @@ local function wornLevel(slot)
     wornCache[slot] = lvl
     return lvl
 end
-FDJ:On("PLAYER_EQUIPMENT_CHANGED", function() if next(wornCache) then wornCache = {} end end)
-local function upgrade(id)
-    if not usableByMe(id) or not Codex.ClassFits(id) then return nil end
-    local _, _, _, ilvl, minLevel, _, _, _, loc = C_Item.GetItemInfo(id)
+FDJ:On("PLAYER_EQUIPMENT_CHANGED", function()
+    if next(wornCache) then wornCache = {} end
+    if ui.page and ui.page:IsVisible() then repaintSoon() end
+end)
+local function upgrade(id, ilvl, minLevel, loc)
+    if not INV_SLOTS[loc] or not usableByMe(id) or not Codex.ClassFits(id) then return nil end
     if type(minLevel) == "number" and UnitLevel and minLevel > UnitLevel("player") then return nil end
     local slots = loc and INV_SLOTS[loc]
     if not (slots and type(ilvl) == "number") then return nil end
@@ -1170,11 +1219,16 @@ end
 
 -- each list and section keeps its own scroll for the session
 local scrolls = {}
-local function viewKey() return (current and current.key or catKey) .. "|" .. tostring(ui.which or 0) end
+local function viewKey()
+    return (current and current.key or catKey) .. "|" .. tostring(ui.which or 0) .. "|" ..
+        (Loot.Mode(current, ui.which) or "") .. (ui.wishOnly and "|wish" or "")
+end
 local function rememberScroll()
     if ui.table and ui.table.scroll.GetVerticalScroll then scrolls[viewKey()] = ui.table.scroll:GetVerticalScroll() end
 end
+local flashID, flashUntil
 local function scrollTop()
+    flashID, flashUntil = nil, nil
     if ui.table then ui.table.scroll:To(0) end
     ui.restore = true
 end
@@ -1189,6 +1243,7 @@ local function pick(list)
     Codex.Refresh()
 end
 local function openCategory(key)
+    ui.back = nil
     catKey = key
     store().cat = key
     slotFilter = nil
@@ -1307,7 +1362,8 @@ end
 -- area IDs inside dungeons, so a drop there counts as a dungeon drop
 Codex.DungeonAreas = { [2437] = true, [1581] = true, [718] = true, [209] = true, [719] = true, [717] = true, [721] = true,
     [491] = true, [796] = true, [722] = true, [1337] = true, [978] = true, [2100] = true, [1477] = true, [1584] = true,
-    [1585] = true, [1583] = true, [2557] = true, [2057] = true, [2017] = true }
+    [1585] = true, [1583] = true, [2557] = true, [2057] = true, [2017] = true,
+    [16544] = true, [16550] = true, [16554] = true, [16611] = true, [16620] = true, [16667] = true, [16732] = true, [16842] = true, [16919] = true }
 -- all known sources, best first
 local function sourcesOf(id)
     local out = {}
@@ -1387,7 +1443,7 @@ end
 local function sourceLine(s)
     local bits = { s.what }
     if s.where then bits[#bits + 1] = s.where end
-    if s.chance then bits[#bits + 1] = ("%s%%"):format(s.chance) end
+    if s.chance then bits[#bits + 1] = FDJ.DropPercent(s.chance) .. "%" end
     return table.concat(bits, "  ·  ")
 end
 Codex.SourceLine = sourceLine
@@ -1428,7 +1484,7 @@ local function sourceText(id, sec, samePlace)
     local text = FDJ.Paint(C.text, shown.what)
     if shown.where and shown.where ~= samePlace and not (shown.rank == 5) then text = text .. FDJ.Paint(C.muted, "  ·  " .. shown.where) end
     if shown.rank == 5 and shown.where then text = text .. FDJ.Paint(C.muted, "  ·  " .. shown.where) end
-    if shown.chance then text = text .. "  " .. FDJ.Paint(C.accent, ("%s%%"):format(shown.chance)) end
+    if shown.chance then text = text .. "  " .. FDJ.Paint(C.accent, FDJ.DropPercent(shown.chance) .. "%") end
     if extra > 0 then text = text .. FDJ.Paint(C.dim, ("   +%d more"):format(extra)) end
     return text, list
 end
@@ -1514,7 +1570,7 @@ local function buildTabs(parent)
         b.label:SetText(def[2])
         b:SetWidth(tabWidth(b, false))
         b.line = b:CreateTexture(nil, "OVERLAY")
-        b.line:SetHeight(2)
+        Addon.UIKit.PixelLine(b.line, false, 2)
         b.line:SetPoint("BOTTOMLEFT", 4, 0)
         b.line:SetPoint("BOTTOMRIGHT", -4, 0)
         function b:Paint()
@@ -1523,7 +1579,7 @@ local function buildTabs(parent)
                 local n = 0
                 for _ in pairs(FDJ.char and FDJ.char.wishes or {}) do n = n + 1 end
                 self.label:SetText(n > 0 and ("Wishlist " .. FDJ.Paint(C.amber, n)) or "Wishlist")
-                self:SetWidth(tabWidth(self, bar.compact))
+                if not self.iconOnly then self:SetWidth(tabWidth(self, bar.compact)) end
             end
             self.bg:SetColorTexture(1, 1, 1, on and 0.06 or (self.hot and ui.hover or 0))
             self.line:SetColorTexture(RGB(C.accent))
@@ -1531,8 +1587,16 @@ local function buildTabs(parent)
             self.label:SetTone(on and C.white or (self.hot and C.text or C.muted))
             self.icon:SetAlpha((on or self.hot) and 1 or 0.55)
         end
-        b:SetScript("OnEnter", function(self) self.hot = true self:Paint() end)
-        b:SetScript("OnLeave", function(self) self.hot = false self:Paint() end)
+        b:SetScript("OnEnter", function(self)
+            self.hot = true
+            self:Paint()
+            if self.iconOnly then Kit.Tip(self, self.label:GetText()) end
+        end)
+        b:SetScript("OnLeave", function(self)
+            self.hot = false
+            self:Paint()
+            if self.iconOnly then Kit.HideTip() end
+        end)
         b:SetScript("OnClick", function(self)
             if search ~= "" then bar.box:SetText("") search = "" end
             openCategory(self.key)
@@ -1542,11 +1606,12 @@ local function buildTabs(parent)
         bar.buttons[#bar.buttons + 1] = b
     end
     Kit.Line(bar, "BOTTOM", C.borderDim, 0.9)
-    bar.box = Kit.Input(bar, 190, 26, "Search all loot", function()
+    bar.box = Kit.Input(bar, 190, 26, "Search loot or bosses", function()
         FDJ.Debounce("codex-search", 0.25, function()
             local t = (bar.box:GetText() or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
             t = #t >= 2 and t or ""
             if t == search then return end
+            ui.back = nil
             if t ~= "" and search == "" then slotFilter = nil end
             search = t
             scrollTop()
@@ -1574,7 +1639,30 @@ local function buildTabs(parent)
             end
         end
         for _, b in ipairs(self.buttons) do b:SetWidth(tabWidth(b, compact)) end
-        self.box:SetWidth(math.max(130, math.min(190, w - total(compact) - 12)))
+        local boxWidth = math.max(130, math.min(190, w - total(compact) - 12))
+        self.box:SetWidth(boxWidth)
+        if w < total(compact) + boxWidth + 12 then
+            local room = w - boxWidth - 12
+            local x = math.max(28, math.floor(room / #self.buttons) - 2)
+            for _, b in ipairs(self.buttons) do
+                b:SetWidth(x)
+                b.label:Hide()
+                b.icon:Show()
+                b.icon:ClearAllPoints()
+                b.icon:SetPoint("CENTER")
+                b.iconOnly = true
+            end
+        else
+            for _, b in ipairs(self.buttons) do
+                if b.iconOnly then
+                    b.iconOnly = nil
+                    b.label:Show()
+                    b.icon:SetShown(not compact)
+                    b.icon:ClearAllPoints()
+                    b.icon:SetPoint("LEFT", 8, 0)
+                end
+            end
+        end
     end
     bar.compact = false
     return bar
@@ -1613,13 +1701,73 @@ end
 -- a count of wishes, for a line of text
 local function wishText(n)
     if starAtlas() then return ("|A:%s:12:12|a %s"):format(STAR_ATLAS, FDJ.Paint(C.amber, n)) end
-    return FDJ.Paint(C.amber, "* " .. n)
+    return FDJ.Paint(C.amber, "|T" .. FDJ.Glyph("mark-star") .. ":12:12|t " .. n)
 end
 
 ---------------------------------------------------------------- the banner: what you're looking at, and the picker
 
 local BANNER_H = 44
 local openFlyout, fly
+-- A small set of raids fits in one menu. Share the Journal panorama and
+-- show party size and boss count without opening each one.
+function Loot.RaidSummary(d)
+    local n = #d.bosses
+    return (d.size and (d.size .. " players   ·   ") or "") .. (n == 1 and "1 boss" or n .. " bosses")
+end
+function Loot.Art(art, d, width, height)
+    if not (d and width and width >= 10 and FDJ.Journal and FDJ.Journal.PaintWideArt) then return false end
+    if FDJ.Journal.PaintWideArt(art, d, width, height) then return true end
+    if d.key ~= "raid_onyxia" then return false end
+    local span = math.min(0.5, 0.68 * height / width)
+    art:SetTexture("Interface\\AddOns\\FojjiCore\\textures\\RaidMaps\\OnyxiaSide", nil, nil, "TRILINEAR")
+    art:SetTexCoord(0.13, 0.81, 0.355 - span / 2, 0.355 + span / 2)
+    art:Show()
+    return true
+end
+function Loot.RaidPicker(anchor, lists)
+    if not fly.raids then
+        fly.raids = Kit.Pool(function()
+            local c = FDJ.NewFrame("Button", nil, fly)
+            c.art = c:CreateTexture(nil, "BACKGROUND", nil, 0)
+            c.art:SetAllPoints()
+            c.shade = Kit.Gradient(c, "HORIZONTAL", C.content, 1, 0.18, "BACKGROUND", 1)
+            c.shade:SetAllPoints()
+            c.hot = Kit.Fill(c, C.white, 0, "BACKGROUND", 2)
+            c.bar = Kit.Line(c, "LEFT", C.accent, 1, 0, 3)
+            c.name = Kit.Text(c, 15, C.white)
+            c.name:SetPoint("LEFT", 15, 9)
+            c.note = Kit.Text(c, "tiny", C.text)
+            c.note:SetPoint("LEFT", 15, -10)
+            c:SetScript("OnClick", function(self) fly:Hide() pick(self.list) end)
+            c:SetScript("OnEnter", function(self) Kit.Paint(self.hot, C.white, 0.08) end)
+            c:SetScript("OnLeave", function(self) Kit.Paint(self.hot, C.white, 0) end)
+            return c
+        end)
+    end
+    local w, height = 308, 58
+    for _, list in ipairs(lists) do
+        local c = fly.raids:Get()
+        c.list = list
+        c.name:SetText(list.name)
+        c.note:SetText(Loot.RaidSummary(list.encounter))
+        w = math.max(w, math.ceil(c.name:GetStringWidth() or 0) + 56, math.ceil(c.note:GetStringWidth() or 0) + 56)
+        c.bar:SetShown(list == current)
+        Kit.Paint(c.hot, C.white, 0)
+    end
+    local y = 7
+    for _, c in ipairs(fly.raids.used) do
+        c:SetSize(w, height)
+        c:SetPoint("TOPLEFT", 6, -y)
+        if Loot.Art(c.art, c.list.encounter, w, height) then c.art:SetAlpha(0.85) end
+        y = y + height + 3
+    end
+    fly:SetSize(w + 12, y + 3)
+    fly:SetScale(anchor:GetEffectiveScale() / UIParent:GetEffectiveScale())
+    fly:ClearAllPoints()
+    fly:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, 1)
+    fly:Show()
+end
+
 local function buildBanner(parent)
     local b = CreateFrame("Frame", nil, parent)
     b:SetHeight(BANNER_H)
@@ -1631,6 +1779,10 @@ local function buildBanner(parent)
     b.fade:SetPoint("TOPLEFT")
     b.fade:SetPoint("BOTTOMLEFT")
     b.fade:SetPoint("RIGHT", b, "CENTER", 80, 0)
+    b.tint = Kit.Gradient(b, "HORIZONTAL", C.content, 0, 0.92, "BACKGROUND", 3)
+    b.tint:SetPoint("TOPRIGHT")
+    b.tint:SetPoint("BOTTOMRIGHT")
+    b.tint:SetPoint("LEFT", b, "CENTER", -50, 0)
     Kit.Edge(b, C.borderDim)
     b.badge = b:CreateTexture(nil, "ARTWORK")
     b.badge:SetSize(24, 24)
@@ -1643,6 +1795,24 @@ local function buildBanner(parent)
     b.face = Kit.Portrait(b, 28)
     b.face:SetPoint("LEFT", 10, 0)
     b.face:Hide()
+    b.back = Kit.Button(b, "Results", 100, 28, function()
+        local target = ui.back
+        if not target then return end
+        ui.back = nil
+        if target.wish then
+            openCategory("wish")
+        else
+            ui.tabs.box:SetText(target.text)
+            search = target.query
+        end
+        flashID, flashUntil = nil, nil
+        slotFilter = target.slot
+        ui.restore = nil
+        Codex.Refresh()
+        ui.table.scroll:To(target.offset)
+    end, "square", "fc:icon-chevron-left")
+    b.back:SetPoint("LEFT", 10, 0)
+    b.back:Hide()
     -- the name is the picker: a dropdown when there's more than one list
     b.pick = CreateFrame("Button", nil, b)
     b.pick:SetHeight(28)
@@ -1724,7 +1894,9 @@ local function placeTitle(b, text, left, many, hasRep)
     b.title:SetText(text or "")
     local all = b:GetWidth() or 0
     if all <= 0 then all = 600 end
-    local room = math.max(120, all - left - 420)
+    local views = ui.table.view:IsShown() and ui.table.view:GetWidth() or 0
+    local room = math.max(80, all - left - (views > 0 and views + 75 or 420))
+    b.title:SetWidth(0)
     local w = math.min(math.ceil(b.title:GetStringWidth() or 0) + 2, room)
     b.title:SetWidth(w)
     b.pick.many = many
@@ -1737,9 +1909,10 @@ local function placeTitle(b, text, left, many, hasRep)
     b.pick:SetPoint("LEFT", left, 0)
     b.pick:Paint()
     -- the line about it runs to the standing, or to the edge; it goes when there's no room for it
-    local right = hasRep and 228 or 12
+    local right = hasRep and 228 or (views > 0 and (views + 28) or 12)
     b.sub:SetPoint("RIGHT", b, "RIGHT", -right, 0)
-    b.sub:SetShown(all - left - b.pick:GetWidth() - 12 - right >= 60)
+    local space = all - left - b.pick:GetWidth() - 12 - right
+    b.sub:SetShown(space >= 60 and (views == 0 or space >= (b.sub:GetStringWidth() or 0)))
 end
 
 -- a set's picture: its helm, or its first piece
@@ -1795,9 +1968,11 @@ end
 
 local function paintBanner(list)
     local b = ui.banner
+    b.back:SetShown(list and ui.back ~= nil or false)
+    if b.back:IsShown() then b.back:SetLabel(ui.back.wish and "Wishlist" or "Results") end
     if not list then
         placeTitle(b, search ~= "" and "Search" or "Wishlist", 46, false)
-        b.sub:SetText(search ~= "" and ("Everything that matches \"" .. search .. "\"") or "Everything you've starred, and where it comes from")
+        b.sub:SetText(search ~= "" and "Items, bosses and instances" or "Saved items by source")
         b.art:Hide()
         paintBadge(b, nil, false)
         b.rep:Hide()
@@ -1815,17 +1990,24 @@ local function paintBanner(list)
         local cls = me and LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[me] or "your class"
         sub = allClasses and ("%d sets for every class"):format(n) or (n == 1 and ("1 set for %s"):format(cls) or ("%d sets for %s"):format(n, cls))
     elseif list.raid then
-        sub = list.zone or "Raid"
+        local d = list.encounter
+        if d and d.bosses then
+            sub = Loot.RaidSummary(d)
+        else
+            sub = list.zone or "Raid"
+        end
     elseif list.world then
         sub = "Dragons and demons out in the world"
     end
     b.sub:SetText(sub or "")
-    local art = list.dungeon and FDJ.Journal and FDJ.Journal.PaintWideArt and FDJ.Journal.PaintWideArt(b.art, list.dungeon, b:GetWidth(), BANNER_H)
-    if art then b.art:SetAlpha(0.5) else b.art:Hide() end
+    local d = list.dungeon or list.encounter
+    local art = Loot.Art(b.art, d, b:GetWidth(), b:GetHeight())
+    if art then b.art:SetAlpha(0.78) else b.art:Hide() end
     paintBadge(b, list, art and true or false)
     local many = #visibleLists(catOf(catKey)) > 1
     local st = list.vendors and standingOf(list) or nil
-    placeTitle(b, list.name, art and (many and 8 or 12) or 46, many, st ~= nil)
+    if ui.back then b.badge:Hide() b.badgeEdge:Hide() b.face:Hide() end
+    placeTitle(b, list.name, ui.back and 120 or (art and (many and 8 or 12) or 46), many, st ~= nil)
     b.rep:SetShown(st ~= nil)
     if st then
         local tone = STANDING_TONE[st.level] or C.text
@@ -1877,7 +2059,7 @@ local function makeFlyCell(parent)
     c.bar:SetColorTexture(RGB(C.accent))
     c.face = Kit.Portrait(c, 18)
     c.face:SetPoint("LEFT", 8, 0)
-    c.label = Kit.Text(c, 11, C.text)
+    c.label = Kit.Text(c, 12, C.text)
     c.label:SetWordWrap(false)
     c.right = Kit.Text(c, "tiny", C.muted, "RIGHT")
     c.right:SetPoint("RIGHT", -8, 0)
@@ -1919,7 +2101,7 @@ local function buildFlyout()
     Kit.Fill(fly, C.panel, 0.98, "BACKGROUND", 0)
     Kit.Edge(fly, C.border)
     local top = fly:CreateTexture(nil, "ARTWORK")
-    top:SetHeight(2)
+    Addon.UIKit.PixelLine(top, false, 2)
     top:SetPoint("TOPLEFT", 1, -1)
     top:SetPoint("TOPRIGHT", -1, -1)
     top:SetColorTexture(RGB(C.accent))
@@ -1959,9 +2141,16 @@ openFlyout = function(anchor)
     fly.heads:Reset()
     fly.tints:Reset()
     fly.lines:Reset()
+    if fly.raids then fly.raids:Reset() end
+    if current and current.raid and current.encounter and FDJ.Journal and FDJ.Journal.PaintWideArt then
+        local lists = visibleLists(catOf(catKey))
+        local ready = #lists <= 6
+        for _, l in ipairs(lists) do if not l.encounter then ready = false end end
+        if ready then Loot.RaidPicker(anchor, lists) return end
+    end
     local cols = pickerColumns()
     local dungeons = catKey == "dungeons"
-    local cellH = dungeons and 24 or 26
+    local cellH = dungeons and 27 or 28
     local function width(fs) return (fs.GetUnboundedStringWidth and fs:GetUnboundedStringWidth()) or fs:GetStringWidth() or 0 end
     -- fill every cell first, then size the columns to the longest name and range so nothing is cut
     local widest, widestRight, built = 0, 0, {}
@@ -1989,7 +2178,7 @@ openFlyout = function(anchor)
         end
     end
     local lead = dungeons and 32 or 10
-    local colW = math.max(FLY_COL - 20, math.min(320, math.ceil(lead + widest + 14 + widestRight + 10)))
+    local colW = math.max(FLY_COL - 20, math.ceil(lead + widest + 14 + widestRight + 10))
     local tallest = 0
     for ci, col in ipairs(cols) do
         local x = FLY_PAD + (ci - 1) * (colW + 9)
@@ -2043,7 +2232,7 @@ function Codex.CloseFlyout() if fly then fly:Hide() end end
 local function chooseSection(index)
     if not current then return end
     rememberScroll()
-    local sec = current.sets and sectionsOf(current)[index]
+    local sec = (current.sets or current.encounter) and sectionsOf(current)[index]
     saved().sec[current.key] = sec and sec.title or index
     scrollTop()
     Codex.Refresh()
@@ -2196,7 +2385,11 @@ local function paintRailButton(b, sec, index, on, allLabel, list, st)
         items = sec.items
     end
     local w = items and wishedIn(items) or 0
-    b.star:SetText(w > 0 and wishText(w) or "")
+    local loot = list.raid or list.dungeon or list.world
+    b.label:SetWordWrap(loot and true or false)
+    b.star:SetWidth(0)
+    b.star:SetTone(on and C.white or C.muted)
+    b.star:SetText(w > 0 and wishText(w) or (loot and items and #items > 0 and tostring(#items) or ""))
     b.star:SetWidth(math.ceil(b.star:GetStringWidth() or 0) + 1)
 end
 
@@ -2277,7 +2470,7 @@ local function makeRow(parent)
     row.sub = Kit.Text(row, "tiny", C.muted)
     row.sub:SetPoint("BOTTOMLEFT", row.icon, "BOTTOMRIGHT", 10, 1)
     row.sub:SetWordWrap(false)
-    row.tick = row:CreateTexture(nil, "OVERLAY")
+    row.tick = row.icon:CreateTexture(nil, "OVERLAY", nil, 5)
     row.tick:SetSize(12, 12)
     row.tick:SetTexture("Interface\\RaidFrame\\ReadyCheck-Ready")
     row.up = Kit.Text(row, "tiny", C.good)
@@ -2289,6 +2482,7 @@ local function makeRow(parent)
     row.slot:SetWordWrap(false)
     row.kind = Kit.Text(row, "small", C.muted)
     row.kind:SetWordWrap(false)
+    row.level = Kit.Text(row, "small", C.text)
     row.need = Kit.Text(row, "small", C.text)
     row.need:SetWordWrap(false)
     -- only there when what it needs is cut short
@@ -2308,7 +2502,7 @@ local function makeRow(parent)
     row.from:SetHeight(TROW_H)
     row.from.text = Kit.Text(row.from, "small", C.muted)
     row.from.text:SetAllPoints()
-    row.from.text:SetWordWrap(false)
+    row.from.text:SetWordWrap(true)
     row.from:SetScript("OnEnter", function(self)
         row:Hover(true)
         self.text:SetTone(C.white)
@@ -2349,6 +2543,7 @@ local function makeRow(parent)
         end
         local _, link = C_Item.GetItemInfo(self.itemID)
         if link and IsModifiedClick() then HandleModifiedItemClick(link) return end
+        if row.hit and row.from:IsShown() and not IsModifiedClick() then Codex.GoTo(row.hit) return end
         -- a set piece: go to where it drops
         local go = self.goTo
         if go and not IsModifiedClick() then
@@ -2358,7 +2553,7 @@ local function makeRow(parent)
     return row
 end
 
-local CELLS = { "slot", "kind", "need", "from", "value" }
+local CELLS = { "slot", "kind", "level", "need", "from", "value" }
 -- lays the columns out from the right edge; the name gets what's left
 local function placeColumns(row, cols, width)
     row:SetWidth(width)
@@ -2383,8 +2578,127 @@ local function placeColumns(row, cols, width)
     return used, math.max(80, width + x + 12 - 32 - 30 - 10 - 16)
 end
 
+-- A comparison list gets extra columns only where there is room for them.
+-- In smaller windows the same details move under the name.
+function Loot.Columns(width, view, odds)
+    local cols = {}
+    if view == "list" then
+        local chance = odds > 0 and (width >= 790 and 138 or 62) or 0
+        local room = width - chance
+        if room >= 610 then
+            cols[#cols + 1] = { "slot", 90, "Slot" }
+            cols[#cols + 1] = { "kind", math.min(186, math.floor(room * 0.22)), "Type" }
+        end
+        if room >= 420 then cols[#cols + 1] = { "level", 68, "Item lvl", true } end
+        if chance > 0 then cols[#cols + 1] = { "value", chance, "Chance", true } end
+    end
+    return cols
+end
+
+-- All three views use the same item actions. Compact presents the metadata
+-- below the name, leaving the first line free for long names in either column.
+function Loot.Row(r, ctx, used, nameRoom, slot, kind, ilvl, up, odds)
+    local compact = ctx.view == "compact"
+    local inline = used.slot ~= nil
+    local size = compact and 31 or 24
+    local offset = compact and 6 or 32
+    r.icon:SetSize(size, size)
+    r.icon:SetPoint("LEFT", offset, 0)
+    r.starBtn:ClearAllPoints()
+    if compact then r.starBtn:SetPoint("RIGHT", -2, 0) else r.starBtn:SetPoint("LEFT", 5, 0) end
+    r.name:SetWordWrap(true)
+    r.sub:SetWordWrap(true)
+    r.rule:SetAlpha(compact and 0.5 or 0)
+    r.wait:ClearAllPoints()
+    r.wait:SetPoint("LEFT", r.icon, "RIGHT", 10, 0)
+    r.up:SetShown(up ~= nil)
+    r.up:SetText(up and ("+" .. up) or "")
+    r.up:ClearAllPoints()
+    r.tick:ClearAllPoints()
+    r.tick:SetPoint("BOTTOMRIGHT", r.icon, "BOTTOMRIGHT", 2, -2)
+    r.tick:SetShown(r.owned and true or false)
+    local labelW = compact and ctx.width - offset - size - 10 - 26 or nameRoom + 6
+    local nameW = math.max(40, labelW)
+    local subW = nameW
+    if used.level then
+        r.level:SetText(ilvl or "")
+        r.up:SetPoint("LEFT", r.level, "LEFT", 30, 0)
+    elseif up then
+        subW = subW - math.ceil(r.up:GetStringWidth() or 0) - 10
+    end
+    local oddsRight = subW
+    if compact and odds then
+        r.value:SetText(FDJ.DropPercent(odds) .. "%")
+        r.value:SetWidth(56)
+        r.value:ClearAllPoints()
+        r.value:Show()
+        subW = subW - math.ceil(r.value:GetStringWidth() or 0) - 10
+    end
+    local details = slot and kind and (slot .. FDJ.Paint(C.dim, "  ·  ") .. kind) or slot or kind or ""
+    r.name:SetWidth(nameW)
+    r.name:ClearAllPoints()
+    r.sub:SetWidth(math.max(40, subW))
+    r.sub:ClearAllPoints()
+    r.sub:SetText("")
+    local height = math.max(13, math.ceil(r.name:GetStringHeight() or 0))
+    if inline then
+        r.slot:SetWordWrap(true)
+        r.slot:SetText(slot or "")
+        r.kind:SetWordWrap(true)
+        r.kind:SetText(kind or "")
+        r.name:SetPoint("LEFT", r.icon, "RIGHT", 10, 0)
+        height = math.max(height, math.ceil(r.kind:GetStringHeight() or 0), math.ceil(r.slot:GetStringHeight() or 0))
+    elseif details ~= "" or (not used.level and up) or (compact and odds) then
+        r.sub:SetText(details)
+        local total = height + 2 + math.max(11, math.ceil(r.sub:GetStringHeight() or 0))
+        r.name:SetPoint("TOPLEFT", r.icon, "RIGHT", 10, math.floor(total / 2))
+        r.sub:SetPoint("TOPLEFT", r.name, "BOTTOMLEFT", 0, -2)
+        if not used.level then
+            r.up:SetPoint("BOTTOMRIGHT", r.name, "TOPRIGHT", 0, -total)
+        end
+        if compact and odds then
+            r.value:SetPoint("BOTTOMRIGHT", r.name, "TOPLEFT", oddsRight, -total)
+        end
+        height = total
+    else
+        r.name:SetPoint("LEFT", r.icon, "RIGHT", 10, 0)
+    end
+    r:SetHeight(math.max(compact and 40 or 32, height + 8))
+    r.loot = true
+end
+-- Restore the shared row when it goes back to a vendor, set or search.
+function Loot.Restore(r)
+    r.loot = nil
+    r:SetHeight(TROW_H)
+    r.starBtn:ClearAllPoints()
+    r.starBtn:SetPoint("LEFT", 6, 0)
+    r.icon:SetSize(30, 30)
+    r.icon:SetPoint("LEFT", 32, 0)
+    r.name:ClearAllPoints()
+    r.name:SetPoint("TOPLEFT", r.icon, "TOPRIGHT", 10, -1)
+    r.name:SetWordWrap(false)
+    r.sub:ClearAllPoints()
+    r.sub:SetPoint("BOTTOMLEFT", r.icon, "BOTTOMRIGHT", 10, 1)
+    r.sub:SetWordWrap(false)
+    r.wait:ClearAllPoints()
+    r.wait:SetPoint("TOPLEFT", r.icon, "TOPRIGHT", 10, -4)
+    r.rule:SetAlpha(0)
+end
+
+-- The row, gallery and pinned item already have these values for their labels.
+-- Avoid a second item lookup just to draw the icon.
+function Loot.Icon(b, id, tex, quality)
+    b.itemID = id
+    b.icon:SetTexture(tex or C_Item.GetItemIconByID(id) or 134400)
+    local q = quality or (Codex.Quality and Codex.Quality[id])
+    local qc = q and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
+    if qc then Kit.EdgeColor(b, { qc.r, qc.g, qc.b }, 0.9) else Kit.EdgeColor(b, C.borderDim) end
+    return qc
+end
+
 local function paintRow(row, hit, ctx, i)
     local id, sec = hit.id, hit.sec
+    if row.loot and not ctx.view then Loot.Restore(row) end
     row.itemID = id
     row.hit = hit
     row.goTo = nil
@@ -2396,15 +2710,12 @@ local function paintRow(row, hit, ctx, i)
     row.flash:SetColorTexture(C.accent[1], C.accent[2], C.accent[3], (ctx.flash == id) and 0.16 or 0)
     row.owned = owns(id)
     row:PaintStar(false)
-    row.icon:SetItem(id)
-    local name, _, quality, _, _, _, itemSub, _, equipLoc = C_Item.GetItemInfo(id)
-    local _, _, sub2, loc2, tex, classID = instant(id)
-    if tex and not C_Item.GetItemIconByID(id) then row.icon.icon:SetTexture(tex) end
+    local name, _, quality, ilvl, minLevel, _, itemSub, _, equipLoc = C_Item.GetItemInfo(id)
+    local _, _, sub2, loc2, tex, classID, family = instant(id)
     local shown = name or (Codex.Names and Codex.Names[id])
     row.name:SetText(shown or "")
     row.wait:SetShown(shown == nil)
-    quality = quality or (Codex.Quality and Codex.Quality[id])
-    local qc = quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality]
+    local qc = Loot.Icon(row.icon, id, tex, quality)
     if qc then row.name:SetTextColor(qc.r, qc.g, qc.b) else row.name:SetTextColor(RGB(C.text)) end
     if ctx.search and shown then
         local a, z = shown:lower():find(ctx.search, 1, true)
@@ -2415,35 +2726,57 @@ local function paintRow(row, hit, ctx, i)
         end
     end
     local loc = equipLoc or loc2
-    local slot = loc and loc ~= "" and _G[loc]
-    if type(slot) ~= "string" or slot == "" then slot = nil end
-    local kind = itemSub or sub2
-    if kind == "" or classID == 12 or classID == 15 then kind = nil end
+    local slot, kind = Loot.Details(id, loc, itemSub or sub2, classID, family)
     local used, nameRoom = placeColumns(row, ctx.cols, ctx.width)
     -- owned and upgrade marks follow the name
     local have = row.owned
-    local up = not have and name and upgrade(id)
+    local up = not have and name and not Loot.tokens[id] and upgrade(id, ilvl, minLevel, loc)
     if not up or up <= 0 then up = nil end
-    -- the tick or the upgrade, never both: 6 after the name, on its line
-    row.up:SetText(up and ("+" .. up) or "")
-    local extra = have and 18 or (up and (6 + math.ceil(row.up:GetStringWidth() or 0)) or 0)
-    local nameW = math.max(60, nameRoom - extra)
-    row.name:SetWidth(nameW)
-    row.sub:SetWidth(math.max(60, nameRoom))
-    local nw = math.min(math.ceil(row.name:GetStringWidth() or 0), nameW)
-    row.tick:ClearAllPoints()
-    row.tick:SetPoint("LEFT", row.name, "LEFT", nw + 6, 0)
-    row.tick:SetShown(have and shown ~= nil)
-    row.up:ClearAllPoints()
-    row.up:SetPoint("BOTTOMLEFT", row.name, "BOTTOMLEFT", nw + 6, 1)
-    row.up:SetShown(up ~= nil)
-    local kindText = slot and kind and (slot .. FDJ.Paint(C.dim, "  ·  ") .. kind) or slot or kind or ""
-    -- where it comes from, when that isn't the page you're on
-    local src = (ctx.mode == "set" or ctx.mode == "found") and sourceText(id, sec, ctx.place) or nil
-    if not src and ctx.mode == "set" then src = FDJ.Paint(C.dim, "Source not known yet") end
-    row.sub:SetText(kindText .. (src and ((kindText ~= "" and "      " or "") .. src) or ""))
-    row.srcList = src and ctx.mode ~= "found" and true or nil
-    if used.from then row.from.text:SetText(hit.from or "") end
+    if ctx.view then
+        row.srcList = nil
+        local level = loc and loc ~= "" and not Loot.tokens[id] and ilvl
+        Loot.Row(row, ctx, used, nameRoom, slot, kind, level, up, sec.odds and sec.odds[id])
+    else
+        -- the tick or the upgrade, never both: 6 after the name, on its line
+        row.up:SetText(up and ("+" .. up) or "")
+        local extra = have and 18 or (up and (6 + math.ceil(row.up:GetStringWidth() or 0)) or 0)
+        local nameW = math.max(60, nameRoom - extra)
+        row.name:SetWidth(nameW)
+        row.sub:SetWidth(math.max(60, nameRoom))
+        local nw = math.min(math.ceil(row.name:GetStringWidth() or 0), nameW)
+        row.tick:ClearAllPoints()
+        row.tick:SetPoint("LEFT", row.name, "LEFT", nw + 6, 0)
+        row.tick:SetShown(have and shown ~= nil)
+        row.up:ClearAllPoints()
+        row.up:SetPoint("BOTTOMLEFT", row.name, "BOTTOMLEFT", nw + 6, 1)
+        row.up:SetShown(up ~= nil)
+        local kindText = slot and kind and (slot .. FDJ.Paint(C.dim, "  ·  ") .. kind) or slot or kind or ""
+        -- where it comes from, when that isn't the page you're on
+        local src = (ctx.mode == "set" or ctx.mode == "found") and sourceText(id, sec, ctx.place) or nil
+        if not src and ctx.mode == "set" then src = FDJ.Paint(C.dim, "Source not known yet") end
+        row.sub:SetText(kindText .. (src and ((kindText ~= "" and "      " or "") .. src) or ""))
+        row.srcList = src and ctx.mode ~= "found" and true or nil
+    end
+    if used.from then
+        local from = hit.from or ""
+        if hit.list and (hit.list.raid or hit.list.dungeon or hit.list.world) and hit.sec.title then
+            from = FDJ.Paint(C.text, hit.sec.title) .. "\n" .. hit.list.name
+        end
+        row.from.text:SetText(from)
+    end
+    if not ctx.view then
+        row.name:SetWordWrap(true)
+        row.sub:SetWordWrap(true)
+        local h = math.max(13, math.ceil(row.name:GetStringHeight() or 0))
+        local detail = math.ceil(row.sub:GetStringHeight() or 0)
+        local tall = math.max(TROW_H, h + detail + 12, used.from and math.ceil(row.from.text:GetStringHeight() or 0) + 10 or 0)
+        row.name:ClearAllPoints()
+        row.name:SetPoint("TOPLEFT", row.icon, "RIGHT", 10, math.floor((h + detail + 2) / 2))
+        row.sub:ClearAllPoints()
+        row.sub:SetPoint("TOPLEFT", row.name, "BOTTOMLEFT", 0, -2)
+        row:SetHeight(tall)
+        if used.from then row.from:SetHeight(tall) end
+    end
     for _, b in ipairs(row.costs) do b:Hide() end
     row.chance:Hide()
     row.chanceBack:Hide()
@@ -2453,16 +2786,16 @@ local function paintRow(row, hit, ctx, i)
     if mode == "found" then mode = odds and "drops" or (hit.list.vendors and "vendor" or "set") end
     if mode == "drops" and used.value then
         if odds then
-            row.value:SetText(FDJ.Paint(odds >= 15 and C.white or C.text, ("%s%%"):format(odds)))
+            row.value:SetText(FDJ.Paint(odds >= 15 and C.white or C.text, FDJ.DropPercent(odds) .. "%"))
             local u = used.value
             row.chanceBack:ClearAllPoints()
             row.chanceBack:SetPoint("RIGHT", row, "RIGHT", u.x - 50, 0)
-            row.chanceBack:Show()
+            row.chanceBack:SetShown(u.w >= 128)
             row.chance:ClearAllPoints()
             row.chance:SetPoint("LEFT", row.chanceBack, "LEFT", 0, 0)
             row.chance:SetWidth(math.max(2, CHANCE_W * math.min(1, odds / 100)))
             row.chance:SetColorTexture(C.accent[1], C.accent[2], C.accent[3], odds >= 15 and 1 or 0.7)
-            row.chance:Show()
+            row.chance:SetShown(u.w >= 128)
         else
             row.value:SetText(FDJ.Paint(C.dim, "—"))
         end
@@ -2531,6 +2864,8 @@ end
 -- a group's picture: the boss's face, a standing's pip, the list's own, or its first item
 local function paintGroupHead(h, g, st)
     local sec = g.sec
+    if h.jump then h.jump:Hide() end
+    if not h.side then h.meta:SetPoint("RIGHT", -12, 0) end
     h.icon:Hide()
     h.face:Hide()
     h.ring:Hide()
@@ -2574,6 +2909,248 @@ local function slotMenu(btn)
     Kit.Menu(btn, items, 140)
 end
 
+-- The icon sheet leaves room for one pinned item. Its contents scroll
+-- independently, including long effects, enchantments and set bonuses.
+function Loot.Inspector(t)
+    local p = CreateFrame("Frame", nil, t)
+    p:SetPoint("TOPRIGHT", 0, -40)
+    p:SetPoint("BOTTOMRIGHT")
+    Kit.Fill(p, C.panel, 0.72)
+    Kit.Edge(p, C.borderDim)
+    local wash = Kit.Gradient(p, "HORIZONTAL", C.accent, 0.10, 0, "BACKGROUND", 1)
+    wash:SetPoint("TOPLEFT", 1, -1)
+    wash:SetPoint("TOPRIGHT", -1, -1)
+    wash:SetPoint("BOTTOMLEFT", 1, 1)
+    p.scroll = Kit.Scroller(p)
+    p.scroll:SetPoint("TOPLEFT", 14, -13)
+    p.scroll:SetPoint("BOTTOMRIGHT", -4, 48)
+    local inner = p.scroll.content
+    p.icon = Kit.ItemIcon(inner, 42)
+    p.icon:SetPoint("TOPLEFT", 0, -1)
+    p.name = Kit.Text(inner, 15, C.white)
+    p.name:SetPoint("TOPLEFT", 52, -1)
+    p.name:SetWordWrap(true)
+    p.meta = Kit.Text(inner, "tiny", C.muted)
+    p.meta:SetPoint("TOPLEFT", p.name, "BOTTOMLEFT", 0, -4)
+    p.meta:SetWordWrap(true)
+    p.lines = Kit.Pool(function()
+        local f = Kit.Text(inner, "small", C.text)
+        f:SetWordWrap(true)
+        return f
+    end)
+    p.rule = inner:CreateTexture(nil, "BORDER")
+    Addon.UIKit.PixelLine(p.rule, false)
+    Kit.Paint(p.rule, C.borderDim)
+    p.wish = Kit.Button(p, "Add to wishlist", 136, 27, function()
+        if p.id and FDJ.Runs and FDJ.Runs.ToggleWish then FDJ.Runs.ToggleWish(p.id) end
+    end)
+    p.wish:SetPoint("BOTTOMLEFT", 12, 11)
+    p.preview = Kit.Button(p, "Preview", 90, 27, function()
+        if p.id then FDJ.PreviewItem(p.id) end
+    end)
+    p.preview:SetPoint("BOTTOMRIGHT", -12, 11)
+    return p
+end
+
+function Loot.Inspect(t, cell)
+    local p = t.inspector
+    if not p or not p:IsShown() or not cell then return end
+    if p.cell and p.cell ~= cell then p.cell.glow:Hide() end
+    p.cell = cell
+    cell.glow:Show()
+    local id = cell.itemID
+    if id ~= p.id then p.scroll:To(0) end
+    p.id = id
+    local width = math.max(120, p:GetWidth() - 30)
+    p.scroll.content:SetWidth(width)
+    p.lines:Reset()
+    local name, _, q, level, _, _, kind, _, loc = C_Item.GetItemInfo(id)
+    local _, _, sub, loc2, tex, cid, family = instant(id)
+    loc = loc or loc2
+    local qc = Loot.Icon(p.icon, id, tex, q)
+    local tone = qc and { qc.r, qc.g, qc.b } or C.white
+    p.name:SetWidth(width - 52)
+    p.name:SetTone(tone)
+    p.name:SetText(name or (Codex.Names and Codex.Names[id]) or "")
+    p.meta:SetWidth(width - 52)
+    local slot, typ = Loot.Details(id, loc, kind or sub, cid, family)
+    local parts = {}
+    local token = Loot.tokens[id]
+    if level and INV_SLOTS[loc] and not token then parts[#parts + 1] = "Item level " .. level end
+    if slot then parts[#parts + 1] = slot end
+    if token and typ then parts[#parts + 1] = typ end
+    p.meta:SetText(table.concat(parts, "   ·   "))
+    local y = math.max(44, math.ceil(p.name:GetStringHeight() + p.meta:GetStringHeight()) + 6) + 12
+    p.rule:SetPoint("TOPLEFT", 0, -y)
+    p.rule:SetWidth(width)
+    y = y + 11
+    local function line(text, colour, gap)
+        local f = p.lines:Get()
+        f:SetPoint("TOPLEFT", 0, -y)
+        f:SetWidth(width)
+        f:SetTone(colour or C.text)
+        f:SetText(text)
+        y = y + math.ceil(f:GetStringHeight() or 0) + (gap or 4)
+    end
+    -- Use the client's actual item lines, including localised equip effects.
+    if name and C_TooltipInfo and C_TooltipInfo.GetItemByID and not InCombatLockdown() then
+        local ok, data = pcall(C_TooltipInfo.GetItemByID, id)
+        if ok and type(data) == "table" and data.lines then
+            for i = 2, #data.lines do
+                local l = data.lines[i]
+                local a, b, colour = l.leftText, l.rightText, l.leftColor
+                if type(a) == "string" and not secret(a) and a:find("%S") and
+                    a ~= ("Item Level " .. tostring(level)) and (a ~= slot or (type(b) == "string" and not secret(b) and b ~= "")) then
+                    if type(b) == "string" and not secret(b) and b ~= "" then a = a .. "    " .. b end
+                    local c
+                    if colour and not secret(colour.r) and not secret(colour.g) and not secret(colour.b) and colour.r then
+                        if colour.g > 0.9 and colour.r < 0.1 then c = C.good
+                        elseif colour.r < 1 or colour.g < 1 or colour.b < 1 then c = { colour.r, colour.g, colour.b } end
+                    end
+                    line(a, c)
+                end
+            end
+        end
+    elseif not name then
+        whenLoaded(id)
+    elseif InCombatLockdown() then
+        pendingPaint = true
+    end
+    if #p.lines.used == 0 and typ and not token then line(typ) end
+    local slots = not token and INV_SLOTS[loc]
+    local heading
+    if slots and GetInventoryItemLink then
+        for _, index in ipairs(slots) do
+            local link = GetInventoryItemLink("player", index)
+            if link and not secret(link) then
+                local label, _, quality, _, _, _, _, _, wornLoc = C_Item.GetItemInfo(link)
+                if label and (loc ~= "INVTYPE_WEAPON" or index ~= 17 or wornLoc == "INVTYPE_WEAPON" or wornLoc == "INVTYPE_WEAPONOFFHAND") then
+                    if not heading then
+                        y = y + 10
+                        line("Equipped", C.muted, 6)
+                        heading = true
+                    end
+                    local c = quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality]
+                    local lvl = wornLevel(index)
+                    local diff = level and lvl and level - lvl
+                    local delta = diff and diff ~= 0 and FDJ.Paint(diff > 0 and C.good or C.bad, ("  (%+d)"):format(diff)) or ""
+                    line((lvl and (lvl .. "   ") or "") .. label .. delta, c and { c.r, c.g, c.b })
+                end
+            end
+        end
+    end
+    p.scroll:SetContentHeight(y)
+    local wished = FDJ.Runs and FDJ.Runs.IsWished and FDJ.Runs.IsWished(id)
+    p.wish:SetShown(FDJ.Runs and FDJ.Runs.ToggleWish ~= nil or false)
+    p.wish:SetLabel(wished and "Remove from wishlist" or "Add to wishlist")
+    p.wish:SetWidth(p:GetWidth() - 116)
+    p.preview:SetShown(slots and FDJ.PreviewItem ~= nil or false)
+    p.preview:SetWidth(84)
+end
+
+-- The view selector lives with the instance, away from the filters on a boss.
+function Loot.Selector(banner)
+    local v = CreateFrame("Frame", nil, banner)
+    v:SetPoint("RIGHT", -12, 0)
+    Kit.Fill(v, C.content, 0.94)
+    Kit.Edge(v, C.border)
+    v.buttons = {}
+    local defs = {
+        { "compact", "Compact", "fc:icon-layout", "Item names and gear details in two columns." },
+        { "icons", "Icons", "gui-grid", "Browse by boss or item type. Hover an icon for details." },
+        { "list", "List", "qol-list", "Click a column to sort. Click again to reverse the order." },
+    }
+    function v:Select(key, silent)
+        if not silent then
+            rememberScroll()
+            saved().lootView = key
+            scrollTop()
+            Codex.Refresh()
+            return
+        end
+        self.value = key
+        for _, b in ipairs(self.buttons) do b:Paint() end
+    end
+    function v:Fit(w)
+        local small = w < self.full + 362
+        local x = 1
+        for _, b in ipairs(self.buttons) do
+            local width = small and 36 or b.full
+            b:SetWidth(width)
+            b:SetPoint("LEFT", x, 0)
+            b.caption:SetShown(not small)
+            b.mark:ClearAllPoints()
+            if small then b.mark:SetPoint("CENTER") else b.mark:SetPoint("LEFT", 13, 0) end
+            x = x + width
+        end
+        self:SetSize(x + 1, 30)
+    end
+    v.full = 2
+    for i, def in ipairs(defs) do
+        local b = FDJ.NewFrame("Button", nil, v)
+        b.key, b.title, b.hint = def[1], def[2], def[4]
+        b:SetHeight(28)
+        b.bg = Kit.Fill(b, C.accent, 0)
+        b.rule = Kit.Line(b, "BOTTOM", C.accent, 1, 0, 2)
+        if i > 1 then Kit.Line(b, "LEFT", C.borderDim, 0.85, 5) end
+        b.mark = b:CreateTexture(nil, "OVERLAY")
+        Kit.Crisp(b.mark, def[3], 15)
+        b.caption = Kit.Text(b, "small", C.text)
+        b.caption:SetText(def[2])
+        b.caption:SetPoint("LEFT", 35, 0)
+        b.full = math.ceil(b.caption:GetStringWidth() or 0) + 50
+        v.full = v.full + b.full
+        function b:Paint()
+            local on = v.value == self.key
+            Kit.Paint(self.bg, on and C.accent or C.white, on and 0.19 or (self.hot and 0.07 or 0))
+            self.rule:SetShown(on)
+            self.mark:SetVertexColor(RGB(on and C.accent or (self.hot and C.white or C.muted)))
+            self.caption:SetTone((on or self.hot) and C.white or C.muted)
+        end
+        b:SetScript("OnClick", function(self) v:Select(self.key) end)
+        b:SetScript("OnEnter", function(self)
+            self.hot = true
+            self:Paint()
+            Kit.Tip(self, self.title, self.hint)
+        end)
+        b:SetScript("OnLeave", function(self) self.hot = nil self:Paint() Kit.HideTip() end)
+        v.buttons[i] = b
+    end
+    v:Fit(900)
+    return v
+end
+
+function Loot.WishButton(parent)
+    local b = FDJ.NewFrame("Button", nil, parent)
+    b:SetSize(28, 24)
+    b.bg = Kit.Fill(b, C.field, 1)
+    Kit.Edge(b, C.borderDim)
+    b.mark = b:CreateTexture(nil, "OVERLAY")
+    setStar(b.mark, 14)
+    b.mark:SetPoint("CENTER")
+    function b:Paint()
+        local on = ui.wishOnly
+        local colour = (on or self.hot) and C.amber or C.muted
+        Kit.Paint(self.bg, on and C.amber or C.field, on and 0.13 or 1)
+        Kit.EdgeColor(self, (on or self.hot) and C.amber or C.borderDim)
+        if self.mark.atlas then self.mark:SetDesaturated(not on) end
+        self.mark:SetVertexColor(RGB(on and self.mark.atlas and C.white or colour))
+    end
+    b:SetScript("OnClick", function(self)
+        ui.wishOnly = not ui.wishOnly
+        ui.table.scroll:To(0)
+        Codex.Refresh()
+        Kit.HideTip()
+    end)
+    b:SetScript("OnEnter", function(self)
+        self.hot = true
+        self:Paint()
+        Kit.Tip(self, "Wishlist", ui.wishOnly and "Show all drops." or "Only show items on your wishlist.")
+    end)
+    b:SetScript("OnLeave", function(self) self.hot = nil self:Paint() Kit.HideTip() end)
+    return b
+end
+
 local function buildTable(parent)
     local t = CreateFrame("Frame", nil, parent)
     -- what you're looking at, and the filters
@@ -2601,12 +3178,8 @@ local function buildTable(parent)
     end)
     t.classes:SetSize(190, 24)
     t.classes:SetPoint("RIGHT", -8, 0)
-    t.view = Kit.Segmented(t.head, { { "compact", "Compact" }, { "list", "List" } }, function(key)
-        saved().compact = key == "compact"
-        Codex.Refresh()
-    end)
-    t.view:SetSize(150, 24)
-    t.view:SetPoint("RIGHT", -8, 0)
+    t.view = Loot.Selector(ui.banner)
+    t.wish = Loot.WishButton(t.head)
     t.bar = CreateFrame("Frame", nil, t.head)
     t.bar:SetSize(80, 3)
     Kit.Fill(t.bar, C.white, 0.08)
@@ -2675,7 +3248,6 @@ local function buildTable(parent)
         return b
     end
     t.cols.item = sortButton("name")
-    t.cols.item:SetPoint("LEFT", 72, 0)
     t.cols.item:SetWidth(120)
     t.cols.item.text:SetText("Item")
     t.cols.labels = {}
@@ -2751,6 +3323,20 @@ local function buildTable(parent)
     t.measure:Hide()
     t.rows = Kit.Pool(function() return makeRow(t.scroll.content) end)
     t.groups = Kit.Pool(function() return makeGroupHead(t.scroll.content) end)
+    t.categories = Kit.Pool(function()
+        local h = CreateFrame("Frame", nil, t.scroll.content)
+        h:SetHeight(24)
+        h.text = Kit.Text(h, 13, C.white)
+        h.text:SetPoint("LEFT", 10, 0)
+        h.count = Kit.Text(h, "tiny", C.muted)
+        h.count:SetPoint("LEFT", h.text, "RIGHT", 9, 0)
+        local rule = h:CreateTexture(nil, "ARTWORK")
+        rule:SetPoint("LEFT", h.count, "RIGHT", 12, 0)
+        rule:SetPoint("RIGHT", -10, 0)
+        Addon.UIKit.PixelLine(rule, false)
+        Kit.Paint(rule, C.borderDim, 0.9)
+        return h
+    end)
     t.cells = Kit.Pool(function() return Codex.MakeCell(t.scroll.content) end)
     t.blocks = Kit.Pool(function() return Codex.MakeBossBlock(t.scroll.content) end)
     t.scroll:HookScript("OnSizeChanged", function() FDJ.Debounce("codex-size", 0.05, function() if t:IsVisible() then Codex.Refresh() end end) end)
@@ -2763,12 +3349,17 @@ local function sortKey(hit, key)
     local id = hit.id
     if key == "name" then return (nameOf(id) or ""):lower() end
     if key == "slot" then
-        local _, _, _, loc = instant(id)
+        local loc = Loot.Slot(id)
         return SLOT_ORDER[loc] or 99
     end
     if key == "kind" then
-        local _, _, sub = instant(id)
-        return (sub or ""):lower()
+        local _, _, sub, loc, _, cid, family = instant(id)
+        return (Loot.Kind(id, loc, sub, cid, family) or ""):lower()
+    end
+    if key == "level" then
+        local _, _, _, lvl, _, _, _, _, loc = C_Item.GetItemInfo(id)
+        loc = loc or Loot.Slot(id)
+        return (loc and loc ~= "" and not Loot.tokens[id] and lvl) or 0
     end
     if key == "from" then return (hit.from or ""):lower() end
     local sec = hit.sec
@@ -2801,7 +3392,11 @@ local function keep(hit, only, seenName, counts, quiet)
     if dead[id] or Codex.IsGone(id) or not exists(id) then counts.gone = counts.gone + 1 return false end
     local name, loaded = nameOf(id)
     if not loaded and not quiet then whenLoaded(id) end
-    if (only and not (usableByMe(id) and Codex.ClassFits(id))) or not slotFits(id) then counts.filtered = counts.filtered + 1 return false end
+    if (only and not (usableByMe(id) and Codex.ClassFits(id))) or not slotFits(id) or
+        (ui.wishOnly and not FDJ.Runs.IsWished(id)) then
+        counts.filtered = counts.filtered + 1
+        return false
+    end
     if name then
         local sec = hit.sec
         local e = (sec.live and sec.live[id]) or (sec.info and sec.info[id])
@@ -2815,6 +3410,7 @@ end
 local function paintColumns(t, cols, mode)
     for _, l in ipairs(t.cols.labels) do l:Hide() end
     local s = saved().sort[mode]
+    t.cols.item:SetPoint("LEFT", mode == "drops" and 66 or 72, 0)
     local x = -24
     for i = #cols, 1, -1 do
         local c = cols[i]
@@ -2851,6 +3447,15 @@ end
 function Codex.MakeCell(parent)
     local c = Kit.ItemIcon(parent, 36)
     c:SetFrameLevel(parent:GetFrameLevel() + 3)
+    c.odds = Kit.Text(c, "tiny", C.muted, "CENTER")
+    c.odds:SetPoint("TOP", c, "BOTTOM", 0, -2)
+    c.glow = CreateFrame("Frame", nil, c)
+    c.glow:SetPoint("TOPLEFT", -2, 2)
+    c.glow:SetPoint("BOTTOMRIGHT", 2, -2)
+    Kit.Edge(c.glow, C.white)
+    local highlight = c:CreateTexture(nil, "HIGHLIGHT")
+    highlight:SetAllPoints(c.icon)
+    highlight:SetColorTexture(1, 1, 1, 0.13)
     c.tick = c:CreateTexture(nil, "OVERLAY")
     c.tick:SetSize(14, 14)
     c.tick:SetPoint("BOTTOMRIGHT", 3, -3)
@@ -2859,17 +3464,7 @@ function Codex.MakeCell(parent)
     c.star:SetPoint("TOPLEFT", -3, 3)
     setStar(c.star, 12)
     c:SetScript("OnEnter", function(self)
-        if not self.itemID then return end
-        local lines, go = nil, nil
-        if self.srcList then
-            lines = {}
-            for _, src in ipairs(Codex.SourcesOf(self.itemID)) do
-                lines[#lines + 1] = Codex.SourceLine(src)
-                if not go and src.list then go = src end
-            end
-        end
-        self.goTo = go
-        itemTip(self, self.itemID, lines, go)
+        if self.itemID then itemTip(self, self.itemID) end
     end)
     c:SetScript("OnLeave", function() Kit.HideTip() end)
     c:SetScript("OnClick", function(self, button)
@@ -2881,9 +3476,9 @@ function Codex.MakeCell(parent)
         end
         local _, link = C_Item.GetItemInfo(self.itemID)
         if link and IsModifiedClick() then HandleModifiedItemClick(link) return end
-        local go = self.goTo
-        if go and not IsModifiedClick() then
-            Codex.GoTo({ list = go.list, cat = go.cat, si = go.si, sec = go.sec, id = self.itemID })
+        if not IsModifiedClick() then
+            flashID, flashUntil = nil, nil
+            Loot.Inspect(ui.table, self)
         end
     end)
     return c
@@ -2919,88 +3514,195 @@ end
 
 function Codex.PaintCell(c, hit, size)
     c:SetSize(size, size)
-    if not C_Item.GetItemInfo(hit.id) then whenLoaded(hit.id) end
-    c:SetItem(hit.id)
-    c.goTo = nil
-    c.srcList = nil
     local _, _, _, _, tex = instant(hit.id)
-    if tex and not C_Item.GetItemIconByID(hit.id) then c.icon:SetTexture(tex) end
-    local quality = select(3, C_Item.GetItemInfo(hit.id)) or (Codex.Quality and Codex.Quality[hit.id])
-    local qc = quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality]
-    if qc then Kit.EdgeColor(c, { qc.r, qc.g, qc.b }, 0.9) end
+    local _, _, quality = C_Item.GetItemInfo(hit.id)
+    Loot.Icon(c, hit.id, tex, quality)
     c.tick:SetShown(owns(hit.id) and true or false)
     local wished = FDJ.Runs and FDJ.Runs.IsWished and FDJ.Runs.IsWished(hit.id)
     c.star:SetShown(wished and true or false)
     if not c.star.atlas then c.star:SetVertexColor(RGB(C.amber)) end
 end
 
-function Codex.PaintCompact(t, groups, width, mode, st)
-    local size, gap, pad = 30, 4, 10
-    local side = (#groups > 1 and width >= 520) and 220 or 0
-    local per = math.max(1, math.floor((width - side - pad * 2 + gap) / (size + gap)))
-    local y, any = 0, false
-    for _, g in ipairs(groups) do
-        local hits = sortHits(g.hits, mode)
-        if #hits > 0 then
-            any = true
-            local sec = g.sec
-            local named = sec and (g.title or sec.title) and #groups > 1
-            local lines = math.ceil(#hits / per)
-            local top = y
-            if named and side > 0 then
-                local h = t.blocks:Get()
-                h:SetPoint("TOPLEFT", 0, -y)
-                h:SetWidth(width)
-                h.text:SetWidth(side - 56 - 10)
-                paintGroupHead(h, g, st)
-                h.meta:SetText(#hits == 1 and "1 item" or (#hits .. " items"))
-                local need = 8 + math.ceil(h.text:GetStringHeight() or 16) + 3 + 12 + 8
-                local tall = math.max(52, need, pad + lines * (size + gap) - gap + pad)
-                h:SetHeight(tall)
-                for i, hit in ipairs(hits) do
-                    local c = t.cells:Get()
-                    local col, line = (i - 1) % per, math.floor((i - 1) / per)
-                    c:SetPoint("TOPLEFT", side + pad + col * (size + gap), -(top + pad + line * (size + gap)))
-                    Codex.PaintCell(c, hit, size)
-                end
-                y = y + tall + 6
-            else
-                if named then
-                    local h = t.groups:Get()
-                    h:SetPoint("TOPLEFT", 0, -y)
-                    h:SetWidth(width)
-                    paintGroupHead(h, g, st)
-                    h.meta:SetText(#hits == 1 and "1 item" or (#hits .. " items"))
-                    y = y + 34
-                end
-                y = y + 4
-                for i, hit in ipairs(hits) do
-                    local c = t.cells:Get()
-                    local col, line = (i - 1) % per, math.floor((i - 1) / per)
-                    c:SetPoint("TOPLEFT", pad + col * (size + gap), -(y + line * (size + gap)))
-                    Codex.PaintCell(c, hit, size)
-                end
-                y = y + lines * (size + gap) + 10
-            end
-        end
+-- All bosses is also a directory. Its headings are shortcuts into each encounter.
+function Loot.Link(h, si)
+    if not h.jump then
+        local b = FDJ.NewFrame("Button", nil, h)
+        h.jump = b
+        b:SetPoint("TOPLEFT")
+        b:SetPoint("BOTTOMLEFT")
+        b.hot = Kit.Fill(b, C.white, 0)
+        b.arrow = b:CreateTexture(nil, "OVERLAY")
+        Kit.Crisp(b.arrow, "fc:icon-chevron-right", 10)
+        b.arrow:SetPoint("RIGHT", -9, 0)
+        b.arrow:SetVertexColor(RGB(C.muted))
+        b:SetScript("OnClick", function(self) chooseSection(self.si) end)
+        b:SetScript("OnEnter", function(self)
+            Kit.Paint(self.hot, C.white, 0.055)
+            self.arrow:SetVertexColor(RGB(C.accent))
+        end)
+        b:SetScript("OnLeave", function(self)
+            Kit.Paint(self.hot, C.white, 0)
+            self.arrow:SetVertexColor(RGB(C.muted))
+        end)
     end
-    return y, any
+    h.jump.si = si
+    h.jump:SetWidth(h.side or h:GetWidth())
+    h.jump:Show()
+    if not h.side then h.meta:SetPoint("RIGHT", -30, 0) end
 end
 
-local flashID, flashUntil
+function Loot.Jump(t, y)
+    local key, id = viewKey(), flashID
+    C_Timer.After(0, function()
+        if ui.table == t and viewKey() == key and flashID == id then t.scroll:To(math.max(0, y - 48)) end
+    end)
+end
+
+-- A boss's icon sheet is divided by type. Keep the encounter order on All bosses.
+function Loot.Buckets(group)
+    local names = { "Weapons", "Armour", "Accessories", "Tier tokens", "Other" }
+    local groups = {}
+    for i, name in ipairs(names) do groups[i] = { category = name, hits = {} } end
+    for _, hit in ipairs(group.hits) do
+        local _, _, _, loc, _, class = instant(hit.id)
+        local n = SLOT_ORDER[loc]
+        local k = Loot.tokens[hit.id] and 4 or (n and n >= 10 and 3) or
+            ((class == 2 or loc == "INVTYPE_HOLDABLE" or loc == "INVTYPE_SHIELD") and 1) or
+            ((class == 4 or n) and 2) or 5
+        local hits = groups[k].hits
+        hits[#hits + 1] = hit
+    end
+    return groups
+end
+
+function Loot.Icons(t, groups, ctx, which)
+    local width = ctx.width
+    local single = which > 0 or #groups == 1
+    if single and #groups == 1 and #groups[1].hits > 0 then groups = Loot.Buckets(groups[1]) end
+    local panel = t.inspector and t.inspector:IsShown() and t.inspector
+    local size, gap, pad = single and 42 or 32, single and 10 or 6, 10
+    local chosen, first
+    local selected = ctx.flash or (panel and panel.id)
+    if panel then
+        size = math.max(36, math.min(44, math.floor((width - 84) / 9)))
+        gap = 8
+    end
+    local side = not single and width >= 580 and math.min(213, math.floor(width * 0.29)) or 0
+    local per = math.max(1, math.floor((width - side - pad * 2 + gap) / (size + gap)))
+    local y, count = 0, 0
+    for _, g in ipairs(groups) do
+        local hits = sortHits(g.hits, "drops")
+        if #hits > 0 then
+            local lines = math.ceil(#hits / per)
+            local cost = single and ctx.hasOdds and 15 or 0
+            local tall = 2 * pad + lines * (size + cost + gap) - gap
+            if g.category then
+                local h = t.categories:Get()
+                h:SetPoint("TOPLEFT", 0, -y)
+                h:SetWidth(width)
+                h.text:SetText(g.category)
+                h.count:SetText(#hits)
+                y = y + 24
+            elseif g.sec and (g.title or g.sec.title) then
+                local h = side > 0 and t.blocks:Get() or t.groups:Get()
+                h:SetPoint("TOPLEFT", 0, -y)
+                h:SetWidth(width)
+                h.side = side > 0 and side or nil
+                paintGroupHead(h, g, ctx.st)
+                h.meta:SetText(Loot.Count(#hits))
+                if not single then Loot.Link(h, hits[1].si) end
+                if side > 0 then
+                    h.text:SetWidth(side - 76)
+                    tall = math.max(tall, math.ceil(h.text:GetStringHeight() or 16) + 32)
+                    h:SetHeight(tall)
+                else
+                    y = y + 30
+                end
+            end
+            for i, hit in ipairs(hits) do
+                local c = t.cells:Get()
+                local col, line = (i - 1) % per, math.floor((i - 1) / per)
+                local at = y + pad + line * (size + cost + gap)
+                c:SetPoint("TOPLEFT", side + pad + col * (size + gap), -at)
+                Codex.PaintCell(c, hit, size)
+                local odds = hit.sec.odds and hit.sec.odds[hit.id]
+                c.odds:SetText(cost > 0 and odds and (FDJ.DropPercent(odds) .. "%") or "")
+                c.glow:SetShown(ctx.flash == hit.id)
+                if panel then
+                    first = first or c
+                    if selected == hit.id then chosen = c end
+                end
+                if ctx.flash == hit.id then Loot.Jump(t, at) ctx.flash = nil end
+            end
+            count = count + #hits
+            y = y + tall + 5
+        end
+    end
+    if panel then Loot.Inspect(t, chosen or first) end
+    return y, count > 0, count
+end
+
+-- Read down each column like a loot sheet. Both halves of each line share
+-- the taller row's height, so a wrapped label never disturbs the alignment.
+function Loot.Rows(t, groups, ctx, which)
+    local width, y, count = ctx.width, 0, 0
+    local pair = ctx.view == "compact" and width >= 558
+    local gap = 12
+    ctx.width = pair and math.floor((width - gap) / 2) or width
+    for _, g in ipairs(groups) do
+        local hits = sortHits(g.hits, ctx.mode)
+        if #hits > 0 then
+            if g.sec and (g.title or g.sec.title) and #groups > 1 then
+                local h = t.groups:Get()
+                h:SetPoint("TOPLEFT", 0, -y)
+                h:SetWidth(width)
+                h.meta:SetText(Loot.Count(#hits))
+                paintGroupHead(h, g, ctx.st)
+                if which == 0 then Loot.Link(h, hits[1].si) end
+                y = y + 32
+            end
+            local lines = pair and math.ceil(#hits / 2) or #hits
+            local start = #t.rows.used
+            for i, hit in ipairs(hits) do
+                local row = t.rows:Get()
+                paintRow(row, hit, ctx, (i - 1) % lines + 1)
+            end
+            for line = 1, lines do
+                local left = t.rows.used[start + line]
+                local right = t.rows.used[start + line + lines]
+                local h = math.max(left:GetHeight(), right and right:GetHeight() or 0)
+                left:SetPoint("TOPLEFT", 0, -y)
+                if right then
+                    right:SetPoint("TOPLEFT", ctx.width + gap, -y)
+                    left:SetHeight(h)
+                    right:SetHeight(h)
+                end
+                if ctx.flash and (ctx.flash == left.itemID or (right and ctx.flash == right.itemID)) then
+                    Loot.Jump(t, y)
+                    ctx.flash = nil
+                end
+                y = y + h
+            end
+            count = count + #hits
+            if #groups > 1 then y = y + 8 end
+        end
+    end
+    return y, count > 0, count
+end
+
 local function paintTable(list, sections, which, st)
     local t = ui.table
     t.setBits, t.placeBit, t.placeOnly = nil, nil, nil
     t.rows:Reset()
     t.groups:Reset()
     t.cells:Reset()
+    t.categories:Reset()
     t.blocks:Reset()
     local finding = list == nil
     local mode = finding and "found" or (list.vendors and "vendor" or (list.sets and "set" or "drops"))
     t.mode = mode
     local cols = COLUMNS[mode]
-    local width = math.max(300, t.scroll:GetWidth() - 12)
-    t.scroll.content:SetWidth(width)
+    local width = math.max(300, t:GetWidth() - 12)
     -- filters
     local only = false
     if not finding and not list.sets then
@@ -3012,19 +3714,20 @@ local function paintTable(list, sections, which, st)
     if t.filter.Select then t.filter:Select(only and "mine" or "all", true) end
     t.classes:SetShown(not finding and list.sets ~= nil)
     if t.classes.Select then t.classes:Select(allClasses and "all" or "mine", true) end
-    local viewOn = not finding and list.raid and which == 0 and true or false
-    local compact = viewOn and saved().compact ~= false
-    t.view:SetShown(viewOn)
-    if t.view.Select then t.view:Select(compact and "compact" or "list", true) end
-    for _, seg in ipairs({ t.filter, t.classes }) do
-        seg:ClearAllPoints()
-        if viewOn then seg:SetPoint("RIGHT", t.view, "LEFT", -8, 0) else seg:SetPoint("RIGHT", -8, 0) end
-    end
+    local viewOn = mode == "drops"
+    local view = Loot.Mode(list, which)
+    t.lootView = view
+    local compact = viewOn and view ~= "list"
+    if viewOn then t.view:Select(view, true) end
     t.slot:SetShown(not (list and list.sets))
     t.slot:ClearAllPoints()
     if t.filter:IsShown() then t.slot:SetPoint("RIGHT", t.filter, "LEFT", -8, 0)
-    elseif viewOn then t.slot:SetPoint("RIGHT", t.view, "LEFT", -8, 0)
     else t.slot:SetPoint("RIGHT", -8, 0) end
+    t.wish:SetShown(viewOn and FDJ.Runs and FDJ.Runs.IsWished ~= nil or false)
+    if t.wish:IsShown() then
+        t.wish:SetPoint("RIGHT", t.slot, "LEFT", -8, 0)
+        t.wish:Paint()
+    end
     local slotName = "All slots"
     for _, s in ipairs(SLOT_FILTER) do if s[1] == slotFilter then slotName = s[2] end end
     t.slot:SetLabel(slotName)
@@ -3036,10 +3739,12 @@ local function paintTable(list, sections, which, st)
         title = search ~= "" and "Results" or "Your wishlist"
     elseif sec then
         title = sec.title or list.name
-        if sec.face or sec.trash then
-            info = sec.lv and ("Level %d"):format(sec.lv) or (sec.trash and (list.raid and "Anything in the raid" or "Anything in the dungeon"))
-            if list.dungeon and sec.face then
-                for _, boss in ipairs(list.dungeon.bosses or {}) do if boss.n == sec.title then t.journalBoss = { list.dungeon, boss } end end
+        if viewOn then
+            local d = list.dungeon or list.encounter
+            if d and FDJ.Journal and FDJ.Journal.Open then
+                for _, boss in ipairs(d.bosses or {}) do
+                    if boss.n == sec.title then t.journalBoss = { d, boss } break end
+                end
             end
         elseif sec.set then
             local si = readSet(sec.set)
@@ -3081,6 +3786,10 @@ local function paintTable(list, sections, which, st)
     else
         title = (list.dungeon or list.raid) and "All bosses" or "Everything"
     end
+    t.title:SetWidth(0)
+    t.title:SetWordWrap(false)
+    t.info:SetWidth(0)
+    if viewOn then info = Loot.Count(0) end
     t.title:SetText(title or "")
     t.info:SetText(info or "")
     local hasBar = t.progress ~= nil
@@ -3098,15 +3807,17 @@ local function paintTable(list, sections, which, st)
     if t.slot:IsShown() then taken = taken + (t.slot:GetWidth() or 110) + 8 end
     if t.filter:IsShown() then taken = taken + (t.filter:GetWidth() or 200) + 8 end
     if t.classes:IsShown() then taken = taken + (t.classes:GetWidth() or 190) + 8 end
-    if viewOn then taken = taken + (t.view:GetWidth() or 150) + 8 end
+    if t.wish:IsShown() then taken = taken + 36 end
     local room = width + 12 - 8 - taken - 12
     local boss = t.journalBoss ~= nil
     local jw = boss and (16 + (t.journal:GetWidth() or 110)) or 0
     local lw = boss and (8 + (t.link:GetWidth() or 80)) or 0
     local bw = hasBar and 92 or 0
-    local titleW = math.min(math.ceil(t.title:GetStringWidth() or 0) + 2, math.max(80, room * 0.6))
+    local titleW = math.ceil(t.title:GetStringWidth() or 0) + 2
+    if not viewOn then titleW = math.min(titleW, math.max(80, room * 0.6)) end
     if t.setBits then t.info:SetWidth(2000) end
     local infoW = (info and info ~= "") and (math.ceil(t.info:GetStringWidth() or 0) + 2) or 0
+    if viewOn then infoW = infoW + 20 end
     -- short of room, the link button goes first, then the line is cut, then the journal button goes
     local showLink = boss and titleW + (infoW > 0 and 14 + infoW or 0) + jw + lw <= room
     if not showLink then lw = 0 end
@@ -3128,6 +3839,8 @@ local function paintTable(list, sections, which, st)
     elseif titleW + jw > room then
         showJournal, jw = false, 0
     end
+    if viewOn and infoW < (t.info:GetStringWidth() or 0) + 20 then infoW = 0 end
+    t.title:SetWordWrap(viewOn)
     t.info:SetShown(infoW > 0)
     t.title:SetWidth(math.max(1, math.min(titleW, room)))
     t.info:SetWidth(math.max(1, infoW))
@@ -3155,23 +3868,70 @@ local function paintTable(list, sections, which, st)
     t.scroll:ClearAllPoints()
     t.cols:SetShown(not compact)
     t.scroll:SetPoint("TOPLEFT", 0, compact and (noticeText and -72 or -40) or (noticeText and -100 or -68))
-    t.scroll:SetPoint("BOTTOMRIGHT", 0, 0)
+    local inspect = view == "icons" and width >= 635 and
+        (which > 0 or #sections == 1) and not (sec and sec.sub)
+    local aside = inspect and math.min(308, math.max(270, math.floor(width * 0.38))) or 0
+    t.scroll:SetPoint("BOTTOMRIGHT", -aside, 0)
+    width = width - aside
+    t.scroll.content:SetWidth(width)
+    if inspect and not t.inspector then t.inspector = Loot.Inspector(t) end
+    if t.inspector then
+        t.inspector:SetShown(inspect and true or false)
+        if inspect then t.inspector:SetWidth(aside - 6) end
+    end
     -- the rows
     local maxOdds = 0
     local groups = {}
     local counts = { gone = 0, filtered = 0 }
     if finding then
         local hits, seen = {}, {}
-        for _, h in ipairs(buildIndex()) do
-            local ok
-            if search ~= "" then
-                local n, loaded = searchName(h.id)
-                if not loaded then feed(h.id) end
-                ok = n and n:find(search, 1, true)
-            else
-                ok = FDJ.Runs and FDJ.Runs.IsWished and FDJ.Runs.IsWished(h.id)
+        if search ~= "" then
+            -- The index is in section order. Check the source once per boss, then
+            -- match any remaining words against each item ("Hyjal maul", either order).
+            local words, need, extra = {}, {}, {}
+            for word in search:gmatch("%S+") do words[#words + 1] = word end
+            local last, matched
+            local function sourceMatch(h, name)
+                if not (h.list.dungeon or h.list.raid or h.list.world) then return false end
+                if last ~= h.sec then
+                    last, matched = h.sec, false
+                    wipe(need)
+                    local from = h.from:lower()
+                    local d = h.list.dungeon
+                    if d and d.short then from = from .. " " .. d.short:lower() end
+                    if d and d.key == "brd" then from = from .. " brd" end
+                    if from:find("'", 1, true) then from = from .. " " .. from:gsub("'", "") end
+                    for _, word in ipairs(words) do
+                        if not from:find(word, 1, true) then
+                            need[#need + 1] = word
+                        elseif #word > 1 and word ~= "of" and word ~= "the" and word ~= "and" then
+                            matched = true
+                        end
+                    end
+                end
+                if not matched then return false end
+                for _, word in ipairs(need) do
+                    if not name or not name:find(word, 1, true) then return false end
+                end
+                return true
             end
-            if ok and keep(h, false, seen, counts, true) then hits[#hits + 1] = h end
+            -- Keep item name matches ahead of source matches under the result cap.
+            for _, h in ipairs(buildIndex()) do
+                local name, loaded = searchName(h.id)
+                if not loaded then feed(h.id) end
+                local direct = name and name:find(search, 1, true)
+                if (direct or sourceMatch(h, name)) and keep(h, false, seen, counts, true) then
+                    local out = direct and hits or extra
+                    out[#out + 1] = h
+                end
+            end
+            for _, h in ipairs(extra) do hits[#hits + 1] = h end
+        else
+            for _, h in ipairs(buildIndex()) do
+                if FDJ.Runs and FDJ.Runs.IsWished and FDJ.Runs.IsWished(h.id) and keep(h, false, seen, counts, true) then
+                    hits[#hits + 1] = h
+                end
+            end
         end
         if search == "" then
             -- the wishlist, a group per dungeon or vendor
@@ -3230,6 +3990,21 @@ local function paintTable(list, sections, which, st)
             cols = { { "need", math.max(70, math.min(cap, math.ceil(widest) + 4)), "Needs" }, COLUMNS.vendor[2] }
         end
     end
+    if viewOn then
+        cols = Loot.Columns(width, view, maxOdds)
+    elseif finding then
+        local chance, price
+        for _, g in ipairs(groups) do
+            for _, h in ipairs(g.hits) do
+                if h.sec.odds and h.sec.odds[h.id] then chance = true end
+                if h.list.vendors then price = true end
+            end
+        end
+        cols = { { "from", math.min(330, math.floor(width * 0.34)), "Source" } }
+        if chance or price then
+            cols[2] = { "value", price and 170 or 138, price and (chance and "Chance or price" or "Price") or "Chance" }
+        end
+    end
     paintColumns(t, cols, mode)
     local ctx = { mode = mode, cols = cols, width = width, st = st, maxOdds = maxOdds > 0 and maxOdds or 100, search = search ~= "" and search or nil,
         flash = flashUntil and GetTime() < flashUntil and flashID or nil }
@@ -3237,8 +4012,12 @@ local function paintTable(list, sections, which, st)
     if mode == "set" and sections[which] and sections[which].set then ctx.place = t.placeOnly end
     t.setBits, t.placeBit, t.placeOnly = nil, nil, nil
     local y, any, shownCount = 0, false, 0
-    if compact then
-        y, any = Codex.PaintCompact(t, groups, width, mode, st)
+    if viewOn then
+        ctx.view, ctx.hasOdds = view, maxOdds > 0
+        local draw = view == "icons" and Loot.Icons or Loot.Rows
+        y, any, shownCount = draw(t, groups, ctx, which)
+        if inspect and not any then t.inspector:Hide() end
+        t.info:SetText(Loot.Count(shownCount))
         groups = {}
     end
     for _, g in ipairs(groups) do
@@ -3264,7 +4043,7 @@ local function paintTable(list, sections, which, st)
                     local at = y
                     C_Timer.After(0, function() t.scroll:To(math.max(0, at - 60)) end)
                 end
-                y = y + TROW_H
+                y = y + row:GetHeight()
                 shownCount = shownCount + 1
             end
             y = y + 8
@@ -3323,6 +4102,7 @@ local function paintTable(list, sections, which, st)
         t.emptyIcon:SetTexture(catIcon(finding and (search ~= "" and "dungeons" or "wish") or catKey))
         if search ~= "" then t.empty:SetText(("No items match \"%s\"."):format(search))
         elseif finding then t.empty:SetText("Nothing on your wishlist yet.")
+        elseif ui.wishOnly and counts.filtered > 0 then t.empty:SetText("No wishlist items match these filters.")
         elseif counts.filtered > 0 then t.empty:SetText("Nothing here fits your filters.")
         elseif list and list.template then t.empty:SetText("Loot not known yet.")
         else t.empty:SetText("Nothing here yet.") end
@@ -3332,7 +4112,8 @@ local function paintTable(list, sections, which, st)
     if finding and shownCount >= 100 then note[#note + 1] = "Showing the first 100" end
     if counts.filtered > 0 then note[#note + 1] = ("%d hidden by filters"):format(counts.filtered) end
     if mode == "drops" and shownCount > 0 then
-        note.dropSource = maxOdds > 0 and "Drop chances from Wowhead" or "Drop chances unavailable"
+        note.dropSource = maxOdds > 0 and (view ~= "icons" or which > 0) and "Drop chances from Wowhead" or nil
+        if view ~= "icons" then note[#note + 1] = FDJ.Paint(C.good, "+") .. " Item level difference" end
     end
     return note
 end
@@ -3357,7 +4138,10 @@ local function paintRail(list, sections, which, st)
         b:SetPoint("RIGHT", r.content, "RIGHT", 0, 0)
         paintRailButton(b, sec, index, which == index, (list.dungeon or list.raid) and "All bosses" or "Everything", list, st)
         if which == index then chosenY = y end
-        y = y + rowH + 1
+        if list.raid or list.dungeon or list.world then
+            b:SetHeight(math.max(rowH, math.ceil(b.label:GetStringHeight() or 0) + 8))
+        end
+        y = y + b:GetHeight() + 1
         -- room for the line under the first row
         if not sec then y = y + 8 end
     end
@@ -3413,12 +4197,30 @@ local function paintAll()
     local finding = search ~= "" or catKey == "wish"
     local list = not finding and current or nil
     local lists = list and visibleLists(catOf(catKey)) or {}
+    local loot = Loot.Mode(list, 0) ~= nil
+    if ui.lootList ~= list then ui.wishOnly = nil ui.lootList = list end
+    ui.table.view:SetShown(loot)
+    ui.banner.tint:SetShown(loot)
+    ui.banner:SetHeight(loot and 54 or BANNER_H)
+    if loot then ui.table.view:Fit(ui.banner:GetWidth()) end
     local st = paintBanner(list)
     local sections = list and sectionsOf(list) or {}
     local which = 0
     if list then
         which = saved().sec[list.key]
-        if list.sets and type(which) == "string" then
+        -- Older raid selections were numbered as trash, bosses, then special
+        -- drops. Store the title so a newly identified drop cannot shift them.
+        if list.encounter and type(which) == "number" and which > 0 then
+            local raid, old = list.encounter, {}
+            if raid.trashBoss then old[#old + 1] = "Trash" end
+            for _, boss in ipairs(raid.bosses) do old[#old + 1] = boss.n end
+            if raid.unknownBoss then old[#old + 1] = raid.unknownBoss.n end
+            if raid.pendingLoot then old[#old + 1] = raid.pendingLoot.n end
+            for _, r in ipairs(raid.rewards or {}) do old[#old + 1] = r.title end
+            which = old[which]
+            saved().sec[list.key] = which
+        end
+        if (list.sets or list.encounter) and type(which) == "string" then
             local found
             for i, sec in ipairs(sections) do if sec.title == which then found = i end end
             which = found
@@ -3435,16 +4237,21 @@ local function paintAll()
     ui.rail:SetPoint("BOTTOMRIGHT", ui.side, "BOTTOMRIGHT", 0, 0)
     ui.rail:SetShown(railOn and true or false)
     local sideOn = railOn
+    local sideWidth = loot and math.min(244, math.max(190, math.floor(ui.body:GetWidth() * 0.236))) or RAIL_W
+    ui.side:SetWidth(sideWidth)
     ui.side:SetShown(sideOn and true or false)
     ui.table:ClearAllPoints()
-    ui.table:SetPoint("TOPLEFT", ui.body, "TOPLEFT", sideOn and (RAIL_W + 14) or 0, 0)
+    ui.table:SetPoint("TOPLEFT", ui.body, "TOPLEFT", sideOn and (sideWidth + 14) or 0, 0)
     ui.table:SetPoint("BOTTOMRIGHT", ui.body, "BOTTOMRIGHT", 0, 0)
     ui.which = which
     if railOn then paintRail(list, sections, which, st) end
     if ui.restore then
         ui.restore = nil
-        local at = scrolls[viewKey()]
-        if at and at > 0 and not finding then C_Timer.After(0, function() ui.table.scroll:To(at) end) end
+        local key = viewKey()
+        local at = scrolls[key]
+        if at and at > 0 and not finding then
+            C_Timer.After(0, function() if key == viewKey() then ui.table.scroll:To(at) end end)
+        end
     end
     local bits = paintTable(list, sections, which, st)
     -- footer: where the numbers come from, and what you have to spend
@@ -3488,6 +4295,7 @@ end
 
 -- clear the filters on this list
 function Codex.ShowEverything()
+    ui.wishOnly = nil
     slotFilter = nil
     if current then saved().usable[current.key] = false end
     Codex.Refresh()
@@ -3496,11 +4304,16 @@ end
 -- from a search or the wishlist: open the list an item comes from, on its section
 function Codex.GoTo(hit)
     if not (hit and hit.list) then return end
+    if search ~= "" or catKey == "wish" then
+        ui.back = { text = ui.tabs.box:GetText(), query = search, wish = search == "",
+            offset = ui.table.scroll:GetVerticalScroll() or 0, slot = slotFilter }
+    end
     ui.tabs.box:SetText("")
     search = ""
     catKey = hit.cat or catKey
     store().cat = catKey
     current = hit.list
+    ui.wishOnly = nil
     local s = store()
     s.last = s.last or {}
     s.last[catKey] = hit.list.key
@@ -3508,11 +4321,11 @@ function Codex.GoTo(hit)
     for i, sec in ipairs(sectionsOf(hit.list)) do
         if sec.title == hit.sec.title then si = i break end
     end
-    saved().sec[hit.list.key] = si
+    saved().sec[hit.list.key] = hit.list.encounter and si > 0 and hit.sec.title or si
     slotFilter = nil
     if not (usableByMe(hit.id) and Codex.ClassFits(hit.id)) then saved().usable[hit.list.key] = false end
-    flashID, flashUntil = hit.id, GetTime() + 1.2
     scrollTop()
+    flashID, flashUntil = hit.id, GetTime() + 1.2
     ui.restore = nil
     Codex.Refresh()
     C_Timer.After(1.3, function() Codex.Refresh() end)

@@ -822,7 +822,9 @@ function Kit.Scroller(parent)
             if free > 0 then s:To(startScroll + (startY - y) / scale * s:Range() / free) end
         end)
     end)
-    thumb:SetScript("OnMouseUp", function() thumb:SetScript("OnUpdate", nil) end)
+    local function stopDrag() thumb:SetScript("OnUpdate", nil) end
+    thumb:SetScript("OnMouseUp", stopDrag)
+    thumb:HookScript("OnHide", stopDrag)
     return s
 end
 

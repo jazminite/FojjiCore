@@ -74,23 +74,25 @@ local POWER = {
     [5] = { "Spring boots", GREEN, 4, 0 },
     [6] = { "Wings", BLUE },
 }
-local CAUSE = { caught = "Caught!", wagon = "Flattened!", high = "Mind your head!", full = "Wiped out!", trip = "Tripped!", side = "Knocked over!", orc = "Run down by an orc!" }
+local CAUSE = { wagon = "Cart collision", high = "Overhead barrier", full = "Blocked lane", trip = "Low barrier" }
+local LESSON = {
+    wagon = "Take the ramp or change lanes.",
+    high = "Roll under the gold arrow.",
+    full = "Change lanes at a red cross.",
+    trip = "Jump at the blue arrow.",
+}
+local SIGNS = {
+    low = Games.Media .. "kr-sign-jump", high = Games.Media .. "kr-sign-roll",
+    full = Games.Media .. "kr-sign-dodge",
+}
 
 -- The people in the street are the game's own models (creature display ids, from Wowhead's
 -- Classic pages): how tall each stands at full size, and which way it faces as it goes.
 local ACTOR = {
-    orc = { id = 4259, h = 150, w = 120, face = 0 },
     murloc = { id = 441, h = 74, w = 74, face = math.pi },
     chicken = { id = 304, h = 40, w = 46, face = 0 },
     kobold = { id = 365, h = 82, w = 70, face = math.pi },
 }
-local EVENT = {
-    orcs = { "Orc ambush!", { 1.00, 0.36, 0.28 } },
-    murlocs = { "Murlocs!", { 0.40, 0.86, 0.70 } },
-    chickens = { "Chickens!", { 1.00, 0.92, 0.60 } },
-    kobold = { "Kobold!", { 1.00, 0.74, 0.36 } },
-}
-
 local board = Games.Scores.Make("KR", "runner", {
     max = 50000000,
     note = "Points for distance and coins, multiplied in every new stage.",
@@ -135,7 +137,7 @@ end
 local function coinSound(now)
     if now - V.coinAt < 0.11 then return end
     V.coinAt, V.coinN = now, V.coinN + 1
-    soft(V.coinN % 2 == 0 and "da-pop" or "sk-count")
+    soft(V.coinN % 2 == 0 and "sk-mark" or "arc-click")
 end
 
 -- ---------------------------------------------------------------- little effects
@@ -148,7 +150,7 @@ end
 
 -- kind 1 = sparkle (glows), 2 = puff of dust, 3 = splinter, 5 = ring, 6 = a coin, 7 = a streak of wind
 local function emit(kind, x, y, vx, vy, life, size, grow, r, g, b, a, grav)
-    if not win then return end
+    if not win or not Games.Motion() then return end
     local p = V.parts[V.partNext]
     V.partNext = V.partNext % PARTS + 1
     local t = p.t
@@ -178,6 +180,7 @@ local function emit(kind, x, y, vx, vy, life, size, grow, r, g, b, a, grav)
     t:Show()
 end
 local function shake(t, amp)
+    if not Games.Motion() then return end
     if t > V.shakeT then V.shakeT = t end
     if amp > V.shakeAmp then V.shakeAmp = amp end
 end
@@ -225,11 +228,11 @@ local function showBanner(text, color, seconds)
     b.chip:SetEdge(color[1], color[2], color[3], 1)
     b.chip:SetAlpha(1)
     b.chip:Show()
-    Games.Pop(b.chip, 1.12, 0.25)
+    if Games.Motion() then Games.Pop(b.chip, 1.12, 0.25) end
 end
 local function flash(r, g, b)
     local fl = V.flash
-    if not (fl and fl.anim) then return end
+    if not (Games.Motion() and fl and fl.anim) then return end
     fl:SetColorTexture(r, g, b, 1)
     if fl.anim:IsPlaying() then fl.anim:Stop() end
     fl.anim:Play()
@@ -255,7 +258,7 @@ local function paintHud()
     hud:Set("coins", Games.Commas(g.coins), GOLD)
     hud:Set("dist", Games.Commas(g.metres) .. " m")
     local best = board:Best()
-    if g.state == "play" and best and g.score > best then best = g.score end
+    if not g.practice and g.state == "play" and best and g.score > best then best = g.score end
     hud:Set("best", best and Games.Commas(best) or "–")
     if g.state == "play" then
         if V.coinsShown ~= g.coins and g.time - V.popAt > 0.3 then
@@ -263,7 +266,7 @@ local function paintHud()
             hud:Pop("coins")
         end
         local old = board:Best()
-        if old and g.score > old and not V.bestSaid then
+        if not g.practice and old and g.score > old and not V.bestSaid then
             V.bestSaid = true
             hud:Pop("best")
             if V.banner.life <= 0 then showBanner("New best", GOLD, 1.6) end
@@ -271,7 +274,10 @@ local function paintHud()
     end
     V.coinsShown = g.coins
     if V.multShown ~= g.mult then
-        if g.mult > V.multShown and V.multShown > 0 then Games.Pop(V.mult, 1.3, 0.22) end
+        if g.mult > V.multShown and V.multShown > 0 then
+            Games.Pop(V.mult, 1.15, 0.18)
+            Games.Glint(V.mult, "gold", 40, true)
+        end
         V.multShown = g.mult
         V.mult.text:SetText("x" .. g.mult)
     end
@@ -302,7 +308,24 @@ local function onEvent(what, a, b, c)
         floatText("+" .. Games.Commas(b), x, y + 128, GOLD)
         emit(5, x, y + 50, 0, 0, 0.36, 30, 190, GOLD[1], GOLD[2], GOLD[3], 0.8, 0)
         burst(x, y + 56, 8, 210, GOLD, 15)
-        if V.streak then Games.Pop(V.streak, 1.3, 0.2) end
+        if V.streak and Games.Motion() then Games.Pop(V.streak, 1.3, 0.2) end
+    elseif what == "gem" then
+        soft("sk-good")
+        burst(x, y + 46, 6, 150, BLUE, 12)
+        Games.Glint(V.guard.gems[a], "sky", 26)
+    elseif what == "shield" then
+        soft("sk-perfect")
+        Games.Glint(V.guard, "sky", 58, true)
+        showBanner((b and "Bonus  +" or "Shield  +") .. Games.Commas(a), BLUE, 1.45)
+        emit(5, x, y + 48, 0, 0, 0.45, 34, 210, 0.4, 0.85, 1, 1, 0)
+        burst(x, y + 46, 12, 200, BLUE, 18)
+    elseif what == "guard" then
+        soft("arc-glass")
+        showBanner("Shield broken", BLUE, 1.05)
+        burst(x, y + 46, 12, 200, BLUE, 18)
+    elseif what == "lost" then
+        soft("sk-ok")
+        showBanner("Escaped", GREEN, 1)
     elseif what == "power" then
         soft("da-got")
         local p = POWER[a] or POWER[3]
@@ -326,7 +349,7 @@ local function onEvent(what, a, b, c)
         dust(x, y + 2, 2)
         V.squash = 0.5
     elseif what == "lane" then
-        V.trailT, V.ghostT = 0, 0
+        V.trailT, V.ghostT = Games.Motion() and .084 or 0, 0
     elseif what == "near" then
         -- the thing you only just missed goes by with a rush of air
         if g.time - V.nearAt > 0.5 then
@@ -343,7 +366,7 @@ local function onEvent(what, a, b, c)
         splinters(CX + (a * LANE_W - V.camX), y, 9, w[1] + 0.1, w[2] + 0.08, w[3] + 0.05)
     elseif what == "stumble" then
         soft("sk-miss")
-        shake(0.3, 7)
+        shake(0.22, 4)
         flash(1, 0.9, 0.8)
         V.freeze, V.reel = 0.07, 1
         dust(x, y + 2, 5)
@@ -374,23 +397,13 @@ local function onEvent(what, a, b, c)
     elseif what == "stage" then
         soft("sk-good")
         local Z = Art.Stages[a] or STAGE
-        showBanner(Z.name, Z.banner, 3)
+        showBanner(Z.name, Z.banner, 1.75)
         V.fade = 1
     elseif what == "flyEnd" then
         emit(5, x, y + 44, 0, 0, 0.4, 50, 220, BLUE[1], BLUE[2], BLUE[3], 0.7, 0)
     elseif what == "event" then
-        local e = EVENT[a]
-        if e then showBanner(e[1], e[2], 1.8) end
-        if a == "orcs" then
-            if snd and snd.On() and SOUNDKIT and SOUNDKIT.RAID_WARNING then snd.Play(SOUNDKIT.RAID_WARNING) end
-            shake(0.25, 3)
-        else
-            soft("sk-good")
-        end
-    elseif what == "say" then
-        -- a word from whoever is in the street, over their head
-        local s = V.F / (V.F + max(1, c))
-        floatText(a, CX + (b * LANE_W - V.camX) * s, HY - V.camH * s + 110 * s + 30, GOLD)
+        showBanner("Sapphire trail", BLUE, 1.3)
+        soft("sk-good")
     end
 end
 
@@ -793,7 +806,7 @@ local function drawWagons(g, dist, base)
     for i = 1, NWAG do
         local w, f = list[i], V.wag[i]
         local zn, zf = w.p1 - dist, w.p2 - dist
-        if not w.on or zn > Z_VIS or zf < near + 1 then
+        if not w.on or w.hit or zn > Z_VIS or zf < near + 1 then
             shown(f, false)
         else
             local Z = Art.Stages[w.stage] or STAGE
@@ -1041,6 +1054,7 @@ local function drawItems(g, dist, x, y, clock, base)
                 v.t:Show()
             end
             local lane, h = it.lane, it.h
+            if kind == 2 and g.fly > 0 then h = R.FLY_H + R.MID end
             if pull and kind == 1 and z < R.MAG_Z then
                 local w = 1 - z / R.MAG_Z
                 if w > 1 then w = 1 end
@@ -1064,6 +1078,14 @@ local function drawItems(g, dist, x, y, clock, base)
                     Art.ItemCell(t, c, 0)
                 end
                 size = 30 * s
+            elseif kind == 2 then
+                if v.cell ~= 22 then
+                    v.cell = 22
+                    t:SetTexture(Art.SAPPHIRE, nil, nil, "TRILINEAR")
+                    t:SetTexCoord(0, 1, 0, 1)
+                end
+                size = (62 + 3 * sin(clock * 6)) * s
+                sy = sy + 5 * sin(clock * 3) * s
             else
                 if v.cell ~= kind + 20 then
                     v.cell = kind + 20
@@ -1079,7 +1101,7 @@ local function drawItems(g, dist, x, y, clock, base)
     end
 end
 
--- orcs, murlocs and the rest: a model each, set by depth among everything else
+-- Spectators: a model each, set by depth among everything else
 local function drawActors(g, dist, base)
     local F, camH, camX = V.F, V.camH, V.camX
     local sFar = F / (F + Z_VIS)
@@ -1090,7 +1112,7 @@ local function drawActors(g, dist, base)
         if not z or z > Z_VIS or z < -8 then
             shown(f, false)
         else
-            local look = ACTOR[a.kind] or ACTOR.orc
+            local look = ACTOR[a.kind] or ACTOR.murloc
             if f.gen ~= a.gen or f.kind ~= a.kind then
                 f.gen, f.kind = a.gen, a.kind
                 pcall(f.SetDisplayInfo, f, look.id)
@@ -1126,8 +1148,8 @@ local function drawHero(g, x, y, dt, clock, base)
     local sy = ground + y
     V.px, V.py = sx, sy
     local dead = g.state == "dying" or g.state == "over"
-    local caught = dead and g.cause == "caught"
-    if dead and not caught then
+    local caught = dead and g.cause ~= nil
+    if dead and not caught and not g.cleared then
         -- knocked flat: up, over and down
         V.fallV = V.fallV - 1500 * dt
         V.fallY = max(-y, V.fallY + V.fallV * dt)
@@ -1160,8 +1182,24 @@ local function drawHero(g, x, y, dt, clock, base)
     end
     h.phase, h.rise, h.squash = V.stride, (g.vy > 0 or g.fly > 0) and 1 or -1, V.squash
     h.lean = (dead and not caught) and V.tumble or floor(V.lean * 300 + 0.5) / 300
-    h.spin, h.flap = -clock * 17, clock * 11
+    h.spin, h.flap = Games.Motion() and -clock * 17 or 0, clock * 11
     Hero.Pose(h)
+    -- The ward stays on the runner, even when the next gems refill the HUD.
+    -- Collapse it for a roll so it never suggests a taller collision box.
+    local protected = play and (g.shield or (g.invul > 0 and g.fly <= 0))
+    local ward = V.ward
+    shown(ward, protected)
+    if protected then
+        local compact = h.mode == "roll"
+        if ward.compact ~= compact then
+            ward.compact = compact
+            local size = compact and 78 or 122
+            ward:SetSize(size,size)
+            ward:SetPoint("CENTER",h.frame,"BOTTOM",0,compact and 26 or 48)
+        end
+        local brightness = g.shield and .95 or .54 * min(1,g.invul*2)
+        if ward.opacity ~= brightness then ward.opacity = brightness; ward:SetAlpha(brightness) end
+    end
     -- changing lanes leaves a few fading shapes of you behind
     if V.trailT > 0 then
         V.trailT, V.ghostT = V.trailT - dt, V.ghostT - dt
@@ -1188,7 +1226,7 @@ local function drawHero(g, x, y, dt, clock, base)
     end
     local blink = play and g.invul > 0 and g.fly <= 0
     if blink then
-        h.frame:SetAlpha(0.55 + 0.45 * sin(clock * 40))
+        h.frame:SetAlpha(Games.Motion() and (0.82 + 0.16 * sin(clock * 19)) or 0.84)
         V.blink = true
     elseif V.blink then
         V.blink = false
@@ -1207,7 +1245,7 @@ local function drawHero(g, x, y, dt, clock, base)
     end
     if springy then
         V.bootGlow:SetPoint("CENTER", world, "BOTTOMLEFT", sx, sy + 6)
-        V.bootGlow:SetAlpha(g.boots < 2 and (0.45 + 0.35 * sin(clock * 20)) or 0.8)
+        V.bootGlow:SetAlpha(Games.Motion() and g.boots < 2 and (0.45 + 0.35 * sin(clock * 20)) or 0.8)
     end
 
     -- the chaser comes up from behind when you stumble and falls back if you keep your feet
@@ -1221,7 +1259,7 @@ local function drawHero(g, x, y, dt, clock, base)
     else
         local z = caught and -3.4 * (1 - min(1, g.deadT * 3)) - 0.6 or -8 + 3.6 * k
         local s = V.F / (V.F + z)
-        local off = caught and -30 * (1 - min(1, g.deadT * 3)) - 14 or -46
+        local off = caught and -30 * (1 - min(1, g.deadT * 3)) - 14 or -68
         level(c.frame, base + depth(z) + 1)
         c.frame:SetScale(s * 1.1)
         c.frame:SetPoint("BOTTOM", world, "BOTTOMLEFT", (CX + (V.chaseX + off - camX) * s) / (s * 1.1), (HY - camH * s - (1 - k) * 120) / (s * 1.1))
@@ -1231,8 +1269,80 @@ local function drawHero(g, x, y, dt, clock, base)
 end
 
 -- what you are carrying, in one corner, and what your points are multiplied by, in the other
+-- Just one sign, over the nearest hazard on the lane you chose. The
+-- forecast is visual only. Ramped carts are safe and need no warning.
+local function drawSign(g, dist)
+    local t, lane = V.sign, g.lane
+    if g.state ~= "play" or g.fly > 0 then shown(t, false) return end
+    local z, kind = g.speed * 1.55, nil
+    local safe = g.invul * g.speed
+    for i = 1, NOBS do
+        local o = g.obs[i]
+        if o.on and not o.done and o.lane == lane then
+            local d = o.pos - dist
+            if d > safe and d < z then z, kind = d, o.kind end
+        end
+    end
+    for i = 1, NWAG do
+        local w = g.wagons[i]
+        if w.on and not w.ramp and not w.hit and w.lane == lane then
+            local d = w.p1 - dist
+            if d > safe and d < z then z, kind = d, "full" end
+        end
+    end
+    if not kind or z < 3 then shown(t, false) return end
+    local s = V.F / (V.F + z)
+    local h = kind == "low" and 79 or kind == "high" and 151 or 171
+    if t.kind ~= kind then
+        t.kind = kind
+        t:SetTexture(SIGNS[kind], nil, nil, "TRILINEAR")
+    end
+    -- Emphasise a cue shortly before the action, without a repeating pulse.
+    local untilHit = z / max(g.speed, 1)
+    local lead = kind == "low" and .32 or kind == "high" and .40 or .56
+    local emphasis = Games.Motion() and max(0, 1 - abs(untilHit-lead)*5) or 0
+    local size = min(32, 18 + s * 18) + emphasis * 6
+    t:SetSize(size, size)
+    t:SetPoint("CENTER", world, "BOTTOMLEFT", CX + (lane * LANE_W - V.camX) * s,
+        max(159, HY + (h - V.camH) * s + 10))
+    t:SetAlpha(min(1, (g.speed * 1.55 - z) / 10, (z - 2) / 5))
+    shown(t, true)
+end
+
+local function drawRoute(g, play)
+    local route, guard, alert = V.route, V.guard, V.alert
+    shown(route, play)
+    shown(guard, play)
+    local chase = play and g.chase > 0
+    shown(alert, chase)
+    if not play then return end
+    if route.at ~= V.stage or route.practice ~= g.practice then
+        route.at, route.practice = V.stage, g.practice
+        route.text:SetText((g.practice and "Practice" or V.stage .. "/" .. R.NSTAGE) .. "   " .. STAGE.name)
+        local col = STAGE.banner
+        route.line:SetColorTexture(col[1], col[2], col[3], 1)
+    end
+    local width = max(1, floor(184 * (g.dist % R.STAGE_LEN) / R.STAGE_LEN))
+    if route.px ~= width then route.px = width route.line:SetWidth(width) end
+    if guard.charge ~= g.charge or guard.has ~= g.shield then
+        guard.charge, guard.has = g.charge, g.shield
+        guard.text:SetText(g.shield and "Shield" or "Gems")
+        guard:SetEdge(.34, .73, 1, g.shield and 1 or .38)
+        for i = 1, 3 do guard.gems[i]:SetAlpha((i <= g.charge or g.shield and g.charge == 0) and 1 or .27) end
+    end
+    if chase then
+        local n = ceil(g.chase)
+        if alert.n ~= n or alert.safe ~= g.shield then
+            alert.n, alert.safe = n, g.shield
+            alert.text:SetText((g.shield and "Chased" or "Next hit ends run") .. "   " .. n .. "s")
+        end
+        alert.line:SetWidth(max(1, 190 * g.chase / R.CHASE_T))
+    end
+end
+
 local function drawBuffs(g)
     local play = g.state == "play"
+    drawRoute(g, play)
     local at = 0
     for i = 1, 4 do
         local chip = V.buffs[i]
@@ -1246,10 +1356,10 @@ local function drawBuffs(g)
             chip.bar:SetWidth(max(1, 40 * min(1, left / full)))
             if chip.at ~= at then
                 chip.at = at
-                chip:SetPoint("TOPLEFT", V.over, "TOPLEFT", 10 + at, -10)
+                chip:SetPoint("TOPLEFT", V.over, "TOPLEFT", 10, -46 - at)
             end
-            at = at + 74
-            if not chip.on then Games.Pop(chip, 1.25, 0.2) end
+            at = at + 28
+            if not chip.on and Games.Motion() then Games.Pop(chip, 1.25, 0.2) end
         end
         shown(chip, on)
     end
@@ -1267,7 +1377,7 @@ end
 local function drawStreaks(g, clock)
     local fast = (g.speed - 24) / 32
     if fast > 1.5 then fast = 1.5 end
-    local on = g.state == "play" and fast > 0.2 and V.canTurn
+    local on = g.state == "play" and fast > 0.2 and V.canTurn and Games.Motion()
     if not on then
         if V.streaksOn then
             V.streaksOn = false
@@ -1332,7 +1442,7 @@ local function drawFx(g, dt, dist)
                 fl.chip:Hide()
             else
                 busy = true
-                fl.y = fl.y + 50 * dt
+                if Games.Motion() then fl.y = fl.y + 50 * dt end
                 fl.chip:SetPoint("CENTER", win.field, "BOTTOMLEFT", fl.x, fl.y)
                 fl.chip:SetAlpha(min(1, fl.life * 3))
             end
@@ -1369,7 +1479,7 @@ local function drawFx(g, dt, dist)
         busy = true
     end
     local zg = V.gateAt - dist
-    local dark = max(V.fade, zg < 9 and (1 - zg / 9) or 0)
+    local dark = g.cleared and 0 or max(V.fade, zg < 9 and (1 - zg / 9) or 0)
     if dark > 1 then dark = 1 end
     if dark ~= V.darkA then
         V.darkA = dark
@@ -1396,6 +1506,10 @@ local function camera(g, x, y, dt)
         V.camX, V.camH, V.F = MENU_X, CAM_H, CAM_F
         return
     end
+    if not Games.Motion() then
+        V.camX, V.camH, V.F = 0, CAM_H, CAM_F
+        return
+    end
     local k = dt > 0 and (1 - exp(-5.5 * dt)) or 0
     V.camX = V.camX + (x * LANE_W * 0.56 - V.camX) * k
     -- under a roof there is less room to rise
@@ -1419,7 +1533,7 @@ render = function(dt)
     if live then V.clock = V.clock + dt end
     local clock = V.clock
     camera(g, x, y, dt)
-    local si = Sim.StageAt(dist)
+    local si = g.practice or Sim.StageAt(dist)
     if si ~= V.stage then applyStage(si) end
     V.gateAt = Sim.Gate(dist)
     -- the further off, the less it shifts as you cross the street
@@ -1452,6 +1566,7 @@ render = function(dt)
     drawActors(g, dist, base)
     drawHero(g, x, y, dt, clock, base)
     drawBuffs(g)
+    drawSign(g, dist)
     drawStreaks(g, clock)
     return drawFx(g, dt, dist)
 end
@@ -1509,8 +1624,7 @@ local function journey(g)
     local name = Art.Stages[g.stageN % R.NSTAGE + 1].name
     local lap = floor(g.stageN / R.NSTAGE)
     if lap > 0 then return ("%s, lap %d."):format(name, lap + 1) end
-    if g.stages == 0 then return g.metres < 250 and "Barely out of the gate." or "Still in Stormwind." end
-    return "Made it to " .. name:gsub("^The ", "the ") .. "."
+    return name .. "   " .. (g.stageN + 1) .. "/" .. R.NSTAGE
 end
 RN.Journey = journey
 
@@ -1522,11 +1636,33 @@ local function showCard()
         return
     end
     g.cardDue = false
+    if g.practice then
+        local n = g.practice
+        local function retry() reset(nil, n) begin() end
+        local function nextStage() reset(nil, n % R.NSTAGE + 1) begin() end
+        card:Open({
+            title = g.cleared and "Stage clear" or CAUSE[g.cause] or "Caught",
+            tone = g.cleared and "win" or nil,
+            big = Games.Commas(g.metres) .. " m",
+            lines = {
+                Art.Stages[n].name .. "   ·   Practice",
+                g.cleared and ("Sapphires   " .. g.gems .. "/3") or LESSON[g.cause] or "Change lanes earlier.",
+            },
+            buttons = {
+                { "Menu", function() reset() end },
+                { g.cleared and "Retry" or "Next stage", g.cleared and retry or nextStage },
+                { g.cleared and "Next stage" or "Retry", g.cleared and nextStage or retry },
+            },
+        })
+        return
+    end
     local lines = {}
     lines[1] = journey(g)
-    lines[2] = ("%s m  ·  %s %s"):format(Games.Commas(g.metres), Games.Commas(g.coins), g.coins == 1 and "coin" or "coins")
+    lines[2] = ("%s m  ·  %s coins  ·  %s gems"):format(Games.Commas(g.metres), Games.Commas(g.coins), Games.Commas(g.gems))
     if (g.misDone or 0) > 0 then
         lines[3] = (g.misDone == 1 and "Mission done: +%s coins" or "%d missions done: +%s coins"):format(g.misDone == 1 and Games.Commas(g.misPaid) or g.misDone, Games.Commas(g.misPaid))
+    elseif LESSON[g.cause] then
+        lines[3] = LESSON[g.cause]
     elseif not g.newBest and g.best then
         lines[3] = "Your best: " .. Games.Commas(g.best)
     else
@@ -1551,26 +1687,28 @@ finish = function()
     if not g or g.state == "over" or g.state == "ready" then return end
     g.state = "over"
     g.newBest = false
-    if g.score > 0 then g.newBest = board:Submit(g.score) and true or false end
-    g.best = board:Best()
-    local st = store()
-    st.runs = (st.runs or 0) + 1
-    st.bank = st.bank + g.coins
-    if g.metres > (st.far or 0) then st.far = g.metres end
-    g.misDone, g.misPaid = Meta.Apply(st, g)
+    if not g.practice then
+        if g.score > 0 then g.newBest = board:Submit(g.score) and true or false end
+        g.best = board:Best()
+        local st = store()
+        st.runs = (st.runs or 0) + 1
+        st.bank = st.bank + g.coins
+        if g.metres > (st.far or 0) then st.far = g.metres end
+        g.misDone, g.misPaid = Meta.Apply(st, g)
+    end
     if win then
         paintHud()
         win.field:EnableMouseWheel(false)
-        soft(g.newBest and "da-yes" or "sk-done")
+        soft((g.newBest or g.cleared) and "da-yes" or "sk-done")
         showCard()
         if win.tools then win.tools:Sync() end
     end
-    Games.Notify("runner")
+    if not g.practice then Games.Notify("runner") end
 end
 
-reset = function(seed)
+reset = function(seed, practice)
     seed = tonumber(seed) or (time() % 100000) * 7 + floor(frand() * 1000)
-    game = Sim.New(seed, Meta.Options(store()))
+    game = Sim.New(seed, practice and { practice = practice } or Meta.Options(store()))
     acc = 0
     if not win then return game end
     if win.paused then win:Resume(true) end
@@ -1588,6 +1726,7 @@ reset = function(seed)
     V.hero.turned = nil
     win.menu:Refresh()
     win.menu:Show()
+    win.again:Hide()
     win.title:Show()
     win.field:EnableMouseWheel(false)
     paintHud()
@@ -1603,6 +1742,7 @@ begin = function()
     if win then
         win.menu:Hide()
         win.title:Hide()
+        win.again:Show()
         win.field:EnableMouseWheel(true)
         -- off the mark: the street snaps back from far away, with a kick of dust
         V.F = CAM_F + 14
@@ -1863,6 +2003,9 @@ local function buildHero(L)
     local hero = Hero.New(world, r, g, b)
     hero.frame:SetFrameLevel(world:GetFrameLevel() + depth(0) + 1)
     V.hero = hero
+    V.ward = loose(hero.frame:CreateTexture(nil, "OVERLAY", nil, 2))
+    V.ward:SetTexture(MEDIA.."kr-aegis", nil, nil, "TRILINEAR")
+    V.ward:Hide()
     V.canTurn = hero.canTurn
     for i = 1, NGHOST do
         local t = loose(V.items:CreateTexture(nil, "OVERLAY"))
@@ -1910,7 +2053,7 @@ local function buffChip(parent, kind)
     chip.bar:SetHeight(5)
     chip.bar:SetWidth(40)
     chip.bar:SetPoint("LEFT", 24, 0)
-    chip:SetPoint("TOPLEFT", parent, "TOPLEFT", 10, -10)
+    chip:SetPoint("TOPLEFT", parent, "TOPLEFT", 10, -46)
     chip:Hide()
     chip.on, chip.at = false, 0
     return chip
@@ -1932,6 +2075,36 @@ local function buildOverlay(field, level)
     vig:SetAllPoints()
     vig:SetTexture(Art.VIGNETTE)
     vig:SetAlpha(0.55)
+    V.sign = Art.Loose(over:CreateTexture(nil, "ARTWORK"))
+    V.sign:Hide()
+    V.sign.on = false
+    local route = Games.Chip(over, 186, 28)
+    route:SetPoint("TOPLEFT", 10, -10)
+    route.line = solid(route, "ARTWORK", 1, .45, .78, 1, 1)
+    route.line:SetPoint("BOTTOMLEFT", 1, 1)
+    route.line:SetHeight(2)
+    V.route = route
+    local guard = Games.Chip(over, 114, 28)
+    guard:SetPoint("TOPRIGHT", -66, -10)
+    guard.text:ClearAllPoints()
+    guard.text:SetPoint("LEFT", 9, 0)
+    guard.gems = {}
+    for i = 1, 3 do
+        local gem = guard:CreateTexture(nil, "ARTWORK")
+        gem:SetSize(19, 19)
+        gem:SetTexture(Art.SAPPHIRE, nil, nil, "TRILINEAR")
+        gem:SetPoint("RIGHT", guard, "RIGHT", -6 - (3 - i) * 19, 0)
+        guard.gems[i] = gem
+    end
+    V.guard = guard
+    local alert = Games.Chip(over, 192, 28)
+    alert:SetPoint("TOP", 0, -10)
+    alert:SetFill(.16, .055, .043, .96)
+    alert:SetEdge(.84, .29, .17, .8)
+    alert.line = solid(alert, "ARTWORK", 1, 1, .48, .29, 1)
+    alert.line:SetPoint("BOTTOMLEFT", 1, 1)
+    alert.line:SetHeight(2)
+    V.alert = alert
     V.flash = over:CreateTexture(nil, "ARTWORK")
     V.flash:SetAllPoints()
     V.flash:SetColorTexture(1, 1, 1, 1)
@@ -1948,7 +2121,7 @@ local function buildOverlay(field, level)
         V.floats[i] = { chip = chip, life = 0, x = 0, y = 0 }
     end
     V.banner = { life = 0, chip = Games.Chip(over, 230, 32) }
-    V.banner.chip:SetPoint("TOP", over, "TOP", 0, -46)
+    V.banner.chip:SetPoint("TOP", over, "TOP", 0, -45)
     Kit.SetFont(V.banner.chip.text, 15)
     V.banner.chip:Hide()
     for i = 1, 4 do V.buffs[i] = buffChip(over, i + 2) end
@@ -1983,20 +2156,67 @@ end
 local function buildMenu(f, field, level, th)
     local SOFT, DIMC = { 0.82, 0.84, 0.88 }, { 0.62, 0.64, 0.68 }
     local title = CreateFrame("Frame", nil, field)
-    title:SetSize(260, 70)
-    title:SetPoint("TOPLEFT", 18, -14)
+    title:SetSize(288, 151)
+    title:SetPoint("TOPLEFT", 16, -14)
     title:SetFrameLevel(level)
-    title.plate = title:CreateTexture(nil, "BACKGROUND")
-    title.plate:SetTexture(Art.SHADE)
-    title.plate:SetPoint("TOPLEFT", -60, 40)
-    title.plate:SetPoint("BOTTOMRIGHT", 60, -34)
-    title.plate:SetAlpha(0.55)
-    title.name = Kit.Text(title, 26, C.white, "LEFT")
-    title.name:SetPoint("TOPLEFT", 0, 0)
+    local plate = solid(title, "BACKGROUND", 0, .034, .054, .092, .87)
+    plate:SetAllPoints()
+    title.name = Kit.Text(title, 24, C.white, "LEFT")
+    title.name:SetPoint("TOPLEFT", 13, -10)
     title.name:SetText("Stormwind Run")
-    title.best = Kit.Text(title, "normal", GOLD, "LEFT")
-    title.best:SetPoint("TOPLEFT", 2, -36)
-    title.best:SetWidth(280)
+    title.best = Kit.Text(title, 12, GOLD, "LEFT")
+    title.best:SetPoint("TOPLEFT", 14, -41)
+    title.best:SetWidth(259)
+    local divider = solid(title, "BORDER", 0, .46, .69, 1, .32)
+    divider:SetHeight(1)
+    divider:SetPoint("TOPLEFT", 14, -66)
+    divider:SetPoint("TOPRIGHT", -14, -66)
+    local caption = Kit.Text(title, 11, BLUE, "LEFT")
+    caption:SetPoint("TOPLEFT", 14, -77)
+    caption:SetText("PRACTICE")
+    local preview = Kit.Text(title, 11, C.white, "RIGHT")
+    preview:SetPoint("TOPRIGHT", -14, -77)
+    preview:SetText("Choose a stage")
+    title.stages = {}
+    for i, zone in ipairs(Art.Stages) do
+        local tile = CreateFrame("Button", nil, title)
+        title.stages[i] = tile
+        tile:SetSize(34, 39)
+        tile:SetPoint("TOPLEFT", 13 + (i - 1) * 38, -98)
+        local sky = tile:CreateTexture(nil, "ARTWORK")
+        sky:SetAllPoints()
+        sky:SetTexture(zone.sky, nil, nil, "TRILINEAR")
+        sky:SetTexCoord(.30, .56, .08, .98)
+        sky:SetAlpha(.78)
+        local label = solid(tile, "OVERLAY", 0, .03, .05, .10, .77)
+        label:SetPoint("BOTTOMLEFT")
+        label:SetPoint("BOTTOMRIGHT")
+        label:SetHeight(16)
+        local index = Kit.Text(tile, 11, C.white, "CENTER")
+        index:SetPoint("BOTTOM", 0, 2)
+        index:SetText(i)
+        local line = solid(tile, "OVERLAY", 1, zone.banner[1], zone.banner[2], zone.banner[3], .65)
+        line:SetHeight(2)
+        line:SetPoint("TOPLEFT")
+        line:SetPoint("TOPRIGHT")
+        tile:SetScript("OnEnter", function()
+            sky:SetAlpha(1)
+            preview:SetText(zone.name)
+            preview:SetTextColor(zone.banner[1], zone.banner[2], zone.banner[3])
+            Kit.Tip(tile, zone.name, "Practise this stage. No upgrades, rewards or leaderboard scores.")
+        end)
+        tile:SetScript("OnLeave", function()
+            GameTooltip:Hide()
+            sky:SetAlpha(.78)
+            preview:SetText("Choose a stage")
+            preview:SetTextColor(1, 1, 1)
+        end)
+        tile:SetScript("OnClick", function()
+            GameTooltip:Hide()
+            reset(nil, i)
+            begin()
+        end)
+    end
     f.title = title
 
     local m = CreateFrame("Frame", nil, field)
@@ -2005,13 +2225,16 @@ local function buildMenu(f, field, level, th)
     m:SetFrameLevel(level)
     m:EnableMouse(true)
     Games.Panel(m, "dark")
+    local bankLabel = Kit.Text(m, 15, C.white, "LEFT")
+    bankLabel:SetPoint("TOPLEFT", 14, -12)
+    bankLabel:SetText("Coin bank")
     m.bank = Kit.Text(m, "large", GOLD, "RIGHT")
     m.bank:SetPoint("TOPRIGHT", -14, -12)
     m.coin = m:CreateTexture(nil, "ARTWORK")
     Art.ItemCell(m.coin, 0, 0)
     m.coin:SetSize(20, 20)
     m.coin:SetPoint("RIGHT", m.bank, "LEFT", -5, 0)
-    local function caption(text, y)
+    local function heading(text, y)
         local cap = Kit.Text(m, 11, DIMC, "LEFT")
         cap:SetPoint("TOPLEFT", 14, y)
         cap:SetText(text)
@@ -2022,16 +2245,21 @@ local function buildMenu(f, field, level, th)
         line:SetPoint("RIGHT", m, "RIGHT", -14, 0)
         return cap
     end
-    caption("UPGRADES", -42)
+    heading("UPGRADES", -42)
     m.ups = {}
     for i, u in ipairs(Meta.Upgrades) do
         local y = -60 - (i - 1) * 27
         local row = { key = u.key, pips = {} }
         row.name = Kit.Text(m, "small", C.white, "LEFT")
-        row.name:SetPoint("TOPLEFT", 14, y - 4)
+        row.icon = m:CreateTexture(nil, "ARTWORK")
+        row.icon:SetSize(19, 19)
+        row.icon:SetPoint("TOPLEFT", 13, y - 1)
+        Art.ItemCell(row.icon, min(3, i - 1), 1)
+        if i == 5 then row.icon:SetVertexColor(1, .73, .33, 1) end
+        row.name:SetPoint("TOPLEFT", 36, y - 4)
         row.name:SetText(u.name)
         row.what = Kit.Text(m, "small", SOFT, "LEFT")
-        row.what:SetPoint("TOPLEFT", 110, y - 4)
+        row.what:SetPoint("TOPLEFT", 121, y - 4)
         row.what:SetWidth(44)
         for k = 1, #u.cost do
             local pip = m:CreateTexture(nil, "ARTWORK")
@@ -2050,7 +2278,7 @@ local function buildMenu(f, field, level, th)
         row.buy:SetPoint("TOPRIGHT", -14, y)
         m.ups[i] = row
     end
-    caption("MISSIONS", -204)
+    heading("MISSIONS", -204)
     m.mis = {}
     for i = 1, 3 do
         local y = -222 - (i - 1) * 33
@@ -2075,7 +2303,7 @@ local function buildMenu(f, field, level, th)
         row.prog:SetWidth(84)
         m.mis[i] = row
     end
-    m.go = Kit.Button(m, "Run", 278, 32, function() act("go") end, "primary")
+    m.go = Kit.Button(m, "Start run", 278, 32, function() act("go") end, "primary")
     m.go:SetPoint("BOTTOM", 0, 14)
 
     function m:Refresh()
@@ -2099,7 +2327,7 @@ local function buildMenu(f, field, level, th)
             row.fill:SetWidth(max(1, 190 * (frac or 0)))
         end
         local best = board:Best()
-        title.best:SetText(best and ("Best " .. Games.Commas(best) .. ((st.far or 0) > 0 and ("  ·  " .. Games.Commas(st.far) .. " m") or "")) or "")
+        title.best:SetText(best and ("Best " .. Games.Commas(best) .. ((st.far or 0) > 0 and ("  ·  " .. Games.Commas(st.far) .. " m") or "")) or "7 stages   ·   350 m each")
     end
     m:Hide()
     return m
@@ -2175,10 +2403,18 @@ local function build()
 
     local help = Kit.Text(play, 11, { 0.72, 0.74, 0.78 }, "LEFT")
     help:SetPoint("TOPLEFT", field, "BOTTOMLEFT", 2, -9)
-    help:SetText("Left and right change lanes. Up jumps, down rolls.")
-    local again = Kit.Button(play, "Start again", 92, 24, function() reset() end)
+    help:SetText("Left / Right   Change lanes     ·     Up   Jump     ·     Down   Roll")
+    local hint = Kit.Text(play, 11, BLUE, "LEFT")
+    hint:SetPoint("TOPLEFT", field, "BOTTOMLEFT", 21, -27)
+    hint:SetText("3 sapphires block one hit. Two hits in 5 seconds end the run.")
+    local gem = play:CreateTexture(nil, "ARTWORK")
+    gem:SetSize(16, 16)
+    gem:SetTexture(Art.SAPPHIRE)
+    gem:SetPoint("RIGHT", hint, "LEFT", -3, 0)
+    local again = Kit.Button(play, "Menu", 92, 24, function() reset() end)
+    f.again = again
     again:SetPoint("BOTTOMRIGHT", -24, 12)
-    help:SetPoint("RIGHT", again, "LEFT", -12, 0)
+    help:SetWidth(520)
     help:SetJustifyV("TOP")
     help:SetWordWrap(true)
     if help.SetMaxLines then help:SetMaxLines(2) end
@@ -2203,7 +2439,7 @@ local function build()
         if not a then return end
         if game and game.state == "over" then
             if key == "SPACE" then
-                reset()
+                reset(nil, game.practice)
                 begin()
             end
         else
@@ -2221,7 +2457,9 @@ local function build()
         "Left and right (or A and D) change lanes.",
         "Up, W or Space jumps. Down or S rolls.",
         "Run up a ramp to get on top of the wagons.",
-        "A stumble brings the chaser close. Two and you're caught.",
+        "Jump at a blue arrow, roll at gold, dodge a red cross.",
+        "Two hits in 5 seconds end the run. Block one hit with 3 sapphires.",
+        "Practise any stage from the menu without scoring or banking coins.",
         "Coins taken in a row and last-moment dodges score extra.",
         "Or click: the sides change lanes, the top jumps, the bottom rolls.",
     }, endGame = {
@@ -2305,7 +2543,7 @@ end
 
 Games.Register({
     key = "runner", name = "Stormwind Run", category = "arcade", order = 80, players = "1",
-    desc = "Run from Stormwind to Blackrock with the guards on your heels.",
+    desc = "Dodge carts and collect sapphires across seven stages.",
     icon = "Interface\\Icons\\Ability_Rogue_Sprint", draw = drawTile, theme = "runner",
     slash = { "run", "runner", "stormwind", "swrun", "kingdomrun", "minecart", "cart" },
     open = function() RN.Toggle() end,
@@ -2320,7 +2558,7 @@ Games.Register({
 -- test hooks
 function RN._state() return game end
 function RN._step(dt) tick(dt) end
-function RN._new(seed) return reset(seed) end
+function RN._new(seed, practice) return reset(seed, practice) end
 function RN._act(what) return act(what) end
 function RN._finish() finish() end
 function RN._loop() return loop end

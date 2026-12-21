@@ -82,7 +82,7 @@ local function shortFrom(itemID)
     if itemID == 266152 or itemID == 266153 then return "Taldramir quest chain" end
     local boss, odds = Plan.Source(itemID)
     if boss and boss.unverified then return boss.n end
-    if boss then return FDJ.DungeonTitle(boss.dungeon) .. (odds and ("  ·  " .. ("%.1f%%"):format(odds)) or "") end
+    if boss then return FDJ.DungeonTitle(boss.dungeon) .. (odds and ("  ·  " .. FDJ.DropPercent(odds) .. "%") or "") end
     local q = Plan.QuestFor(itemID)
     if q then return L.PLAN_QUEST_SHORT:format(q.t) end
     local src = Plan.ItemSource and Plan.ItemSource[itemID]
@@ -1970,7 +1970,7 @@ local function buildPlanner(host, top, pad)
                     { L.PLAN_ROUTE_ENTER:format(title), range .. (inRange and ("  ·  " .. FDJ.Paint("good", L.PLAN_IN_RANGE)) or "") },
                     { boss.trash and boss.n or L.PLAN_ROUTE_DEFEAT:format(boss.n),
                       boss.reward and "Quest reward" or boss.uncertain and "Drop source unverified" or
-                      (odds and L.PLAN_ROUTE_ODDS:format(("%.1f"):format(odds)) or L.PLAN_ROUTE_NO_ODDS), odds = odds },
+                      (odds and L.PLAN_ROUTE_ODDS:format(FDJ.DropPercent(odds)) or L.PLAN_ROUTE_NO_ODDS), odds = odds },
                 },
                 pin = door and { m = door.m, x = door.x, y = door.y, label = title },
                 dungeon = d,
@@ -2391,7 +2391,7 @@ local function buildPlanner(host, top, pad)
                 local boss, odds = Plan.Source(id)
                 local q = not boss and Plan.QuestFor(id)
                 if boss and (boss.reward or boss.unverified) then b.from:SetText(boss.n)
-                elseif boss then b.from:SetText(FDJ.DungeonTitle(boss.dungeon) .. (odds and ("  ·  " .. ("%.1f%%"):format(odds)) or ""))
+                elseif boss then b.from:SetText(FDJ.DungeonTitle(boss.dungeon) .. (odds and ("  ·  " .. FDJ.DropPercent(odds) .. "%") or ""))
                 elseif q then b.from:SetText(L.PLAN_QUESTS)
                 else setFit(b.from, shortFrom(id)) end
                 b.spot = nil

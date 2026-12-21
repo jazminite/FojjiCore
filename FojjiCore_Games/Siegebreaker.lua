@@ -260,8 +260,10 @@ local function makeSpark()
     t:SetBlendMode("ADD")
     return { t = t }
 end
+local effectRandom = Games.Rng(314159)
 local function shatter(x, y, col, n)
-    local R = math.random
+    if not Games.Motion() then return end
+    local R = effectRandom
     for _ = 1, n do
         local s = takeFrom(shards, makeShard, 180)
         if not s then return end
@@ -276,7 +278,8 @@ local function shatter(x, y, col, n)
     end
 end
 local function spark(x, y, col, n, speed)
-    local R = math.random
+    if not Games.Motion() then return end
+    local R = effectRandom
     for _ = 1, n do
         local s = takeFrom(sparks, makeSpark, 160)
         if not s then return end
@@ -383,7 +386,7 @@ local function paintBrick(b)
     end
     a.glow:SetShown(glow)
     if glow then
-        if not a.pulse:IsPlaying() then a.pulse:Play() end
+        if Games.Motion() and not a.pulse:IsPlaying() then a.pulse:Play() end
     elseif a.pulse:IsPlaying() then
         a.pulse:Stop()
     end
@@ -438,6 +441,7 @@ local function loadLevel(g, lv)
             end
         end
     end
+    g.total = g.left
     g.bolts = {}
     g.size, g.fire, g.laser, g.grab, g.wall = "normal", 0, 0, 0, false
     g.speed = SPEED0
@@ -489,13 +493,16 @@ local function destroy(g, b, why)
     local base = b.kind == "S" and 200 or (b.kind == "H" and 100 or (b.kind == "X" and 75 or 50))
     local pts = floor(base * (1 + min(g.combo, 20) * 0.1))
     addScore(g, pts, b.x, b.y - 8, col)
-    if g.combo == 8 or g.combo == 15 or g.combo == 25 then popup(W / 2, H * 0.55, g.combo .. " in a row!", COMBO_COL, true) end
+    if g.combo == 8 or g.combo == 15 or g.combo == 25 then
+        popup(W / 2, H * 0.55, g.combo .. " in a row!", COMBO_COL, true)
+        if win and win.hud then Games.Glint(win.hud.blocks.score.value, "fire", 49, true) end
+    end
     if b.kind == "?" then dropPower(g, b.x, b.y, nil)
     elseif why ~= "blast" and math.random() < 0.13 then dropPower(g, b.x, b.y, nil) end
     if b.kind == "X" then
         snd("sb-explode")
-        win.shake = 0.35
-        win.blastX, win.blastY, win.blastAge = b.x, b.y, 0
+        if Games.Motion() then win.shake = .21 end
+        if Games.Motion() then win.blastX, win.blastY, win.blastAge = b.x, b.y, 0 end
         spark(b.x, b.y, KEG_SPARK, 10, 220)
         for dr = -1, 1 do for dc = -1, 1 do
             local o = g.grid[b.r + dr] and g.grid[b.r + dr][b.c + dc]
@@ -517,7 +524,7 @@ function hitBrick(g, b, fire)
     if b.dead then return end
     flashBrick(b)
     if b.kind == "G" then
-        snd("sb-gold")
+        snd("arc-crack")
         spark(b.x, b.y, GOLD_SPARK, 3, 80)
         return
     end
@@ -645,6 +652,8 @@ function serve()
     end
     if any then
         g.state = "play"
+        win.banner.age = nil
+        win.banner:Hide()
         snd("sb-paddle")
         win.paddleBump = 0
         syncPlate()
@@ -789,7 +798,7 @@ local function lostBall()
     g.lives = g.lives - 1
     g.lostHere = (g.lostHere or 0) + 1
     snd("sb-lose")
-    win.shake = 0.25
+    if Games.Motion() then win.shake = .17 end
     win.hurtAge = 0
     g.size, g.fire, g.laser, g.grab = "normal", 0, 0, 0
     g.speed = SPEED0
@@ -952,7 +961,44 @@ local function ballArt(i)
 end
 
 -- moves everything drawn on the field; returns true while something is still animating
+-- Show only the next return, after the ball is completely clear of
+-- the last brick row. Fold the side-wall reflection into its landing x.
+local function returnMark(g)
+    local t, at, soon = win.returnMark, nil, .44
+    if g.state == "play" then
+        local clear = TOPROW + #g.def.map * (BH + GAP) + BALL_R
+        for _, b in ipairs(g.balls) do
+            if not b.stuck and b.vy > 0 and b.y > clear then
+                local eta = (PADDLE_Y - PADDLE_H/2 - BALL_R - b.y) / b.vy
+                if eta >= 0 and eta < soon then
+                    local w = W - 2*BALL_R
+                    local rx = (b.x + eta*b.vx - BALL_R) % (2*w)
+                    at, soon = BALL_R + min(rx, 2*w-rx), eta
+                end
+            end
+        end
+    end
+    if at then
+        local covered = abs(at-g.px) <= paddleW(g)/2 + BALL_R
+        if t.covered ~= covered then
+            t.covered = covered
+            if covered then t:SetVertexColor(.46,1,.82) else t:SetVertexColor(1,.63,.2) end
+        end
+        place(t, at, PADDLE_Y+19)
+        t:SetAlpha(min(.95, (.44-soon)*12))
+        t:Show()
+    elseif t:IsShown() then t:Hide() end
+    if g.left ~= win.bricksLeft or g.total ~= win.bricksTotal or g.combo ~= win.chain then
+        win.bricksLeft, win.bricksTotal, win.chain = g.left, g.total, g.combo
+        win.chipHint:SetText((g.left==1 and "1 brick left" or g.left.." bricks left") ..
+            (g.combo > 1 and ("    ·    Chain %d    ·    x%.1f"):format(g.combo,1+min(g.combo,20)*.1) or ""))
+        win.progress:SetWidth(max(1,W * (1-g.left/max(1,g.total))))
+        win.progress:SetShown(g.left<g.total)
+    end
+end
+
 local function animate(g, dt)
+    returnMark(g)
     local busy = false
     for _, s in ipairs(shards) do
         if s.on then
@@ -982,7 +1028,7 @@ local function animate(g, dt)
             busy = true
             f.age = f.age + dt
             local life = f.big and 1.4 or 0.75
-            place(f, max(60, min(W - 60, f.x)), f.y - f.age * (f.big and 12 or 30))
+            place(f, max(60, min(W - 60, f.x)), Games.Motion() and f.y - f.age * (f.big and 12 or 30) or f.y)
             f:SetAlpha(max(0, 1 - max(0, f.age - life * 0.5) / (life * 0.5)))
             if f.age >= life then f.on = nil f:Hide() end
         end
@@ -1010,7 +1056,7 @@ local function animate(g, dt)
     if g.introT then
         busy = true
         g.introT = g.introT + dt
-        local t, done = g.introT, true
+        local t, done = (Games.Motion() and g.state == "serve") and g.introT or 10, true
         for _, b in ipairs(g.bricks) do
             local a = b.art
             if a then
@@ -1047,7 +1093,7 @@ local function animate(g, dt)
         for k = 1, GHOSTS do
             local t = art.ghost[k]
             local back = k * 2
-            if back < art.count and not b.stuck then
+            if back < art.count and not b.stuck and Games.Motion() then
                 local j = (art.head - back - 1) % HIST + 1
                 place(t, art.hx[j], art.hy[j])
                 if not t.on then t.on = true t:Show() end
@@ -1068,7 +1114,7 @@ local function animate(g, dt)
     -- paddle: eases to its new width, and squashes for a moment when the ball lands on it
     local pw = paddleW(g)
     local wNow = win.paddleW or pw
-    if abs(wNow - pw) > 0.3 then
+    if Games.Motion() and abs(wNow - pw) > 0.3 then
         wNow = wNow + (pw - wNow) * min(1, dt * 12)
         busy = true
     else
@@ -1076,6 +1122,7 @@ local function animate(g, dt)
     end
     win.paddleW = wNow
     local squash = 0
+    if win.paddleBump and not Games.Motion() then win.paddleBump = nil end
     if win.paddleBump then
         busy = true
         win.paddleBump = win.paddleBump + dt
@@ -1107,7 +1154,7 @@ local function animate(g, dt)
     if wall ~= win.wallOn then
         win.wallOn = wall
         win.barrier:SetShown(wall)
-        if wall then win.barrier.pulse:Play() else win.barrier.pulse:Stop() end
+        if wall and Games.Motion() then win.barrier.pulse:Play() else win.barrier.pulse:Stop() end
     end
     -- capsules
     for _, c in ipairs(g.caps) do
@@ -1196,7 +1243,7 @@ local function animate(g, dt)
         else
             local a = t < 0.22 and t / 0.22 or (t < hold and 1 or 1 - (t - hold) / 0.4)
             bn:SetAlpha(a)
-            local slide = t < 0.22 and (1 - t / 0.22) * 14 or 0
+            local slide = Games.Motion() and t < 0.22 and (1 - t / 0.22) * 14 or 0
             if slide ~= bn.slide then
                 bn.slide = slide
                 bn:ClearAllPoints()
@@ -1377,6 +1424,7 @@ end
 
 -- looping glows stop with the window; set them going again when it comes back
 local function revive()
+    if not Games.Motion() then return end
     local g = game
     if not (g and win) then return end
     for _, b in ipairs(g.bricks) do
@@ -1394,7 +1442,7 @@ function syncPlate()
     if win.plateOn == on then return end
     win.plateOn = on
     win.plate:SetShown(on)
-    if on then win.plate.pulse:Play() else win.plate.pulse:Stop() end
+    if on and Games.Motion() then win.plate.pulse:Play() else win.plate.pulse:Stop() end
 end
 
 -- the band across the field: a level's name on the way in, the stars on the way out
@@ -1621,6 +1669,7 @@ local HELP = {
     "Break every brick to clear the level.",
     "Move the mouse to steer. Click to launch.",
     "Catch the falling capsules for power-ups.",
+    "The diamond below the paddle marks the next return. Mint means you are lined up.",
     "Right-click or press P to pause.",
 }
 
@@ -1668,7 +1717,11 @@ local function build()
     f.chipRow = chipRow
     f.chipHint = Kit.Text(chipRow, 11, SOFT, "CENTER")
     f.chipHint:SetPoint("CENTER", 0, 1)
-    f.chipHint:SetText("Catch the falling capsules for power-ups")
+    f.progress = chipRow:CreateTexture(nil, "OVERLAY")
+    f.progress:SetHeight(2)
+    f.progress:SetPoint("BOTTOMLEFT")
+    f.progress:SetColorTexture(1,.64,.24,.86)
+    f.progress:Hide()
 
     local field = CreateFrame("Frame", nil, play)
     field:SetSize(W, H)
@@ -1703,6 +1756,10 @@ local function build()
     world:SetSize(W, H)
     world:SetPoint("TOPLEFT")
     f.world = world
+    f.returnMark = world:CreateTexture(nil, "OVERLAY", nil, 5)
+    f.returnMark:SetTexture(MEDIA.."sb-catch",nil,nil,"TRILINEAR")
+    f.returnMark:SetSize(29,14.5)
+    f.returnMark:Hide()
     f.ballArt, f.boltArt = {}, {}
     f.paddleShade = world:CreateTexture(nil, "ARTWORK", nil, 4)
     f.paddleShade:SetTexture(MEDIA .. "sb-glow")

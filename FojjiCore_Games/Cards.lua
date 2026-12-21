@@ -116,3 +116,86 @@ function Cards.Set(tex, fit, i)
         if tex.SetTexelSnappingBias then tex:SetTexelSnappingBias(0) end
     end
 end
+
+-- On-demand move previews. The actual rules and stack limits come from the current game.
+function Cards.Guide(t, f, stop, width, height, current, eligible, canDrop, pileXY)
+    local Kit = Games.Base.Kit
+    local function marker(rgb)
+        local m = CreateFrame("Frame", nil, t)
+        m:SetFrameLevel(t:GetFrameLevel() + 240)
+        Kit.Edge(m, rgb, 1)
+        local badge = CreateFrame("Frame", nil, m)
+        badge:SetPoint("TOPRIGHT", 1, 1)
+        badge:SetSize(20, 18)
+        local bg = badge:CreateTexture(nil, "BACKGROUND")
+        bg:SetAllPoints()
+        bg:SetColorTexture(rgb[1], rgb[2], rgb[3], 1)
+        m.label = Kit.Text(badge, 13, { .04, .06, .11 }, "CENTER")
+        m.label:SetPoint("CENTER")
+        m:Hide()
+        return m
+    end
+    local src, dst = marker({ .38, .95, 1 }), marker({ 1, .8, .32 })
+    local function show(m, x, y, extra, label)
+        m:ClearAllPoints()
+        m:SetPoint("TOPLEFT", t, "TOPLEFT", x - 2, -y + 2)
+        m:SetSize(width + 4, height + 4 + extra)
+        m.label:SetText(label)
+        m:Show()
+    end
+    local list, index
+    function t.ClearGuide()
+        src:Hide()
+        dst:Hide()
+        list, index = nil, 0
+    end
+    f:HookScript("OnHide", t.ClearGuide)
+    local function suggest()
+        local piles = current()
+        if not piles then return end
+        if not list then
+            list, index = {}, 0
+            for _, p in ipairs(piles.all) do
+                for i, c in ipairs(p) do
+                    if eligible(p, i, c) then
+                        local empty, n = {}, #p - i + 1
+                        for _, q in ipairs(piles.all) do
+                            if not (#q == 0 and (empty[q.kind] or (i == 1 and p.kind == q.kind)))
+                                and canDrop(c, n, q, p) then
+                                if #q == 0 then empty[q.kind] = true end
+                                local rank = q.kind == "found" and 60 or q.kind == "cell" and 0 or #q == 0 and 10 or 20
+                                if p.kind == "cell" or p.kind == "waste" then rank = rank + 20 end
+                                if p.kind == "tab" and i > 1 then
+                                    if piles.stock and not p[i-1].up then rank = rank + 60
+                                    elseif not piles.stock and p[i-1].r <= 2 then rank = rank + 25 end
+                                end
+                                list[#list + 1] = { c, q, p[#p].ty - c.ty, rank + n, #list }
+                            end
+                        end
+                    end
+                end
+            end
+            table.sort(list, function(a, b) if a[4] == b[4] then return a[5] < b[5] end return a[4] > b[4] end)
+            if piles.stock and (#piles.stock > 0 or #piles.waste > 0) then list[#list + 1] = {} end
+        end
+        if #list == 0 then return end
+        index = index % #list + 1
+        local m = list[index]
+        if not m[1] then
+            local x, y = pileXY(piles.stock)
+            show(src, x, y, 0, "1")
+            dst:Hide()
+        else
+            local q = m[2]
+            local x, y = pileXY(q)
+            if #q > 0 then x, y = q[#q].tx, q[#q].ty end
+            show(src, m[1].tx, m[1].ty, m[3], "1")
+            show(dst, x, y, 0, "2")
+        end
+    end
+    f.hint = Kit.Button(f, "Hint", 63, 26, suggest)
+    f.hint:SetPoint("LEFT", stop, "RIGHT", 6, 0)
+    f.hint.tip = "Hint"
+    f.hint.tipBody = "Move 1 to 2. Click again for another move."
+    t.guide = src
+end

@@ -38,18 +38,16 @@ local R = {
     MAG_Z = 46,
     FLY_H = 176, FLY_V = 1.25,
     CHASE_T = 5,            -- after a stumble the chaser stays on your heels this long
-    SLOW_T = 0.45, INVUL_T = 0.7,
+    SLOW_T = 0.45, INVUL_T = 1.05,
     COIN_PTS = 5, MAX_STAGE_MULT = 6,
-    STAGE_LEN = 2400, NSTAGE = 4,   -- the world changes every 800 m, and comes round again
-    STAGE_PAD = 56,         -- nothing stands this close to the gate between two stages
+    STAGE_LEN = 1050, NSTAGE = 7,  -- 350 m per district
+    STAGE_PAD = 84,         -- nothing stands this close to the gate between two stages
     MILE = 250,
     DEAD_T = 1.3,
     SLICE = 1 / 120,
     NOBS = 20, NWAG = 8, NITEM = 84, NACT = 6,
     -- now and then the street empties for a moment and something silly crosses your path
-    EV_FROM = 900, EV_GAP = 1000, EV_GAP_R = 700,
-    ORC_V = 18, ORC_V_R = 12,       -- how fast an orc comes at you, and how much faster later on
-    ORC_ZH = 1.3,
+    EV_FROM = 360, EV_GAP = 170,
     T_MAGNET = 8, T_DOUBLE = 10, T_BOOTS = 10, T_FLY = 6,
 }
 Sim.R = R
@@ -61,8 +59,8 @@ local KINDS = {
     full = { lo = 0, hi = 150, zh = 1.5, act = "dodge" },
 }
 Sim.Kinds = KINDS
--- items: 1 coin, 3 magnet, 4 score doubler, 5 spring boots, 6 wings
-local COIN, MAGNET, DOUBLE, BOOTS, WINGS = 1, 3, 4, 5, 6
+-- items: 1 coin, 2 sapphire, 3 magnet, 4 score doubler, 5 spring boots, 6 wings
+local COIN, GEM, MAGNET, DOUBLE, BOOTS, WINGS = 1, 2, 3, 4, 5, 6
 local NONE, LOW, HIGH, FULL, WAGON = 0, 1, 2, 3, 4
 local ARC = { 52, 80, 90, 80, 52 } -- coin heights over something you jump
 
@@ -70,7 +68,6 @@ local ARC = { 52, 80, 90, 80, 52 } -- coin heights over something you jump
 Sim.emit = function() end
 local function fire(what, a, b, c) Sim.emit(what, a, b, c) end
 
--- which stage a place on the course is in (1, 2, 3, 4, 1, ...)
 -- coins taken without a pause make a streak; a lane left this late before something solid is a close shave
 R.STREAK_T, R.STREAK_N, R.NEAR_T, R.NEAR_PTS = 1.4, 10, 0.26, 25
 
@@ -111,20 +108,19 @@ local function addWagon(g, lane, p1, p2, ramp)
         if not w.on then
             w.on, w.lane, w.p1, w.p2, w.ramp = true, lane, p1, p2, ramp
             w.gen = w.gen + 1
-            w.stage = Sim.StageAt(p1)
+            w.stage, w.hit = Sim.StageAt(p1), false
             return w
         end
     end
 end
--- something that moves about in the street on its own: u is how fast it goes along the course
--- (less than nothing comes at you), side how fast it crosses the lanes
-local function addActor(g, kind, lane, pos, u, side, solid, say)
+-- A spectator at the side of a sapphire trail.
+local function addActor(g, kind, lane, pos)
     local list = g.actors
     for i = 1, R.NACT do
         local a = list[i]
         if not a.on then
-            a.on, a.kind, a.lane, a.pos, a.u, a.side, a.solid, a.say = true, kind, lane, pos, u, side or 0, solid, say
-            a.gen, a.gone, a.passed, a.said = a.gen + 1, false, false, false
+            a.on, a.kind, a.lane, a.pos, a.side = true, kind, lane, pos, 0
+            a.gen, a.gone = a.gen + 1, false
             return a
         end
     end
@@ -132,7 +128,10 @@ end
 local function addItem(g, kind, lane, pos, h)
     if nearGate(pos, 30) then return end
     local list = g.items
-    for i = 1, R.NITEM do
+    -- Flight can fill the pool with coins. Leave three places for the
+    -- next sapphire trail rather than making a perfect stage impossible.
+    local limit = kind == GEM and R.NITEM or R.NITEM - 3
+    for i = 1, limit do
         local it = list[i]
         if not it.on then
             it.on, it.kind, it.lane, it.pos, it.h = true, kind, lane, pos, h
@@ -142,6 +141,18 @@ local function addItem(g, kind, lane, pos, h)
     end
 end
 
+-- Each district opens on a short phrase. 0 means an open lane, 1 a jump,
+-- 2 a roll. The side the route starts on changes with the seed. After that
+-- we mix free runs, slaloms and alternate lines up onto cart roofs.
+local ROUTES = {
+    { turns = .42, jump = .54, carts = .19, beat = { NONE, NONE, LOW, HIGH } }, -- city
+    { turns = .68, jump = .78, carts = .08, beat = { NONE, LOW, NONE, LOW, NONE } }, -- forest
+    { turns = .32, jump = .34, carts = .52, beat = { HIGH, NONE, HIGH, LOW } }, -- mine
+    { turns = .81, jump = .50, carts = .07, beat = { NONE, NONE, NONE, NONE, LOW } }, -- snow
+    { turns = .46, jump = .70, carts = .28, beat = { LOW, LOW, HIGH, NONE } }, -- docks
+    { turns = .58, jump = .30, carts = .14, beat = { HIGH, LOW, HIGH, NONE, LOW } }, -- grove
+    { turns = .57, jump = .53, carts = .39, beat = { LOW, HIGH, LOW, HIGH, NONE } }, -- foundry
+}
 -- One row of obstacles across the three lanes. There is always a way through: a lane (the path)
 -- that is clear or needs one hop or one roll, that never has a wagon standing in it, and that
 -- never moves more than one lane between rows.
@@ -150,13 +161,21 @@ local function genRow(g)
     local gate = nearGate(pos, R.STAGE_PAD)
     if gate then pos = gate + R.STAGE_PAD end
     -- the patterns start a fair way up the scale: the first half minute should not be a stroll
-    local ramp = min(1, 0.22 + pos / R.RAMP_DIST)
+    local ramp = min(1, 0.22 + (pos - g.start) / R.RAMP_DIST)
     local n = g.rows
     local cells, block = g.cells, g.block
-    if pos >= g.nextEvent and n >= 6 and Sim.StartEvent(g, pos, ramp) then return end
+    if pos >= g.nextEvent and n >= 6 and Sim.StartEvent(g, pos) then return end
 
+    local zone = Sim.StageAt(pos)
+    local route = ROUTES[zone]
+    if g.zone ~= zone then
+        g.zone, g.zoneRow = zone, 0
+    end
+    g.zoneRow = g.zoneRow + 1
+    local beat = route.beat[g.zoneRow]
+    local slalom = beat and (zone == 2 or zone == 4)
     local old, path = g.path, g.path
-    if n >= 2 and rng() < 0.5 then
+    if n >= 2 and (slalom or rng() < route.turns) then
         local dir = rng() < 0.5 and -1 or 1
         if old + dir < -1 or old + dir > 1 then dir = -dir end
         if block[old + dir + 2] <= pos then
@@ -168,7 +187,11 @@ local function genRow(g)
 
     local pc = NONE
     if n >= 2 then
-        if rng() >= 0.42 - 0.24 * ramp then pc = rng() < 0.56 and LOW or HIGH end
+        if beat then
+            pc = beat
+        elseif rng() >= 0.42 - 0.24 * ramp then
+            pc = rng() < route.jump and LOW or HIGH
+        end
         -- the same move three times running gets dull
         if pc ~= NONE and pc == g.last1 and pc == g.last2 then pc = pc == LOW and HIGH or LOW end
     end
@@ -182,9 +205,10 @@ local function genRow(g)
         elseif block[lane + 2] <= pos then
             -- a lane you have just been steered out of is often shut behind you
             local shut = lane == old and path ~= old and n >= 3 and rng() < 0.6
-            if shut or rng() >= pEmpty then
+            if slalom or shut or rng() >= pEmpty then
                 local r = rng()
-                if r < 0.30 and n >= 3 and toGate > 150 then c = WAGON
+                if slalom then c = FULL
+                elseif r < route.carts and n >= 3 and toGate > R.STAGE_PAD + 3 * R.CAR_L then c = WAGON
                 elseif shut or r < 0.58 then c = FULL
                 elseif r < 0.80 then c = LOW
                 else c = HIGH end
@@ -216,7 +240,7 @@ local function genRow(g)
         elseif c == WAGON then
             local cars = rng(1, 3)
             local p2 = pos + cars * R.CAR_L
-            local up = rng() < 0.55
+            local up = rng() < (zone == 3 and 0.92 or 0.58)
             if addWagon(g, lane, pos, p2, up) then
                 -- nothing else in this lane until you are well clear of the far end
                 block[lane + 2] = p2 + (up and 32 or 20)
@@ -244,8 +268,8 @@ local function genRow(g)
         g.nextPick = pos + 480 + rng(0, 380)
         midUsed = true
     end
-    if rng() < 0.74 then
-        local step = max(3.2, g.speed * 0.105)
+    if beat or rng() < 0.78 then
+        local step = max(3.2, g.pace * 0.105)
         if pc == LOW then
             for i = -2, 2 do addItem(g, COIN, path, pos + i * step, ARC[i + 3]) end
         elseif pc == HIGH then
@@ -263,68 +287,59 @@ local function genRow(g)
     if g.trace then g.trace[#g.trace + 1] = { pos = pos, path = path, pc = pc } end
     g.last2, g.last1 = g.last1, pc
     g.path, g.rows, g.lastPos = path, n + 1, pos
-    local gapT = (1.12 - 0.44 * ramp) * (0.9 + 0.4 * rng())
-    g.genPos = pos + max(R.MIN_GAP, (min(g.speed, R.V1) + 2) * gapT)
+    local gapT = (1.12 - 0.40 * ramp) * (0.95 + 0.34 * rng())
+    -- Allow a full ordinary jump and time to steer; keep the opening beats regular.
+    if beat then gapT = 1.06 - 0.23 * ramp end
+    g.genPos = pos + max(R.MIN_GAP, (g.pace + 2) * gapT)
 end
 
 -- The street empties from pos for a stretch, and something happens in it. Returns false when it
 -- can't (too near a gate). The things in it are started from triggers as you come up to them, so
 -- that they meet you inside the empty stretch whatever your speed.
-function Sim.StartEvent(g, pos, ramp)
-    local rng, block = g.rng, g.block
-    local start = pos
-    for l = 1, 3 do if block[l] + 8 > start then start = block[l] + 8 end end
-    local kind
-    local r = rng()
-    if r < 0.36 then kind = "murlocs"
-    elseif r < 0.68 then kind = "chickens"
-    else kind = "kobold" end
-    local v = max(R.V0, min(g.speed, R.V1))
-    local len, trig = 0, {}
-    if kind == "orcs" then
-        local n = 2 + ((ramp > 0.55 and rng() < 0.6) and 1 or 0)
-        local vo = R.ORC_V + R.ORC_V_R * ramp
-        local share = v / (v + vo)
-        local gap = 0.95 * v
-        local lane = g.path
-        for i = 0, n - 1 do
-            -- the first comes down the lane you're heading along; each one after in another lane
-            if i > 0 then
-                local to = lane + (rng() < 0.5 and -1 or 1)
-                if to < -1 or to > 1 then to = lane - (to - lane) end
-                lane = to
-            end
-            local meet = start + 34 + i * gap
-            trig[#trig + 1] = { at = meet - R.Z_VIS * share, kind = "orc", lane = lane, u = -vo, solid = true, first = i == 0 }
+function Sim.StartEvent(g, pos)
+    local rng, start = g.rng, pos
+    for i = 1, 3 do start = max(start, g.block[i] + 8) end
+    local gate = Sim.Gate(pos)
+    -- Three sapphires through a clear stretch. Never put them behind a gate
+    -- or on a ramp. The trails alternate between a sweep, a feint and a fork.
+    local gap = max(28, g.pace * 0.68)
+    local len = 52 + gap * 2
+    g.nextEvent = gate + R.EV_FROM + rng(0, R.EV_GAP)
+    if start + len + R.STAGE_PAD > gate then return false end
+    local lane, from, entry = g.path, g.path, g.path
+    local dir = lane ~= 0 and -lane or (rng() < 0.5 and -1 or 1)
+    local pattern = (g.events + g.routeSeed) % 3
+    for i = 1, 3 do
+        if (i == 2 and pattern ~= 2) or (i == 1 and pattern == 2) then
+            lane = from + dir
+        elseif i == 3 then
+            if pattern == 1 then lane = lane == 0 and dir or 0
+            else lane = entry end
         end
-        len = 34 + (n - 1) * gap + R.Z_VIS * (1 - share) + 12
-    else
-        len = 96
-        local say = kind == "murlocs" and "Mrglglglgl!" or kind == "chickens" and "Bawk!" or "You no take candle!"
-        local at = start - R.Z_VIS + 70
-        if kind == "murlocs" then
-            for i = 0, 2 do
-                trig[#trig + 1] = { at = at + i * 1.5, kind = "murloc", lane = i - 1, u = v * 0.25, solid = false, say = i == 1 and say or nil, first = i == 0, ahead = 2 * i }
+        local q = start + 18 + (i - 1) * gap
+        if i > 1 then
+            for k = 1, 5 do
+                addItem(g, COIN, from + (lane - from) * k / 6, q - gap + gap * k / 6, 26)
             end
-        elseif kind == "chickens" then
-            for i = 0, 3 do
-                local dir = i % 2 == 0 and 1 or -1
-                trig[#trig + 1] = { at = at + i * 6, kind = "chicken", lane = -1.9 * dir, u = 0, side = dir * (1.1 + 0.3 * rng()), solid = false, say = i == 0 and say or nil, first = i == 0 }
-            end
-        else
-            trig[#trig + 1] = { at = at, kind = "kobold", lane = g.path, u = v * 0.55, solid = false, say = say, first = true }
         end
+        addItem(g, GEM, lane, q, 46)
+        from = lane
     end
-    if Sim.Gate(start) - start < len + R.STAGE_PAD then return false end
-    -- something for your trouble after the silly ones: a line of coins down the middle
-    if kind ~= "orcs" then
-        for q = start + 14, start + len - 12, 3.6 do addItem(g, COIN, 0, q, 26) end
+    g.path = lane
+    -- Street scenes are decorative. A slow or unavailable model must never
+    -- be capable of hurting the runner. Keep the centre of the route clear.
+    local kind = (g.events + g.sceneSeed) % 3
+    local actor = kind == 0 and "murloc" or (kind == 1 and "chicken" or "kobold")
+    local side = rng() < .5 and 1 or -1
+    for k = 1, (kind == 2 and 1 or 3) do
+        g.trig[#g.trig + 1] = {
+            at = start + k * 6 - R.Z_VIS + 24, kind = actor,
+            lane = side * (1.67 + k * .09),
+            first = k == 1, event = "gems",
+        }
     end
-    for _, t in ipairs(trig) do t.event = kind g.trig[#g.trig + 1] = t end
     g.events = g.events + 1
-    g.nextEvent = start + len + R.EV_GAP + rng(0, R.EV_GAP_R)
-    g.genPos = start + len
-    g.lastPos = start + len - R.MIN_GAP
+    g.genPos, g.lastPos = start + len, start + len - R.MIN_GAP
     return true
 end
 
@@ -337,9 +352,12 @@ end
 function Sim.New(seed, opts)
     opts = opts or {}
     local head = tonumber(opts.headStart) or 0
+    local practice = opts.practice and max(1, min(R.NSTAGE, floor(tonumber(opts.practice) or 1)))
+    local offset = practice and (practice - 1) * R.STAGE_LEN or 0
     local g = {
         state = "ready", seed = seed, rng = Games.Rng(seed),
-        time = 0, dist = 0, pdist = 0, speed = R.V0,
+        time = 0, start = offset, dist = offset, pdist = offset, speed = R.V0, pace = R.V0, practice = practice,
+        gems = 0, charge = 0, shield = false, shields = 0, stageN = practice and practice - 1 or 0,
         lane = 0, from = 0, x = 0, px = 0, y = 0, py = 0, vy = 0, air = false, slam = false,
         floor = 0, coyote = 0, roll = 0, jumpBuf = 0, holdRoll = false,
         magnet = 0, dbl = 0, boots = 0, fly = 0, invul = 0, chase = 0, slow = 0,
@@ -347,23 +365,24 @@ function Sim.New(seed, opts)
         bootsT = tonumber(opts.bootsT) or R.T_BOOTS, flyT = tonumber(opts.flyT) or R.T_FLY, headStart = head,
         flyNext = 0, flyEnd = 0, flyLane = 0, flyRun = 0,
         coins = 0, pts = 0, score = 0, metres = 0, mile = 0, mult = 1,
-        stages = 0, stageN = 0, picks = 0, jumps = 0, rolls = 0, stumbles = 0, flights = 0, topM = 0, top = 0,
+        stages = 0, picks = 0, jumps = 0, rolls = 0, stumbles = 0, flights = 0, topM = 0, top = 0,
         obs = {}, wagons = {}, items = {}, cells = { 0, 0, 0 }, block = { 0, 0, 0 },
-        genPos = 80, lastPos = 36, path = 0, rows = 0, last1 = 0, last2 = 0,
-        nextPick = 150, picked = 0, deadT = 0, trace = opts.trace, clean = 0, cleanFrom = 0,
+        genPos = offset + (practice and R.STAGE_PAD or 80), lastPos = offset + 36, path = 0, rows = 0, last1 = 0, last2 = 0,
+        nextPick = offset + 150, picked = 0, deadT = 0, trace = opts.trace, clean = 0, cleanFrom = offset,
         streak = 0, coinT = -9, bestStreak = 0, nears = 0, laneT = -9,
-        actors = {}, trig = {}, events = 0, nextEvent = R.EV_FROM, orcs = 0,
+        actors = {}, trig = {}, events = 0,
     }
-    g.nextEvent = R.EV_FROM + g.rng(0, 300)
+    g.nextEvent = offset + R.EV_FROM + g.rng(0, R.EV_GAP)
+    g.routeSeed, g.sceneSeed = g.rng(0, 2), g.rng(0, 2)
     for i = 1, R.NACT do
-        g.actors[i] = { on = false, gen = 0, kind = "orc", lane = 0, pos = 0, u = 0, side = 0 }
+        g.actors[i] = { on = false, gen = 0, kind = "murloc", lane = 0, pos = 0, side = 0 }
     end
     for i = 1, R.NOBS do
         g.obs[i] = { on = false, gen = 0, kind = "low", lane = 0, pos = 0, z = 0, lo = 0, hi = 0, zh = 1, stage = 1, var = 1, done = false }
     end
     for i = 1, R.NWAG do g.wagons[i] = { on = false, gen = 0, lane = 0, p1 = 0, p2 = 0, ramp = false, stage = 1 } end
     for i = 1, R.NITEM do g.items[i] = { on = false, gen = 0, kind = COIN, lane = 0, pos = 0, h = 0 } end
-    for i = 0, 9 do addItem(g, COIN, 0, 24 + i * 3.6, 26) end
+    for i = 0, 9 do addItem(g, COIN, 0, offset + 24 + i * 3.6, 26) end
     Sim.Fill(g)
     return g
 end
@@ -388,15 +407,20 @@ local function crash(g, why, lane, stage)
     g.jumpBuf, g.roll, g.slam, g.fly = 0, 0, false, 0
     fire("crash", why, lane or g.lane, g.causeStage)
 end
--- A knock that doesn't stop you. The first one brings the chaser up behind you; another while
--- he is still there and he has you.
-local function stumble(g, why, lane)
-    if g.invul > 0 or g.fly > 0 then return end
-    -- any hit ends the run
-    do return crash(g, why == "side" and "side" or "trip", lane) end
+-- Every real impact passes through this one rule. A blocked turn is just
+-- refused. A new, distinct hit during a chase is the only lethal contact.
+local function stumble(g, why, lane, stage)
+    if g.invul > 0 or g.fly > 0 or g.state ~= "play" then return end
+    if g.shield then
+        g.shield, g.invul = false, R.INVUL_T
+        fire("guard", why, lane)
+        return
+    end
+    if g.chase > 0 then return crash(g, why, lane, stage) end
     g.chase, g.invul, g.slow = R.CHASE_T, R.INVUL_T, R.SLOW_T
     g.stumbles = g.stumbles + 1
     g.cleanFrom = g.dist
+    g.streak, g.coinT = 0, -9
     fire("stumble", why, lane or g.lane)
 end
 
@@ -405,7 +429,7 @@ local function sideShut(g, lane)
     local dist, y = g.dist, g.y
     for i = 1, R.NWAG do
         local w = g.wagons[i]
-        if w.on and w.lane == lane and dist > w.p1 - 1.2 and dist < w.p2 and y < R.WAGON_H - R.STEP_UP then return true end
+        if w.on and not w.hit and w.lane == lane and dist > w.p1 - (w.ramp and 0 or 1.2) and dist < w.p2 and y < R.WAGON_H - R.STEP_UP then return true end
     end
     for i = 1, R.NOBS do
         local o = g.obs[i]
@@ -429,7 +453,6 @@ function Sim.Steer(g, dir)
     end
     if g.fly <= 0 and sideShut(g, to) then
         fire("side", dir)
-        stumble(g, "side", to)
         return false
     end
     g.from, g.lane, g.laneT = g.lane, to, g.time
@@ -482,6 +505,20 @@ local function take(g, it)
         end
         return
     end
+    if kind == GEM then
+        g.gems, g.charge = g.gems + 1, g.charge + 1
+        if g.charge >= 3 then
+            g.charge = 0
+            local bonus = (g.shield and 250 or 100) * g.mult
+            g.pts = g.pts + bonus
+            local held = g.shield
+            g.shield, g.shields = true, g.shields + 1
+            fire("shield", bonus, held)
+        else
+            fire("gem", g.charge)
+        end
+        return
+    end
     g.picks = g.picks + 1
     if kind == MAGNET then
         g.magnet = g.magnetT
@@ -513,6 +550,9 @@ function Sim.Step(g, dt)
 
     local flying = g.fly > 0
     local speed = R.V0 + (R.V1 - R.V0) * (1 - exp(-g.time / R.RAMP_T))
+    -- Course spacing follows the underlying pace, never the temporary
+    -- slowdown on a hit or the boost during flight.
+    g.pace = speed
     if flying then speed = speed * R.FLY_V end
     if g.slow > 0 then
         g.slow = g.slow - dt
@@ -554,21 +594,28 @@ function Sim.Step(g, dt)
                 local dx = x - w.lane
                 if dx < 0 then dx = -dx end
                 if was < w.p1 and dist >= w.p1 and not flying and y < R.WAGON_H - R.STEP_UP then shave(g, w.lane) end
-                if dx < 0.5 and not flying then
-                    if dist >= w.p1 - 0.5 and dist <= w.p2 then
-                        if y >= R.WAGON_H - R.STEP_UP then
-                            ground = R.WAGON_H
-                        elseif was < w.p1 - 0.5 or g.lane == w.lane and g.from == w.lane then
-                            return crash(g, "wagon", w.lane, w.stage)
-                        else
-                            -- you came at it from the side: back where you were
-                            g.lane = g.from
-                            stumble(g, "side", w.lane)
-                            if g.state ~= "play" then return end
-                        end
-                    elseif w.ramp and dist >= w.p1 - R.RAMP_L and dist < w.p1 - 0.5 then
-                        local h = R.WAGON_H * (dist - (w.p1 - R.RAMP_L)) / R.RAMP_L
+                if dx < 0.5 and not flying and not w.hit then
+                    if w.ramp and dist >= w.p1 - R.RAMP_L and dist < w.p1 then
+                        -- Sample right up to the lip. The old half-unit gap left
+                        -- the feet just below step height on some fast steps.
+                        local h = R.WAGON_H * (dist - w.p1 + R.RAMP_L) / R.RAMP_L
                         if h > ground then ground = h end
+                    elseif dist >= w.p1 and dist <= w.p2 then
+                        if y >= R.WAGON_H - R.STEP_UP or (w.ramp and was < w.p1 and not g.air) then
+                            ground = R.WAGON_H
+                        elseif g.lane == w.lane then
+                            -- Consume the whole wagon, not one hit per physics step.
+                            -- This also covers landing inside one as wings expire.
+                            if was < w.p1 then
+                                w.hit = true
+                                stumble(g, "wagon", w.lane, w.stage)
+                                if g.state ~= "play" then return end
+                            elseif g.invul > 0 then
+                                w.hit = true
+                            elseif g.from ~= w.lane then
+                                g.lane = g.from
+                            end
+                        end
                     end
                 end
             end
@@ -632,7 +679,7 @@ function Sim.Step(g, dt)
     if g.magnet > 0 then g.magnet = max(0, g.magnet - dt) end
     if g.dbl > 0 then g.dbl = max(0, g.dbl - dt) end
     if g.boots > 0 then g.boots = max(0, g.boots - dt) end
-    if g.invul > 0 then g.invul = g.invul - dt end
+    if g.invul > 0 then g.invul = max(0, g.invul - dt) end
     if g.chase > 0 then
         g.chase = g.chase - dt
         if g.chase <= 0 then
@@ -655,15 +702,13 @@ function Sim.Step(g, dt)
             elseif z < o.zh and z > -o.zh and not o.done and not flying then
                 local dx = x - o.lane
                 if dx < 0 then dx = -dx end
-                if dx < R.HIT_X and high > o.lo and low < o.hi then
-                    if o.kind == "low" then
-                        o.done = true
-                        fire("trip", o.lane, o.stage, i)
-                        stumble(g, "trip", o.lane)
-                        if g.state ~= "play" then return end
-                    elseif g.invul <= 0 then
-                        return crash(g, o.kind, o.lane, o.stage)
-                    end
+                -- Respect an accepted dodge straight away. The visible model eases
+                -- across the lane for a few more frames. Never hit from behind.
+                if dx < R.HIT_X and g.lane == o.lane and z >= -0.25 and high > o.lo and low < o.hi then
+                    o.done = true
+                    if o.kind == "low" then fire("trip", o.lane, o.stage, i) end
+                    stumble(g, o.kind == "low" and "trip" or o.kind, o.lane, o.stage)
+                    if g.state ~= "play" then return end
                 end
             elseif z <= -o.zh and not o.done and o.kind == "full" then
                 o.done = true
@@ -678,7 +723,7 @@ function Sim.Step(g, dt)
         local t = tl[i]
         if dist >= t.at then
             table.remove(tl, i)
-            local a = addActor(g, t.kind, t.lane, dist + R.Z_VIS - 2 - (t.ahead or 0), t.u, t.side, t.solid, t.say)
+            addActor(g, t.kind, t.lane, dist + R.Z_VIS - 2)
             if t.first then fire("event", t.event, t.lane) end
         end
     end
@@ -686,31 +731,14 @@ function Sim.Step(g, dt)
     for i = 1, R.NACT do
         local a = list[i]
         if a.on then
-            a.pos = a.pos + a.u * dt
             a.lane = a.lane + a.side * dt
             local z = a.pos - dist
-            if a.say and not a.said and z < 60 then
-                a.said = true
-                fire("say", a.say, a.lane, z)
-            end
             if z < R.Z_GONE - 4 or z > R.Z_VIS + 20 or a.lane > 2.8 or a.lane < -2.8 then
                 a.on = false
-            elseif a.solid then
-                if not a.passed and z < R.ORC_ZH and z > -R.ORC_ZH and not flying and g.invul <= 0 then
-                    local dx = x - a.lane
-                    if dx < 0 then dx = -dx end
-                    if dx < R.HIT_X and low < 150 then return crash(g, a.kind, a.lane) end
-                elseif not a.passed and z <= -R.ORC_ZH then
-                    a.passed = true
-                    g.orcs = g.orcs + 1
-                    if not flying then shave(g, a.lane) end
-                end
             elseif not a.gone and z < 16 then
                 -- whatever is only passing through gets out of your way
                 a.gone = true
-                local dir = a.lane > 0.1 and 1 or (a.lane < -0.1 and -1 or (g.rng() < 0.5 and 1 or -1))
-                if a.side == 0 then a.side = dir * 3.4 end
-                if a.u > 0 then a.u = 0 end
+                a.side = a.lane < 0 and -3.4 or 3.4
             end
         end
     end
@@ -726,7 +754,8 @@ function Sim.Step(g, dt)
             if z < -6 then
                 it.on = false
             elseif z < R.GRAB_Z and z > -R.GRAB_Z then
-                if pull and it.kind == COIN then
+                -- Sapphires test steering, even mid-jump or as flight ends.
+                if (pull and it.kind == COIN) or (it.kind == GEM and math.abs(x - it.lane) < R.GRAB_X) then
                     take(g, it)
                 else
                     local dx, dy = x - it.lane, mid - it.h
@@ -741,14 +770,18 @@ function Sim.Step(g, dt)
     if g.genPos - dist < R.Z_GEN then Sim.Fill(g) end
 
     local sn = floor(dist / R.STAGE_LEN)
-    if sn ~= g.stageN then
+    if sn ~= g.stageN and g.practice then
+        g.state, g.cleared, g.deadT = "dying", true, R.DEAD_T
+        g.dist = g.start + R.STAGE_LEN
+        dist = g.dist
+    elseif sn ~= g.stageN then
         g.stageN, g.stages = sn, g.stages + 1
         fire("stage", sn % R.NSTAGE + 1)
     end
     local mult = min(R.MAX_STAGE_MULT, 1 + g.stages) * (g.dbl > 0 and 2 or 1)
     g.mult = mult
     g.pts = g.pts + step / R.UNIT_M * mult
-    local m = floor(dist / R.UNIT_M)
+    local m = floor((dist - g.start) / R.UNIT_M)
     g.metres = m
     g.topM = floor(g.top / R.UNIT_M)
     local clean = floor((dist - g.cleanFrom) / R.UNIT_M)

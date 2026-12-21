@@ -270,12 +270,12 @@ receive = function(prefix, text, channel, sender, retried)
     index, total = tonumber(index, 16), tonumber(total, 16)
     if not index or not total or total < 1 or total > 400 or index < 1 or index > total then return end
     if total == 1 then
-        FDJ:Emit("FDJ_COMM", kind, slice, who, channel)
+        FDJ:Emit("FDJ_COMM", kind, slice, who, channel, prefix ~= PREFIX)
         return
     end
     local key = sender .. ":" .. channel .. ":" .. kind .. ":" .. id
     local body = receivePart(key, index, total, slice)
-    if body then FDJ:Emit("FDJ_COMM", kind, body, who, channel) end
+    if body then FDJ:Emit("FDJ_COMM", kind, body, who, channel, prefix ~= PREFIX) end
 end
 
 FDJ:On("PLAYER_LOGIN", function()

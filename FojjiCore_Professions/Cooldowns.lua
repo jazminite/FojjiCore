@@ -11,10 +11,10 @@ local CD = {}
 Addon.ProfCooldowns = CD
 
 local LONG = 3600
-local KNOWN = { [18560] = true, [17187] = true, [11479] = true, [11480] = true }
-for id = 17559, 17566 do KNOWN[id] = true end
-local TRANSMUTE = { [17187] = true, [11479] = true, [11480] = true }
+local TRANSMUTE = { [17187] = true, [11479] = true, [11480] = true, [1317279] = true }
 for id = 17559, 17566 do TRANSMUTE[id] = true end
+local KNOWN = { [18560] = true }
+for id in pairs(TRANSMUTE) do KNOWN[id] = true end
 local SALT = 15846
 -- Dedicated Study, a Professions legacy talent: a spell with a 23 hour cooldown
 local STUDY = 1225469

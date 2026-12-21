@@ -486,6 +486,11 @@ function RP:GetDurationMap(pack, bossKey, seconds)
     return baked and baked[seconds]
 end
 
+local barrowDisplayOrder = {
+    CHILLHOWL = 1, TANGLECLAW = 2, KHALITH = 3, WELL = 4, AMETHRAX = 5,
+    DELLYNAR = 6, RAVUS = 7, SONYA = 8, UMBRINOTH = 9,
+}
+
 function RP:RegisterBoss(pack, info)
     if type(pack) ~= "string" or type(info) ~= "table" or not info.boss then return false end
     local p = ensurePack(pack, info)
@@ -529,7 +534,9 @@ function RP:RegisterBoss(pack, info)
             RP:RegisterRaidSlot(pack, s)
         end
     end
+    local route = Addon.IsForever and pack == "BD" and p.instance == 3052 and barrowDisplayOrder
     table.sort(p.bossOrder, function(a, b)
+        if route and route[a] ~= route[b] then return (route[a] or 99) < (route[b] or 99) end
         return (p.bosses[a].order or 99) < (p.bosses[b].order or 99)
     end)
 
@@ -539,7 +546,7 @@ function RP:RegisterBoss(pack, info)
             key = ab.key, boss = info.boss, name = ab.name, spellID = ab.spellID, icon = ab.icon,
             rev = ab.rev or 1, mythic = ab.mythic, role = ab.role,
             fields = ab.fields,
-            castTime = ab.castTime or (s.castTimes and s.castTimes[ab.key]),
+            packCastTime = ab.castTime, castTime = ab.castTime or (s.castTimes and s.castTimes[ab.key]),
             kind = ab.kind, discovered = ab.discovered, duration = ab.duration,
             channel = ab.channel and true or nil,
             alertDur = tonumber(ab.alertDur),
@@ -2118,6 +2125,241 @@ function RP:ExportDefaults(pack)
     FojjiCoreDB.exports = FojjiCoreDB.exports or {}
     FojjiCoreDB.exports[pack] = text
     return text
+end
+
+-- Read only the literal data written by ExportDefaults. Never run pasted Lua.
+do
+    local function decode(text)
+        local i, remaining = 1, 30000
+        local function peek()
+            i = text:match("^%s*()", i)
+            return text:sub(i, i)
+        end
+        local function take(c)
+            if peek() ~= c then return false end
+            i = i + 1
+            return true
+        end
+        local escapes = { n = "\n", r = "\r", t = "\t", ['"'] = '"', ["\\"] = "\\" }
+        local function quoted()
+            local buf = {}
+            i = i + 1
+            while true do
+                local j = assert(text:find('["\\]', i))
+                buf[#buf + 1] = text:sub(i, j - 1)
+                i = j + 1
+                if text:sub(j, j) == '"' then break end
+                local digits = text:match("^%d%d?%d?", i)
+                if digits then
+                    buf[#buf + 1] = string.char(tonumber(digits))
+                    i = i + #digits
+                else
+                    buf[#buf + 1] = assert(escapes[text:sub(i, i)])
+                    i = i + 1
+                end
+            end
+            local s = table.concat(buf)
+            assert(#s <= 4096 and not s:find("%z"))
+            return s
+        end
+        local function value(depth)
+            remaining = remaining - 1
+            assert(remaining >= 0 and depth <= 12)
+            local c = peek()
+            if c == '"' then return quoted() end
+            if c == "{" then
+                i = i + 1
+                local t, index = {}, 0
+                while not take("}") do
+                    local key, after = text:match("^([%a_][%w_]*)%s*=()", i)
+                    if key then
+                        i = after
+                    elseif take("[") then
+                        key = value(depth + 1)
+                        assert((type(key) == "number" or type(key) == "string") and take("]") and take("="))
+                    else
+                        index = index + 1
+                        key = index
+                    end
+                    assert(t[key] == nil)
+                    t[key] = value(depth + 1)
+                    if not take(",") then assert(take("}")); break end
+                end
+                return t
+            end
+            if text:sub(i, i + 3) == "true" then i = i + 4; return true end
+            if text:sub(i, i + 4) == "false" then i = i + 5; return false end
+            local token = assert(text:match("^[%d.eE+%-]+", i))
+            local n = tonumber(token)
+            assert(n and math.abs(n) < 1e15)
+            i = i + #token
+            return n
+        end
+        i = assert(text:match("^%s*return%s*()", i))
+        local data = value(0)
+        assert(type(data) == "table" and peek() == "")
+        return data
+    end
+
+    local function array(t, limit)
+        assert(type(t) == "table")
+        local n = 0
+        for k in pairs(t) do
+            assert(type(k) == "number" and k >= 1 and k <= limit and k == math.floor(k))
+            n = n + 1
+        end
+        assert(#t == n)
+        for j = 1, n do assert(t[j] ~= nil) end
+        return n
+    end
+
+    local function range(v, lo, hi)
+        return type(v) == "number" and v >= lo and v <= hi
+    end
+    local function colour(v)
+        local n = array(v, 4)
+        assert(n >= 3)
+        for i = 1, n do assert(range(v[i], 0, 1)) end
+    end
+    local function sounds(list)
+        for i = 1, array(list, 6) do
+            local e = list[i]
+            assert(type(e) == "table" and (e.mode == "file" or e.mode == "voice"))
+            assert((e.from == "start" or e.from == "end") and range(e.at, 0, 30))
+            assert((e.text == nil or type(e.text) == "string") and (e.file == nil or type(e.file) == "string"))
+            for k in pairs(e) do assert(k == "from" or k == "mode" or k == "at" or k == "text" or k == "file") end
+        end
+    end
+    local ranges = {
+        alpha = {0,1}, pwAlpha = {0,1}, timerAlpha = {0,1}, displayTime = {0,60}, soundDelay = {0,10},
+        emphasizeAt = {3,30}, emphasizeAllAt = {3,30}, timerShowFrom = {0,120}, countdownFrom = {3,10},
+        pwt = {1,30}, pwAudioAt = {0.5,30},
+    }
+    local modes = { barColorMode = 3, emphColorMode = 2, pwAudio = 2, castAudio = 2, endAudioMode = 2 }
+    local channels = { Master = true, SFX = true, Dialog = true, Music = true, Ambience = true }
+    local colours = { barColor = true, emphColor = true, ringColor = true, pwRingColor = true,
+        textColor = true, pwTextColor = true, castColor = true }
+    local function fields(t, defaults)
+        for k, v in pairs(t) do
+            local limit = ranges[k]
+            assert(defaults[k] ~= nil)
+            if colours[k] then
+                if v ~= false or defaults[k] ~= false then colour(v) end
+            elseif k == "typeColors" and v ~= false then
+                assert(type(v) == "table")
+                for kind, rgb in pairs(v) do assert(type(kind) == "string"); colour(rgb) end
+            elseif k == "sounds" then sounds(v)
+            elseif k == "soundChannel" then assert(channels[v])
+            elseif k == "when" then assert(v == "apply" or v == "remove")
+            elseif modes[k] then assert(range(v, 1, modes[k]) and v == math.floor(v))
+            elseif limit then assert(range(v, limit[1], limit[2]))
+            elseif k == "icon" and type(v) == "number" then assert(range(v, 1, 2147483647))
+            else assert(type(v) == type(defaults[k])) end
+        end
+    end
+
+    local function checkOverride(o, entry)
+        assert(type(o) == "table")
+        local off, variants = o.off, o.variants
+        o.off, o.variants = nil, nil
+        fields(o, entry.isDebuff and RP.DEBUFF_FIELDS or RP.FIELDS)
+        if off ~= nil then
+            assert(not entry.isDebuff and type(off) == "boolean")
+            o.off = off
+        end
+        if variants ~= nil then
+            assert(not entry.isDebuff)
+            for i = 1, array(variants, 256) do
+                local v = variants[i]
+                assert(type(v) == "table" and type(v.casts) == "string" and type(v.set) == "table")
+                for k in pairs(v) do assert(k == "casts" or k == "set") end
+                v.casts = assert(RP:CleanCasts(v.casts))
+                fields(v.set, RP.FIELDS)
+            end
+            o.variants = variants
+        end
+        o.rev = entry.rev or 1
+    end
+
+
+    local allowed = { pack = true, packVersion = true, exported = true, global = true, overrides = true,
+        durationMap = true, castTimes = true, discovered = true }
+    local function checkPack(p, data)
+        for k in pairs(data) do assert(allowed[k]) end
+        assert(data.exported == nil or type(data.exported) == "string")
+        assert(data.packVersion == nil or type(data.packVersion) == "string" or type(data.packVersion) == "number")
+        -- Older exports included discovery history. It is local to the player.
+        assert(data.discovered == nil or type(data.discovered) == "table")
+        fields(data.global, RP.GLOBAL_FIELDS)
+        local options, alerts, debuffs, times = 0, 0, 0, 0
+        for _ in pairs(data.global) do options = options + 1 end
+        for key, o in pairs(data.overrides) do
+            local entry = entryOf(p, key)
+            if not entry then return nil, "An ability is missing. Check that both players have the same pack version." end
+            checkOverride(o, entry)
+            if entry.isDebuff then debuffs = debuffs + 1 else alerts = alerts + 1 end
+        end
+        for key, seconds in pairs(data.castTimes) do
+            assert((type(key) == "string" or type(key) == "number") and range(seconds, 0, 86400))
+            times = times + 1
+        end
+        for boss, map in pairs(data.durationMap) do
+            assert(type(boss) == "string" or type(boss) == "number")
+            for seconds, key in pairs(map) do
+                assert(range(tonumber(seconds), 0, 86400))
+                assert(key == false or type(key) == "string" or type(key) == "number")
+                times = times + 1
+            end
+        end
+        local function count(n, one, many) return n .. " " .. (n == 1 and one or many) end
+        local summary = "Replace saved settings for " .. (p.name or data.pack) .. "?\n\n"
+        if options + alerts + debuffs + times == 0 then
+            summary = summary .. "This export is empty. Importing it clears this pack's saved options, alerts, debuff sounds and timings."
+        else
+            summary = summary .. table.concat({ count(options, "option", "options"), count(alerts, "ability", "abilities"),
+                count(debuffs, "debuff", "debuffs"), count(times, "timing", "timings") }, "  ·  ")
+                .. "\nSettings missing from the export will be cleared."
+        end
+        if p.version and data.packVersion and tostring(data.packVersion) ~= tostring(p.version) then
+            summary = summary .. "\nThis export is from a different pack version."
+        end
+        return data, summary
+    end
+
+    local function readImport(pack, text)
+        local p = RP.packs[pack]
+        if not p then return nil, "Select an installed raid pack first." end
+        if restricted() then return nil, "Import pack settings after combat ends." end
+        if type(text) ~= "string" or #text > 524288 then return nil, "This export is too large." end
+        local ok, data = pcall(decode, text)
+        if not ok or type(data.pack) ~= "string" then return nil, "Paste the full export from Raid Packs > Pack settings." end
+        if data.pack ~= pack then return nil, "These settings belong to a different raid pack." end
+        local valid, result, summary = pcall(checkPack, p, data)
+        if not valid then return nil, "Invalid or incomplete pack settings. Copy the full export and try again." end
+        return result, summary
+    end
+
+    function RP:ReviewImport(pack, text)
+        local data, message = readImport(pack, text)
+        if data then return message end
+        return nil, message
+    end
+
+    function RP:ImportDefaults(pack, text)
+        -- Recheck the installed pack and combat state after confirmation.
+        local data, err = readImport(pack, text)
+        if not data then return nil, err end
+        local s = store(pack)
+        s.global, s.overrides = data.global, data.overrides
+        s.durationMap, s.castTimes = data.durationMap, data.castTimes
+        for key, ab in pairs(self.packs[pack].abilities) do
+            ab.castTime = ab.packCastTime or s.castTimes[key]
+        end
+        self:ApplyDebuffSwitches(pack)
+        notify("reset", pack)
+        notify("debuff", pack)
+        return true
+    end
 end
 
 function RP:TimelineOff()

@@ -567,7 +567,11 @@ local function paintPlate(s, live)
         if not view.count then showNumber(commas(m)) end
         mine = not watching and same(s.turn, me())
         turn = mine and "Your turn" or paint(s.turn)
-        sub = ("Roll %d   ·   Started at %s"):format(n + 1, commas(s.start or m))
+        if m <= 20 then
+            sub = ("Roll %d   ·   %.1f%% risk of a 1"):format(n + 1, 100 / math.max(1, m))
+        else
+            sub = ("Roll %d   ·   Started at %s"):format(n + 1, commas(s.start or m))
+        end
     end
     fit(p.turn, turn, 17, 228)
     tone(p.turn, mine and AMBER or C.white)
@@ -862,9 +866,10 @@ DR.PaintView = paintView
 
 -- ------------------------------------------------------------------ sound and motion
 local SND = "Interface\\AddOns\\FojjiCore_Games\\media\\deathroll-"
+local DICE = { spin = Games.Media .. "arc-roll.ogg", land = Games.Media .. "arc-dice.ogg" }
 function DR.SoundsOn() return not (FojjiCoreDB and FojjiCoreDB.drSounds == false) end
 function snd(name)
-    if DR.SoundsOn() and PlaySoundFile and view and view:IsVisible() then pcall(PlaySoundFile, SND .. name .. ".ogg", "SFX") end
+    if DR.SoundsOn() and PlaySoundFile and view and view:IsVisible() then pcall(PlaySoundFile, DICE[name] or SND .. name .. ".ogg", "SFX") end
 end
 local parts = {}
 local function spark(x, y, vx, vy, life, size, r, g, b, rise)
@@ -919,7 +924,8 @@ local function land(col, s)
     col.big:SetTextColor(1, 1, 1)
     col.die:Hide()
     if col.die.SetRotation then col.die:SetRotation(0) end
-    Games.Pop(col.bigBox, 1.5, 0.25)
+    Games.Pop(col.bigBox, 1.22, 0.21)
+    Games.Glint(col.big, sp.roll <= 5 and "fire" or "ivory", 42, sp.roll == 1)
     replay(col.flare)
     snd("land")
     if sp.opening then
@@ -927,10 +933,10 @@ local function land(col, s)
         return
     end
     if sp.roll == 1 and s.done then
-        flash(1, 0.1, 0.05)
+        if Games.Motion() then flash(1, 0.1, 0.05) end
         burst(col, 40, 1, 0.25, 0.1, 220)
         burst(col, 12, 1, 1, 1, 260)
-        view.shake:Play()
+        if Games.Motion() then view.shake:Play() end
         snd("death")
         col.skull:Show()
         Games.Pop(col.skull, 1.9, 0.35)
@@ -943,8 +949,8 @@ local function land(col, s)
     view.count = { from = sp.hi, to = sp.roll, t = 0, shown = sp.hi }
     if sp.roll <= 10 then
         burst(col, 16, 1, 0.45, 0.1, 150)
-        view.shake:Play()
-        flash(1, 0.3, 0.1)
+        if Games.Motion() then view.shake:Play() end
+        if Games.Motion() then flash(1, 0.3, 0.1) end
     else
         burst(col, 6, 1, 0.9, 0.6, 90)
     end
@@ -1407,6 +1413,7 @@ function DR.Challenge(target, max, wager, rollFirst)
             FDJ.Print(("Deathroll: %s didn't answer."):format(short(target)))
         end
     end)
+    return true
 end
 
 function DR.PopupsOn() return not (FojjiCoreDB and FojjiCoreDB.drPopups == false) end
@@ -1815,18 +1822,35 @@ local function buildSetup()
     local stake = section(-194, 72)
     label(stake, "Stake", 12, -10)
     win.kind = "money"
+    win.rollPicks = {}
+    local function preset(b, amount)
+        b.amount = amount
+        b.mark = b:CreateTexture(nil, "OVERLAY")
+        b.mark:SetSize(42, 2)
+        b.mark:SetPoint("BOTTOM", 0, 2)
+        b.mark:SetColorTexture(AMBER[1], AMBER[2], AMBER[3], 1)
+    end
     local function sync()
+        local name = win.target:GetText():match("^%s*(.-)%s*$")
+        local roll = tonumber(win.num:GetText()) or 0
         local g = tonumber(win.gold:GetText()) or 0
         local custom = cleanWager(win.wager:GetText())
         local ready = (win.kind == "money" and g > 0) or (win.kind == "custom" and custom ~= nil) or win.kind == "none"
-        win.go:SetEnabled(ready)
-        win.go:SetAlpha(ready and 1 or 0.45)
+        for _, b in ipairs(win.rollPicks) do b.mark:SetShown(b.amount == roll) end
+        for _, b in ipairs(win.goldPicks) do b.mark:SetShown(b.amount == g) end
         local text = "Send challenge"
         if win.kind == "money" then
             text = g > 0 and ("Challenge for " .. commas(g) .. "g") or "Enter a gold amount"
         elseif win.kind == "custom" and not custom then
             text = "Enter a stake"
         end
+        if name == "" or same(name, me()) then
+            text, ready = "Choose an opponent", false
+        elseif roll < 2 or roll > 1000000 then
+            text, ready = "Roll from 2 to 1,000,000", false
+        end
+        win.go:SetEnabled(ready)
+        win.go:SetAlpha(ready and 1 or .60)
         win.go:SetLabel(text)
         win.go:SetWidth(W)
     end
@@ -1853,6 +1877,7 @@ local function buildSetup()
     for i, n in ipairs({ 10, 50, 100 }) do
         local b = Kit.Button(stake, n .. "g", 62, 28, function() win.gold:SetText(tostring(n)) sync() end)
         b:SetPoint("TOPLEFT", 150 + (i - 1) * 66, -32)
+        preset(b, n)
         win.goldPicks[i] = b
     end
     win.wager = Kit.Input(stake, W - 24, 28, "A drink at the inn")
@@ -1887,8 +1912,7 @@ local function buildSetup()
         elseif win.kind == "custom" then
             wager = win.wager:GetText()
         end
-        DR.Challenge(win.target:GetText(), n, wager, true)
-        win:Hide()
+        if DR.Challenge(win.target:GetText(), n, wager, true) then win:Hide() end
     end, "primary")
     win.go:SetPoint("BOTTOM", 0, 16)
 
@@ -1896,8 +1920,12 @@ local function buildSetup()
     for i, n in ipairs({ 100, 1000, 10000 }) do
         local b = Kit.Button(from, commas(n), 62, 28, function() win.num:SetText(tostring(n)) sync() end)
         b:SetPoint("TOPLEFT", 150 + (i - 1) * 66, -30)
+        preset(b, n)
+        win.rollPicks[i] = b
     end
     arrows(win.gold, 1, 0, 999999, sync)
+    win.num:HookScript("OnTextChanged", sync)
+    win.target:HookScript("OnTextChanged", sync)
     win.gold:HookScript("OnTextChanged", sync)
     win.wager:HookScript("OnTextChanged", sync)
     win.mode:Select("money")

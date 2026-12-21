@@ -124,8 +124,8 @@ local function makeCard(parent)
     f.pop = pop
     function f:SetCard(i, animate)
         self.face = i
-        if animate and self:IsVisible() then
-            self.flip:Stop()
+        self.flip:Stop()
+        if animate and Games.Motion() and self:IsVisible() then
             self.flip:Play()
         else
             art(self.art, i or BACK)
@@ -294,7 +294,7 @@ local function heat(p, streak)
         chip:SetEdge(1, 0.55, 0.25, 1)
     end
     chip.value:SetTextColor(lvl == 0 and 1 or GOLD[1], lvl == 0 and 1 or GOLD[2], lvl == 0 and 1 or GOLD[3])
-    if lvl >= 2 then
+    if lvl >= 2 and Games.Motion() then
         if not chip.flicker:IsPlaying() then chip.flicker:Play() end
     elseif chip.flicker:IsPlaying() then
         chip.flicker:Stop()
@@ -433,32 +433,54 @@ HL.Verdict = verdict
 
 local function reveal(nxt, good)
     local p = win.play
+    local deal = p.deal
     p.next:SetCard(nxt, true)
     if good == true then
         p.next:Glow(GOOD, 0.8)
         C_Timer.After(0.28, function()
-            if not (win and win:IsVisible()) then return end
+            if p.deal ~= deal or not Games.Motion() or not p.next:IsVisible() then return end
             local x, y = cardsCentre()
             burst(x + CW + 28, y, GOOD, 16)
         end)
     elseif good == false then
         p.next:Glow(BAD, 0.8)
-        C_Timer.After(0.28, function() if p.next:IsVisible() then p.next.shake:Play() end end)
+        C_Timer.After(0.28, function() if p.deal == deal and Games.Motion() and p.next:IsVisible() then p.next.shake:Play() end end)
     else
         p.next:Glow(GOLD, 0.6)
     end
 end
 
+-- A public-information count of unseen cards. Never reveal the order or the host's deck.
+local function deckStrip(p, cur)
+    if game or not solo then return end
+    local t, deck = p.trail, solo.deck
+    local total = #deck
+    for v = 2, 14 do t.ranks[v].left = total == 0 and 4 or 0 end
+    for _, id in ipairs(deck) do
+        local b = t.ranks[valueOf(id)]
+        b.left = b.left + 1
+    end
+    for v = 2, 14 do
+        local b = t.ranks[v]
+        local active = v == valueOf(cur)
+        local c = active and GOLD or SOFT
+        b.name:SetTextColor(c[1], c[2], c[3], b.left == 0 and .4 or 1)
+        for j = 1, 4 do b[j]:SetColorTexture(c[1], c[2], c[3], j <= b.left and 1 or .13) end
+    end
+    t.remaining:SetText(total > 0 and (total .. " left") or "Fresh deck")
+end
 local function dealRound(cur)
     local p = win.play
+    p.deal = (p.deal or 0) + 1
+    deckStrip(p, cur)
     p.cur:SetCard(cur, true)
     p.cur:Glow(GOLD, 0.25)
     p.next:SetCard(nil)
     p.next:Glow(GOLD, 0)
-    if p.next:IsVisible() then p.next.pop:Play() end
+    if Games.Motion() and p.next:IsVisible() then p.next.pop:Play() end
     setChoice(nil)
     lockButtons(false)
-    snd("chess-move")
+    snd("arc-paper")
 end
 
 local function goHome()
@@ -521,19 +543,25 @@ local function soloGuess(choice)
         snd("jewel-match" .. min(6, 1 + floor(run.streak / 2)))
         p.streakChip.value:SetText(tostring(run.streak))
         heat(p, run.streak)
-        Games.Pop(p.streakChip.value, 1.35, 0.22)
-        if run.streak > store().best then p.sideChip.value:SetText(tostring(run.streak)) end
+        Games.Pop(p.streakChip.value, 1.2, 0.2)
+        if run.streak % 3 == 0 then Games.Glint(p.streakChip.value, "gold", 36, true) end
+        local s = store()
+        if run.streak > s.best then
+            s.best = run.streak
+            p.sideChip.value:SetText(tostring(run.streak))
+            if not run.record then Games.Glint(p.sideChip.value, "gold", 28, false) end
+            run.record = true
+            Games.Notify("hilo")
+        end
     else
         run.over = true
         reveal(nxt, false)
-        local s = store()
-        best = run.streak > s.best
-        if best then s.best = run.streak end
+        best = run.record
         result(("It was the %s."):format(cardName(nxt)), BAD)
         snd("jewel-bad")
         Games.Notify("hilo")
     end
-    C_Timer.After(1.1, function()
+    C_Timer.After(run.over and 1.1 or .8, function()
         -- a run that was left (or replaced by a new one) in the meantime is not touched
         if solo ~= run or not (win and win:IsShown()) then return end
         run.busy = nil
@@ -598,7 +626,7 @@ local function finish(winners)
     if mine then
         title = #names > 1 and "A shared win!" or "You win!"
         result(#names > 1 and ("You made it! Shared win with " .. #names - 1 .. " other" .. (#names > 2 and "s" or "")) or "You win!", GOLD)
-        snd("deathroll-win")
+        snd("arc-victory")
         if win:IsVisible() then
             local x, y = cardsCentre()
             burst(x + CW / 2 + 14, y, GOLD, 30)
@@ -891,18 +919,19 @@ local function build()
     win = f
     Games.Dress(f, "hilo")
     sound.frame = f
-    -- Ending goes home, the same as the Home button: a run on your own is dropped without counting,
+    -- Ending goes home, the same as the Home button: a solo best is already banked,
     -- and a group game is left the usual way (the others are told; the host leaving ends it for all).
     local tools = Games.HeaderTools(f, { sound = "hilo", endGame = {
         active = function() return (game ~= nil and not game.over) or (solo ~= nil and not solo.over) end,
         finish = goHome,
         ask = function()
             if game then return lobby:IsHost() and "End this game for everyone?" or "Leave this game?" end
-            return solo and solo.streak > 0 and "End this run? Your streak won't count." or nil
+            return solo and solo.streak > 0 and "End this run?" or nil
         end,
-        tip = function() return game and "Leave this game." or "Stop this run. Your streak won't count." end,
+        tip = function() return game and "Leave this game." or "Stop this run." end,
     }, help = {
         "Guess if the next card is higher or lower.",
+        "Solo: use Up or Down. Each mark below a rank is one card left.",
         "Aces are high. A matching card is a free pass.",
         "In a group, a wrong guess knocks you out.",
     } })
@@ -1108,6 +1137,26 @@ local function build()
     end
     trail:Hide()
     play.trail = trail
+    trail.ranks = {}
+    trail.remaining = Kit.Text(trail, 11, SOFT, "RIGHT")
+    trail.remaining:SetPoint("TOPRIGHT", -10, -8)
+    for v = 2, 14 do
+        local col = {}
+        trail.ranks[v] = col
+        local x = (v - 8) * 29
+        col.name = Kit.Text(trail, 13, SOFT, "CENTER")
+        col.name:SetPoint("TOP", trail, "BOTTOM", x, -16)
+        col.name:SetText(v == 14 and "A" or v == 13 and "K" or v == 12 and "Q" or v == 11 and "J" or tostring(v))
+        for j = 1, 4 do
+            local dash = trail:CreateTexture(nil, "ARTWORK")
+            dash:SetSize(4, 6)
+            dash:SetPoint("TOP", trail, "BOTTOM", x + (j - 2.5) * 6, -36)
+            col[j] = dash
+        end
+    end
+    Games.Keys(f, function(key) soloGuess(key == "UP" and "h" or "l") end, nil, function(key)
+        return (key == "UP" or key == "DOWN") and solo and not game and play:IsVisible() and not solo.over and not solo.busy
+    end)
 
     play.hi = bigButton(play, "Higher", true, function() if game then partyGuess("h") else soloGuess("h") end end)
     play.hi:SetPoint("BOTTOM", -80, 26)

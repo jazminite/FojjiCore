@@ -253,7 +253,7 @@ Gear.EnchantRows = {
 {8490,19057,"Rugged Armor Kit","chest hands legs feet","STA=5 ARMOR=40","","craft:Leatherworking;drop:Rabid Blisterpaw:Tanaris;drop:Scorching Elemental:Un'Goro Crater",15564},
 {8491,1254772,"Forceful Rugged Armor Kit","chest hands legs feet","AP=10 RAP=10 ARMOR=40","","craft:Leatherworking",252488},
 {8492,1254770,"Mystic Rugged Armor Kit","chest hands legs feet","SP=6 ARMOR=40","","craft:Leatherworking",252487},
-{8695,1294054,"Enchant Gloves - Lotus Claw","hands","","Lotus Claw"},
+{8695,1294054,"Enchant Gloves - Lotus Claw","hands","","Lotus Claw","rep:Barkskin Burrow:Honored;vendor:Dala Fairmaw:Mount Hyjal"},
 {8719,1306907,"Wild Leather Armor Kit","chest hands legs feet","STA=10 DEF=4","","craft:Leatherworking",279258},
 {8720,1307050,"SAF-T Ultra Precision Scope","ranged","CRIT=2","","craft:Engineering",279272},
 {8721,1248760,"Enchant Weapon - Recovery","weapon","","Recovery","vendor:Alynsia:Redridge Mountains:A;vendor:Beneris:The Barrens:H"},

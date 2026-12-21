@@ -10,32 +10,21 @@ Addon.Codex.ForeverRaids = {}
 for _, d in ipairs(Addon.DJ and Addon.DJ.Raids or {}) do
     local meta = FOREVER[d.key]
     if meta then
+        -- The Journal owns the order of raid loot, including non-boss sources.
         local sections, known = {}, false
-        for i, boss in ipairs(d.bosses) do
+        for _, row in ipairs(d.lootRows or d.bosses) do
             local items, odds = {}, {}
-            for j, id in ipairs(boss.loot) do
+            for j, id in ipairs(row.loot) do
                 items[j] = id
-                odds[id] = boss.odds and boss.odds[j] or nil
+                odds[id] = row.odds and row.odds[j] or nil
             end
-            if #items > 0 then known = true end
-            sections[i] = { title = boss.n, items = items, odds = odds, face = boss.face }
+            local trash = row == d.trashBoss
+            if not row.trash and #items > 0 then known = true end
+            sections[#sections + 1] = {
+                title = trash and "Trash" or row.n, items = items, odds = odds,
+                face = row.face, icon = row.icon, trash = trash,
+            }
         end
-        if d.unknownBoss then
-            sections[#sections + 1] = { title = d.unknownBoss.n, items = d.uncertain, odds = {} }
-        end
-        if d.pendingLoot then
-            sections[#sections + 1] = { title = d.pendingLoot.n, items = d.unverified, odds = {} }
-        end
-        if d.trash and #d.trash > 0 then
-            local items = {}
-            for j, id in ipairs(d.trash) do items[j] = id end
-            table.insert(sections, 1, { title = "Trash", items = items, odds = {}, trash = true })
-        end
-        for _, r in ipairs(d.rewards or {}) do
-            local items = {}
-            for j, id in ipairs(r.items) do items[j] = id end
-            sections[#sections + 1] = { title = r.title, items = items, odds = {} }
-        end
-        Addon.Codex.ForeverRaids[#Addon.Codex.ForeverRaids + 1] = { key = meta[1], name = d.name, zone = meta[2], raid = true, template = not known, icon = d.icon, sections = sections }
+        Addon.Codex.ForeverRaids[#Addon.Codex.ForeverRaids + 1] = { key = meta[1], name = d.name, zone = meta[2], raid = true, encounter = d, template = not known, icon = d.icon, sections = sections }
     end
 end

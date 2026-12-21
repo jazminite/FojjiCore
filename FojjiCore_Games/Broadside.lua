@@ -50,7 +50,8 @@ local SOFT = { 0.78, 0.80, 0.84 }
 local HELP = {
     "Hide your ships, then sink theirs.",
     "Drag ships into place. Right-click to turn one.",
-    "Click their waters to fire.",
+    "Left-click to fire. In Salvo, pick targets then press Fire.",
+    "Right-click an empty square to add or remove a private marker.",
 }
 
 local D            -- the two-player session helper
@@ -497,7 +498,7 @@ local paintAll, paintInfo, paintShips, paintBoard, paintMark, kick, flush, openC
 
 local function newGame(mode)
     local st = store()
-    return { mode = mode, phase = mode == "duel" and "lobby" or "place", fleet = emptyFleet(), picks = {}, npicks = 0,
+    return { mode = mode, phase = mode == "duel" and "lobby" or "place", fleet = emptyFleet(), picks = {}, npicks = 0, pins = {},
         salvo = st.salvo and true or false, level = st.level }
 end
 local function canArrange(g)
@@ -540,6 +541,9 @@ end
 local FLIGHT, STAGGER = 0.42, 0.15
 
 local function reveal(side, shot)
+    if not side.seen[shot.cell] then
+        side.latest = shot.cell
+    end
     side.seen[shot.cell] = true
     if shot.res == "s" then side.sunkSeen[shot.idx] = true end
 end
@@ -590,9 +594,18 @@ local function finish(g, winner, why, mine)
     local fought = g.phase == "play"
     g.phase, g.winner, g.why, g.byMe, g.turn, g.pend = "over", fought and winner or nil, why, mine, nil, nil
     wipe(g.picks)
+    wipe(g.pins)
     g.npicks = 0
     if g.mode == "solo" then
         count(g, winner == "me")
+        if fought and winner == "me" and not why then
+            local record = tally(g.level)
+            local key = g.salvo and "fewestSalvo" or "fewestClassic"
+            if not record[key] or g.foe.taken < record[key] then
+                g.newRecord = record[key] ~= nil
+                record[key] = g.foe.taken
+            end
+        end
     elseif fought then
         -- a loss is yours straight away; a win waits until their fleet has been checked
         if winner == "foe" or why then count(g, winner == "me") end
@@ -648,6 +661,8 @@ local function fire(g, cells)
         if type(cell) ~= "number" or cell < 1 or cell > N * N or cell ~= floor(cell) or g.foe.shots[cell] or dup[cell] then return false end
         dup[cell] = true
     end
+    -- Pins are visible on this chart only. They never enter a volley, save or replay.
+    for _, cell in ipairs(cells) do g.pins[cell] = nil end
     wipe(g.picks)
     g.npicks = 0
     if g.mode == "solo" then
@@ -682,7 +697,7 @@ local function clickCell(cell)
     elseif g.npicks < shotsAllowed(g, "me") then
         g.picks[cell] = true
         g.npicks = g.npicks + 1
-        sfx("chess-move")
+        sfx("arc-stone")
     else
         sfx("jewel-bad")
         return false
@@ -1090,6 +1105,7 @@ local fx = { parts = {}, balls = {}, chips = {}, live = 0, shake = 0, shakeKey =
 local drag = {}
 
 local function spawn(kind, x, y, vx, vy, life, s0, s1, r, g, b, a)
+    if not Games.Motion() then return end
     for _, p in ipairs(fx.parts) do
         if not p.live then
             p.live, p.t, p.life = true, 0, life
@@ -1113,12 +1129,14 @@ local function spawn(kind, x, y, vx, vy, life, s0, s1, r, g, b, a)
     end
 end
 local function burst(n, x, y, speed, life, size, r, g, b)
+    if not Games.Motion() then return end
     for _ = 1, n do
         local ang, sp = math.random() * 2 * pi, speed * (0.4 + math.random() * 0.6)
         spawn("drop", x, y, math.cos(ang) * sp, sin(ang) * sp + speed * 0.5, life * (0.6 + math.random() * 0.4), size, size * 0.4, r, g, b, 1)
     end
 end
 local function floatText(x, y, text, color)
+    if not Games.Motion() then return end
     for _, chip in ipairs(fx.chips) do
         if not chip.live then
             chip.live, chip.t, chip.x, chip.y = true, 0, x, y
@@ -1149,6 +1167,7 @@ local function launchBall(key, cell)
     end
 end
 local function shake(key, secs, amp)
+    if not Games.Motion() then return end
     fx.shake, fx.shakeKey, fx.shakeAmp = secs, key, amp
 end
 local function settleBoard(key)
@@ -1177,26 +1196,28 @@ local function impact(ev)
         spawn("ring", x, y, 0, 0, 0.55, 10, 52, 1, 1, 1, 0.95)
         burst(6, x, y, 70, 0.5, 6, 0.85, 0.95, 1)
         floatText(x, y, "Miss", SOFT)
-        sfx("sf-bucket")
+        sfx("arc-splash")
     else
         spawn("flash", x, y, 0, 0, 0.4, 30, 110, 1, 0.72, 0.3, 1)
         burst(shot.res == "s" and 16 or 9, x, y, 110, 0.6, 7, 1, 0.62, 0.2)
         if shot.res == "s" then
             paintBoard(key)
             paintShips()
-            shake(key, 0.5, 5)
+            shake(key, 0.32, 3)
             spawn("ring", x, y, 0, 0, 0.8, 20, 150, 1, 0.8, 0.5, 0.9)
             floatText(x, y, shipName(g, key, shot.idx) .. (key == "me" and " lost" or " sunk!"), key == "me" and RED or GOLD)
-            sfx("sb-explode")
-            sfx("jewel-blast")
+            sfx("arc-cannon")
         else
             paintMark(key, shot.cell)
-            shake(key, 0.22, 2.5)
+            shake(key, 0.16, 1.5)
             floatText(x, y, "Hit!", key == "me" and RED or GOLD)
-            sfx("sb-explode")
+            sfx("arc-impact")
         end
         local t = win.boards[key].marks[shot.cell]
-        if t then Games.Pop(t, 1.5, 0.25) end
+        if t then
+            Games.Pop(t, 1.24, .21)
+            if shot.res == "s" then Games.Glint(t, "fire", 51, true) end
+        end
     end
     paintInfo()
 end
@@ -1206,7 +1227,7 @@ local function run(ev)
         if games.solo == g then aiTurn(g) end
     elseif ev.kind == "launch" then
         if view == g and win then
-            launchBall(ev.key, ev.shot.cell)
+            if Games.Motion() then launchBall(ev.key, ev.shot.cell) end
             sfx("sb-launch")
         end
     elseif ev.kind == "impact" then
@@ -1359,6 +1380,18 @@ function paintMark(key, cell)
     local side = g and g[key]
     local b = win.boards[key]
     local t = b.marks[cell]
+    -- Only mark shots after impact. In a salvo, other targets may already be resolved internally.
+    if side and side.latest == cell then
+        if not b.latest then
+            b.latest = b.marksFrame:CreateTexture(nil, "OVERLAY", nil, 3)
+            b.latest:SetTexture(MEDIA .. "board-reticle", nil, nil, "TRILINEAR")
+            b.latest:SetSize(CELL, CELL)
+        end
+        b.latest:ClearAllPoints()
+        b.latest:SetPoint("CENTER", b.grid, "TOPLEFT", (colOf(cell) - 0.5) * CELL, -(rowOf(cell) - 0.5) * CELL)
+        if side.shots[cell] == "m" then b.latest:SetVertexColor(.53, .91, 1) else b.latest:SetVertexColor(1, .71, .28) end
+        b.latest:Show()
+    elseif not (side and side.latest) and b.latest then b.latest:Hide() end
     local m = side and side.seen[cell] and side.shots[cell] or nil
     if m == "s" and not side.sunkSeen[side.sunkAt[cell]] then m = "h" end
     local art, size, gold
@@ -1370,6 +1403,8 @@ function paintMark(key, cell)
         art, size = "bs-wreck", 28
     elseif key == "foe" and g and ((g.picks and g.picks[cell]) or (g.pend and g.pend[cell])) then
         art, size, gold = "bs-aim", 26, true
+    elseif key == "foe" and g and g.phase == "play" and g.pins[cell] then
+        art, size = "bs-pin", 23
     end
     if not art then
         if t then t:Hide() end
@@ -1426,9 +1461,9 @@ local function statusLine(g)
         if g.turn == "me" then
             if g.salvo then
                 local n = shotsAllowed(g, "me")
-                return ("Your turn. Pick %d %s, then press Fire. %d picked."):format(n, n == 1 and "square" or "squares", g.npicks)
+                return ("%d / %d targets   -   %s"):format(g.npicks, n, g.npicks == n and "Press Fire to launch." or "Right-click to mark.")
             end
-            return "Your turn. Click their waters to fire."
+            return "Click to fire. Right-click to mark. Shift-right-click clears all marks."
         elseif g.turn == "wait" then
             return "Shot away..."
         end
@@ -1499,6 +1534,15 @@ local function paintArt(g)
     setText(win.plates.foe.cap, cap)
 end
 
+local function fleetCaption(side)
+    local fleet = ("%d of %d afloat"):format(afloatSeen(side), #SHIPS)
+    if not side.latest then return fleet end
+    local coord = string.char(64 + colOf(side.latest)) .. rowOf(side.latest)
+    local result = side.shots[side.latest]
+    local action = result == "m" and "Miss" or result == "s" and "Sunk" or "Hit"
+    return ("%s %s   ·   %s"):format(coord, action, fleet)
+end
+
 function paintInfo()
     if not (win and view) then return end
     local g = view
@@ -1510,8 +1554,8 @@ function paintInfo()
     setText(mine.name, paintName(g, "me"))
     setText(theirs.name, paintName(g, "foe"))
     if g.me then
-        setText(mine.count, ("%d of %d afloat"):format(afloatSeen(g.me), #SHIPS))
-        setText(theirs.count, ("%d of %d afloat"):format(afloatSeen(g.foe), #SHIPS))
+        setText(mine.count, fleetCaption(g.me))
+        setText(theirs.count, fleetCaption(g.foe))
     else
         local placed = 0
         for i = 1, #SHIPS do
@@ -1530,7 +1574,7 @@ function paintInfo()
             plate.glow:SetShown(on)
             if on then
                 plate:SetEdge(GOLD[1], GOLD[2], GOLD[3], 1)
-                plate.pulse:Play()
+                if Games.Motion() then plate.pulse:Play() end
             else
                 plate:SetEdge(C.borderDim[1], C.borderDim[2], C.borderDim[3], 1)
                 plate.pulse:Stop()
@@ -1545,7 +1589,7 @@ function paintInfo()
     end
     target.panel:SetShown(playing)
     win.setup:SetShown(not playing)
-    if not myTurn then win.aim:Hide() end
+    if not myTurn then win.clearSight() end
     -- fleet strips
     for key, strip in pairs(win.strips) do
         local side = g[key]
@@ -1659,7 +1703,17 @@ function openCard(g)
     end
     spec.buttons[1] = { "Close" }
     if g.mode == "solo" then
-        spec.buttons[2] = { "New battle", newSolo }
+        spec.buttons[2] = { "Arrange", newSolo }
+        spec.buttons[3] = { "Rematch", function()
+            if view ~= g or games.solo ~= g or g.phase ~= "over" then return end
+            newSolo()
+            startSolo()
+        end }
+        if g.winner and not g.why then
+            local best = tally(g.level)[g.salvo and "fewestSalvo" or "fewestClassic"]
+            if best then spec.lines[3] = ("%s best: %d shots"):format(g.salvo and "Salvo" or "Classic", best) end
+            if g.newRecord then spec.best = "Fewest shots!" end
+        end
     else
         local s = D:Session()
         if s and s.id == g.sid and s.over and not s.gone and not g.void then spec.buttons[2] = { "Rematch", askRematch } end
@@ -1719,7 +1773,7 @@ local function endDrag(cancel)
     if s and canArrange(g) then
         if drag.c and drag.ok and not cancel then
             s.c, s.r, s.v = drag.c, drag.r, drag.v
-            sfx("chess-move")
+            sfx("arc-stone")
         elseif drag.c or cancel then
             -- no room there: back to where it came from
             s.c, s.r, s.v = drag.c0, drag.r0, drag.v0 and true or false
@@ -1785,7 +1839,7 @@ end
 ---------------------------------------------------------------- building the window
 
 local function buildBoard(f, key)
-    local b = { marks = {}, ships = {} }
+    local b = { marks = {}, ships = {}, columns = {}, rows = {} }
     local panel = CreateFrame("Frame", nil, f)
     panel:SetSize(BOARD, BOARD)
     panel:SetPoint("TOPLEFT", f, "TOPLEFT", BOARD_X[key], BOARD_Y)
@@ -1798,10 +1852,10 @@ local function buildBoard(f, key)
     local water = grid:CreateTexture(nil, "BACKGROUND")
     water:SetAllPoints()
     water:SetTexture(MEDIA .. "bs-water")
-    if key == "foe" then water:SetVertexColor(0.74, 0.80, 0.92) end
+    if key == "foe" then water:SetVertexColor(0.82, 0.91, 0.98) end
     local shade = grid:CreateTexture(nil, "BACKGROUND", nil, 1)
     shade:SetAllPoints()
-    shade:SetColorTexture(0, 0, 0, key == "foe" and 0.28 or 0.16)
+    shade:SetColorTexture(0, 0, 0, key == "foe" and 0.18 or 0.12)
     for i = 1, N - 1 do
         local v = grid:CreateTexture(nil, "BORDER")
         v:SetColorTexture(1, 1, 1, 0.16)
@@ -1821,6 +1875,7 @@ local function buildBoard(f, key)
         local row = Kit.Text(panel, 11, SOFT, "CENTER")
         row:SetPoint("CENTER", grid, "TOPLEFT", -10, -(i - 0.5) * CELL)
         row:SetText(num(i))
+        b.columns[i], b.rows[i] = col, row
     end
     if key == "foe" then
         for i = 1, #SHIPS do
@@ -1841,19 +1896,59 @@ local function buildCells(f)
     f.aim:SetTexture(MEDIA .. "bs-aim", nil, nil, "TRILINEAR")
     f.aim:SetSize(28, 28)
     f.aim:Hide()
-    local function enter(self)
-        local g = view
-        if g and g.phase == "play" and g.turn == "me" and not g.foe.shots[self.cell] and not g.picks[self.cell] then
-            f.aim:ClearAllPoints()
-            f.aim:SetPoint("CENTER", self, "CENTER")
-            f.aim:Show()
-        else
-            f.aim:Hide()
-        end
+    -- Two strips serve every target. Keep the markers and silhouettes above them.
+    local across = b.grid:CreateTexture(nil, "BACKGROUND", nil, 3)
+    local down = b.grid:CreateTexture(nil, "BACKGROUND", nil, 3)
+    across:SetSize(GRID, CELL)
+    down:SetSize(CELL, GRID)
+    across:SetColorTexture(.52, .93, 1, .115)
+    down:SetColorTexture(.52, .93, 1, .115)
+    across:Hide()
+    down:Hide()
+    local lastCol, lastRow
+    local function leave()
+        if not lastCol then return end
+        b.columns[lastCol]:SetTextColor(SOFT[1], SOFT[2], SOFT[3])
+        b.rows[lastRow]:SetTextColor(SOFT[1], SOFT[2], SOFT[3])
+        lastCol, lastRow = nil, nil
+        across:Hide()
+        down:Hide()
+        f.aim:Hide()
     end
-    local function leave() f.aim:Hide() end
-    local function click(self)
-        if clickCell(self.cell) then f.aim:Hide() end
+    f.clearSight = leave
+    local function enter(self)
+        leave()
+        local g = view
+        if not g or g.phase ~= "play" or g.turn ~= "me" or g.foe.shots[self.cell] or g.picks[self.cell] then return end
+        lastCol, lastRow = colOf(self.cell), rowOf(self.cell)
+        b.columns[lastCol]:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
+        b.rows[lastRow]:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
+        across:SetPoint("TOPLEFT", b.grid, "TOPLEFT", 0, -(lastRow - 1) * CELL)
+        down:SetPoint("TOPLEFT", b.grid, "TOPLEFT", (lastCol - 1) * CELL, 0)
+        across:Show()
+        down:Show()
+        f.aim:ClearAllPoints()
+        f.aim:SetPoint("CENTER", self, "CENTER")
+        f.aim:Show()
+    end
+    local function click(self, button)
+        if button == "RightButton" then
+            local g, cell = view, self.cell
+            if g and g.phase == "play" and IsShiftKeyDown and IsShiftKeyDown() then
+                wipe(g.pins)
+                leave()
+                paintBoard("foe")
+                sfx("arc-click")
+                return
+            end
+            if not g or g.phase ~= "play" or g.foe.shots[cell] or g.picks[cell] or (g.pend and g.pend[cell]) then return end
+            g.pins[cell] = not g.pins[cell] or nil
+            leave()
+            paintMark("foe", cell)
+            sfx("arc-click")
+        elseif clickCell(self.cell) then
+            leave()
+        end
     end
     b.cells = {}
     for cell = 1, N * N do
@@ -1862,6 +1957,7 @@ local function buildCells(f)
         btn:SetPoint("TOPLEFT", (colOf(cell) - 1) * CELL, -(rowOf(cell) - 1) * CELL)
         btn:SetFrameLevel(f:GetFrameLevel() + 8)
         btn.cell = cell
+        btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
         btn:SetScript("OnEnter", enter)
         btn:SetScript("OnLeave", leave)
         btn:SetScript("OnClick", click)
@@ -2093,6 +2189,7 @@ local function build()
     f.tabs = Kit.Tabs(f, { { "solo", "Against the computer" }, { "friend", "Against a friend" } }, function(k)
         if not f.ready or tab == k then return end
         endDrag(true)
+        f.clearSight()
         flush()
         tab = k
         view = games[k == "solo" and "solo" or "duel"]

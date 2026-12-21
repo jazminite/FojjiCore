@@ -29,24 +29,8 @@ local function Secret(...)
     return hasanysecretvalues ~= nil and hasanysecretvalues(...) or false
 end
 
-local OFF_RAIDS = { [2981] = true, [249] = true }
-local OFF_NAMES = { "hyjal", "onyxia", "barrow" }
-local function Blocked()
-    if not (Addon.IsForever or Addon.ForeverClient) then return false end
-    local inInstance, kind = IsInInstance()
-    if not inInstance or kind ~= "raid" then return false end
-    local name, _, _, _, _, _, _, id = GetInstanceInfo()
-    if Secret(name, id) then return false end
-    if type(id) == "number" and OFF_RAIDS[id] then return true end
-    if type(name) == "string" then
-        local lower = name:lower()
-        for _, word in ipairs(OFF_NAMES) do
-            if lower:find(word, 1, true) then return true end
-        end
-    end
-    return false
-end
-function SR:IsBlockedHere() return Blocked() end
+-- Older integrations may still ask whether a raid is excluded.
+function SR:IsBlockedHere() return false end
 
 function SR:GetStore() return Store() end
 
@@ -101,16 +85,15 @@ function SR.FormatTime(seconds, decimals)
     return text
 end
 
+-- Splits store elapsed minus target. Display the time gained as positive.
 function SR.FormatDelta(delta, decimals)
     if type(delta) ~= "number" then return "" end
-    local sign = delta < 0 and "-" or "+"
-    local a = math.abs(delta)
-    if a < 60 then
-        if decimals and decimals > 0 and a < 10 then return string.format("%s%.1f", sign, a) end
-        return string.format("%s%02d", sign, math.floor(a + 0.5))
-    end
-    a = math.floor(a + 0.5)
-    return string.format("%s%02d:%02d", sign, math.floor(a / 60), a % 60)
+    local n = math.abs(delta)
+    local tenths = (decimals or 0) > 0 or (n > 0 and n < 1)
+    local scale = tenths and 10 or 1
+    local rounded = math.floor(n * scale + 0.500001) / scale
+    local sign = rounded == 0 and "" or delta < 0 and "+" or "-"
+    return sign .. SR.FormatTime(rounded, tenths and 1 or 0)
 end
 
 local function InstanceInfo()
@@ -124,7 +107,6 @@ local function InstanceInfo()
 end
 
 local function RouteKeyForInstance()
-    if Blocked() then return nil end
     local id, name, kind, difficulty = InstanceInfo()
     if not id then return nil end
     if D.wings[id] and SR.route and D.PhysicalKey(SR.route.key) == id then
@@ -237,11 +219,45 @@ function SR:GetActiveReference()
     if self.route then return self:GetReference(self.route.key) end
 end
 
-function SR:GetDelta(encounterID)
-    local run, ref = self.run, self:GetActiveReference()
-    if run and ref and ref.splits and run.splits[encounterID] and ref.splits[encounterID] then
-        return run.splits[encounterID] - ref.splits[encounterID]
+-- Compare the bosses killed before this point in each run. The same boss
+-- can be first on a shortcut and sixth on a full clear.
+local function SameProgress(splits, at, targets, targetAt)
+    for id, t in pairs(splits) do
+        if t < at and (not targets[id] or targets[id] >= targetAt) then return false end
     end
+    for id, t in pairs(targets) do
+        if t < targetAt and (not splits[id] or splits[id] >= at) then return false end
+    end
+    return true
+end
+
+local function SplitDelta(run, ref, id)
+    local t = run and run.splits[id]
+    local target = ref and ref.splits and ref.splits[id]
+    if not t or not target then return nil end
+    -- Completed splits are fixed. Cache misses too, until the wing changes.
+    local gaps = run.gaps
+    if not gaps or gaps.ref ~= ref then
+        gaps = { ref = ref }
+        run.gaps = gaps
+    end
+    if gaps[id] == nil then
+        gaps[id] = SameProgress(run.splits, t, ref.splits, target) and (t - target) or false
+    end
+    return gaps[id] or nil
+end
+
+function SR:GetDelta(encounterID)
+    return SplitDelta(self.run, self.run and self.run.ref, encounterID)
+end
+
+function SR:MatchesPull(id)
+    local run = self.run
+    if not run then return true end
+    local ref = run.ref
+    if not ref or not ref.splits then return false end
+    local at = (ref.pulls and ref.pulls[id]) or ref.splits[id]
+    return at ~= nil and SameProgress(run.splits, math.huge, ref.splits, at)
 end
 
 function SR:RefreshRoute(entering)
@@ -252,6 +268,7 @@ function SR:RefreshRoute(entering)
         D.CleanSeen(db.seen)
     end
     local key, name = RouteKeyForInstance()
+    if key and (entering or key ~= self.lastInstanceKey) and not self.showOnly then self.preview = nil end
     if entering then self.arrivalUntil = GetTime() + 10; self.manuallyHidden = nil end
     self.lastInstanceKey = key
 
@@ -292,7 +309,6 @@ function SR:ShouldShow()
     if not self:IsEnabled() then return false end
     local db = Store()
     if self.preview then return true end
-    if Blocked() then return false end
     if self.manuallyHidden then return false end
     local mode = db.visibility
     if mode == "never" then return false end
@@ -369,7 +385,6 @@ end
 
 function SR:Start(source, offset, opts)
     if not self:IsEnabled() then return false end
-    if Blocked() and not (opts and opts.demo) then return false end
     if self.state == "running" then return false end
     if self.state ~= "idle" then self:Reset(true, true) end
     offset = math.max(0, tonumber(offset) or 0)
@@ -400,6 +415,7 @@ function SR:Start(source, offset, opts)
         -- what set an automatic run going: "combat", "instance" or "pull"
         mode = source == "auto" and (opts and opts.mode or db.startMode) or nil,
     }
+    if not self.showOnly then self.preview = nil end
     self.run.ref = self:GetReference(self.route.key, demo)
     self.state = "running"
     self.manuallyHidden = nil
@@ -414,6 +430,7 @@ function SR:Stop()
     self.run.elapsed = self:GetElapsed()
     self.run.endedAt = GetTime()
     self.state = "stopped"
+    self.engaged = nil
 
     if self.run.demo then
         local run = self.run
@@ -537,6 +554,12 @@ end
 function SR:GetKillCount()
     local count = 0
     if not self.run then return count end
+    if self.route and self.route.key == 2981 then
+        for _, boss in ipairs(self.route.bosses) do
+            if not boss.extra and self.run.splits[boss.id] then count = count + 1 end
+        end
+        return count
+    end
     for id in pairs(self.run.splits) do
         local boss = self.route and self.route.byID[id]
         if not (self.route and self.route.expectedBosses and boss and boss.optional) then
@@ -651,7 +674,6 @@ end
 
 function SR:OnEncounterStart(id, name)
     if not self:IsEnabled() then return false end
-    if Blocked() then return false end
     if Secret(id, name) or type(id) ~= "number" or type(name) ~= "string" then return end
     if D.IsExcluded((self.route and self.route.key) or RouteKeyForInstance(), id, name) then return end
     self:FoughtAgain(id, name)
@@ -685,7 +707,6 @@ end
 
 function SR:OnEncounterEnd(id, name, _, _, success)
     if not self:IsEnabled() then return false end
-    if Blocked() then return false end
     if Secret(id, name, success) then return end
     if D.IsExcluded((self.route and self.route.key) or RouteKeyForInstance(), id, name) then return end
     local killed = success == 1 or success == true
@@ -721,11 +742,11 @@ function SR:OnEncounterEnd(id, name, _, _, success)
     Changed(false)
 end
 
-local function buildRows(self, ref, order, unkilled)
+local function buildRows(self, ref, order, unkilled, sampleTime)
     local rows = {}
     local route, run = self.route, self.run
     if not route then return rows end
-    local now = GetTime()
+    local now = sampleTime or GetTime()
     for index, boss in ipairs(route.bosses) do
         local t = run and run.splits[boss.id]
         local pull = run and run.pulls[boss.id]
@@ -737,7 +758,7 @@ local function buildRows(self, ref, order, unkilled)
             killed = t ~= nil, time = t, pull = pull, fight = (t and pull) and (t - pull) or nil,
             attempts = run and run.attempts[boss.id] or 0,
             refTime = refTime, refPull = ref and ref.pulls and ref.pulls[boss.id] or nil,
-            delta = (t and refTime) and (t - refTime) or nil,
+            delta = t and SplitDelta(run, ref, boss.id) or nil,
             engaged = engagedNow and true or false,
             attempt = engagedNow and self.engaged.attempt or nil,
             fightTime = engagedNow and (now - self.engaged.startTime) or nil,
@@ -759,6 +780,46 @@ local function buildRows(self, ref, order, unkilled)
     return rows
 end
 
+-- An example drawn by the tracker only. Never put it in SR.run, the public
+-- snapshot, saved variables or the encounter event stream.
+local example
+function Addon.SpeedrunPreview(order, unkilled)
+    if not example then
+        example = {
+            route = D.NewRoute(550),
+            run = {
+                splits = { [730] = 244, [731] = 484 },
+                pulls = { [730] = 94, [731] = 360 },
+                attempts = { [730] = 1, [731] = 1, [732] = 1 },
+            },
+            ref = {
+                final = 1122,
+                splits = { [730] = 239, [731] = 496, [732] = 833, [733] = 1122 },
+                pulls = { [730] = 92, [731] = 354, [732] = 697, [733] = 925 },
+            },
+            engaged = { id = 732, startTime = 690, attempt = 1, pull = 690 },
+        }
+    end
+    return {
+        sample = true, state = "running", elapsed = 758, route = example.route,
+        key = 550, name = example.route.name, bossCount = #example.route.bosses,
+        killed = 2, wipes = 0, refKind = "sample", refFinal = example.ref.final,
+        engaged = example.engaged, lastDelta = SplitDelta(example.run, example.ref, 731),
+        rows = buildRows(example, example.ref, order, unkilled, 758),
+    }
+end
+
+function SR:TogglePreview()
+    if not self:IsEnabled() then return end
+    if not self.preview and self.state ~= "idle" then
+        Addon.Print("Preview is available between runs.")
+        return
+    end
+    self.preview = not self.preview
+    self.showOnly = nil
+    if self.OnChanged then Safe(self.OnChanged) end
+end
+
 function SR:GetRows(order, unkilled)
     return buildRows(self, self:GetActiveReference(), order, unkilled)
 end
@@ -770,8 +831,23 @@ function SR:GetSnapshot(order, unkilled)
     local ref = self:GetActiveReference()
     local killed = self:GetKillCount()
     local engaged = self.engaged
+    local lastDelta, differentRoute
+    if run and ref and ref.splits then
+        if self.state == "finished" then
+            differentRoute = not SameProgress(run.splits, math.huge, ref.splits, math.huge)
+        elseif self.state == "running" then
+            local last = run.order[#run.order]
+            if last then lastDelta = SplitDelta(run, ref, last) end
+            if engaged then
+                differentRoute = not self:MatchesPull(engaged.id)
+            elseif last then
+                differentRoute = lastDelta == nil
+            end
+        end
+    end
     return {
         state = self.state, elapsed = self:GetElapsed(), visible = self:ShouldShow(),
+        lastDelta = lastDelta, differentRoute = differentRoute,
         key = route and route.key, name = route and route.name, short = route and route.short,
         bossCount = route and (route.expectedBosses or #route.bosses) or 0, killed = killed,
         wipes = run and run.wipes or 0, isPB = run and run.isPB or false,
@@ -1078,6 +1154,7 @@ function SR:SetDisabled(disabled, initializing)
     lastGroup = groupKind()
     if db.disabled then
         self.run, self.route, self.engaged, self.demoRef = nil, nil, nil, nil
+        self.showOnly = nil
         self.preview, self.manuallyHidden, self.arrivalUntil, self.lastInstanceKey = nil, nil, nil, nil
         self.state = "idle"
         db.active = nil
@@ -1108,7 +1185,7 @@ SlashCmdList["FOJJISPEEDRUN"] = function(msg)
     elseif cmd == "stop" then SR:Stop()
     elseif cmd == "reset" then SR:Reset()
     elseif cmd == "demo" then SR:Demo()
-    elseif cmd == "preview" then SR.preview = not SR.preview; Changed(false)
+    elseif cmd == "preview" then SR:TogglePreview()
     elseif cmd == "lock" then db.locked = true; Changed(false); Addon.Print("Tracker locked.")
     elseif cmd == "unlock" then db.locked = false; Changed(false); Addon.Print("Tracker unlocked: drag it to move.")
     elseif cmd == "ids" then
@@ -1125,10 +1202,10 @@ SlashCmdList["FOJJISPEEDRUN"] = function(msg)
     elseif cmd == "show" then
         if db.visibility == "never" then db.visibility = db.lastVisibility or "instance" end
         SR.manuallyHidden = nil
-        SR.preview = true; Changed(false)
+        SR.showOnly, SR.preview = true, true; Changed(false)
         Addon.Print("Showing the tracker. /fc speedrun preview turns the preview off.")
     elseif cmd == "hide" then
-        SR.preview = false
+        SR.showOnly, SR.preview = nil, false
         if db.visibility ~= "never" then db.lastVisibility = db.visibility end
         db.visibility = "never"; Changed(false)
     else

@@ -15,13 +15,14 @@ end
 function Games.SoundsOn()
     local db = FojjiCoreDB or {}
     for _, k in ipairs(SOUND_KEYS) do if db[k] ~= false then return true end end
-    for k in pairs(soundObjs) do if not (db.gameSounds and db.gameSounds[k] == false) then return true end end
+    for _, sound in pairs(soundObjs) do if sound.On() then return true end end
     return false
 end
 function Games.SetSounds(on)
     if not FojjiCoreDB then return end
     on = on and true or false
     for _, k in ipairs(SOUND_KEYS) do FojjiCoreDB[k] = on end
+    FojjiCoreDB.gamesDefaultSound = on
     local st = soundStore()
     for k in pairs(st) do st[k] = on end
     for k in pairs(soundObjs) do st[k] = on end
@@ -43,12 +44,21 @@ function Games.Sound(key, frame)
     end
     o = { key = key, frame = frame }
     soundObjs[key] = o
-    function o.On() return not (FojjiCoreDB and FojjiCoreDB.gameSounds and FojjiCoreDB.gameSounds[key] == false) end
+    function o.On()
+        local db = FojjiCoreDB
+        if not db then return true end
+        if db.gameSounds and db.gameSounds[key] ~= nil then return db.gameSounds[key] ~= false end
+        return db.gamesDefaultSound ~= false
+    end
     function o.Set(on) if FojjiCoreDB then soundStore()[key] = on and true or false end end
+    local last, lastAt
     function o.Play(what)
         if not what or not o.On() then return false end
         local f = o.frame
         if f and not (f.IsVisible and f:IsVisible()) then return false end
+        local t = GetTime()
+        if last == what and t >= lastAt and t - lastAt < 0.043 then return false end
+        last, lastAt = what, t
         if type(what) == "number" then
             if PlaySound then pcall(PlaySound, what, "Master") end
         elseif PlaySoundFile then
@@ -232,11 +242,14 @@ function Games.ClassHex(name, readable)
             if UnitExists(unit) and UnitIsPlayer and UnitIsPlayer(unit) and Games.Same(GetUnitName(unit, true), k) then
                 local _, c = UnitClass(unit)
                 Games.LearnClass(name, c)
+                class = Games.Find(known(), name)
                 break
             end
         end
-        if not Games.Find(known(), name) then scanRoster() end
-        class = Games.Find(known(), name)
+        if not class then
+            scanRoster()
+            class = Games.Find(known(), name)
+        end
     end
     local c = class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
     local hex = "ffffff"
@@ -420,7 +433,7 @@ local LEGACY = {
         desc = "A new five-letter word every day." },
     ["Darkmoon Solitaire"] = { key = "solitaire", category = "classic", order = 20, players = "1", slash = { "solitaire", "sol", "cards" },
         desc = "Classic patience on the Faire's felt table." },
-    ["Krillion"] = { key = "krillion", category = "daily", order = 20, players = "1-6", slash = { "krillion", "dive", "trivia" },
+    ["Krillion"] = { key = "krillion", category = "daily", order = 20, players = "1", slash = { "krillion", "dive", "trivia" },
         desc = "Seven Warcraft questions a day. Rare answers dive deeper." },
     ["Higher or Lower"] = { key = "hilo", category = "party", order = 20, players = "1-6", slash = { "hilo", "higher", "hl" },
         desc = "Is the next card higher or lower?" },
@@ -656,7 +669,18 @@ function Games.Window(f, key)
     if not name or f.gamesWindow then return end
     f.gamesWindow = true
     f.gameKey = key
+    local original = f.GetScale and f:GetScale() or 1
+    local function fit()
+        if not (UIParent and UIParent.GetWidth and f.SetScale and f.GetScale) then return end
+        local w, h = f:GetWidth() or 0, f:GetHeight() or 0
+        local x, y = UIParent:GetWidth() or 0, UIParent:GetHeight() or 0
+        if w < 1 or h < 1 or x < 300 or y < 300 then return end
+        local scale = math.min(original, (x - 16) / w, (y - 16) / h)
+        if math.abs((f:GetScale() or 1) - scale) > .001 then f:SetScale(scale) end
+    end
+    if key == "mines" then f:HookScript("OnSizeChanged", fit) end
     f:HookScript("OnShow", function()
+        fit()
         if f.gameKey then Games.Played(f.gameKey) end
         for _, fn in ipairs(Games.onOpen) do pcall(fn) end
     end)
@@ -837,10 +861,11 @@ SOURCES.guild = function()
         local name, _, _, _, _, _, _, _, online, _, classFile = GetGuildRosterInfo(i)
         if type(name) == "string" and online and not (FDJ.Secret and FDJ.Secret(name)) then
             local full = FDJ.CrossRealm and FDJ.RealmName(name) or Games.Name(name)
-            if Games.Key(full) ~= mine then list[#list + 1] = { name = full, hex = classHexOf(classFile) } end
+            local sortKey = Games.Key(full)
+            if sortKey and sortKey ~= mine then list[#list + 1] = { name = full, hex = classHexOf(classFile), sortKey = sortKey } end
         end
     end
-    table.sort(list, function(a, b) return (Games.Key(a.name) or "") < (Games.Key(b.name) or "") end)
+    table.sort(list, function(a, b) return a.sortKey < b.sortKey end)
     return list
 end
 
@@ -947,9 +972,15 @@ function Games.InviteRow(parent, L, width, label)
     box = Kit.Input(row, boxW, 26, "Their names", nil, send)
     box:SetMaxLetters(0)
     box:SetPoint("TOPLEFT", 0, 0)
-    local go = Kit.Button(row, "Invite", btnW, 26, send, "primary")
+    local inviteStyle
+    if L.kind ~= "SKP" then inviteStyle = "primary" end
+    local go = Kit.Button(row, "Invite", btnW, 26, send, inviteStyle)
     go:SetPoint("LEFT", box, "RIGHT", 6, 0)
     local people = Games.PeopleRow(row, function(n) if n then toggle(n) end end, nil, bw, has)
+    if wide then
+        people:SetHeight(26)
+        for _, b in pairs(people.buttons) do b:SetHeight(26) end
+    end
     if wide then
         people:SetPoint("LEFT", go, "RIGHT", 14, 0)
         row:SetSize(width, 26)
@@ -965,7 +996,7 @@ end
 -- and optional drifting particles. Particles only move while the window is on screen.
 local UI = "Interface\\AddOns\\FojjiCore\\textures\\UI\\"
 local THEMES = {
-    krillion = { bg = "games-bg-krillion", accent = { 0.30, 0.86, 0.95 }, head = { 0.02, 0.09, 0.12 }, fx = "bubbles" },
+    krillion = { path = MEDIA .. "dive-sea", accent = { 0.30, 0.86, 0.95 }, head = { 0.02, 0.09, 0.12 }, fx = "bubbles" },
     hilo = { bg = "games-bg-hilo", accent = { 1.00, 0.74, 0.32 }, head = { 0.10, 0.03, 0.08 }, fx = "motes" },
     word = { bg = "games-bg-word", accent = { 0.62, 0.58, 1.00 }, head = { 0.04, 0.04, 0.09 } },
     mines = { bg = "games-bg-mines", accent = { 1.00, 0.55, 0.22 }, head = { 0.10, 0.04, 0.02 } },
@@ -1039,7 +1070,7 @@ local function particles(f, kind, accent)
     for i = 1, COUNT do
         local t = layer:CreateTexture(nil, "BACKGROUND", nil, 5)
         if kind == "bubbles" then
-            t:SetTexture(UI .. "fx-bubble")
+            t:SetTexture(f.dressed == "krillion" and MEDIA .. "dive-bubble" or UI .. "fx-bubble")
             t:SetVertexColor(0.75, 0.95, 1)
         else
             t:SetTexture(UI .. "glow-soft")
@@ -1070,7 +1101,7 @@ local function particles(f, kind, accent)
         list[i] = p
     end
     local function start()
-        if layer.running then return end
+        if layer.running or not Games.Motion() then return end
         layer.running = true
         for _, p in ipairs(list) do launch(p, true) end
     end
@@ -1143,7 +1174,10 @@ function Games.Dress(f, key)
             if f.title and f.title.SetTone then f.title:SetTone({ th.accent[1] * 0.35 + 0.65, th.accent[2] * 0.35 + 0.65, th.accent[3] * 0.35 + 0.65 }) end
         end
     end
-    if th.fx then f.fx = particles(f, th.fx, th.accent) end
+    if th.fx then
+        f.fx = particles(f, th.fx, th.accent)
+        Games.WatchMotion(f.fx)
+    end
     return th
 end
 
