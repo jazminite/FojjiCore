@@ -12,12 +12,12 @@ local DEFAULTS = {
     compare = "best",
 
     collapsed = false, locked = false, growUp = false, buttons = true,
-    scale = 1, alpha = 1, bgAlpha = 0.88, headerAlpha = 1, border = true, width = 225,
-    timerSize = 16, textSize = 10, headerSize = 10, rowHeight = 18, maxRows = 12,
-    font = "Expressway", timerFont = "Expressway", accent = "theme", colors = "classic", rowStyle = "tint",
+    scale = 1, alpha = 1, bgAlpha = 0.97, headerAlpha = 1, border = true, width = 240,
+    timerSize = 19, textSize = 12, headerSize = 13, rowHeight = 22, maxRows = 12,
+    font = "Expressway", timerFont = "Expressway", accent = "theme", colors = "classic", rowStyle = "clean",
     colorEngaged = true, engagedColor = "theme",
     order = "route", showUnkilled = true, icons = true, deltas = true, attempts = true,
-    statusLine = true, footer = false, decimals = 0, label = "",
+    statusLine = true, footer = true, instanceArt = true, decimals = 0, label = "",
 }
 
 -- the version of the saved times; raising it clears them once (see below)
@@ -66,6 +66,45 @@ local function Initialize(db)
     if (db.dbv or 0) < 7 then
         if db.maxRows == 8 then db.maxRows = DEFAULTS.maxRows end
         db.dbv = 7
+    end
+    if (db.dbv or 0) < 8 then
+        -- Only resize the stock preset. Keep custom layouts and all timing data.
+        if db.width == 225 and db.timerSize == 16 and db.textSize == 10 and db.headerSize == 10 and db.rowHeight == 18 then
+            db.width, db.timerSize, db.textSize = DEFAULTS.width, DEFAULTS.timerSize, DEFAULTS.textSize
+            db.headerSize, db.rowHeight = DEFAULTS.headerSize, DEFAULTS.rowHeight
+            db.footer = true
+            if db.rowStyle == "tint" then db.rowStyle = "clean" end
+        end
+        db.dbv = 8
+    end
+    if (db.dbv or 0) < 9 then
+        if db.width == 275 and db.timerSize == 27 and db.textSize == 11 and db.headerSize == 12 and db.rowHeight == 24 then
+            db.width, db.timerSize, db.textSize = DEFAULTS.width, DEFAULTS.timerSize, DEFAULTS.textSize
+            db.headerSize, db.rowHeight = DEFAULTS.headerSize, DEFAULTS.rowHeight
+            if db.bgAlpha == 0.88 then db.bgAlpha = DEFAULTS.bgAlpha end
+        end
+        db.dbv = 9
+    end
+    if (db.dbv or 0) < 10 then
+        -- Keep the chosen width, colours, and visibility on older layouts.
+        if db.timerSize == 19 and db.textSize == 12 and db.headerSize == 13 and db.rowHeight == 20 then
+            db.headerSize, db.rowHeight = DEFAULTS.headerSize, DEFAULTS.rowHeight
+        elseif db.timerSize == 18 and db.textSize == 11 and db.headerSize == 11 and db.rowHeight == 18
+            and db.rowStyle == "tint" and db.footer == false then
+            db.headerSize, db.rowHeight = DEFAULTS.headerSize, 21
+        end
+        db.dbv = 10
+    end
+    if (db.dbv or 0) < 11 then
+        -- Match the pocket Journal on the two previous timer presets.
+        local stock = db.timerSize == 19 and db.textSize == 12 and db.rowHeight == 22
+        local compact = db.timerSize == 18 and db.textSize == 11 and db.rowHeight == 21
+            and db.rowStyle == "tint" and db.footer == false
+        if (stock or compact) and (db.headerSize == 14 or db.headerSize == DEFAULTS.headerSize) then
+            db.headerSize = DEFAULTS.headerSize
+            if not db.bgColor and db.bgAlpha == (compact and 0.88 or 0.95) then db.bgAlpha = DEFAULTS.bgAlpha end
+        end
+        db.dbv = 11
     end
     for key, value in pairs(DEFAULTS) do
         if db[key] == nil then db[key] = value end

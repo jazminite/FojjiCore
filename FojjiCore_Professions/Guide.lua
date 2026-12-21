@@ -541,25 +541,27 @@ end
 
 local SRC_WORD = { drop = "Drops from", vendor = "Sold by", quest = "Quest", object = "Found in", fishing = "Fished up in", pickpocket = "Pickpocketed from" }
 local WORLD_CUT = 1
+local function sourceSide(s)
+    local side = s[7]
+    if s[1] == "vendor" and (not side or side == "both") then return VENDOR_SIDE[s[3]] or side end
+    return side
+end
 function PG.Sources(rec)
     local out, seen, who, kinds = {}, {}, {}, {}
+    if not rec.src then return out, who, kinds end
     local mine = faction() == "H" and "horde" or "alliance"
     local strong, weak, world = 0, 0, false
-    for _, s in ipairs(rec.src or {}) do
+    for i, s in ipairs(rec.src) do
         if s[1] == "world" then world = true
         elseif s[1] == "drop" then
-            if s[5] and s[5] < WORLD_CUT then weak = weak + 1 else strong = strong + 1 end
+            local p = rec.odds and rec.odds[i] or s[5]
+            if p and p < WORLD_CUT then weak = weak + 1 else strong = strong + 1 end
         end
     end
-    local folded = weak > 0 and (weak >= 3 or strong == 0)
-    if folded and not world then
-        out[1] = "World drop" .. (strong > 0 and " |cff8a8f98(and from the creatures below)|r" or "")
-        who[1] = false
-    end
-    for _, s in ipairs(rec.src or {}) do
-        local skip = folded and s[1] == "drop" and s[5] and s[5] < WORLD_CUT
-        local kind, _, name, zone, chance, price, side, extra, cost, rep = s[1], s[2], s[3], s[4], s[5], s[6], s[7], s[8], s[9], s[10]
-        if kind == "vendor" and (side == nil or side == "both") and name then side = VENDOR_SIDE[name] or side end
+    local folded = world and (weak >= 3 or strong == 0)
+    for i, s in ipairs(rec.src) do
+        local kind, _, name, zone, chance, price, side, extra, cost, rep = s[1], s[2], s[3], s[4], rec.odds and rec.odds[i] or s[5], s[6], sourceSide(s), s[8], s[9], s[10]
+        local skip = folded and kind == "drop" and chance and chance < WORLD_CUT
         local npc0 = s[2] or (name and PG.NPC_BY_NAME[name])
         local spot0 = npc0 and PG.NPC_SPOTS[npc0]
         if spot0 then zone = PG.TrueZone(spot0[1], spot0[2], spot0[3]) or zone end
@@ -572,7 +574,7 @@ function PG.Sources(rec)
             else
                 line = (SRC_WORD[kind] or kind or "?") .. " " .. (name or "?")
                 if zone then line = line .. " |cff8a8f98(" .. zone .. ")|r" end
-                if chance then line = line .. ("  |cff8a8f98%s%%|r"):format(chance >= 1 and ("%.0f"):format(chance) or ("%.2g"):format(chance)) end
+                if chance then line = line .. ("  |cff8a8f98%s%%|r"):format(chance >= 10 and ("%.0f"):format(chance) or ("%.2g"):format(chance)) end
                 if price and AH then line = line .. "  " .. AH.Money(price) end
                 if kind == "vendor" and extra == 1 then line = line .. "  |cff8a8f98limited stock|r" end
                 if cost then line = line .. "  |cffe6c86e" .. cost .. "|r" end
@@ -590,8 +592,19 @@ end
 
 -- what getting a recipe costs and where: the trainer's fee, or the cheapest vendor of your side,
 -- else the auction house. Returns the price (or nil), the source picked, and PG.Sources' lists.
-function PG.PlanPrice(rec)
+function PG.PlanPrice(rec, priceOnly)
     if rec.m == "t" then return rec.cost, nil, {}, {}, {} end
+    if priceOnly then
+        local mine = faction() == "H" and "horde" or "alliance"
+        local price
+        for _, s in ipairs(rec.src or {}) do
+            if s[1] == "vendor" and s[6] and (not price or s[6] < price) then
+                local side = sourceSide(s)
+                if not side or side == "both" or side == mine then price = s[6] end
+            end
+        end
+        return price or (rec.b and AH and AH.Price(rec.b))
+    end
     local lines, who, kinds = PG.Sources(rec)
     kinds = kinds or {}
     local pick, price, first
@@ -638,7 +651,7 @@ function PG.PlanLine(rec)
     local k = pick and kinds[pick]
     if k and k.kind ~= "world" then
         short = (SRC_WORD[k.kind] or k.kind or "?") .. " " .. (k.name or "?") .. (k.zone and (" |cff8a8f98(" .. k.zone .. ")|r") or "")
-        if k.chance then short = short .. ("  |cff8a8f98%s%%|r"):format(k.chance >= 1 and ("%.0f"):format(k.chance) or ("%.2g"):format(k.chance)) end
+        if k.chance then short = short .. ("  |cff8a8f98%s%%|r"):format(k.chance >= 10 and ("%.0f"):format(k.chance) or ("%.2g"):format(k.chance)) end
         if k.rep then short = short .. " |cff8a8f98at " .. (k.rep:match("^%a+") or k.rep) .. "|r" end
     end
     return { name = nm, sub = sub, kind = kind, price = price, fromAH = fromAH, spot = pick and who[pick] or nil, lines = lines, short = short }
@@ -652,7 +665,7 @@ function PG.SourceWord(rec)
     local mine = faction() == "H" and "horde" or "alliance"
     local best
     for _, s in ipairs(rec.src or {}) do
-        local side = s[7]
+        local side = sourceSide(s)
         if (not side or side == "both" or side == mine) and SOURCE_RANK[s[1]] and (not best or SOURCE_RANK[s[1]] < SOURCE_RANK[best]) then best = s[1] end
     end
     if best then return SRC_SHORT[best] or best, best end
@@ -1132,8 +1145,8 @@ end
 function PG.PlanEase(rec)
     local best
     local mine = faction() == "H" and "horde" or "alliance"
-    for _, s in ipairs(rec.src or {}) do
-        local kind, chance, side = s[1], s[5], s[7]
+    for i, s in ipairs(rec.src or {}) do
+        local kind, chance, side = s[1], rec.odds and rec.odds[i] or s[5], sourceSide(s)
         if not side or side == "both" or side == mine then
             local e
             if kind == "vendor" then e = (s[9] or s[10] or rec.rp) and 1.4 or 1.15
@@ -1147,7 +1160,7 @@ function PG.PlanEase(rec)
     return best
 end
 
-local COOLDOWN = { [18560] = true, [17187] = true, [11479] = true, [11480] = true }
+local COOLDOWN = { [18560] = true, [17187] = true, [11479] = true, [11480] = true, [25146] = true, [1317279] = true }
 for id = 17559, 17566 do COOLDOWN[id] = true end
 function PG.Cooldown(rec)
     return COOLDOWN[rec.s] == true
@@ -1256,7 +1269,7 @@ function PG.Route(slug, from, to, opts)
             -- a recipe you'd have to buy first: its price counts, shared over the skill it can give
             local plan = 0
             if rec.m == "b" and not known[rec.n] and not (rec.b and PG.Have(rec.b) > 0) then
-                local price = PG.PlanPrice(rec)
+                local price = PG.PlanPrice(rec, true)
                 if price then
                     local span = math.max(5, ((rec.k[4] or rec.k[1]) - rec.k[1]))
                     plan = price / span

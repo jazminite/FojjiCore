@@ -83,8 +83,9 @@ local function newPos()
     pos.cells[cellIndex(4, 4)], pos.cells[cellIndex(5, 5)] = SHADOW, SHADOW
     return pos
 end
-local function canPlay(pos, i)
+local function canPlay(pos, i, preview)
     if pos.over or not onBoard(i) or pos.cells[i] ~= 0 then return false end
+    if preview then return gather(pos.cells, i, pos.turn, preview) end
     return gather(pos.cells, i, pos.turn, scratch) > 0
 end
 local function legalMoves(pos, out)
@@ -902,7 +903,10 @@ local function step(dt)
                         discCoords(d.tex, d.to)
                         burst(d.x, d.y, d.to)
                         notes = notes + 1
-                        if notes == 1 then snd.Play("sf-note" .. min(20, 3 + d.order * 2)) end
+                        if notes == 1 then
+                            if d.order == 1 then Games.Glint(d.tex, "ivory", DISC_SIZE + 5) end
+                            snd.Play("sf-note" .. min(20, 3 + d.order * 2))
+                        end
                     end
                     if done then
                         d.tex:SetSize(DISC_SIZE, DISC_SIZE)
@@ -1057,7 +1061,7 @@ local function makePlate(parent, isMine)
             self.chip:Hide()
         end
         if pulse and text then
-            if not self.glow:IsPlaying() then self.glow:Play() end
+            if Games.Motion() and not self.glow:IsPlaying() then self.glow:Play() end
         elseif self.glow:IsPlaying() then
             self.glow:Stop()
         end
@@ -1125,7 +1129,7 @@ local function build()
     f.board = b
     local stone = b:CreateTexture(nil, "BACKGROUND")
     stone:SetAllPoints()
-    stone:SetTexture(MEDIA .. "ls-board")
+    stone:SetTexture(MEDIA .. "ls-nocturne", nil, nil, "TRILINEAR")
     local th = Games.Themes.reversi.accent
     for i = 1, 4 do
         local t = b:CreateTexture(nil, "BORDER")
@@ -1218,7 +1222,8 @@ local function build()
     -- a disc lands on cell i and the trapped ones turn over, nearest first
     function f.Turn(i, side, flips)
         landTurns()
-        if not f:IsShown() then
+        if not f:IsShown() or not Games.Motion() then
+            if f:IsVisible() then snd.Play("arc-click") end
             setDisc(i, side)
             for k = 1, #flips do setDisc(flips[k], side) end
             return
@@ -1235,7 +1240,7 @@ local function build()
             local d = queue(t, j, LAND_TIME * 0.6 + (far - 1) * TURN_GAP, TURN_TIME)
             d.to, d.order = side, far
         end
-        snd.Play("chess-move")
+        snd.Play("arc-click")
         startLoop()
     end
     -- everything still moving settles at once
@@ -1264,7 +1269,10 @@ local function build()
         end
     end
     -- the dots on the squares you can play, the ghost under the pointer, and the ring on the last disc
-    local spots = {}
+    -- Preview exactly the discs the rules would turn. Reuse the rings as the pointer moves.
+    local spots, catch, rings = {}, {}, {}
+    b.preview = Kit.Text(b.fx, 16, C.white, "CENTER")
+    b.preview:Hide()
     paintMarks = function()
         local g = game
         local n = 0
@@ -1284,15 +1292,38 @@ local function build()
         end
         b.dotCount = min(n, #b.dots)
         for k = b.dotCount + 1, #b.dots do b.dots[k]:Hide() end
+        local count = 0
         if g and not lobby and hoverCell and myTurn() and canPlay(g.pos, hoverCell) then
             if b.ghostSide ~= g.me then b.ghostSide = g.me discCoords(b.ghost, g.me) end
             local x, y = cellXY(hoverCell)
             b.ghost:ClearAllPoints()
             b.ghost:SetPoint("CENTER", b.fx, "BOTTOMLEFT", x, y)
             b.ghost:Show()
+            if turnCount == 0 then
+                count = canPlay(g.pos, hoverCell, catch)
+                b.preview:ClearAllPoints()
+                b.preview:SetPoint("CENTER", b.ghost)
+                b.preview:SetText("+" .. count)
+                for i = 1, count do
+                    local ring = rings[i]
+                    if not ring then
+                        ring = b.fx:CreateTexture(nil, "ARTWORK", nil, 4)
+                        ring:SetSize(CELL, CELL)
+                        ring:SetTexture(FX, nil, nil, "TRILINEAR")
+                        fxCoords(ring, 2)
+                        ring:SetVertexColor(.57, .93, 1, .92)
+                        rings[i] = ring
+                    end
+                    local tx, ty = cellXY(catch[i])
+                    ring:SetPoint("CENTER", b.fx, "BOTTOMLEFT", tx, ty)
+                    ring:Show()
+                end
+            end
         else
             b.ghost:Hide()
         end
+        b.preview:SetShown(count > 0)
+        for i = count + 1, #rings do rings[i]:Hide() end
         if g and not lobby and g.pos.last then
             local x, y = cellXY(g.pos.last)
             b.last:ClearAllPoints()
@@ -1462,7 +1493,7 @@ openCard = function()
         spec.buttons[2] = { "Rematch", T.Again }
     end
     f.card:Open(spec)
-    if g.result == "win" then snd.Play("sf-win") elseif g.result == "lose" then snd.Play("sf-lose") else snd.Play("chess-end") end
+    if g.result == "win" then snd.Play("sf-win") elseif g.result == "lose" then snd.Play("sf-lose") else snd.Play("arc-draw") end
 end
 
 paintLobby = function()
@@ -1557,7 +1588,7 @@ paintTurn = function()
     if mine then
         f.mine:Cue("YOUR TURN", true, false, true)
         f.theirs:Cue(nil, false, true, false)
-        setStatus(g.note or "Your turn.", GOLD, g.note ~= nil)
+        setStatus(g.note or "Hover over a marker to see which discs flip.", GOLD, g.note ~= nil)
     else
         f.mine:Cue(nil, false, true, false)
         if g.mode == "bot" then

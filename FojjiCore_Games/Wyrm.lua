@@ -26,6 +26,7 @@ local CAP = 512            -- ring buffer size for the body (the field only hold
 local SEG, HEAD = 24, 34   -- drawn sizes
 local SLOW = 0.7           -- how fast time runs after a mana crystal
 local SLOW_TIME, COMBO_TIME, RAM_TIME, CRYSTAL_TIME, EGG_TIME, WARN_TIME = 6, 3, 6, 9, 10, 2
+local LIFE = { 0, RAM_TIME, CRYSTAL_TIME, EGG_TIME }
 local RAM_CHANCE, CRYSTAL_CHANCE = 0.12, 0.08
 
 local RIGHT, DOWN, LEFT, UP = 1, 2, 3, 4
@@ -316,6 +317,7 @@ local function eat(k, x, y)
     end
     g.chomp = 1
     fx.eat(k, x, y, pts)
+    if k ~= SHEEP then Games.Glint(V.head,k==RAM and "gold" or k==CRYSTAL and "sky" or "violet",42,true) end
     if meal then
         g.meals = g.meals + 1
         g.speed = speedFor(g)
@@ -434,7 +436,13 @@ local function frame(dt)
                         local d = 26 + 34 * t / RAM_TIME
                         V.ring:SetSize(d, d)
                     end
-                    V.item[k]:SetAlpha(t < 1.5 and (0.55 + 0.45 * cos(t * 18)) or 1)
+                    local a = V.lifetime[k]
+                    local width = max(1, floor(20 * t / LIFE[k] + .5))
+                    if a.width ~= width then
+                        a.width = width
+                        a.fill:SetWidth(width)
+                        a.fill:SetVertexColor(unpack(t < 1.5 and V.urgent or ITEM_GLOW[k]))
+                    end
                 end
             end
         end
@@ -443,7 +451,7 @@ local function frame(dt)
                 g.warnT = g.warnT - sdt
                 if g.warnT <= 0 then settleRocks() end
             end
-            local a = 0.38 + 0.22 * sin(g.time * 11)
+            local a = Games.Motion() and (0.38 + 0.22 * sin(g.time * 11)) or .44
             for k = 1, g.rockN do
                 if rockS[k] == 2 then V.rock[k]:SetAlpha(a) end
             end
@@ -470,7 +478,7 @@ local function frame(dt)
         local diff = want - g.ang
         if diff > pi then diff = diff - 2 * pi elseif diff < -pi then diff = diff + 2 * pi end
         if diff ~= 0 then
-            if abs(diff) < 0.02 then g.ang = want else g.ang = g.ang + diff * min(1, dt * 26) end
+            if abs(diff) < 0.02 or not Games.Motion() then g.ang = want else g.ang = g.ang + diff * min(1, dt * 26) end
             if g.ang > pi then g.ang = g.ang - 2 * pi elseif g.ang < -pi then g.ang = g.ang + 2 * pi end
             V.head:SetRotation(g.ang)
         end
@@ -483,7 +491,7 @@ local function frame(dt)
             g.dieI = g.dieI + 1
         end
         local amp = 6 * max(0, 1 - g.dieT / 0.45)
-        if amp > 0 then
+        if amp > 0 and Games.Motion() then
             V.world:SetPoint("TOPLEFT", V.field, "TOPLEFT", (rand() * 2 - 1) * amp, (rand() * 2 - 1) * amp)
         elseif V.shaken then
             V.shaken = false
@@ -527,7 +535,7 @@ local function frame(dt)
                     V.chip[k]:Hide()
                     V.chipLive = V.chipLive - 1
                 else
-                    chY[k] = chY[k] + 34 * dt
+                    if Games.Motion() then chY[k] = min(-12,chY[k] + 34 * dt) end
                     V.chip[k]:SetPoint("CENTER", V.field, "TOPLEFT", chX[k], chY[k])
                     V.chip[k]:SetAlpha(l > 0.3 and 1 or l / 0.3)
                 end
@@ -548,6 +556,7 @@ local function cellXY(c)
 end
 
 local function burst(px, py, r, g, b, count, speed, size)
+    if not Games.Motion() then return end
     local sparks = V.spark
     local k = V.sparkNext
     for _ = 1, count do
@@ -574,11 +583,12 @@ local function floatText(px, py, text, r, g, b)
     local chip = V.chip[k]
     if chL[k] <= 0 then V.chipLive = V.chipLive + 1 end
     chL[k] = 0.9
-    chX[k] = max(40, min(FW - 40, px))
     chY[k] = min(-12, py + 18)
     chip.text:SetText(text)
     chip.text:SetTextColor(r, g, b)
-    chip:SetWidth(max(34, (chip.text:GetStringWidth() or 30) + 14))
+    local width = max(34, (chip.text:GetStringWidth() or 30) + 14)
+    chX[k] = max(width/2+1, min(FW-width/2-1, px))
+    chip:SetWidth(width)
     chip:SetEdge(r, g, b, 0.8)
     chip:SetAlpha(1)
     chip:SetPoint("CENTER", V.field, "TOPLEFT", chX[k], chY[k])
@@ -631,15 +641,39 @@ local function dressBody()
     g.paint = false
 end
 
+-- Mark the opposite exit just before a wrap. Check the first queued turn
+-- instead of suggesting a wrap the rider has already steered away from.
+local function edgeCue(g)
+    local v = V.exit
+    local c
+    if g.mode == "sky" and g.state == "play" then
+        local d = g.qn > 0 and g.q1 or g.dir
+        local x, y = bx[g.head]+DX[d], by[g.head]+DY[d]
+        if x < 1 or x > COLS or y < 1 or y > ROWS then
+            c = cellOf((x-1)%COLS+1, (y-1)%ROWS+1)
+        end
+    end
+    if v.cell == c then return end
+    v.cell = c
+    v:SetShown(c ~= nil)
+    if c then
+        v:SetPoint("CENTER", V.world, "TOPLEFT", cellXY(c))
+        local i = (g.head - g.len) % CAP + 1
+        local blocked = occ[c] > 0 and not (g.grow == 0 and occ[c] == 1 and c == cellOf(bx[i],by[i]))
+        if blocked then v:SetVertexColor(1,.25,.16) else v:SetVertexColor(.4,1,.88) end
+    end
+end
+
 function fx.render()
     local g = game
     if g.paint then dressBody() end
+    edgeCue(g)
     local t = g.acc
     if t > 1 or g.state ~= "play" then t = 1 end
     local n = g.len
     local world, segs, segSz, segBase = V.world, V.seg, V.segSz, V.segBase
     local b1, b2, b3, b4 = bulge[1], bulge[2], bulge[3], bulge[4]
-    local anyBulge = b1 >= 0 or b2 >= 0 or b3 >= 0 or b4 >= 0
+    local anyBulge = Games.Motion() and (b1 >= 0 or b2 >= 0 or b3 >= 0 or b4 >= 0)
     local s = g.head
     local cx, cy = bx[s], by[s]
     local headGhost, tailGhost = false, false
@@ -742,12 +776,20 @@ function fx.item(k, c)
     t:SetPoint("CENTER", V.world, "TOPLEFT", x, y)
     t:SetAlpha(1)
     t:Show()
-    Games.Pop(t, 1.5, 0.28)
+    if Games.Motion() then Games.Pop(t, 1.5, 0.28) end
+    local bar = V.lifetime[k]
+    if bar then
+        bar.width = nil
+        bar.fill:SetWidth(20)
+        bar.fill:SetVertexColor(unpack(ITEM_GLOW[k]))
+        bar:SetPoint("CENTER", V.world, "TOPLEFT", x, y < -FH+18 and y+12 or y-12)
+        bar:Show(); bar.fill:Show()
+    end
     local glow = V.glow[k]
     if glow then
         glow:SetPoint("CENTER", V.world, "TOPLEFT", x, y)
         glow:Show()
-        if not glow.pulse:IsPlaying() then glow.pulse:Play() end
+        if Games.Motion() and not glow.pulse:IsPlaying() then glow.pulse:Play() end
     end
     if k == RAM then
         V.ring:SetPoint("CENTER", V.world, "TOPLEFT", x, y)
@@ -758,6 +800,7 @@ function fx.item(k, c)
 end
 function fx.itemGone(k, c, fizzle)
     V.item[k]:Hide()
+    if V.lifetime[k] then V.lifetime[k]:Hide(); V.lifetime[k].fill:Hide() end
     local glow = V.glow[k]
     if glow then
         glow.pulse:Stop()
@@ -805,7 +848,7 @@ end
 function fx.rockSolid(k)
     local t = V.rock[k]
     t:SetAlpha(1)
-    Games.Pop(t, 1.3, 0.2)
+    if Games.Motion() then Games.Pop(t, 1.3, 0.2) end
 end
 function fx.shift()
     banner("The rocks are moving! " .. LAYOUTS[game.layout].name, 1, 0.82, 0.45)
@@ -825,7 +868,7 @@ function fx.eat(k, x, y, pts)
         floatText(px, py, g.combo > 1 and ("+" .. pts .. "  x" .. g.combo) or ("+" .. pts), 1, 1, 1)
     elseif k == RAM then
         burst(px, py, 1, 0.82, 0.25, 14, 130, 11)
-        snd.Play("jewel-match6")
+        snd.Play("arc-coin")
         floatText(px, py, "+" .. pts .. "  Golden ram!", 1, 0.82, 0.20)
     elseif k == CRYSTAL then
         burst(px, py, 0.45, 0.75, 1, 12, 120, 11)
@@ -841,8 +884,11 @@ function fx.eat(k, x, y, pts)
     end
     fx.hud()
     fx.combo()
-    win.hud:Pop("score")
-    if g.combo >= 3 then win.hud:Pop("combo") end
+    if Games.Motion() then win.hud:Pop("score") end
+    if g.combo >= 3 and Games.Motion() then
+        win.hud:Pop("combo")
+        if g.combo == 3 or g.combo % 5 == 0 then Games.Glint(win.hud.blocks.combo.value, "mint", 36, true) end
+    end
 end
 function fx.slowEnd()
     V.slowBar:Hide()
@@ -850,6 +896,7 @@ function fx.slowEnd()
 end
 
 function fx.die()
+    V.exit:Hide(); V.exit.cell = nil
     V.shaken = true
     if V.headGhostOn then V.headGhostOn = false V.headGhost:Hide() end
     if V.tailGhostOn then V.tailGhostOn = false V.tailGhost:Hide() end
@@ -879,6 +926,7 @@ end
 
 -- wipe the field: used for a new game and for the menu
 function fx.clear()
+    V.exit:Hide(); V.exit.cell = nil
     for k = 1, V.segShown do
         if V.segOn[k] then
             V.segOn[k] = false
@@ -888,6 +936,7 @@ function fx.clear()
     V.segShown = 0
     for k = 1, 4 do
         V.item[k]:Hide()
+        if V.lifetime[k] then V.lifetime[k]:Hide(); V.lifetime[k].fill:Hide() end
         if V.glow[k] then
             V.glow[k].pulse:Stop()
             V.glow[k]:Hide()
@@ -1114,6 +1163,7 @@ local function buildField(play)
     V.slowTint:SetAllPoints(field)
     V.slowTint:SetColorTexture(0.25, 0.50, 1, 0.10)
     V.slowTint:Hide()
+    V.lifetime, V.urgent = {}, {1, .33, .21}
     for k = 1, 4 do
         local glowCol = ITEM_GLOW[k]
         if glowCol then
@@ -1130,6 +1180,16 @@ local function buildField(play)
             a:SetToAlpha(0.45)
             a:SetDuration(0.55)
             V.glow[k] = gl
+            local bar = world:CreateTexture(nil, "OVERLAY", nil, 1)
+            bar:SetSize(22, 4)
+            bar:SetColorTexture(.03,.06,.1,.92)
+            bar.fill = world:CreateTexture(nil, "OVERLAY", nil, 2)
+            bar.fill:SetPoint("LEFT", bar, "LEFT", 1, 0)
+            bar.fill:SetColorTexture(1,1,1,1)
+            bar.fill:SetSize(20, 2)
+            bar:Hide()
+            bar.fill:Hide()
+            V.lifetime[k] = bar
         end
         local t = world:CreateTexture(nil, "ARTWORK", nil, 2)
         t:SetTexture(MEDIA .. ITEM_ART[k], nil, nil, "TRILINEAR")
@@ -1137,6 +1197,10 @@ local function buildField(play)
         t:Hide()
         V.item[k] = t
     end
+    V.exit = world:CreateTexture(nil, "OVERLAY", nil, 1)
+    V.exit:SetTexture(MEDIA .. "wy-ring", nil, nil, "TRILINEAR")
+    V.exit:SetSize(21,21)
+    V.exit:Hide()
     V.ring = world:CreateTexture(nil, "ARTWORK", nil, 3)
     V.ring:SetTexture(MEDIA .. "wy-ring", nil, nil, "TRILINEAR")
     V.ring:SetVertexColor(1, 0.85, 0.30, 0.9)

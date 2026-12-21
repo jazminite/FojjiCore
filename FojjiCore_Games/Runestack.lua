@@ -324,7 +324,9 @@ function finish(why)
     g.pdirty = true
     g.soft, g.dir = false, 0
     local s, mode, new = store(), g.mode, false
-    if mode == "sprint" then
+    if g.practice then
+        -- An identical queue is for practice only. Never submit it or unlock a starting level.
+    elseif mode == "sprint" then
         if why == "win" then
             local h = floor(g.time * 100 + 0.5)
             new = not s.sprint or h < floor(s.sprint * 100 + 0.5)
@@ -395,7 +397,7 @@ local function lock(hard)
         if lv > g.level then
             g.level = lv
             g.gravity, g.lockDelay = gravityAt(lv), lockAt(lv)
-            if g.mode == "marathon" then
+            if g.mode == "marathon" and not g.practice then
                 local st = store()
                 if lv > (st.topLevel or 1) then st.topLevel = lv end
             end
@@ -478,7 +480,7 @@ local function simStep(dt)
     end
 end
 
-local function newGame(mode, level, rand)
+local function newGame(mode, level, rand, retrySeed)
     mode = MODES[mode] and mode or "marathon"
     local s = FojjiCoreDB and store() or {}
     if mode ~= "marathon" then
@@ -486,9 +488,12 @@ local function newGame(mode, level, rand)
     else
         level = max(1, min(tonumber(level) or s.startLevel or 1, min(TOP_START, s.topLevel or 1)))
     end
+    -- Keep each deal independent from sound, particles and other modules using math.random.
+    local seed = retrySeed or (not rand and random(1, 999999999))
     g = {
+        seed = seed, practice = retrySeed ~= nil,
         mode = mode, state = "idle", board = {}, queue = {}, piece = { id = 1, rot = 0, x = 4, y = HIDDEN },
-        active = false, hold = nil, holdUsed = false, rand = rand or random,
+        active = false, hold = nil, holdUsed = false, rand = rand or Games.Rng(seed),
         score = 0, lines = 0, level = level, startLevel = level, combo = -1, bestCombo = 0, b2b = false, fours = 0, pieces = 0,
         time = 0, fall = 0, lockT = 0, resets = 0, lowest = 0, ghost = 0, gravity = gravityAt(level), lockDelay = lockAt(level),
         dir = 0, dasT = 0, soft = false, bufRot = 0, bufHold = false, mouseCol = nil,
@@ -582,7 +587,37 @@ local function drawBoard()
         end
     end
 end
+-- Only the rows touched by the landing footprint can clear. Recompute
+-- after a rotation, a slide or a new piece, never on the frame clock.
+local function previewRows()
+    local hint = win.lineHint
+    local p = g.piece
+    local y = g.active and g.ghost or nil
+    if y and hint.rot == p.rot and hint.id == p.id and hint.pieces == g.pieces
+        and hint.x == p.x and hint.y == y then return end
+    hint.y = y
+    if y then hint.rot, hint.id, hint.x, hint.pieces = p.rot, p.id, p.x, g.pieces end
+    local s = y and SHAPES[p.id][p.rot]
+    for dy=0,3 do
+        local row = y and y + dy
+        local v = hint[dy+1]
+        local added = 0
+        if row and row > HIDDEN and row <= ROWS then
+            for i=2,8,2 do if s[i] == dy then added = added+1 end end
+        end
+        local ready = false
+        if added > 0 then
+            local b = g.board[row]
+            for i=1,COLS do if b[i] == 0 then added = added-1 end end
+            ready = added == 0
+        end
+        v:SetShown(ready)
+        if ready then v:SetPoint("TOPLEFT", world, "TOPLEFT", 0, -(row-HIDDEN)*CELL+3) end
+    end
+end
 local function drawPiece()
+    view.updateMeter = true
+    previewRows()
     if not g.active then
         for i = 1, 4 do pieceTex[i]:Hide() ghostTex[i]:Hide() end
         return
@@ -642,6 +677,7 @@ end
 local function drawQueue()
     for i = 1, 3 do preview(win.next[i], g.queue[i], false) end
     preview(win.holdSlot, g.hold, g.holdUsed)
+    win.holdLabel:SetText(g.holdUsed and "HOLD LOCKED" or "HOLD")
 end
 local function bestText(mode)
     local s = store()
@@ -655,7 +691,7 @@ local function banner(text, col)
     b.text:SetTextColor(col[1], col[2], col[3])
     if b.anim:IsPlaying() then b.anim:Stop() end
     b.anim:Play()
-    Games.Pop(b.text, 1.3, 0.25)
+    if Games.Motion() then Games.Pop(b.text, 1.3, 0.25) end
 end
 
 -- the three small boxes under the goal panel show different things in each mode
@@ -682,6 +718,7 @@ local function setBar(p)
     if p > 0 then goal.fill:SetWidth(max(1, goal.barW * p)) end
 end
 local function setNote(text, col)
+    if g.practice then text, col = "Practice", Games.Gold end
     local goal = win.goal
     if view.note ~= text then
         view.note = text
@@ -729,7 +766,7 @@ local function drawGoal()
                 setNote("Race your best.")
             else
                 local d = floor((g.time - best * min(g.lines, SPRINT_LINES) / SPRINT_LINES) * 10 + 0.5) / 10
-                if d <= 0 then setNote(("%.1fs ahead"):format(-d), GREEN) else setNote(("%.1fs behind"):format(d), Games.SoftRed) end
+                if d <= 0 then setNote(("Pace  %+.1fs"):format(d), GREEN) else setNote(("Pace  %+.1fs"):format(d), Games.SoftRed) end
             end
         end
         local t = floor(g.time * 10)
@@ -816,13 +853,13 @@ local function setLabels()
     for i = 1, 3 do win.box[i].label:SetText(BOX_LABEL[m.boxes[i]]) end
     win.best.label:SetText(mode == "sprint" and "BEST TIME" or "BEST")
     win.best:Set(bestText(mode))
-    win.foot:SetText(m.blurb)
+    win.foot:SetText(g.practice and "Practice  -  Same stones. Scores are not saved." or m.blurb)
     win.levelPick:SetShown(mode == "marathon")
     if mode == "marathon" then win.levelPick:SetLabel("Start level " .. g.startLevel) end
     local s = store()
     view.low = false
     view.topStart = s.topLevel or 1
-    view.bestAt = mode ~= "sprint" and s.best[mode] or nil
+    view.bestAt = not g.practice and mode ~= "sprint" and s.best[mode] or nil
 end
 local function hidePreviews(hide)
     local a = hide and 0 or 1
@@ -862,17 +899,29 @@ local showStart, showResult, startNow
 local function render(dt)
     if g.dirty then g.dirty = false drawBoard() end
     if g.pdirty then g.pdirty = false drawPiece() end
+    -- A stationary amber line shows the remaining time to slide a grounded piece.
+    local grounded = g.active and g.lockT > 0 and g.piece.y == g.ghost
+    local left = grounded and max(1, floor(CELL * (1 - g.lockT / g.lockDelay))) or 0
+    if left ~= view.lockWidth or (left > 0 and view.updateMeter) then
+        view.updateMeter = nil
+        view.lockWidth = left
+        for i = 1, 4 do
+            local meter = win.lockMeter[i]
+            meter:SetShown(left > 0 and pieceTex[i]:IsShown())
+            if left > 0 then meter:SetWidth(left) end
+        end
+    end
     if g.qdirty then g.qdirty = false drawQueue() end
     drawHud()
-    -- finished rows: a white bar that closes in while the stones wink out from the sides
-    if g.state == "clear" then
+    -- The row stays lit without a wipe in reduced motion mode.
+    if g.state == "clear" and view.sweep then
         local p = min(1, g.clearT / CLEAR_TIME)
         local k = floor(p * 6)
         for i = 1, g.clearN do
             local v = g.clearRows[i] - HIDDEN
             local bar = bars[i]
             bar:SetWidth(max(1, COLS * CELL * (1 - p * p)))
-            bar:SetAlpha(0.95 - 0.6 * p)
+            bar:SetAlpha(0.88 - 0.61 * p)
             if k ~= view.wipe and v >= 1 then
                 local sh, tx = shown[v], cellTex[v]
                 for c = 1, COLS do
@@ -920,7 +969,7 @@ local function render(dt)
     end
     -- the end: the pile turns to grey stone from the bottom up, then the card
     if view.overT then
-        local t = view.overT + dt
+        local t = Games.Motion() and view.overT + dt or 1
         view.overT = t
         if g.why == "top" then
             local upto = min(VIS, floor(t / 0.55 * VIS))
@@ -950,7 +999,7 @@ end
 -- the stone only follows the cursor once the cursor has actually moved, so a mouse resting on the
 -- well never fights the keyboard
 local function sampleMouse()
-    if not (GetCursorPosition and field:IsMouseOver()) then return end
+    if not (GetCursorPosition and field:IsMouseOver()) then view.cursorX = nil; return end
     local x = GetCursorPosition()
     if x == view.cursorX then return end
     local had = view.cursorX
@@ -985,6 +1034,7 @@ end
 -- what the rules tell the window
 local function hookView()
     V.new = function()
+        win.lineHint.y = nil
         ungrey()
         settleRows()
         view.shakeT, view.thudT, view.overT, view.overRow, view.wipe = 0, 0, nil, 0, -1
@@ -1003,7 +1053,7 @@ local function hookView()
         snd.Play("sf-launch")
         -- each mode opens with its own call
         local m = MODES[g.mode]
-        banner(m.intro or ("Level " .. g.level .. ". Good luck!"), m.accent)
+        banner(g.practice and "Practice" or m.intro or ("Level " .. g.level), m.accent)
         loop:Start()
     end
     V.start = function()
@@ -1011,8 +1061,16 @@ local function hookView()
         if g.state == "over" and (view.overT or (GetTime and view.cardAt and GetTime() - view.cardAt < 0.6)) then return end
         startNow()
     end
-    V.hold = function() snd.Play(836) end
+    V.turn = function() snd.Play("arc-click") end
+    V.hold = function()
+        snd.Play("arc-glide")
+        if win then Games.Glint(win.holdSlot, "sky", 44) end
+    end
     V.lock = function(hard, n)
+        if not Games.Motion() then
+            if n == 0 then snd.Play("arc-stone") end
+            return
+        end
         local p = g.piece
         local s, col = SHAPES[p.id][p.rot], STONE[p.id]
         for i = 1, 4 do
@@ -1060,29 +1118,32 @@ local function hookView()
                 trailFx.anim:Play()
             end
         end
-        if n == 0 then snd.Play("chess-move") end
+        if n == 0 then snd.Play("arc-stone") end
     end
     V.clear = function(n, again)
-        view.wipe = -1
+        view.wipe, view.sweep = -1, Games.Motion()
         for i = 1, 4 do
             local bar = bars[i]
             if i <= n then
                 local v = g.clearRows[i] - HIDDEN
                 bar:SetPoint("CENTER", world, "TOPLEFT", COLS * CELL / 2, -(v - 0.5) * CELL)
                 bar:SetWidth(COLS * CELL)
-                bar:SetAlpha(0.95)
+                if n == 4 then bar:SetVertexColor(1, .78, .37) else bar:SetVertexColor(.66, .95, 1) end
+                bar:SetAlpha(view.sweep and .88 or .38)
                 bar:SetShown(v >= 1)
             else
                 bar:Hide()
             end
         end
-        snd.Play("sb-clear")
-        if g.combo > 0 then snd.Play("sf-note" .. min(20, g.combo + 2)) end
-        Games.Pop(win.score.value, 1.18, 0.2)
+        if n < 4 then snd.Play(g.combo > 0 and "sf-note" .. min(20, g.combo + 2) or "arc-resolve") end
+        Games.Glint(win.score.value, n == 4 and "gold" or "sky", 48, n >= 3)
+        if Games.Motion() then Games.Pop(win.score.value, 1.18, 0.2) end
         if n == 4 then
-            view.shakeT, view.shakeDur, view.shakeAmp = 0.34, 0.34, 5
-            if win.flash.anim:IsPlaying() then win.flash.anim:Stop() end
-            win.flash.anim:Play()
+            if Games.Motion() then
+                view.shakeT, view.shakeDur, view.shakeAmp = .23, .23, 3
+                if win.flash.anim:IsPlaying() then win.flash.anim:Stop() end
+                win.flash.anim:Play()
+            end
             banner(again and "Back-to-back Runestorm!" or "Runestorm!", Games.Gold)
             snd.Play("sf-power")
         elseif g.mode == "sprint" then
@@ -1097,6 +1158,7 @@ local function hookView()
     end
     V.collapse = function()
         for i = 1, 4 do bars[i]:Hide() end
+        if not Games.Motion() then return end
         -- how far each row is about to come down
         local old, n = ROWS, g.clearN
         for r = ROWS, 1, -1 do
@@ -1129,7 +1191,7 @@ function showStart()
     local best = bestText(g.mode)
     card:Open({
         title = m.name,
-        lines = { m.blurb, best ~= "-" and ("Your best: " .. best) or "No best yet. Set one!", "Press Space or click Play." },
+        lines = { m.blurb, best ~= "-" and ("Your best: " .. best) or "Clear four rows for a Runestorm.", "Press Space or click Play." },
         buttons = { { "Play", function() startNow() end } },
     })
 end
@@ -1138,21 +1200,28 @@ function showResult()
     local mode, why = g.mode, g.why
     view.cardAt = GetTime and GetTime() or nil
     local again = { "Play again", function() newGame(mode) startNow() end }
-    local board = { "Guild board", function() win.tabs:Select("board") end }
+    local board = { "Guild", function() win.tabs:Select("board") end }
+    local choices = { board, again }
+    if g.seed then
+        local level, seed = g.startLevel, g.seed
+        local retry = { "Retry deal", function() newGame(mode, level, nil, seed) startNow() end }
+        choices = { board, retry, again }
+    end
+    local note = g.practice and "Practice. Scores are not saved." or (g.seed and "Retry deal repeats these stones for practice." or nil)
     win.best:Set(bestText(mode))
     if mode == "sprint" then
         if why == "win" then
             card:Open({ title = "40 lines cleared!", tone = "win", big = clock(g.time, 2), best = g.newBest and "New best!" or nil,
-                lines = { ("%d stones placed"):format(g.pieces), g.fours > 0 and ("Runestorms: " .. g.fours) or nil }, buttons = { board, again } })
+                lines = { ("%d stones placed"):format(g.pieces), g.fours > 0 and ("Runestorms: " .. g.fours) or nil, note }, buttons = choices })
         else
             card:Open({ title = "The well filled up", tone = "lose",
-                lines = { ("You cleared %d of %d lines."):format(g.lines, SPRINT_LINES), "Finish all 40 to set a time." }, buttons = { again } })
+                lines = { ("You cleared %d of %d lines."):format(g.lines, SPRINT_LINES), "Finish all 40 to set a time.", note }, buttons = choices })
         end
     else
         card:Open({ title = why == "time" and "Time's up!" or "The well filled up", tone = (why == "time" or g.newBest) and "win" or "lose",
             big = Games.Commas(g.score), best = g.newBest and "New best!" or nil,
-            lines = { ("Level %d, %d lines"):format(g.level, g.lines), g.fours > 0 and ("Runestorms: " .. g.fours) or ("Best combo: " .. g.bestCombo) },
-            buttons = { board, again } })
+            lines = { ("Level %d, %d lines"):format(g.level, g.lines), g.fours > 0 and ("Runestorms: " .. g.fours) or ("Best combo: " .. g.bestCombo), note },
+            buttons = choices })
     end
 end
 function startNow()
@@ -1313,7 +1382,13 @@ local function build()
     local live = CreateFrame("Frame", nil, world)
     live:SetAllPoints()
     live:SetFrameLevel(world:GetFrameLevel() + 3)
+    win.lockMeter, win.lineHint = {}, {}
     for i = 1, 4 do
+        local rune = live:CreateTexture(nil, "OVERLAY", nil, 2)
+        rune:SetColorTexture(.56,1,.82,.85)
+        rune:SetSize(COLS*CELL,2)
+        rune:Hide()
+        win.lineHint[i] = rune
         local gh = live:CreateTexture(nil, "ARTWORK", nil, 1)
         gh:SetTexture(MEDIA .. "rs-blocks")
         gh:SetTexCoord(0.877, 0.998, 0.016, 0.984)
@@ -1325,6 +1400,12 @@ local function build()
         t:SetSize(CELL, CELL)
         t:Hide()
         pieceTex[i] = t
+        local meter = live:CreateTexture(nil, "OVERLAY")
+        meter:SetHeight(2)
+        meter:SetPoint("BOTTOM", t, "BOTTOM")
+        meter:SetColorTexture(1, .79, .31, .97)
+        meter:Hide()
+        win.lockMeter[i] = meter
     end
     -- effects: all of these play themselves and cost nothing when still
     local fxLayer = CreateFrame("Frame", nil, world)
@@ -1332,7 +1413,7 @@ local function build()
     fxLayer:SetFrameLevel(world:GetFrameLevel() + 5)
     for i = 1, 4 do
         local bar = fxLayer:CreateTexture(nil, "OVERLAY")
-        bar:SetColorTexture(1, 1, 1, 1)
+        bar:SetTexture(MEDIA .. "rs-sweep", nil, nil, "TRILINEAR")
         bar:SetBlendMode("ADD")
         bar:SetSize(COLS * CELL, CELL)
         bar:Hide()
@@ -1427,6 +1508,7 @@ local function build()
     Games.Panel(holdBox, "dark")
     local hl = Kit.Text(holdBox, 11, SOFT_TEXT, "CENTER")
     hl:SetPoint("TOP", 0, -7)
+    f.holdLabel = hl
     hl:SetText("HOLD")
     f.holdSlot = slotFrame(holdBox, LW, 64)
     f.holdSlot:SetPoint("TOPLEFT", 0, -24)
@@ -1611,6 +1693,9 @@ local function build()
         "Stack the rune stones. Fill a row to clear it.",
         "Clear four rows at once for a Runestorm.",
         "Press C to save a stone for later.",
+        "Mint lines mark rows your drop will clear.",
+        "The amber line shows how long you can still move.",
+        "Retry deal repeats the stones without scoring.",
         "Or use the mouse. Click drops, right-click turns.",
     } })
 

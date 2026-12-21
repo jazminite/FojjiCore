@@ -490,7 +490,7 @@ local function play(s, m)
     s.marks = s.marks or {}
     s.marks[#s.uci] = { m.from, m.to }
     if s.view and s.view:IsVisible() and st.turn ~= myColour(s) then
-        s.view.anim = { from = m.from, to = m.to, p = after.b[m.to] }
+        s.view.anim = { from = m.from, to = m.to, p = after.b[m.to], kind = kind }
     end
     if s.view then s.view.look = nil end
     after.moves = st.moves
@@ -907,8 +907,9 @@ local function startDrag(cell)
     v.ghostShadow:Show()
     local lift = 0
     paintView()
+    v.ghostFrame:SetScale(v:GetEffectiveScale() / UIParent:GetEffectiveScale())
     v.ghostFrame:SetScript("OnUpdate", function(_, elapsed)
-        local scale = v:GetEffectiveScale()
+        local scale = v.ghostFrame:GetEffectiveScale()
         local cx, cy = GetCursorPosition()
         lift = math.min(1, lift + (elapsed or 0) / 0.09)
         local size = base * (1 + 0.16 * lift)
@@ -998,7 +999,10 @@ function UI.pulse(tex, low, high, secs)
     function tex:Pulse(on)
         if on then
             self:Show()
-            if not self.pulsing then self.pulsing = true g:Play() end
+            if not Games.Motion() then
+                if self.pulsing then self.pulsing = nil g:Stop() end
+                self:SetAlpha(high)
+            elseif not self.pulsing then self:SetAlpha(1) self.pulsing = true g:Play() end
         else
             if self.pulsing then self.pulsing = nil g:Stop() end
             self:Hide()
@@ -1088,6 +1092,32 @@ function lookAt(n)
 end
 Chess.LookAt = lookAt
 
+-- Only show legal destinations on our turn, never during a replay, drag or premove.
+function UI.peek(cell)
+    local v, g = view, game
+    if not v then return end
+    if v.peek then
+        for _, m in ipairs(v.peek) do v.cells[m.to].dot:Hide() end
+        v.peek = nil
+    end
+    if not cell or not g or v.session ~= g or g.over or g.paused or v.look or v.anim or v.drag
+        or v.sel or v.promo or #queue(v) > 0 or not myTurn(g) or not mineAt(g, cell.sq) then return end
+    v.peek = legal(g.st, cell.sq)
+    for _, m in ipairs(v.peek) do
+        local dot = v.cells[m.to].dot
+        if g.st.b[m.to] or m.ep then
+            dot:SetSize(SQUARE - 4, SQUARE - 4)
+            dot:SetTexture(Games.Media .. "board-reticle", nil, nil, "TRILINEAR")
+            dot:SetVertexColor(.77, .15, .06, .96)
+        else
+            dot:SetSize(SQUARE * .21, SQUARE * .21)
+            dot:SetTexture(UI.disc)
+            dot:SetVertexColor(.04, .11, .17, .47)
+        end
+        dot:Show()
+    end
+end
+
 local function build()
     local boardSize = SQUARE * 8
     local PANEL = 252
@@ -1147,7 +1177,7 @@ local function build()
         cell:RegisterForDrag("LeftButton")
         cell.bg = cell:CreateTexture(nil, "BACKGROUND")
         cell.bg:SetAllPoints()
-        cell.bg:SetColorTexture(1, 1, 1, 1)
+        cell.bg:SetTexture(Games.Media .. "board-walnut", nil, nil, "TRILINEAR")
         cell.last = cell:CreateTexture(nil, "BACKGROUND", nil, 2)
         cell.last:SetAllPoints()
         cell.last:SetColorTexture(1, 1, 0.2, 1)
@@ -1171,6 +1201,8 @@ local function build()
         cell.rank:SetFont(FDJ.Font and FDJ.Font() or STANDARD_TEXT_FONT, 11, "")
         cell.rank:SetPoint("TOPLEFT", 3, -2)
         cell.sq = s
+        cell:SetScript("OnEnter", UI.peek)
+        cell:SetScript("OnLeave", function() UI.peek() end)
         cell:SetScript("OnMouseDown", function(self, mouse)
             local g = game
             if mouse ~= "LeftButton" or not (g and g.view) or g.view.sel == self.sq or not mineAt(g, self.sq) then return end
@@ -1325,8 +1357,17 @@ local function build()
     v.flipBtn:SetPoint("BOTTOMRIGHT", v, "BOTTOMRIGHT", -18, 124)
     local bub = CreateFrame("Frame", nil, v)
     bub:SetFrameLevel(board:GetFrameLevel() + 14)
-    bub.text = Kit.Text(bub, "small", C.quest or C.text, "RIGHT")
-    bub.text:SetPoint("RIGHT", 0, 0)
+    -- Keep banter in the review column so the clocks and player strips remain legible.
+    bub:SetPoint("BOTTOMLEFT", v, "BOTTOMLEFT", px, 160)
+    bub:SetPoint("BOTTOMRIGHT", v, "BOTTOMRIGHT", -18, 160)
+    bub:SetHeight(56)
+    Kit.Fill(bub, C.field, .84)
+    Kit.Edge(bub, C.borderDim)
+    bub.text = Kit.Text(bub, "small", C.quest or C.text, "CENTER")
+    bub.text:SetPoint("CENTER")
+    bub.text:SetWidth(232)
+    bub:SetScript("OnShow", function() mv:SetPoint("BOTTOMRIGHT", v, "BOTTOMRIGHT", -18, 222) end)
+    bub:SetScript("OnHide", function() mv:SetPoint("BOTTOMRIGHT", v, "BOTTOMRIGHT", -18, 160) end)
     bub.text:SetWordWrap(true)
     bub:Hide()
     v.bubble = bub
@@ -1419,14 +1460,6 @@ function Chess.ShowQuip(v, s, again)
     if not (b and v.session == s and s.quip) then return end
     local left = 7 - (GetTime() - (s.quipAt or 0))
     if left <= 0 then b:Hide() return end
-    local strip = (pov(v, s) == myColour(s)) and v.top or v.bottom
-    local clock = strip.pill:IsShown()
-    local w = clock and 170 or 230
-    b:ClearAllPoints()
-    b:SetSize(w, CARD_H)
-    if clock then b:SetPoint("RIGHT", strip.pill, "LEFT", -10, 0) else b:SetPoint("RIGHT", strip, "RIGHT", 0, 0) end
-    Kit.SetFont(b.text, clock and 11 or "small")
-    b.text:SetWidth(w)
     b.text:SetText("\"" .. s.quip .. "\"")
     b:Show()
     if again then return end
@@ -1617,7 +1650,8 @@ function paintView(clocksOnly)
     local board = looked and looked.b or planned(s)
     local pieceSheet, pieceSize = sheetFor(SQUARE - 2, v.board)
     local lm = s.marks and s.marks[v.look or #(s.uci or {})]
-    if looked then v.anim = nil end
+    v.peek = nil
+    if looked or not Games.Motion() then v.anim = nil end
     for sqi = 1, 64 do
         local cell = v.cells[sqi]
         local f, r = cellAt(mine, sqi)
@@ -1692,6 +1726,9 @@ function paintView(clocksOnly)
                     v.mover:Hide()
                     v.animFrame:SetScript("OnUpdate", nil)
                     paintView()
+                    if a.kind and a.kind ~= "move" then
+                        Games.Glint(v.cells[a.to].piece, a.kind == "check" and "fire" or "gold", SQUARE, a.kind == "promote", true)
+                    end
                 end
             end)
         end
@@ -1890,22 +1927,26 @@ local function slice(t)
     if not fps or fps < 1 then fps = 60 end
     return math.max(0.5, math.min(t.slice or SLICE, MAX_SLICE, 250 / fps))
 end
+local function holdTurn(t)
+    local s = t.s
+    t.at = math.max(t.at, GetTime() + 0.3)
+    if s.bot and s.clockAt and s.clock and not s.autoFrozen then
+        s.clock[s.st.turn] = clockLeft(s, s.st.turn)
+        s.clockAt, s.autoFrozen = nil, true
+        Chess.SyncClock()
+    end
+end
 local function ponder()
     local t = think
     if not t or game ~= t.s or t.s.over then release() return end
     local s = t.s
     if paused(t) then
-        t.at = math.max(t.at, GetTime() + 0.3)
-        -- the computer can't move while it's waiting, so its clock waits too
-        if s.bot and s.clockAt and s.clock and not s.autoFrozen then
-            s.clock[s.st.turn] = clockLeft(s, s.st.turn)
-            s.clockAt, s.autoFrozen = nil, true
-        end
+        holdTurn(t)
         return
     end
     if s.autoFrozen then
         s.autoFrozen = nil
-        if s.mins > 0 and not s.paused then s.clockAt = GetTime() end
+        if s.mins > 0 and not s.paused then s.clockAt = GetTime() Chess.SyncClock() end
     end
     if t.search then
         local done, move, err = t.search:step(slice(t))
@@ -1957,8 +1998,17 @@ function Chess.BotTurn(s)
     if not brain then
         brain = CreateFrame("Frame")
         brain:SetScript("OnUpdate", ponder)
+        view:HookScript("OnHide", function()
+            if think then holdTurn(think) brain:Hide() end
+        end)
+        view:HookScript("OnShow", function()
+            if think then
+                think.at = math.max(think.at, GetTime() + 0.3)
+                brain:Show()
+            end
+        end)
     end
-    brain:Show()
+    if view:IsVisible() then brain:Show() else holdTurn(t) brain:Hide() end
 end
 
 local said = 0
@@ -2585,7 +2635,7 @@ local function buildSingle(win, f)
             self:Paint()
             GameTooltip:SetOwner(self, "ANCHOR_TOP")
             GameTooltip:SetText("Beat " .. bossName(BOSSES[i - 1]) .. " to unlock", 1, 1, 1)
-            GameTooltip:AddLine(UI.difficulty[UI.bossPips(boss)] .. ". " .. (boss.flavour or ""), 0.78, 0.80, 0.84, true)
+            GameTooltip:AddLine("Est. " .. boss.target .. "  ·  " .. UI.difficulty[UI.bossPips(boss)] .. ". " .. (boss.flavour or ""), 0.78, 0.80, 0.84, true)
             GameTooltip:Show()
         end)
         b:HookScript("OnLeave", function() GameTooltip:Hide() end)
@@ -2803,7 +2853,7 @@ function refreshSetup()
     sp.count:SetText(("%d / %d defeated"):format(wins, #BOSSES))
     local boss = Chess.Boss(P.boss)
     sp.name:SetText(boss.name)
-    sp.where:SetText(("Level %d  ·  %s"):format(boss.level, boss.where))
+    sp.where:SetText(("Level %d  ·  Est. %d  ·  %s"):format(boss.level, boss.target, boss.where))
     sp.quote:SetText("\"" .. boss.intro .. "\"")
     sp.pips:Set(UI.bossPips(boss))
     sp.hard:SetText(UI.difficulty[UI.bossPips(boss)] or "")

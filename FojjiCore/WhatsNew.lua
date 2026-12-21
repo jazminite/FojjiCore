@@ -2,6 +2,24 @@ local _, Addon = ...
 
 -- shown once, a short while after logging in on a new version
 Addon.WhatsNew = {
+    ["4.1.28"] = {
+        "Try two new daily puzzles, Icebound and Starglass",
+        "Play Ember Pool against a friend or the computer",
+        "Skill Check adds three challenges and targeted practice",
+        "Updated dungeon and raid loot, boss abilities and recipe sources",
+    },
+    ["4.1.27"] = {
+        "Import and review settings for a single raid pack",
+        "Raid Packs now shows raid icons and versions on one line",
+        "TTS Sound now controls FojjiCore voice alerts",
+        "See your time difference beside the Speedrun Timer clock",
+    },
+    ["4.1.26"] = {
+        "Browse Codex loot in Compact, Icons or List view",
+        "Updated boss drops in Barrow Deeps and Mount Hyjal",
+        "The Speedrun Timer now appears in Forever raids",
+        "Track your pace with a colour-coded clock",
+    },
     ["4.1.25"] = {
         "Turn auto-spend on or off beside the talent Planner",
         "Professions shows materials, sale proceeds and profit",

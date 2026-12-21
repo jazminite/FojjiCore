@@ -33,14 +33,11 @@ function Addon.CreateSpeedrunPage(page, UI)
             if on then self.label:SetTextColor(1, 0.75, 0.7) else self.label:SetTextColor(0.9, 0.92, 0.96) end
         end
     end)
-    local preview = UI.Button(page, "Preview", 84)
+    local preview = UI.Button(page, "Preview", 102)
     preview:SetPoint("LEFT", demo, "RIGHT", 6, 0)
     preview:SetHeight(26)
     preview:SetScript("OnClick", function()
-        if not SR:IsEnabled() then return end
-        SR.preview = not SR.preview
-        if SR.preview then SR.manuallyHidden = nil end
-        SR:Notify()
+        SR:TogglePreview()
     end)
     local recenter = UI.Button(page, "Reset position", 104)
     recenter:SetPoint("LEFT", preview, "RIGHT", 6, 0)
@@ -83,9 +80,11 @@ function Addon.CreateSpeedrunPage(page, UI)
     g:Toggle("Follow the leader's start and reset", get("follow"), set("follow"), "The leader's and assistants'. Dying and running back never resets the timer.")
 
     g:Section("Layout")
-    g:Toggle("Show the boss list", function() return not db.collapsed end, function(v) db.collapsed = not v Changed() end)
-    g:Toggle("Show the status line under the timer", get("statusLine"), set("statusLine"))
-    g:Toggle("Show the control buttons", get("buttons"), set("buttons"))
+    g:Segment("View", { "Full route", "Combat focus" },
+        function() return db.collapsed and 2 or 1 end, function(i) db.collapsed = i == 2 Changed() end, 240)
+    g:Toggle("Instance artwork", get("instanceArt"), set("instanceArt"))
+    g:Toggle("Instance name and boss count", get("statusLine"), set("statusLine"))
+    g:Toggle("Show controls", get("buttons"), set("buttons"))
     g:Toggle("Show a comparison footer", get("footer"), set("footer"))
     g:Toggle("Show the border", get("border"), set("border"))
     g:Toggle("Show tenths of a second", function() return (db.decimals or 0) > 0 end, function(v) db.decimals = v and 1 or 0 Changed() end)
@@ -116,8 +115,8 @@ function Addon.CreateSpeedrunPage(page, UI)
     }
     g:Choice("Timer font", fonts, get("timerFont"), set("timerFont"), 200)
     g:Choice("Text font", fonts, get("font"), set("font"), 200)
-    g:Color("Background colour", get("bgColor"), set("bgColor"), { 0.030, 0.035, 0.045 })
-    g:Color("Header background colour", get("headerColor"), set("headerColor"), { 0.045, 0.052, 0.068 })
+    g:Color("Background colour", get("bgColor"), set("bgColor"), { 0.071, 0.075, 0.082 })
+    g:Color("Header background colour", get("headerColor"), set("headerColor"), { 0.090, 0.094, 0.104 })
     g:Column()
     g:Choice("Accent colour", COLOURS, get("accent"), set("accent"), 200)
     g:Choice("Ahead / behind colours", {
@@ -134,13 +133,14 @@ function Addon.CreateSpeedrunPage(page, UI)
         { "kills", "Order killed" },
     }, get("order"), set("order"), 200)
     g:Choice("Row style", {
+        { "clean", "Highlight current boss" },
         { "tint", "Tinted rows (green / red)" },
         { "minimal", "Minimal (coloured text only)" },
     }, get("rowStyle"), set("rowStyle"), 200)
     g:Toggle("Show bosses I haven't killed yet", get("showUnkilled"), set("showUnkilled"))
     g:Toggle("Show boss icons", get("icons"), set("icons"))
     g:Toggle("Show time against the comparison run", get("deltas"), set("deltas"))
-    g:Toggle("Show pull count on retried bosses", get("attempts"), set("attempts"), "x2, x3 and so on.")
+    g:Toggle("Show pull counts", get("attempts"), set("attempts"))
     g:Column()
     g:Slider("Row height", 12, 30, 1, get("rowHeight"), set("rowHeight"))
     g:Slider("Rows before it scrolls", 0, 20, 1, get("maxRows"), set("maxRows"),
@@ -366,7 +366,11 @@ function Addon.CreateSpeedrunPage(page, UI)
     g:Wide(msgHolder, 22)
 
     local function UpdateStatus()
-        preview.label:SetText(SR.preview and "Preview: on" or "Preview")
+        local label = SR.preview and (SR.showOnly and "Hide timer" or "Close preview") or "Preview"
+        if preview.lastLabel ~= label then
+            preview.lastLabel = label
+            preview.label:SetText(label)
+        end
     end
     local acc = 0
     page:SetScript("OnUpdate", function(_, dt)

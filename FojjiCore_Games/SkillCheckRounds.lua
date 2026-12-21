@@ -19,7 +19,7 @@ local MEDIA = Games.Media
 --   build(v), paint(v, r)      the picture: v is this mini-game's own frame on the stage
 -- A round ends with SK.Done(r, accuracy 0..100, "your answer", "the target").
 -- Nothing here runs by itself: the window's loop calls step and paint while a round is on screen.
-local SK = { List = {}, ByKey = {}, Score = {}, V = 3 }
+local SK = { List = {}, ByKey = {}, Score = {}, V = 4 }
 Games.SkillCheck = SK
 local Score = SK.Score
 
@@ -87,7 +87,9 @@ function Score.reaction(ms)
     return pct(curve(ms, 200, 500, 1000))
 end
 function Score.stop(target, got) return pct(curve(abs(got - target), 0.03, 0.5, 1.5)) end
-function Score.angle(target, got) return pct(curve(abs(got - target), 1, 20, 60)) end
+function Score.angle(target, got, classic)
+    return pct(curve(abs(got - target), 1, classic and 20 or 13, classic and 60 or 48))
+end
 -- How round is a drawn loop? Spread of the radius around the middle, and the loop has to go once round and meet itself.
 function Score.circle(xs, ys, n)
     if not n or n < 12 then return 0 end
@@ -143,8 +145,10 @@ function Score.colour(r1, g1, b1, r2, g2, b2)
     local dr, dg, db = r1 - r2, g1 - g2, b1 - b2
     return pct(curve(sqrt(dr * dr + dg * dg + db * db) / 1.7320508, 0.02, 0.30, 0.75))
 end
--- how far out as a share of the real number: a fifth out is 80%, then it drops away to nothing at three fifths
-function Score.count(n, k)
+-- A percentage error alone gave a streak for any middle guess on a
+-- dense board. Retain the old scoring only when playing older clients.
+function Score.count(n, k, classic)
+    if not classic then return pct(curve(abs(n - k), 0, 4.5, 10)) end
     local off = abs(n - k) / max(1, n)
     if off <= 0.2 then return pct(1 - off) end
     return pct(0.8 * (0.6 - off) / 0.4)
@@ -317,6 +321,7 @@ end
 -- arrive: from small and unseen, a little past full size, then settle. Every step has a start and an end
 -- written out, and the wait before it is never zero long, so nothing shows for a frame where it shouldn't.
 function FX.PopIn(region, delay, over)
+    if not Games.Motion() then over = 1 end
     local g, new = group(region, "skPopIn")
     if new then
         g.wait = g:CreateAnimation("Alpha")
@@ -341,12 +346,13 @@ function FX.PopIn(region, delay, over)
     end
     over = over or 1.15
     g.wait:SetDuration(max(0.02, delay or 0))
-    scaleFromTo(g.up, 0.3, over)
+    scaleFromTo(g.up, Games.Motion() and 0.3 or 1, over)
     scaleFromTo(g.down, over, 1)
     g:Play()
 end
 local SHAKE = { 6, -12, 9, -3 }
 function FX.Shake(region)
+    if not Games.Motion() then return end
     local g, new = group(region, "skShake")
     if new then
         for i = 1, #SHAKE do
@@ -414,14 +420,15 @@ local function add(def)
     return def
 end
 -- a fresh round of one mini-game
-function SK.NewRound(key, seed, level)
+function SK.NewRound(key, seed, level, classic)
     local def = SK.ByKey[key]
     if not def then return nil end
     local r = { def = def, key = key, t = 0, done = false }
     -- the first numbers off the dice barely differ between seeds that sit close together
     local rng = Games.Rng(seed)
     rng() rng()
-    r.p = def.make(rng, max(0, min(4, floor(tonumber(level) or 0))))
+    r.p = def.make(rng, max(0, min(4, floor(tonumber(level) or 0))), classic)
+    r.classic = classic
     r.limit = def.time(r.p)
     return r
 end
@@ -563,7 +570,10 @@ local function armTo(line, v, deg, len)
 end
 add({
     key = "angle", name = "Angle", prompt = "Drag the arm to the angle shown.",
-    make = function(rng) return { target = rng(10, 170) } end,
+    make = function(rng, level, classic)
+        local gap = classic and 5 or level <= 1 and 15 or level <= 3 and 30 or 90
+        return { target = rng(10, 170), gap = gap }
+    end,
     time = function() return 10 end,
     start = function(r) r.deg, r.touched = 0, false end,
     act = function(r, what, deg)
@@ -571,11 +581,11 @@ add({
         if what == "set" then
             r.deg, r.touched = clamp(tonumber(deg) or 0, 0, 180), true
         elseif what == "lock" and r.touched then
-            SK.Done(r, Score.angle(r.p.target, r.deg), floor(r.deg + 0.5) .. DEG, r.p.target .. DEG)
+            SK.Done(r, Score.angle(r.p.target, r.deg, r.classic), floor(r.deg + 0.5) .. DEG, r.p.target .. DEG)
         end
     end,
     timeout = function(r)
-        if r.touched then return SK.Done(r, Score.angle(r.p.target, r.deg), floor(r.deg + 0.5) .. DEG, r.p.target .. DEG) end
+        if r.touched then return SK.Done(r, Score.angle(r.p.target, r.deg, r.classic), floor(r.deg + 0.5) .. DEG, r.p.target .. DEG) end
         SK.Done(r, 0, "No answer", r.p.target .. DEG)
     end,
     build = function(v)
@@ -585,12 +595,15 @@ add({
         arc:ClearAllPoints()
         arc:SetPoint("BOTTOM", v, "BOTTOMLEFT", A_CX, A_CY)
         put(box(v, 2 * A_R + 36, 8, INK, 1, "BORDER"), v, A_CX, A_CY)
-        -- tick lines all the way round: long every 30 degrees, medium every 10, short every 5. No numbers.
+        -- Thin out the guides as the run progresses. Restore the full dial
+        -- for the reveal, so you can read the error after locking in.
+        v.guides = {}
         for d = 5, 175, 5 do
             local a = d * pi / 180
             local long, thick = 18, 3
             if d % 30 == 0 then long, thick = 46, 6 elseif d % 10 == 0 then long, thick = 30, 4 end
             local l = v:CreateLine(nil, "BORDER")
+            v.guides[d] = l
             l:SetThickness(thick)
             l:SetColorTexture(INK[1], INK[2], INK[3], 1)
             l:SetStartPoint("BOTTOMLEFT", v, A_CX + cos(a) * (A_R - 18), A_CY + sin(a) * (A_R - 18))
@@ -626,7 +639,7 @@ add({
     end,
     paint = function(v, r)
         if v.goalFor ~= r then
-            v.goalFor, v.deg, v.drag = r, nil, false
+            v.goalFor, v.deg, v.drag, v.over = r, nil, false, nil
             setText(v.goal, r.p.target .. DEG)
         end
         if v.drag and v.live and not r.done then
@@ -651,6 +664,8 @@ add({
             v.over = over
             v.want:SetShown(over)
             v.wantKnob:SetShown(over)
+            for d = 5, 175, 5 do v.guides[d]:SetShown(over or d % r.p.gap == 0) end
+            for i = 1, #v.arc do v.arc[i]:SetShown(over or r.classic == true) end
             v.lock:SetShown(not over)
             if over then r.def.reveal(v, r, 1) end
         end
@@ -848,6 +863,7 @@ add({
         local d = sqrt(dx * dx + dy * dy)
         r.sum = r.sum + Score.aimOne(d, AIM_R, now - r.at)
         r.hit[r.i] = d <= AIM_R
+        if r.i < AIM_N then SK.Play(d <= AIM_R * 0.3 and "sk-centre" or d <= AIM_R and "tap" or "sk-edge") end
         if d <= AIM_R then r.hits, r.tsum = r.hits + 1, r.tsum + (now - r.at) end
         r.i, r.at = r.i + 1, now
         if r.i > AIM_N then aimEnd(r) end
@@ -1037,7 +1053,7 @@ local function ofText(a, b)
     return OFS[a * 10 + b] or (a .. " of " .. b .. " in order")
 end
 add({
-    key = "chimp", name = "Chimp", prompt = "Remember the numbers, then click them in order.",
+    key = "chimp", name = "Chimp", prompt = "Remember the numbers. Pick in order.",
     make = function(rng)
         local n = rng(5, 7)
         local cells, at, free = {}, {}, {}
@@ -1427,7 +1443,7 @@ add({
     act = function(r, what, k)
         if what ~= "pick" or r.done or r.state ~= "pick" then return end
         k = tonumber(k) or 0
-        SK.Done(r, Score.count(r.p.n, k), k .. " dots", countTarget(r.p))
+        SK.Done(r, Score.count(r.p.n, k, r.classic), k .. " dots", countTarget(r.p))
     end,
     timeout = function(r) SK.Done(r, 0, "No answer", countTarget(r.p)) end,
     build = function(v)
@@ -1549,7 +1565,7 @@ local function sizeEnd(r)
     SK.Done(r, Score.size(r.p.want, r.rad), off == 0 and "spot on" or off > 0 and (off .. "% too big") or (-off .. "% too small"), "the same size")
 end
 add({
-    key = "size", name = "Size", prompt = "Remember the circle, then grow yours to match.",
+    key = "size", name = "Size", prompt = "Match the circle from memory.",
     make = function(rng) return { want = rng(45, 160) } end,
     time = function() return SZ_SHOW + SZ_GAP + 7 end,
     start = function(r) r.state, r.rad, r.holding, r.used = "show", 0, false, false end,

@@ -125,6 +125,7 @@ end
 local LANE_W, WALL_X, TOP = 128, 330, 430
 Art.LANE_W, Art.WALL_X, Art.TOP = LANE_W, WALL_X, TOP
 Art.ITEMS = MEDIA .. "kr-items"
+Art.SAPPHIRE = MEDIA .. "kr-sapphire"
 Art.HERO, Art.CLOAK, Art.CHASER = MEDIA .. "kr-hero", MEDIA .. "kr-hero-cloak", MEDIA .. "kr-chaser"
 Art.WAGONS, Art.CARTOP, Art.CARSIDE = MEDIA .. "kr-wagons", MEDIA .. "kr-cartop", MEDIA .. "kr-carside"
 Art.RAMP = MEDIA .. "kr-ramp"
@@ -185,6 +186,13 @@ Art.Stages = {
         wagon = { tile = 0, ramp = { 0.66, 0.46, 0.25 } }, chaser = 0,
         propOrder = { 2, false, 1, 4, false, 3, 2, 1, false, 4, 3, false, 2, 4, false, 1 },
     }),
+    stage({
+        key = "ew", name = "Elwynn Forest", banner = { 0.78, 0.97, 0.56 },
+        skyTop = { 0.09, 0.47, 0.71 }, haze = { 0.91, 0.74, 0.48 }, hazeA = 0.68,
+        dust = { 1.00, 0.95, 0.64 }, rise = -22, spark = { 1.00, 0.92, 0.70 },
+        wagon = { tile = 0, ramp = { 0.60, 0.43, 0.23 } }, chaser = 0,
+        propOrder = { 4, 2, 3, 1, 4, 3, 2, 1, 4, 2, 4, 3, 2, 1, 4, 3 },
+    }),
     -- timber, lanterns and ore carts under a low roof
     stage({
         key = "dm", name = "The Deadmines", banner = { 1.00, 0.78, 0.40 },
@@ -194,6 +202,13 @@ Art.Stages = {
         wagon = { tile = 1, ramp = { 0.56, 0.37, 0.19 } }, chaser = 1,
         propOrder = { false, 3, false, 1, 2, false, 4, false, 2, false, 1, false, 3, 1, 4, false },
     }),
+    stage({
+        key = "ws", name = "Winterspring", banner = { 0.63, 0.90, 1.00 },
+        skyTop = { 0.09, 0.13, 0.31 }, haze = { 0.62, 0.78, 0.98 }, hazeA = 0.84,
+        dust = { 0.86, 0.95, 1.00 }, rise = -69, spark = { 0.64, 0.90, 1.00 },
+        wagon = { tile = 1, ramp = { 0.41, 0.42, 0.51 } }, chaser = 1,
+        propOrder = { 2, 4, 1, 2, 4, 3, 1, 3, 4, 3, 1, 2, 4, 3, 2, 1 },
+    }),
     -- a boardwalk over the sea at sunset
     stage({
         key = "bb", name = "Booty Bay", banner = { 1.00, 0.72, 0.46 },
@@ -202,6 +217,13 @@ Art.Stages = {
         dust = { 1.00, 0.92, 0.80 }, rise = 20, spark = { 1.00, 0.90, 0.70 },
         wagon = { tile = 2, ramp = { 0.62, 0.44, 0.26 } }, chaser = 2,
         propOrder = { 1, 2, 1, 4, 1, 3, 1, 2, 1, 4, 1, 3, 1, 2, 1, 3 },
+    }),
+    stage({
+        key = "av", name = "Ashenvale", banner = { 0.88, 0.71, 1.00 },
+        skyTop = { 0.05, 0.06, 0.21 }, haze = { 0.49, 0.31, 0.64 }, hazeA = 0.68,
+        dust = { 0.73, 0.65, 1.00 }, rise = 25, spark = { 0.75, 0.49, 1.00 },
+        wagon = { tile = 2, ramp = { 0.45, 0.34, 0.55 } }, chaser = 2,
+        propOrder = { 2, 3, 1, 2, 4, 3, 2, 4, 2, 4, 1, 3, 4, 2, 1, 3 },
     }),
     -- black stone and running lava
     stage({

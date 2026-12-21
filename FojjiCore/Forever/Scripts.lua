@@ -4,7 +4,7 @@ local ForeverAurasSaved = Addon.AuraSaved
 local SharedMedia = LibStub("LibSharedMedia-3.0")
 
 FojjiCore = FojjiCore or {}
-FojjiCore_Version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata("FojjiCore", "Version")) or (GetAddOnMetadata and GetAddOnMetadata("FojjiCore", "Version")) or "4.1.25"
+FojjiCore_Version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata("FojjiCore", "Version")) or (GetAddOnMetadata and GetAddOnMetadata("FojjiCore", "Version")) or "4.1.28"
 
 FojjiCore.fontPatchGroups = {
 
@@ -51,6 +51,17 @@ FojjiCore.fontPatchGroups = {
     "NCT - Multi-Column Template",
     "Numen - Cooldown Tracker [Forever]",
 
+    "Fojji - AutoTrashDeleter [Forever]",
+    "Fojji - Biome Tracker",
+    "Fojji - Clickable Consumes [Forever]",
+    "Fojji - Consume Reminders [Forever]",
+    "Fojji - Dispel Glows on RF",
+    "Fojji - Gear Checker [Forever]",
+    "Fojji - Nameplate Auras [Forever]",
+    "Fojji - Quality of Life [Forever]",
+    "Numen - Essentials [Forever]",
+    "Fojji - Barrow Deeps Raiding Pack [Forever]",
+    "Fojji - Onyxia Raiding Pack [Forever]",
     "Fojji - Hyjal Raiding Pack [Forever]",
     "Fojji - The Venomous Abyss [Forever]",
     "Fojji - Raid Demo [Forever]",

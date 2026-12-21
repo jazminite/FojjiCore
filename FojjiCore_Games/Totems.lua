@@ -961,6 +961,7 @@ local function loopNeeded()
 end
 
 local function burst(x, y, tint)
+    if not Games.Motion() then return end
     for _ = 1, 4 do
         local s
         for k = 1, #sparks do if sparks[k].life <= 0 then s = sparks[k] break end end
@@ -996,13 +997,14 @@ local function showEnding(now)
             ring:Show()
             if not now then burst(x, y, tint) end
         end
-        if not b.pulse:IsPlaying() then b.pulse:Play() end
-        reveal.on, reveal.t = not now, now and 1 or 0
-        win.DrawLine(now and 1 or 0)
+        if Games.Motion() and not b.pulse:IsPlaying() then b.pulse:Play() end
+        reveal.on = not now and Games.Motion()
+        reveal.t = reveal.on and 0 or 1
+        win.DrawLine(reveal.t)
         if not now then startLoop() end
     end
     if not now then
-        if g.result == "win" then snd.Play("sf-win") elseif g.result == "lose" then snd.Play("sf-lose") else snd.Play("chess-end") end
+        if g.result == "win" then snd.Play("sf-win") elseif g.result == "lose" then snd.Play("sf-lose") else snd.Play("arc-draw") end
     end
 end
 
@@ -1017,8 +1019,11 @@ local function step(dt)
             local done = false
             if d.y <= d.target then
                 d.y = d.target
-                if d.bounces == 0 then snd.Play("sb-wall") end
-                if d.bounces < 2 and d.v < -160 then
+                if d.bounces == 0 then
+                    Games.Glint(d.tex, "ivory", 48, false, true)
+                    snd.Play("arc-stone")
+                end
+                if d.bounces < 2 and d.v < -160 and Games.Motion() then
                     d.v = -d.v * (d.bounces == 0 and 0.30 or 0.22)
                     d.bounces = d.bounces + 1
                 else
@@ -1198,7 +1203,7 @@ local function makePlate(parent, isMine)
             self.chip:Hide()
         end
         if pulse and text then
-            if not self.glow:IsPlaying() then self.glow:Play() end
+            if Games.Motion() and not self.glow:IsPlaying() then self.glow:Play() end
         elseif self.glow:IsPlaying() then
             self.glow:Stop()
         end
@@ -1307,7 +1312,7 @@ local function build()
     b.rack:SetFrameLevel(b:GetFrameLevel() + 3)
     local front = b.rack:CreateTexture(nil, "ARTWORK")
     front:SetAllPoints()
-    front:SetTexture(MEDIA .. "ft-board")
+    front:SetTexture(MEDIA .. "ft-bronze", nil, nil, "TRILINEAR")
     front:SetTexCoord(0, BOARD_W / 512, 0, BOARD_H / 512)
     local th = Games.Themes.totems.accent
     for i = 1, 4 do
@@ -1422,7 +1427,8 @@ local function build()
         dropCount = dropCount + 1
         local d = drops[dropCount]
         if not d then d = {} drops[dropCount] = d end
-        d.tex, d.x, d.target, d.y, d.v, d.bounces = tex, x, y, BOARD_H + CELL * 0.5, -120, 0
+        local startY = Games.Motion() and BOARD_H + CELL * 0.5 or y
+        d.tex, d.x, d.target, d.y, d.v, d.bounces = tex, x, y, startY, -120, 0
         tex:ClearAllPoints()
         tex:SetPoint("CENTER", b.layer, "BOTTOMLEFT", x, d.y)
         startLoop()
@@ -1456,11 +1462,64 @@ local function build()
         end
         if g.over then showEnding(true) end
     end
+    -- Trace the drop lane through open slots. A connected four lights up before committing.
+    local route, link = {}, {}
+    for i = 1, ROWS - 1 do
+        local t = b.layer:CreateTexture(nil, "ARTWORK")
+        t:SetTexture(GLOW)
+        t:SetSize(16, 16)
+        t:SetVertexColor(.87, .91, 1, .75)
+        t:Hide()
+        route[i] = t
+    end
+    for i = 1, 4 do
+        local ring = b.fx:CreateTexture(nil, "ARTWORK")
+        ring:SetSize(CELL, CELL)
+        ring:SetTexture(DISC, nil, nil, "TRILINEAR")
+        discCoords(ring, 3)
+        ring:SetVertexColor(1, .85, .35, .9)
+        ring:Hide()
+        link[i] = ring
+    end
+    b.landing = link
+    b.recent = b.fx:CreateTexture(nil, "ARTWORK")
+    b.recent:SetSize(CELL - 8, CELL - 8)
+    b.recent:SetTexture(MEDIA .. "board-reticle", nil, nil, "TRILINEAR")
+    b.recent:SetVertexColor(1, .87, .59, .74)
+    b.recent:Hide()
     paintHover = function()
         local g = game
+        for _, dot in ipairs(route) do dot:Hide() end
+        for _, ring in ipairs(link) do ring:Hide() end
+        if g and not g.over and not f.lobby:IsShown() and dropCount == 0 and g.pos.n > 0 then
+            local last = g.pos.moves[g.pos.n]
+            local x, y = cellXY(cellIndex(last, g.pos.h[last]))
+            b.recent:SetPoint("CENTER", b.fx, "BOTTOMLEFT", x, y)
+            b.recent:Show()
+        else
+            b.recent:Hide()
+        end
         local c = hoverCol
         if c and g and myTurn() and canPlay(g.pos, c) and not f.lobby:IsShown() then
-            local x, y = cellXY(cellIndex(c, g.pos.h[c] + 1))
+            local row = g.pos.h[c] + 1
+            local id = cellIndex(c, row)
+            local x, y = cellXY(id)
+            if dropCount == 0 then
+                for k = 1, ROWS - row do
+                    local dot = route[k]
+                    dot:SetPoint("CENTER", b.layer, "BOTTOMLEFT", x, y + k * CELL)
+                    dot:Show()
+                end
+                local line = lineThrough(g.pos.cells, id, g.me)
+                if line then
+                    b.recent:Hide()
+                    for i, slot in ipairs(line) do
+                        local tx, ty = cellXY(slot)
+                        link[i]:SetPoint("CENTER", b.fx, "BOTTOMLEFT", tx, ty)
+                        link[i]:Show()
+                    end
+                end
+            end
             b.colGlow:ClearAllPoints()
             b.colGlow:SetPoint("BOTTOMLEFT", (c - 1) * CELL, 0)
             b.colGlow:Show()

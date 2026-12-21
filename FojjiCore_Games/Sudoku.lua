@@ -836,6 +836,7 @@ local LIT = { 1.00, 0.93, 0.62 }
 local SOFT = { 0.80, 0.82, 0.86 }
 local GOLD = { 1.00, 0.82, 0.20 }
 local FILLS = {
+    [6] = { 0.24, 0.92, 0.75, 0.18 },   -- keypad hover: open for this digit
     [0] = { 0, 0, 0, 0 },
     { 0.62, 0.74, 1.00, 0.075 },  -- 1: shares a row, column or box with the picked cell
     { 0.49, 0.77, 1.00, 0.24 },   -- 2: holds the same number
@@ -890,6 +891,7 @@ end
 
 -- ---------------------------------------------------------------- little effects (all AnimationGroups: no frame-by-frame code)
 local function flash(cell, delay, color, peak, hold)
+    if not Games.Motion() then return end
     local fl = cell.flash
     if not fl then
         fl = cell:CreateTexture(nil, "OVERLAY")
@@ -932,6 +934,17 @@ end
 
 -- ---------------------------------------------------------------- painting
 local clash = {}
+
+-- Temporary digit lens while the pointer is over the keypad. Derive the
+-- open squares from placed digits only, including any player mistakes.
+local function openFor(g, i, d)
+    if g.grid[i] ~= 0 then return false end
+    local peers = PEERS[i]
+    for k = 1, 20 do
+        if g.grid[peers[k]] == d then return false end
+    end
+    return true
+end
 local function paintCell(g, i, focus, sr, sc, sb, marks)
     local cell = cells[i]
     local v = g.grid[i]
@@ -976,6 +989,7 @@ local function paintCell(g, i, focus, sr, sc, sb, marks)
     elseif wrong then h = 3
     elseif clash[i] then h = 5
     elseif focus and v == focus then h = 2
+    elseif win.lens and openFor(g, i, win.lens) then h = 6
     elseif sr and (ROW[i] == sr or COL[i] == sc or BOX[i] == sb) then h = 1 end
     if cell.h ~= h then
         cell.h = h
@@ -1113,7 +1127,7 @@ function paintAll()
     local carving = job ~= nil and job.mode == mode
     win.carve:SetShown(carving)
     if g and not carving then
-        local focus = g.sel and g.grid[g.sel] ~= 0 and g.grid[g.sel] or g.digit
+        local focus = win.lens or g.sel and g.grid[g.sel] ~= 0 and g.grid[g.sel] or g.digit
         local sr, sc, sb
         if g.sel then sr, sc, sb = ROW[g.sel], COL[g.sel], BOX[g.sel] end
         local marks = showMistakes() and g.rec.state == "play"
@@ -1206,7 +1220,7 @@ local function place(i, d)
             win.hud:Pop("mistakes")
             flash(cells[i], 0, BAD, 0.6)
         else
-            snd.Play("chess-move")
+            snd.Play("arc-chalk")
         end
     else
         local done = 0
@@ -1218,8 +1232,11 @@ local function place(i, d)
             finish(g, i)
             return true
         end
-        snd.Play(done > 0 and ("sf-note" .. (4 + done * 3)) or "chess-move")
-        if g.counts[d] == 9 then Games.Pop(win.pad[d].num, 1.3, 0.24) end
+        snd.Play(done > 0 and ("sf-note" .. (4 + done * 3)) or "arc-click")
+        if g.counts[d] == 9 then
+                Games.Pop(win.pad[d].num, 1.16, 0.2)
+                Games.Glint(win.pad[d].num, "sky", 43, true)
+            elseif done > 0 then Games.Glint(cells[i].num, "mint", 34) end
     end
     paintAll()
     Games.Pop(cells[i].num, 1.28, 0.16)
@@ -1404,7 +1421,7 @@ function finish(g, last)
     Games.Notify("sudoku")
     Games.Notify("sudoku-daily")
     if win then
-        snd.Play("sf-win")
+        snd.Play("arc-victory")
         wave(last or 41)
         win.said = nil
         paintAll()
@@ -1587,16 +1604,27 @@ local function cellEnter(self)
 end
 local function cellLeave() win.hover:Hide() end
 local function padClick(self, button)
+    if win.lens then win.lens = nil paintAll() end
     digit(self.d, button == "RightButton" or (IsShiftKeyDown and IsShiftKeyDown()) or false)
 end
 local function padEnter(self)
     self.hl:Show()
     local g = games[mode]
+    if g and not busy() then
+        win.lens = self.d
+        paintAll()
+    end
     local left = g and math.max(0, 9 - g.counts[self.d]) or 9
-    Kit.Tip(self, DIG[self.d], left == 0 and "All nine are on the board." or (left == 1 and "1 left to place." or left .. " left to place."))
+    local tip = left == 0 and "All nine are on the board." or (left == 1 and "1 left to place." or left .. " left to place.")
+    if left > 0 and win.lens then tip = tip .. "\nGreen squares have no conflicts." end
+    Kit.Tip(self, DIG[self.d], tip)
 end
 local function padLeave(self)
     self.hl:Hide()
+    if win.lens == self.d then
+        win.lens = nil
+        if win:IsVisible() then paintAll() end
+    end
     if GameTooltip then GameTooltip:Hide() end
 end
 
@@ -1737,7 +1765,7 @@ local function buildSlab(f, play, accent)
     fade:SetToAlpha(0.15)
     fade:SetDuration(0.9)
     if fade.SetSmoothing then fade:SetSmoothing("IN_OUT") end
-    ring:SetScript("OnShow", function() breathe:Play() end)
+    ring:SetScript("OnShow", function() if Games.Motion() then breathe:Play() end end)
     ring:SetScript("OnHide", function() breathe:Stop() end)
     f.ring = ring
 
@@ -1770,7 +1798,7 @@ local function buildSlab(f, play, accent)
     local t2 = Kit.Text(carving, "small", SOFT, "CENTER")
     t2:SetPoint("CENTER", plate, "CENTER", 0, -11)
     t2:SetText("Every puzzle has exactly one answer.")
-    carving:SetScript("OnShow", function() spin:Play() end)
+    carving:SetScript("OnShow", function() if Games.Motion() then spin:Play() end end)
     carving:SetScript("OnHide", function() spin:Stop() end)
     f.carve = carving
     return slab
@@ -1941,6 +1969,7 @@ local function build()
     Games.Pausable(f, {
         running = function() return tab ~= "board" and playing() end,
         onPause = function()
+            win.lens = nil
             flushClock(true)
             local g = games[mode]
             if g then g.sel = nil end
@@ -2000,6 +2029,10 @@ local function build()
         paintAll()
     end)
     f:HookScript("OnHide", function()
+        f.lens = nil
+        for _, cell in ipairs(cells) do
+            if cell.flash then cell.flash.ag:Stop() end
+        end
         flushClock()
         lastTick = nil
         if f.ticker then f.ticker:Cancel() f.ticker = nil end

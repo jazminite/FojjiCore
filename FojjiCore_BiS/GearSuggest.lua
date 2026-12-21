@@ -96,6 +96,14 @@ function Gear.SpecialRoute(id)
             { quest, zone },
         } }
     end
+    if id == 276786 then
+        return { dungeon = FDJ.RaidByKey.raid_barrow, steps = {
+            { "Sonya's Darkened Glaive", "Sonya Darkhallow  ·  Barrow Deeps" },
+            { "Maerion Thaelemaches  ·  Mount Hyjal", "Equip the glaive to start The Darkened Glaive." },
+            { "Lorekeeper Lydros  ·  Dire Maul", "Visit the library, then return to Maerion." },
+            { "Umbrinoth  ·  Barrow Deeps", "Resurrect Sonya. Keep the glaive equipped and kill Umbrinoth's minions before defeating him." },
+        } }
+    end
     if id == 266152 or id == 266153 then
         local steps = {
             { "Twisted Bough of the World Tree", "Nythus the Dreambound  ·  Mount Hyjal" },

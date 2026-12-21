@@ -79,7 +79,7 @@ local function padsEnd(r)
     SK.Done(r, Score.chimp(r.next - 1, r.p.n), padsText(r.next - 1, r.p.n), padsText(r.p.n, r.p.n))
 end
 add({
-    key = "sequence", name = "Sequence", prompt = "Watch the pads light up, then repeat them.",
+    key = "sequence", name = "Sequence", prompt = "Repeat the flashing pattern.",
     make = function(rng, level)
         level = level or 0
         local n = 5 + min(3, level) + rng(0, 1)
@@ -331,7 +331,7 @@ local function patternEnd(r)
     SK.Done(r, Score.pattern(hits, p.n, PT_CELLS), tilesText(hits, p.n), tilesText(p.n, p.n))
 end
 add({
-    key = "pattern", name = "Pattern", prompt = "Remember the lit tiles, then pick them out.",
+    key = "pattern", name = "Pattern", prompt = "Pick the tiles that lit up.",
     make = function(rng, level)
         local n = 7 + min(4, level or 0) + rng(0, 1)
         local lit, free = {}, {}
@@ -556,6 +556,16 @@ local function typedRight(want, got)
     end
     return n
 end
+-- Accept single characters, corrections in the middle and deleting a
+-- selection. A pasted phrase would otherwise count as a single keystroke.
+local function typedEdit(prev, s)
+    local prefix = typedRight(prev, s)
+    local left, right = #prev, #s
+    while left > prefix and right > prefix and prev:byte(left) == s:byte(right) do
+        left, right = left - 1, right - 1
+    end
+    return right - prefix <= 1
+end
 local function typingEnd(r)
     local p = r.p
     local good = r.good or 0
@@ -583,6 +593,8 @@ add({
         if what == "text" then
             s = tostring(s or ""):lower():gsub("^%s+", "")
             if s == r.typed then return end
+            if not typedEdit(r.typed, s) then r.blocked = true return end
+            r.blocked = nil
             -- the clock starts with the first letter, so reading the line costs nothing
             if not r.t0 and s ~= "" then r.t0 = SK.Now() end
             r.typed = s
@@ -599,7 +611,16 @@ add({
         v.line = text(v, 34, C.white, SW / 2, SH / 2 + 86)
         v.line:SetWidth(SW - 90)
         v.line:SetWordWrap(true)
-        v.box = Kit.Input(v, 560, 48, "", function(self, typed) act(v, "text", typed) end, function() act(v, "lock") end)
+        v.box = Kit.Input(v, 560, 48, "", function(self, typed, user)
+            if user == false then return end
+            act(v, "text", typed)
+            local r = v.r
+            if r and r.blocked and typed ~= r.typed then
+                self:SetText(r.typed)
+                self:SetCursorPosition(#r.typed)
+                setText(v.say, "Type each word")
+            end
+        end, function() act(v, "lock") end)
         v.box:SetPoint("CENTER", v, "BOTTOMLEFT", SW / 2, 150)
         Kit.SetFont(v.box, 22)
         v.box:SetMaxLetters(90)

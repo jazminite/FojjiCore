@@ -632,6 +632,10 @@ function Page.Build(page, ctx)
         if G.SoundsOn and G.SetSounds then
             general[#general + 1] = { "toggle", "Game sounds", function() return G.SoundsOn() end, function(on) G.SetSounds(on) end }
         end
+        if G.ReduceMotion then
+            general[#general + 1] = { "toggle", "Reduce game motion", function() return not G.Motion() end, G.ReduceMotion,
+                "Reduces screen shake, background particles and score effects. Moving targets stay visible." }
+        end
         if G.ShareOn then
             general[#general + 1] = { "toggle", "Share scores on guild leaderboards", function() return G.ShareOn() end, function(on) FojjiCoreDB.gamesShare = on and true or false end }
         end

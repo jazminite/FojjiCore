@@ -610,6 +610,7 @@ function Pen:Down(x, y, colour, size)
         return false
     end
     if self.enc then self.enc:Start(colour, size, x, y) end
+    self.straight = false
     self.down, self.full, self.ax, self.ay, self.px, self.py, self.n, self.size = true, false, x, y, x, y, 0, size
     cv:Tail(x, y)
     return true
@@ -621,6 +622,12 @@ function Pen:Move(x, y)
     y = y < 0 and 0 or y >= CH and CH - 1 or y
     if x == self.px and y == self.py then return end
     local cv = self.cv
+    -- Only the artist sees the guide. Up commits a normal, bounded stroke.
+    if self.straight then
+        self.px, self.py = x, y
+        cv:Tail(x, y)
+        return
+    end
     -- how fussy to be: less so as the canvas fills and as the queue to the others grows
     local waiting = self.enc and self.enc:Pending() or 0
     local slack = max(0, cv:Room() - 0.5) * 2 + min(1, waiting / HOLD)

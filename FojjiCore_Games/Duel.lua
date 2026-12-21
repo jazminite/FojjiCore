@@ -168,6 +168,14 @@ function Duel.Knows(name)
     return false
 end
 
+local function rememberOffer(D, id, from, opts)
+    local offer = { from = from, opts = opts, t = GetTime() }
+    D.accepted[id] = offer
+    C_Timer.After(120, function()
+        if D.accepted[id] == offer then D.accepted[id] = nil end
+    end)
+end
+
 function Duel.Make(kind, label, cb)
     local D = { kind = kind, label = label, cb = cb or {}, asking = {}, accepted = {}, mem = {} }
     duels[kind] = D
@@ -225,7 +233,7 @@ function Duel.Make(kind, label, cb)
         if not entry then return false end
         self.asking[k] = nil
         if entry.toast and entry.toast.Dismiss then entry.toast.Dismiss() end
-        self.accepted[entry.id] = { from = entry.from, opts = entry.opts, t = GetTime() }
+        rememberOffer(self, entry.id, entry.from, entry.opts)
         wire(self, entry.from, "A", entry.id)
         return true
     end
@@ -356,7 +364,7 @@ FDJ:On("FDJ_COMM", function(kind, payload, who, channel)
             -- both asked each other at once: the later name in the alphabet says yes to the other
             if (key(me()) or "") < (key(who) or "") then return end
             D.invite = nil
-            D.accepted[id] = { from = who, opts = opts, t = GetTime() }
+            rememberOffer(D, id, who, opts)
             wire(D, who, "A", id)
             return
         end

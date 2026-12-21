@@ -91,7 +91,7 @@ local shakeT, shakeAmp = 0, 0
 
 -- kind 1 = feather, 2 = dust (soft puff), 3 = spark (glowing)
 local function emit(kind, x, y, vx, vy, life, size, grow, r, g, b, a, grav)
-    if not win then return end
+    if not win or not Games.Motion() then return end
     local p = parts[partNext]
     partNext = partNext % PARTS + 1
     if p.kind ~= kind then
@@ -150,7 +150,7 @@ local function featherBurst(x, y, n, speed, up)
 end
 local function fxFlap(g)
     if not win then return end
-    snd.Play("jewel-swap")
+    snd.Play("arc-wing")
     local x, y = BIRD_X - 12, g.y + 2
     emit(2, x, y - 6, -50, -30, 0.28, 10, 18, 1, 1, 1, 0.30, 0)
     if frand() < 0.6 then
@@ -166,7 +166,8 @@ local function fxPass(g)
 end
 local function fxPick(g, x, y)
     if not win then return end
-    snd.Play("sb-gold")
+    snd.Play("arc-coin")
+    Games.Glint(win.bird, "gold", 42, true)
     for i = 1, 9 do
         local a = i / 9 * 6.28
         emit(3, x, y, cos(a) * 120, sin(a) * 120, 0.45, 12, 0, 1, 0.86, 0.35, 1, -120)
@@ -176,11 +177,11 @@ local function fxPick(g, x, y)
 end
 local function fxCrash(g)
     if not win then return end
-    snd.Play("deathroll-land")
+    snd.Play("arc-impact")
     featherBurst(BIRD_X, g.y, 14, 230, 90)
     emit(3, BIRD_X + 8, g.y, 0, 0, 0.22, 30, 90, 1, 1, 1, 0.8, 0)
-    shakeT, shakeAmp = 0.32, 7
-    if win.flash and win.flash.anim then
+    if Games.Motion() then shakeT, shakeAmp = .23, 4 end
+    if Games.Motion() and win.flash and win.flash.anim then
         if win.flash.anim:IsPlaying() then win.flash.anim:Stop() end
         win.flash.anim:Play()
     end
@@ -193,7 +194,7 @@ local function fxLand(g, y)
             0.80, 0.70, 0.56, 0.55, 0)
     end
     featherBurst(BIRD_X, y, 5, 120, 110)
-    shakeT, shakeAmp = max(shakeT, 0.18), max(shakeAmp, 4)
+    if Games.Motion() then shakeT, shakeAmp = max(shakeT, 0.16), max(shakeAmp, 3) end
 end
 local function fxMedal(t)
     if not win then return end
@@ -206,7 +207,7 @@ local function fxMedal(t)
     banner.icon:SetTexCoord((t - 1) * 0.25, t * 0.25, 0, 1)
     banner.chip:SetAlpha(1)
     banner.chip:Show()
-    Games.Pop(banner.chip, 1.15, 0.25)
+    if Games.Motion() then Games.Pop(banner.chip, 1.15, 0.25) end
 end
 
 -- ---------------------------------------------------------------- the HUD
@@ -223,6 +224,11 @@ local function paintHud()
         if hud.nextLabel ~= 2 then hud.nextLabel = 2 label:SetText("MEDAL") end
         hud:Set("next", MEDALS[#MEDALS].name, MEDALS[#MEDALS].color)
     end
+    local goal = m or MEDALS[#MEDALS]
+    local base = g.tier > 0 and MEDALS[g.tier].at or 0
+    hud.track:SetWidth(m and max(1, 148 * (g.score - base) / (goal.at - base)) or 148)
+    hud.track:SetVertexColor(unpack(goal.color))
+    win.flightStats:SetText(("%d %s   ·   %d %s"):format(g.passed, g.passed == 1 and "spire" or "spires", g.feathers, g.feathers == 1 and "feather" or "feathers"))
     local best = board:Best()
     if g.state == "play" and best and g.score > best then best = g.score end
     hud:Set("best", best and Games.Commas(best) or "–")
@@ -300,7 +306,7 @@ local function addScore(g, n)
         fxMedal(t)
     end
     paintHud()
-    if hud then hud:Pop("score") end
+    if hud and Games.Motion() then hud:Pop("score") end
 end
 
 local function crash(g, cause)
@@ -504,7 +510,7 @@ reset = function(seed)
     end
     paintHud()
     render(0)
-    if win.bob and not win.bob:IsPlaying() then win.bob:Play() end
+    if Games.Motion() and win.bob and not win.bob:IsPlaying() then win.bob:Play() end
     if win.tools then win.tools:Sync() end
     return game
 end
@@ -536,6 +542,12 @@ end
 -- ---------------------------------------------------------------- drawing
 local function drawBird(tex, frame, a)
     -- turn the picture by sampling a turned square out of the sprite sheet (works on every client)
+    if tex.SetRotation then
+        local left = (frame * 128 + 18) / 512
+        tex:SetTexCoord(left, left + 92/512, 18/128, 110/128)
+        tex:SetRotation(a)
+        return
+    end
     local c, s = cos(a), sin(a)
     local cx, hu, hv = (frame * 128 + 64) / 512, 45 / 512, 45 / 128
     tex:SetTexCoord(cx + (s - c) * hu, 0.5 - (s + c) * hv, cx - (c + s) * hu, 0.5 - (s - c) * hv,
@@ -588,6 +600,15 @@ render = function(dt)
     local y = g.py + (g.y - g.py) * blend
     local dist = g.pdist + (g.dist - g.pdist) * blend
     local busy = false
+    -- A short updraft / downdraft wake, sampled on the flight clock.
+    -- It stays behind the rider, leaving the next spire unobstructed.
+    if g.wind > 0 and g.state == "play" and Games.Motion() and g.time >= (g.nextWake or 0) then
+        g.nextWake = g.time + .036
+        local hot = g.wind == 1
+        for j=-1,1,2 do
+            emit(3, BIRD_X-12, y+8*j, -g.speed, hot and -55 or 55, .32, 9, -6, hot and 1 or .23, .8, hot and .23 or 1, .87, 0)
+        end
+    end
 
     scrollLayer(win.sky, 2, 1024, dist * 0.05, 0)
     scrollLayer(win.mountains, 2, 1024, dist * 0.16, GROUND - 6)
@@ -595,7 +616,7 @@ render = function(dt)
     scrollLayer(win.ground, 3, 512, dist, -4)
 
     -- gates, winds and golden feathers
-    local now = g.time
+    local now = Games.Motion() and g.time or 0
     for i = 1, POOL do
         local q, a = g.gates[i], win.gateArt[i]
         if q.on then
@@ -654,7 +675,7 @@ render = function(dt)
             frame = ph < 0.12 and 1 or ph < 0.27 and 0 or ph < 0.38 and 1 or 2
         end
     end
-    drawBird(win.bird, frame, g.angle)
+    drawBird(win.bird, frame, Games.Motion() and g.angle or 0)
     win.bird:SetPoint("CENTER", world, "BOTTOMLEFT", BIRD_X, y)
     win.shadow:SetPoint("CENTER", world, "BOTTOMLEFT", BIRD_X, GROUND - 3)
     local high = min(1, max(0, (y - GROUND) / 300))
@@ -697,7 +718,7 @@ render = function(dt)
                 fl.chip:Hide()
             else
                 busy = true
-                fl.y = fl.y + 46 * dt
+                if Games.Motion() then fl.y = fl.y + 46 * dt end
                 fl.chip:SetPoint("CENTER", world, "BOTTOMLEFT", fl.x, fl.y)
                 fl.chip:SetAlpha(min(1, fl.life * 3))
             end
@@ -814,6 +835,10 @@ local function build()
     hud = Games.Hud(play, { { "SCORE", "score", "LEFT" }, { "NEXT MEDAL", "next", "CENTER" }, { "BEST", "best", "RIGHT" } })
     hud:SetPoint("TOPLEFT", 24, -2) hud:SetPoint("TOPRIGHT", -24, -2)
     f.hud = hud
+    local rail = play:CreateTexture(nil, "ARTWORK")
+    rail:SetPoint("TOP", 0, -45); rail:SetSize(148, 2); rail:SetColorTexture(.18,.22,.28,.9)
+    hud.track = play:CreateTexture(nil, "OVERLAY")
+    hud.track:SetPoint("LEFT",rail);hud.track:SetHeight(2);hud.track:SetColorTexture(1,1,1,1)
 
     local field = CreateFrame("Frame", nil, play)
     field:SetSize(W, H)
@@ -849,10 +874,10 @@ local function build()
             a.chev[k] = ch
         end
         a.low = world:CreateTexture(nil, "ARTWORK", nil, 0)
-        a.low:SetTexture(MEDIA .. "gd-spire")
+        a.low:SetTexture(MEDIA .. "gd-skygate", nil, nil, "TRILINEAR")
         a.low:SetWidth(64)
         a.up = world:CreateTexture(nil, "ARTWORK", nil, 0)
-        a.up:SetTexture(MEDIA .. "gd-spire")
+        a.up:SetTexture(MEDIA .. "gd-skygate", nil, nil, "TRILINEAR")
         a.up:SetWidth(64)
         a.up:SetVertexColor(0.90, 0.88, 0.92)
         a.glow = world:CreateTexture(nil, "ARTWORK", nil, 5)
@@ -879,7 +904,7 @@ local function build()
         parts[i] = { t = t, on = false, kind = 0 }
     end
     f.bird = world:CreateTexture(nil, "OVERLAY", nil, 3)
-    f.bird:SetTexture(MEDIA .. "gd-gryphon")
+    f.bird:SetTexture(MEDIA .. (horde() and "gd-rider" or "gd-falcon"), nil, nil, "TRILINEAR")
     f.bird:SetSize(64, 64)
     -- a gentle bob while waiting for the first flap (an animation, so no loop needs to run)
     f.bob = f.bird:CreateAnimationGroup()
@@ -936,7 +961,10 @@ local function build()
     help:SetText("Warm winds lift you. Cold gusts push you down.")
     local again = Kit.Button(play, "Start again", 92, 24, function() reset() end)
     again:SetPoint("BOTTOMRIGHT", -24, 12)
-    help:SetPoint("RIGHT", again, "LEFT", -12, 0)
+    f.flightStats = Kit.Text(play, 11, Games.Gold, "RIGHT")
+    f.flightStats:SetPoint("TOPRIGHT",field,"BOTTOMRIGHT",-114,-9)
+    f.flightStats:SetWidth(175)
+    help:SetPoint("RIGHT", f.flightStats, "LEFT", -8, 0)
     help:SetJustifyV("TOP")
     help:SetWordWrap(true)
     if help.SetMaxLines then help:SetMaxLines(2) end
@@ -998,7 +1026,7 @@ local function build()
     f:HookScript("OnShow", function()
         if not game then reset() end
         paintHud()
-        if game.state == "ready" and f.bob and not f.bob:IsPlaying() then f.bob:Play() end
+        if game.state == "ready" and Games.Motion() and f.bob and not f.bob:IsPlaying() then f.bob:Play() end
         if game.cardDue then showCard() end
     end)
     f:HookScript("OnHide", function()
@@ -1025,7 +1053,7 @@ local function drawTile(tile, size)
     if tile.gryphonArt then return end
     tile.gryphonArt = true
     local t = tile:CreateTexture(nil, "ARTWORK")
-    t:SetTexture(MEDIA .. "gd-gryphon")
+    t:SetTexture(MEDIA .. (horde() and "gd-rider" or "gd-falcon"), nil, nil, "TRILINEAR")
     t:SetTexCoord(18 / 512, 110 / 512, 18 / 128, 110 / 128)
     t:SetPoint("CENTER")
     t:SetSize(36, 36)

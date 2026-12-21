@@ -74,7 +74,7 @@ end
 
 -- ---------------------------------------------------------------- missions
 -- sum = true adds up over runs; the others must be done in one run. stat is a field of the run.
-local PLACES = { "the Deadmines", "Booty Bay", "Blackrock Depths", "Stormwind again" }
+local PLACES = { [2] = "the Deadmines", [4] = "Booty Bay", [6] = "Blackrock Depths", [7] = "Stormwind again" }
 local POOL = {
     { id = "coins", text = "Collect %s coins", stat = "coins", sum = true, goal = { 150, 300, 600, 1000 }, pay = { 60, 100, 160, 240 } },
     { id = "far", text = "Run %s m in one go", stat = "metres", goal = { 500, 1000, 1800, 3000 }, pay = { 60, 120, 200, 320 } },
@@ -85,7 +85,9 @@ local POOL = {
     { id = "power", text = "Grab %s pickups", stat = "picks", sum = true, goal = { 4, 8, 12, 16 }, pay = { 60, 100, 150, 200 } },
     { id = "wings", text = "Take to the air %s times", stat = "flights", sum = true, goal = { 2, 4, 7, 10 }, pay = { 70, 120, 180, 240 } },
     { id = "clean", text = "Run %s m without a stumble", stat = "clean", goal = { 300, 600, 1000, 1600 }, pay = { 70, 120, 200, 300 } },
-    { id = "stage", text = "Reach %s", stat = "stages", names = PLACES, goal = { 1, 2, 3, 4 }, pay = { 80, 160, 260, 380 } },
+    { id = "stage", text = "Reach %s", stat = "stages", names = PLACES, goal = { 2, 4, 6, 7 }, pay = { 80, 160, 260, 380 } },
+    { id = "gems", text = "Collect %s sapphires", stat = "gems", sum = true, goal = { 6, 12, 24, 45 }, pay = { 60, 100, 160, 250 } },
+    { id = "near", text = "Make %s last-second dodges", stat = "nears", sum = true, goal = { 5, 10, 25, 50 }, pay = { 60, 100, 160, 250 } },
 }
 Meta.Pool = POOL
 local poolBy = {}

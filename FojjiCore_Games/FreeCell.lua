@@ -122,6 +122,7 @@ local function upOffset(p)
 end
 
 local function layout(instant)
+    if tbl.ClearGuide then tbl.ClearGuide() end
     local level = tbl:GetFrameLevel()
     for _, p in ipairs(game.p.all) do
         local x, y = pileXY(p)
@@ -222,6 +223,7 @@ end
 
 local sparks = {}
 local function sparkle(x, y, ink, n)
+    if not Games.Motion() then return end
     for _ = 1, n or 12 do
         local p
         for _, q in ipairs(sparks) do if not q.on then p = q break end end
@@ -385,11 +387,12 @@ local function shift(p, i, q)
         c.homeAt = true
         local pl = tbl.pulse[q.n]
         pl.age = 0
-        pl:SetAlpha(0.9)
+        pl:SetAlpha(0.75)
         pl:Show()
+        if c.r == 13 then Games.Glint(pl, "gold", 63, true) end
         snd("jewel-match" .. min(6, max(1, floor(c.r / 2))))
     else
-        snd("chess-move")
+        snd("arc-paper")
     end
     animate()
     checkEnd()
@@ -444,7 +447,7 @@ function checkEnd()
     end
     if not s.bestMoves or game.moves < s.bestMoves then s.bestMoves = game.moves end
     s.game = nil
-    snd("jewel-end")
+    snd("arc-victory")
     win.stuck:Hide()
     bounce.pending = true -- the flourish waits for the last card to land
     animate()
@@ -492,6 +495,7 @@ end
 -- ---------------------------------------------------------------- the winning flourish
 local flying = {}
 function bounce.start()
+    if not Games.Motion() then bounce.pending = nil win.showResult() return end
     flying = {}
     for r = 13, 1, -1 do
         for k = 1, 4 do
@@ -638,7 +642,7 @@ local function showHints()
             glowAt(h, q)
             h.on = true
             h:Show()
-            h.pulse:Play()
+            if Games.Motion() then h.pulse:Play() else h:SetAlpha(0.58) end
         end
     end
     return k
@@ -662,11 +666,13 @@ local function cancelDrag()
     end
 end
 local function shake(c)
+    if not Games.Motion() then return end
     c.shake = 0
     animate()
 end
 
 local function onDown(button)
+    tbl.ClearGuide()
     if bounce.on then bounce.stop() return end
     if not game or game.won or (win and win.paused) then return end
     flush()
@@ -709,7 +715,7 @@ local function onUp()
     local lead = d.cards[1]
     letGo(d)
     local q = dropPile(lead)
-    if canDrop(lead, #d.cards, q, d.p) then moveCards(d.p, d.i, q) else layout() snd("chess-move") animate() end
+    if canDrop(lead, #d.cards, q, d.p) then moveCards(d.p, d.i, q) else layout() snd("arc-paper") animate() end
 end
 
 function onUpdate(dt, loop)
@@ -758,9 +764,9 @@ function onUpdate(dt, loop)
             if c.wait then
                 c.wait = c.wait - dt
                 moving = true
-                if c.wait <= 0 then c.wait = nil if c.i % 6 == 0 then snd("jewel-swap") end end
+                if c.wait <= 0 then c.wait = nil if c.i % 6 == 0 then snd("arc-deal") end end
             elseif c.shake then
-                c.shake = c.shake + dt
+                c.shake = Games.Motion() and c.shake + dt or 1
                 local k = c.shake / 0.22
                 c.shakeX = k < 1 and math.sin(k * math.pi * 4) * 4 * (1 - k) or nil
                 if k >= 1 then c.shake = nil end
@@ -772,7 +778,7 @@ function onUpdate(dt, loop)
                     local dist = math.sqrt((c.tx - c.x) ^ 2 + (c.ty - c.y) ^ 2)
                     c.dur = max(0.14, min(0.32, dist / 1500))
                 end
-                c.tt = c.tt + dt
+                c.tt = Games.Motion() and c.tt + dt or c.dur
                 local k = min(1, c.tt / c.dur)
                 local e = 1 - (1 - k) ^ 3
                 if k >= 1 then
@@ -885,7 +891,7 @@ local function deal(seed, from)
         lift(c, false)
         if not ok then c.x, c.y = midX, Y0 end
     end
-    if not ok then
+    if not ok and Games.Motion() then
         local n = 0
         for row = 1, 7 do
             for col = 1, 8 do
@@ -894,14 +900,14 @@ local function deal(seed, from)
             end
         end
     end
-    layout(ok)
+    layout(ok or not Games.Motion())
     for _, c in ipairs(CARDS) do place(c) end
-    game.sweep, game.sweepIn = true, ok and 0.1 or 1.3
+    game.sweep, game.sweepIn = true, (ok or not Games.Motion()) and 0.1 or 1.3
     win.stuck:Hide()
     save()
     paintHud()
     animate()
-    if not ok then snd("jewel-swap") end
+    if not ok then snd("arc-deal") end
     Games.Notify("freecell")
 end
 
@@ -918,7 +924,7 @@ local function undo()
     noteStuck()
     save()
     paintHud()
-    snd("chess-move")
+    snd("arc-paper")
 end
 
 -- a started deal that is thrown away counts as not won, so ask first
@@ -984,9 +990,8 @@ local function build()
     base:SetColorTexture(0.02, 0.08, 0.10, 1)
     local felt = t:CreateTexture(nil, "BACKGROUND")
     felt:SetAllPoints()
-    felt:SetTexture(MEDIA .. "sol-felt")
-    felt:SetTexCoord(0, 1, 0.12, 0.88)
-    felt:SetVertexColor(0.55, 0.86, 1)
+    felt:SetTexture(MEDIA .. "fc-velvet")
+    felt:SetTexCoord(0, 1, 0, 1)
     Kit.Edge(t, GOLD, 0.6)
     local inner = CreateFrame("Frame", nil, t)
     inner:SetPoint("TOPLEFT", 3, -3)
@@ -1084,6 +1089,7 @@ local function build()
             best = game.record and "New best!" or nil,
             buttons = { { "New deal", function() deal() end } },
         })
+        if not Games.Motion() then return end
         local W, H = t:GetWidth(), t:GetHeight()
         for i = 1, 6 do
             C_Timer.After((i - 1) * 0.18, function()
@@ -1121,6 +1127,11 @@ local function build()
     stop:SetPoint("LEFT", restart, "RIGHT", 6, 0)
     stop.tip = "Give up"
     stop.tipBody = "End this deal. It counts as a loss."
+    Games.Cards.Guide(t, f, stop, CW, CH, function()
+        if game and not (game.won or game.auto or drag or f.paused) then return game.p end
+    end, function(p, i, c)
+        return (p.kind == "tab" and isRun(p, i)) or (p.kind == "cell" and i == #p)
+    end, canDrop, pileXY)
     local newDeal = Kit.Button(f, "New deal", 96, 26, function() askDeal() end, "primary")
     newDeal:SetPoint("BOTTOMRIGHT", -12, 14)
     f.pick = Kit.Input(f, 104, 26, "Deal number", nil, function(self, text)

@@ -16,6 +16,21 @@ local SEQ = { 0, 4, 5, 6, 7, 8, 9, 10, 11, 1, 2, 3 }
 for _, id in ipairs(FDJ.ItemTags.added) do FDJ.TagOf[id] = "added" end
 for _, id in ipairs(FDJ.ItemTags.reworked) do FDJ.TagOf[id] = "reworked" end
 
+function FDJ.DropPercent(odds)
+    local n = tonumber(odds)
+    if not n then return "" end
+    if n > 0 and n < 0.01 then return "<0.01" end
+    return tostring(math.floor(n * 100 + 0.5) / 100)
+end
+
+local function indexLoot(boss)
+    for i, item in ipairs(boss.loot) do
+        local list = FDJ.LootSources[item] or {}
+        FDJ.LootSources[item] = list
+        list[#list + 1] = { boss = boss, odds = boss.odds and boss.odds[i] or nil }
+    end
+end
+
 for index, d in ipairs(FDJ.Dungeons) do
     d.index = index
     FDJ.ByKey[d.key] = d
@@ -30,27 +45,12 @@ for index, d in ipairs(FDJ.Dungeons) do
         boss.dungeon = d
         if boss.npc then FDJ.NpcBoss[boss.npc] = boss end
         for _, alt in ipairs(boss.alt or {}) do FDJ.NpcBoss[alt] = boss end
-        for i, item in ipairs(boss.loot) do
-            local list = FDJ.LootSources[item]
-            if not list then
-                list = {}
-                FDJ.LootSources[item] = list
-            end
-            list[#list + 1] = { boss = boss, odds = boss.odds and boss.odds[i] or nil }
-        end
+        indexLoot(boss)
     end
     if d.trash and #d.trash > 0 then
-        -- items that drop from ordinary mobs in the dungeon, shown after the bosses
         local t = { n = "Trash drops", trash = true, dungeon = d, f = 1, icon = "Interface\\Icons\\INV_Misc_Bag_10", loot = d.trash }
         d.trashBoss = t
-        for _, item in ipairs(t.loot) do
-            local list = FDJ.LootSources[item]
-            if not list then
-                list = {}
-                FDJ.LootSources[item] = list
-            end
-            list[#list + 1] = { boss = t }
-        end
+        indexLoot(t)
     end
     for _, qid in ipairs(d.quests) do
         local home = FDJ.QuestHome[qid]
@@ -63,35 +63,39 @@ for index, d in ipairs(FDJ.Dungeons) do
 end
 
 local function buildLootRows(d)
-    if not d.trashBoss and not d.unknownBoss and not d.pendingLoot and not (d.raid and d.rewards) then return end
+    if not d.extras and not d.trashBoss and not d.unknownBoss and not d.pendingLoot and not (d.raid and d.rewards) then return end
     local rows = {}
-    if d.trashBoss then rows[#rows + 1] = d.trashBoss end
-    for _, reward in ipairs(d.raid and d.rewards or {}) do rows[#rows + 1] = reward.row end
     if d.unknownBoss then rows[#rows + 1] = d.unknownBoss end
     if d.pendingLoot then rows[#rows + 1] = d.pendingLoot end
+    for _, reward in ipairs(d.raid and d.rewards or {}) do rows[#rows + 1] = reward.row end
+    if d.trashBoss then rows[#rows + 1] = d.trashBoss end
+    for _, source in ipairs(d.extras or {}) do
+        source.dungeon, source.f, source.trash = d, source.f or 1, true
+        rows[#rows + 1] = source
+        indexLoot(source)
+    end
     for _, boss in ipairs(d.bosses) do rows[#rows + 1] = boss end
     d.lootRows = rows
 end
 for _, d in ipairs(FDJ.Dungeons) do buildLootRows(d) end
-local function indexRaidLoot(boss)
-    for i, item in ipairs(boss.loot) do
-        local list = FDJ.LootSources[item] or {}
-        FDJ.LootSources[item] = list
-        list[#list + 1] = { boss = boss, odds = boss.odds and boss.odds[i] or nil }
-    end
-end
 for _, raid in ipairs(FDJ.Raids or {}) do
-    for _, boss in ipairs(raid.bosses) do indexRaidLoot(boss) end
-    if raid.trashBoss then indexRaidLoot(raid.trashBoss) end
-    if raid.unknownBoss then indexRaidLoot(raid.unknownBoss) end
-    if raid.pendingLoot then indexRaidLoot(raid.pendingLoot) end
-    for _, reward in ipairs(raid.rewards or {}) do indexRaidLoot(reward.row) end
+    for _, boss in ipairs(raid.bosses) do indexLoot(boss) end
+    if raid.trashBoss then indexLoot(raid.trashBoss) end
+    if raid.unknownBoss then indexLoot(raid.unknownBoss) end
+    if raid.pendingLoot then indexLoot(raid.pendingLoot) end
+    for _, reward in ipairs(raid.rewards or {}) do indexLoot(reward.row) end
     buildLootRows(raid)
 end
 
 local faceByName = {}
 for _, d in ipairs(FDJ.Dungeons) do
     for _, boss in ipairs(d.bosses) do
+        if boss.face then faceByName[boss.n:lower()] = boss.face end
+    end
+end
+
+for _, raid in ipairs(FDJ.Raids or {}) do
+    for _, boss in ipairs(raid.bosses) do
         if boss.face then faceByName[boss.n:lower()] = boss.face end
     end
 end

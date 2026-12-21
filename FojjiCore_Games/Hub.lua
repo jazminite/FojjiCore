@@ -38,11 +38,12 @@ local STAT = { 0.78, 0.80, 0.83 }
 -- theme colours behind their icon. A second entry of the same game (a daily twin, say) can borrow the
 -- picture with cover = "cover-<key>".
 local COVERS = {
+    runner = true, skill = true, freecell = true, ["krillion-party"] = true,
     chess = true, deathroll = true, word = true, solitaire = true, krillion = true,
     hilo = true, mines = true, starfall = true, siege = true, jewel = true,
     sudoku = true, wyrm = true, runestack = true, wordforge = true,
     totems = true, broadside = true, gryphon = true, reversi = true, draughts = true,
-    sketch = true,
+    sketch = true, pool = true, starglass = true, icebound = true,
 }
 local function coverOf(e)
     if e.cover == false then return nil end
@@ -126,12 +127,13 @@ end
 
 -- Games with a painted picture of their own: media/icon-<key>.tga, 64x64, drawn as one set.
 local ICON_ART = {
+    runner = true,
     chess = true, deathroll = true, hilo = true, word = true, krillion = true, ["krillion-party"] = true,
     solitaire = true, mines = true, starfall = true, ["starfall-daily"] = true, siege = true,
     freecell = true, wordforge = true, ["wordforge-daily"] = true,
     jewel = true, ["jewel-daily"] = true, sudoku = true, ["sudoku-daily"] = true, wyrm = true,
     runestack = true, gryphon = true, totems = true, broadside = true, reversi = true, draughts = true,
-    skill = true, sketch = true,
+    skill = true, sketch = true, pool = true, starglass = true, icebound = true,
 }
 
 -- A game's art in its own 40x40 frame, scaled to the size asked for.
@@ -148,8 +150,11 @@ function Hub.Art(parent, entry, size)
                 self.icon = self:CreateTexture(nil, "ARTWORK")
                 self.icon:SetPoint("CENTER")
                 self.icon:SetSize(34, 34)
-                self.icon:SetTexture(MEDIA .. "icon-" .. e.key, nil, nil, "TRILINEAR")
                 self.icon:SetTexCoord(0, 1, 0, 1)
+            end
+            if self.iconKey ~= e.key then
+                self.iconKey = e.key
+                self.icon:SetTexture(MEDIA .. "icon-" .. e.key, nil, nil, "TRILINEAR")
             end
             return
         end
@@ -177,12 +182,12 @@ function Hub.Art(parent, entry, size)
 end
 
 -- ---------------------------------------------------------------- the small card
--- A slim dock: one header row (title, the category tabs, three small tools) over one row of tiles.
+-- The multiplayer row fits ten games plus All games. Longer lists wrap below.
 -- Nothing here runs on its own: the hover pop, the glows and the "your turn" dot are animation
 -- groups, and every one of them is stopped when the bar is hidden.
 local fly
 local fillCard, hub -- set further down
-local TILE, GAP, PAD, SLOTS = 40, 6, 8, 9
+local TILE, GAP, PAD, SLOTS = 34, 4, 8, 10
 local TILES_Y = 50 -- where the tiles start, under the title and the category buttons
 local TILE_PLATE = { 0.118, 0.124, 0.142 } -- the dark plate a tile's picture sits on
 local TILE_HOT = { 0.165, 0.172, 0.196 }
@@ -290,10 +295,8 @@ local function cardOrder(tab)
     local out, notes = {}, {}
     local fav = Games.HubStore().fav
     local function add(e)
-        if #out < SLOTS then
-            out[#out + 1] = e
-            notes[e.key] = statusOf(e)
-        end
+        out[#out + 1] = e
+        notes[e.key] = statusOf(e)
     end
     if tab == "fav" then
         for _, e in ipairs(Games.Each()) do if fav[e.key] then add(e) end end
@@ -433,8 +436,9 @@ local function buildCard()
         local color = cat and cat.color or GOLD
         local tab = CreateFrame("Button", nil, bar)
         tab.key, tab.color = d.key, color
-        tab:SetSize(segW, BTN_H - 2)
-        tab:SetPoint("TOPLEFT", 1 + (i - 1) * segW, -1)
+        local left = math.floor((i - 1) * segW + 0.5)
+        tab:SetSize(math.floor(i * segW + 0.5) - left, BTN_H - 2)
+        tab:SetPoint("TOPLEFT", 1 + left, -1)
         -- a soft wash rising from the bottom, and a bright stroke along the bottom, when chosen
         tab.wash = Kit.Gradient(tab, "VERTICAL", color, 0.32, 0, "BACKGROUND")
         tab.wash:SetAllPoints()
@@ -484,7 +488,8 @@ local function buildCard()
     b.empty = Kit.Text(b, 11, SOFT, "LEFT")
     b.empty:SetPoint("LEFT", b, "TOPLEFT", PAD + TILE + GAP + 4, -(TILES_Y + TILE / 2))
     b.tiles = {}
-    for i = 1, SLOTS + 1 do
+    b.title = title
+    function b:MakeTile(i)
         local t = CreateFrame("Button", nil, b)
         t:SetSize(TILE, TILE)
         t:SetPoint("TOPLEFT", PAD + (i - 1) * (TILE + GAP), -TILES_Y)
@@ -551,9 +556,10 @@ local function buildCard()
             tileHover(self, true)
             stopAnim(self.shrink)
             stopAnim(self.glowIn)
-            self.glowIn:Play()
+            if Games.Motion() then self.glowIn:Play() end
             stopAnim(self.grow)
-            self.grow:Play()
+            if Games.Motion() then self.grow:Play() end
+            title:SetText(e and (e.name .. "   |cffabb6c3" .. playersText(e) .. "|r") or "All games")
             if self.all then
                 Kit.Tip(self, "All games", "Every game in one place.")
             elseif e then
@@ -572,6 +578,7 @@ local function buildCard()
             end
         end)
         t:SetScript("OnLeave", function(self)
+            title:SetText("GAMES")
             self.hot = false
             tileHover(self, false)
             stopAnim(self.glowIn)
@@ -605,6 +612,7 @@ local function buildCard()
     a:SetDuration(0.25)
     if b.fade.SetToFinalAlpha then b.fade:SetToFinalAlpha(true) end
     b:HookScript("OnHide", function(self)
+        title:SetText("GAMES")
         for _, t in ipairs(self.tiles) do
             stopAnim(t.pulse)
             stopAnim(t.grow)
@@ -622,25 +630,38 @@ local function buildCard()
     return b
 end
 
+-- Every painted icon can reuse a single frame per slot. Reserve separate
+-- frames only for custom drawings that can have their own child regions.
+local function slotArt(owner, e, size)
+    local key = ICON_ART[e.key] and 1 or e.key
+    local art = owner.arts[key]
+    if not art then
+        art = Hub.Art(owner, e, size)
+        owner.arts[key] = art
+        return art, true
+    end
+    art.entry = e
+    art:Fill()
+    return art, false
+end
+
 function fillCard(b, keep)
     if not keep then wipe(stCache) end
     local list, notes = cardOrder(b.tab)
     for _, tab in ipairs(b.tabs) do tab:Paint() end
     b.empty:SetText(#list == 0 and (EMPTY[b.tab] or "No games here yet.") or "")
     local fav = Games.HubStore().fav
-    for i = 1, SLOTS + 1 do
-        local t = b.tiles[i]
+    local n, cols = #list + 1, SLOTS + 1
+    local rows = math.ceil(n / cols)
+    b:SetHeight(TILES_Y + TILE + 6 + (rows - 1) * (TILE + GAP))
+    for i = #b.tiles + 1, n do b:MakeTile(i) end
+    for i, t in ipairs(b.tiles) do
         local e = list[i]
         for _, art in pairs(t.arts) do art:Hide() end
         t.game, t.status, t.all = e, e and notes[e.key] or nil, false
         if e then
-            local art = t.arts[e.key]
-            if not art then
-                art = Hub.Art(t, e, TILE)
-                art:SetPoint("CENTER")
-                t.arts[e.key] = art
-            end
-            art:Fill()
+            local art, fresh = slotArt(t, e, TILE)
+            if fresh then art:SetPoint("CENTER") end
             art:Show()
             t.starBox:SetShown(fav[e.key] and true or false)
             local cat = Games.Category(e.category)
@@ -657,7 +678,7 @@ function fillCard(b, keep)
             else
                 t.dotBox:Hide()
             end
-            if turn then
+            if turn and Games.Motion() then
                 if not t.pulse:IsPlaying() then t.pulse:Play() end
             elseif t.pulse:IsPlaying() then
                 t.pulse:Stop()
@@ -669,7 +690,7 @@ function fillCard(b, keep)
             if not t.grid then
                 t.grid = t:CreateTexture(nil, "ARTWORK")
                 t.grid:SetPoint("CENTER")
-                t.grid:SetSize(22, 22)
+                t.grid:SetSize(20, 20)
                 t.grid:SetTexture(MEDIA .. "gui-grid", nil, nil, "TRILINEAR")
                 t.grid:SetVertexColor(SOFT[1], SOFT[2], SOFT[3])
             end
@@ -685,14 +706,18 @@ function fillCard(b, keep)
             t:Hide()
         end
         if t.grid and not t.all then t.grid:Hide() end
+        if t.hot then
+            b.title:SetText(e and (e.name .. "   |cffabb6c3" .. playersText(e) .. "|r") or t.all and "All games" or "GAMES")
+        end
     end
-    -- centre the row: the games plus the All games tile
-    local n = #list + 1
-    local x0 = math.floor((b:GetWidth() - (n * TILE + (n - 1) * GAP)) / 2)
-    if #list == 0 then x0 = PAD end
-    for i = 1, SLOTS + 1 do
-        b.tiles[i]:ClearAllPoints()
-        b.tiles[i]:SetPoint("TOPLEFT", x0 + (i - 1) * (TILE + GAP), -TILES_Y)
+    -- Balance the last row when a large favourites list wraps.
+    for i = 1, n do
+        local row = math.floor((i - 1) / cols)
+        local count = math.min(cols, n - row * cols)
+        local x0 = n == 1 and PAD or math.floor((b:GetWidth() - count * (TILE + GAP) + GAP) / 2)
+        local t = b.tiles[i]
+        t:ClearAllPoints()
+        t:SetPoint("TOPLEFT", x0 + (i - 1) % cols * (TILE + GAP), -TILES_Y - row * (TILE + GAP))
     end
 end
 local function showCard(b)
@@ -702,8 +727,8 @@ local function showCard(b)
     if b.combat then b.combat:Paint() end
     if b.flight and b.flight.Paint then b.flight:Paint() end
     b:Show()
-    b:SetAlpha(0)
-    b.fade:Play()
+    b.fade:Stop()
+    if Games.Motion() then b:SetAlpha(0) b.fade:Play() else b:SetAlpha(1) end
 end
 
 local function onTaxi() return UnitOnTaxi and UnitOnTaxi("player") end
@@ -777,9 +802,7 @@ local function matches(e, q)
     return false
 end
 local function clickSound()
-    if PlaySound and SOUNDKIT and type(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON) == "number" and Games.SoundsOn() then
-        pcall(PlaySound, SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON, "Master")
-    end
+    if PlaySoundFile and Games.SoundsOn() then pcall(PlaySoundFile, MEDIA .. "arc-click.ogg", "Master") end
 end
 local function hideTip() if GameTooltip then GameTooltip:Hide() end end
 local function setText(fs, text)
@@ -827,7 +850,7 @@ local function paintCard(card)
         card.badge.text:SetPoint("CENTER", tick and 7 or 0, 0)
         card.badge:SetWidth((card.badge.text:GetStringWidth() or 50) + (tick and 28 or 14))
         card.badge:Show()
-        if st.badge == "turn" then
+        if st.badge == "turn" and Games.Motion() then
             if not card.badge.pulse:IsPlaying() then card.badge.pulse:Play() end
         elseif card.badge.pulse:IsPlaying() then
             card.badge.pulse:Stop()
@@ -858,13 +881,8 @@ local function paintCard(card)
         card.cover:Hide()
         card.wash:Show()
         card.glow:Show()
-        local art = card.arts[e.key]
-        if not art then
-            art = Hub.Art(card, e, 44)
-            art:SetPoint("CENTER", card.wash, "CENTER", 0, 8 * 40 / 44)
-            card.arts[e.key] = art
-        end
-        art:Fill()
+        local art, fresh = slotArt(card, e, 44)
+        if fresh then art:SetPoint("CENTER", card.wash, "CENTER", 0, 8 * 40 / 44) end
         art:Show()
     end
     hoverCard(card)
@@ -952,7 +970,13 @@ local function newCard(parent)
     card.star.icon:SetPoint("CENTER")
     card.star.icon:SetSize(16, 16)
     card.star.icon:SetTexture(MEDIA .. "gui-star", nil, nil, "TRILINEAR")
-    card.star:SetScript("OnClick", function() if card.entry then toggleFav(card.entry) end end)
+    card.star:SetScript("OnClick", function(self)
+        if not card.entry then return end
+        local adding = not Games.HubStore().fav[card.entry.key]
+        if adding then Games.Glint(self, "gold", 29, true) end
+        clickSound()
+        toggleFav(card.entry)
+    end)
     card.star:SetScript("OnEnter", function(self)
         card.hot = true
         hoverCard(card)
@@ -996,13 +1020,8 @@ local function paintChip(chip)
     chip.stat:SetText(st and st.stat or cat.name)
     chip.rule:SetColorTexture(cat.color[1], cat.color[2], cat.color[3], 1)
     for _, art in pairs(chip.arts) do art:Hide() end
-    local art = chip.arts[e.key]
-    if not art then
-        art = Hub.Art(chip, e, 40)
-        art:SetPoint("LEFT", chip, "LEFT", 8, 0)
-        chip.arts[e.key] = art
-    end
-    art:Fill()
+    local art, fresh = slotArt(chip, e, 40)
+    if fresh then art:SetPoint("LEFT", chip, "LEFT", 8, 0) end
     art:Show()
     local bd = st and st.badge and st.badge ~= "done" and BADGE[st.badge]
     if bd then
@@ -1092,14 +1111,8 @@ local function paintPip(pip)
     pip.tickPlate:SetShown(done)
     pip.tick:SetShown(done)
     for _, art in pairs(pip.arts) do art:Hide() end
-    local art = pip.arts[e.key]
-    if not art then
-        art = Hub.Art(pip, e, 18)
-        art:SetPoint("CENTER")
-        pip.arts[e.key] = art
-    end
-    art:Fill()
-    art:SetAlpha(done and 0.55 or 1)
+    local art, fresh = slotArt(pip, e, 18)
+    if fresh then art:SetPoint("CENTER") end
     art:Show()
 end
 local function newPip(parent)

@@ -2132,7 +2132,8 @@ function W.CopyBox(title, text, note, multiline)
             if f.onAccept then return end
             if (key == "C" or key == "X") and IsControlKeyDown and IsControlKeyDown() then
                 f.hint:SetText("Copied!")
-                C_Timer.After(0.6, function() if f:IsShown() then f:Hide() end end)
+                local id = f.openID
+                C_Timer.After(0.6, function() if f.openID == id and f:IsShown() then f:Hide() end end)
             end
         end)
         f.hint = T(f, 12, "accent")
@@ -2150,6 +2151,7 @@ function W.CopyBox(title, text, note, multiline)
         copyBox = f
     end
     local f = copyBox
+    f.openID = (f.openID or 0) + 1
     f.onAccept = nil
     f.ok:Hide()
     f.close.label:SetText("Close")

@@ -1,7 +1,7 @@
 ## Interface: 30405
 ## Title: |cff66b3ffFojji|r|cffff4444Core|r
 ## OptionalDeps: WeakAuras
-## Version: 4.1.25
+## Version: 4.1.28
 ## X-Curse-Project-ID: 899951
 ## X-Wago-ID: XKq9B5Ky
 ## IconTexture: Interface\AddOns\FojjiCore\textures\FojjiIcons\F_icon_lightblue.png

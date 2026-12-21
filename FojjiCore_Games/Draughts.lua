@@ -926,7 +926,7 @@ function W.Click(i, right)
     local v = g.pos.cells[i]
     if v ~= 0 and (v <= 2 and 1 or 2) == g.me and canMoveFrom(i) and sel.from ~= i then
         sel.from = i
-        snd.Play(SOUNDKIT and SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON or 856)
+        snd.Play("arc-click")
     else
         sel.from = nil
     end
@@ -1221,6 +1221,7 @@ local function loopNeeded()
 end
 
 local function burst(x, y, tint, count)
+    if not Games.Motion() then return end
     for _ = 1, count or 6 do
         local s
         for k = 1, #sparks do if sparks[k].life <= 0 then s = sparks[k] break end end
@@ -1249,7 +1250,7 @@ local function showEnding(now)
         end
     end
     if not now then
-        if g.result == "win" then snd.Play("sf-win") elseif g.result == "lose" then snd.Play("sf-lose") else snd.Play("chess-end") end
+        if g.result == "win" then snd.Play("sf-win") elseif g.result == "lose" then snd.Play("sf-lose") else snd.Play("arc-draw") end
         if not g.carded and win:IsVisible() then openCard(g) end
     end
 end
@@ -1271,9 +1272,10 @@ local function endStep(s, quiet)
     if s.crown then
         setArt(s.tex, s.crown)
         if not quiet then
-            crownFx.on, crownFx.t, crownFx.x, crownFx.y = true, 0, s.x1, s.y1
+            crownFx.on, crownFx.t, crownFx.x, crownFx.y = Games.Motion(), 0, s.x1, s.y1
             burst(s.x1, s.y1, GOLD, 8)
-            snd.Play("chess-promote")
+            Games.Glint(s.tex, "gold", PIECE + 12, true, true)
+            snd.Play("arc-resolve")
         end
     end
     s.tex, s.cap = nil, nil
@@ -1466,7 +1468,7 @@ local function makePlate(parent, isMine)
             self.chip:Hide()
         end
         if pulse and text then
-            if not self.glow:IsPlaying() then self.glow:Play() end
+            if Games.Motion() and not self.glow:IsPlaying() then self.glow:Play() end
         elseif self.glow:IsPlaying() then
             self.glow:Stop()
         end
@@ -1493,7 +1495,7 @@ local function buildBoard(f)
     f.board = b
     local art = b:CreateTexture(nil, "BACKGROUND")
     art:SetAllPoints()
-    art:SetTexture(MEDIA .. "wt-board", nil, nil, "TRILINEAR")
+    art:SetTexture(MEDIA .. "wt-inlay", nil, nil, "TRILINEAR")
     b.marks = CreateFrame("Frame", nil, b)
     b.marks:SetAllPoints()
     b.marks:SetFrameLevel(b:GetFrameLevel() + 1)
@@ -1580,6 +1582,20 @@ local function buildBoard(f)
         t:Hide()
         sparks[k] = { tex = t, life = 0, x = 0, y = 0, vx = 0, vy = 0 }
     end
+    -- Direction markers are separate from selected destinations and never touch the move path.
+    b.routes = {}
+    for i = 1, 4 do
+        local t = b.fx:CreateTexture(nil, "ARTWORK", nil, 3)
+        t:SetTexture(MEDIA .. "board-reticle", nil, nil, "TRILINEAR")
+        t:SetSize(CELL - 10, CELL - 10)
+        t:Hide()
+        b.routes[i] = t
+    end
+    b.jumped = b.fx:CreateTexture(nil, "OVERLAY")
+    b.jumped:SetTexture(MEDIA .. "board-reticle", nil, nil, "TRILINEAR")
+    b.jumped:SetSize(PIECE, PIECE)
+    b.jumped:SetVertexColor(1, .36, .2)
+    b.jumped:Hide()
     -- one button per dark square
     b.squares = {}
     for dy = 0, 7 do
@@ -1641,7 +1657,7 @@ local function buildBoard(f)
         s.tex, s.t, s.started, s.capDone = tex, 0, false, false
         s.x0, s.y0 = sqXY(from)
         s.x1, s.y1 = sqXY(to)
-        s.dur = cap and HOP or SLIDE
+        s.dur = Games.Motion() and (cap and HOP or SLIDE) or .001
         s.cap, s.crown = nil, crownArt
         if cap then
             s.cap = b.at[cap]
@@ -1759,7 +1775,7 @@ paintMarks = function()
     end
     for k = n + 1, #b.must do b.must[k]:Hide() end
     if n > 0 then
-        if not b.mustPulse:IsPlaying() then b.mustPulse:Play() end
+        if Games.Motion() and not b.mustPulse:IsPlaying() then b.mustPulse:Play() end
     elseif b.mustPulse:IsPlaying() then
         b.mustPulse:Stop()
     end
@@ -1776,7 +1792,7 @@ paintMarks = function()
             b.dots[k]:SetPoint("CENTER", b.fx, "BOTTOMLEFT", x, y)
             b.dots[k]:Show()
         end
-        if not b.selPulse:IsPlaying() then b.selPulse:Play() end
+        if Games.Motion() and not b.selPulse:IsPlaying() then b.selPulse:Play() end
     else
         b.selRing:Hide()
         if b.selPulse:IsPlaying() then b.selPulse:Stop() end
@@ -1791,6 +1807,39 @@ paintMarks = function()
             lit = v ~= 0 and (v <= 2 and 1 or 2) == g.me and canMoveFrom(hoverSq)
         end
     end
+    local count = 0
+    b.jumped:Hide()
+    if lit and animN == 0 then
+        if not sel.from then
+            for _, move in ipairs(legal(g.pos)) do
+                if move.path[1] == hoverSq then
+                    local to, used = move.path[2], false
+                    for j = 1, count do if b.routes[j].to == to then used = true break end end
+                    if not used and count < #b.routes then
+                        local x, y = sqXY(to)
+                        count = count + 1
+                        local marker = b.routes[count]
+                        marker.to = to
+                        marker:SetPoint("CENTER", b.fx, "BOTTOMLEFT", x, y)
+                        if move.crown and #move.path == 2 then marker:SetVertexColor(1, .81, .31)
+                        else marker:SetVertexColor(.43, .91, 1, .86) end
+                        marker:Show()
+                    end
+                end
+            end
+        else
+            local step = sel.path and #sel.path or 1
+            for _, move in ipairs(nextMoves) do
+                if move.path[step + 1] == hoverSq and move.caps[step] then
+                    local x, y = sqXY(move.caps[step])
+                    b.jumped:SetPoint("CENTER", b.fx, "BOTTOMLEFT", x, y)
+                    b.jumped:Show()
+                    break
+                end
+            end
+        end
+    end
+    for i = count + 1, #b.routes do b.routes[i]:Hide() end
     if lit then
         local x, y = sqXY(hoverSq)
         b.hover:SetPoint("CENTER", b.marks, "BOTTOMLEFT", x, y)

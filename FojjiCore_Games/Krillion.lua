@@ -11,7 +11,7 @@ local KR = {}
 Games.Krillion = KR
 
 local ROUND, PER_DAY, PAUSE = 25, 7, 1.6
-local W, H = 520, 560
+local W, H = 668, 624
 local TIERS = {
     { name = "Shallows", pts = 10, color = { 0.62, 0.62, 0.62 } },
     { name = "Too Clever", pts = 15, color = { 0.90, 0.90, 0.90 } },
@@ -27,9 +27,6 @@ local GOLD = { 1.00, 0.82, 0.20 }
 local PLATE = Games.Plate
 local MEDIA = Games.Media
 local UI = "Interface\\AddOns\\FojjiCore\\textures\\UI\\"
--- how common an answer of each kind is, in plain words (the question list ranks answers; it doesn't count heads)
-local SAY = { "Nearly everyone says this.", "Lots of players say this.", "A well-known pick.", "Not many players think of this.",
-    "Hardly anyone says this.", "Almost nobody says this." }
 -- tier colours lifted where needed so the names read on a dark plate
 for _, t in ipairs(TIERS) do
     local r, g, b = Games.Readable(t.color[1], t.color[2], t.color[3])
@@ -94,6 +91,8 @@ local function load()
                 entry.answers[#entry.answers + 1] = a
             end
         end
+        entry.best = 0
+        for _, a in pairs(entry.keys) do entry.best = max(entry.best, TIERS[a.tier].pts) end
         prompts[#prompts + 1] = entry
     end
     return prompts
@@ -208,13 +207,50 @@ local function store()
     s.stats = s.stats or { played = 0, best = 0, total = 0 }
     s.guild = s.guild or {}
     local d = today()
-    if s.day ~= d then s.day, s.answers, s.qStart, s.done, s.sent = d, {}, nil, nil, nil end
+    if s.day ~= d then
+        s.day, s.answers, s.qStart, s.done, s.sent = d, {}, nil, nil, nil
+        s.guild = {}
+    end
     return s
 end
 local function depth(answers)
     local pts = 0
     for _, a in ipairs(answers or {}) do pts = pts + (a.pts or 0) end
     return pts * 10
+end
+
+-- A perfect answer is the best accepted answer for this prompt. Not every
+-- question has a legendary answer. Keep metres for the daily competition.
+local function course(r)
+    local pool, total = load(), 0
+    for i, id in ipairs(r.list) do
+        local old = r.answers[i]
+        total = total + max(pool[id].best, old and old.pts or 0)
+    end
+    return total * 10
+end
+local function percentage(r)
+    return min(10000, floor(10000 * depth(r.answers) / max(1, course(r)) + 0.5))
+end
+local function percentText(n)
+    if n == 10000 then return "100%" end
+    return ("%.1f%%"):format(min(99.9, n / 100))
+end
+local function remember(r)
+    if not r.practice and r.done and r.list then
+        r.stats.bestRate = max(percentage(r), r.stats.bestRate or 0)
+    end
+end
+local function dailyList(s)
+    -- Keep today's saved deal when an update adds new questions.
+    if s.list and not s.listDay and (#(s.answers or {}) > 0 or s.done) then s.listDay = s.day end
+    if not s.list or #s.list ~= PER_DAY or s.listDay ~= s.day then
+        s.list, s.listDay = dayPrompts(s.day), s.day
+    end
+    return s.list
+end
+local function cardId(s)
+    return table.concat(dailyList(s), ".")
 end
 
 ---------------------------------------------------------------- guild board
@@ -229,128 +265,146 @@ local function share(force)
     if not s.done then return end
     if not force and time() - (s.sent or 0) < 3600 then return end
     s.sent = time()
-    FDJ.Comm.Send("KR", ("B~%d~%d"):format(s.day, depth(s.answers)), "GUILD")
+    FDJ.Comm.Send("KR", ("B~%d~%d~%s"):format(s.day, depth(s.answers), cardId(s)), "GUILD")
 end
 C_Timer.After(45, function() if FojjiCoreDB then share() end end)
 FDJ:On("FDJ_COMM", function(kind, payload, who, channel)
     if kind ~= "KR" or channel ~= "GUILD" or type(payload) ~= "string" then return end
     if plain(who) == plain(me()) then return end
-    local day, m = payload:match("^B~(%d+)~(%d+)$")
+    local day, m, id = payload:match("^B~(%d+)~(%d+)~([%d.]+)$")
     day, m = tonumber(day), tonumber(m)
     if not day or day ~= today() or m > PER_DAY * 1000 then return end
-    local board = store().guild
+    if not FojjiCoreDB then return end
+    local s = store()
+    if cardId(s) ~= id or m > course(s) then return end
+    local board = s.guild
     local k = Games.Slot(board, who)
     if not k then return end
     local was = board[k]
-    board[k] = { day = day, m = m, full = Games.Fuller(was and was.full, who) }
-    if refreshBoard then refreshBoard() end
+    board[k] = { day = day, m = m, id = id, full = Games.Fuller(was and was.full, who) }
+    if win and win.board:IsVisible() and not win.board.pending then
+        win.board.pending = true
+        C_Timer.After(.3, function() win.board.pending = nil refreshBoard() end)
+    end
 end)
 
 ---------------------------------------------------------------- shared pieces
 
 local sound = Games.Sound("krillion")
 local loop
-local GAUGE_W, GAUGE_H = 118, 464
+local GAUGE_W, GAUGE_H = 167, H - 102
+local function art(f, name, size, layer)
+    local t = f:CreateTexture(nil, layer or "ARTWORK", nil, 4)
+    t:SetTexture(MEDIA .. "dive-" .. name, nil, nil, "TRILINEAR")
+    t:SetSize(size, size)
+    return t
+end
+local function ocean(frac)
+    if not win or not win.backdrop then return end
+    local d = min(1, max(0, frac))
+    local off = 0.34 * d
+    win.backdrop:SetTexCoord(0, 1, off, off + 0.66)
+    win.backdrop:SetVertexColor(1 - .30*d, 1 - .21*d, 1 - .09*d)
+end
+local function glass(parent, w, h, alpha)
+    local p = Games.Chip(parent, w, h)
+    p:SetFill(.019, .060, .115, alpha or .78)
+    p:SetEdge(.32, .74, .94, .19)
+    p.text:Hide()
+    return p
+end
+local function label(parent, size, color, justify, value)
+    local l = Kit.Text(parent, size, color, justify)
+    if value then l:SetText(value) end
+    return l
+end
+local function surface(f, text)
+    local l = label(f, 11, ACCENT, "CENTER", text)
+    l:SetPoint("TOP", 0, -17)
+    return l
+end
+local function playDepth(tier, ratio)
+    if tier == 6 then sound.Play("dive-legend")
+    elseif tier >= 5 then sound.Play("dive-rare")
+    elseif ratio > .68 then sound.Play("dive-deep")
+    elseif ratio > .32 then sound.Play("dive-mid")
+    else sound.Play("dive-shallow") end
+end
 
--- The depth gauge: a glass tube that fills from the top as you dive. `marks` are { depth, label, colour }.
-local function makeGauge(parent, top, marks)
-    local g = CreateFrame("Frame", nil, parent)
-    g:SetSize(GAUGE_W, GAUGE_H)
-    g.max, g.shown, g.target, g.tubeH = top, 0, 0, GAUGE_H - 64
-    local bg = g:CreateTexture(nil, "BACKGROUND")
-    bg:SetAllPoints()
-    bg:SetColorTexture(PLATE[1], PLATE[2], PLATE[3], 0.86)
-    g.cap = Kit.Text(g, 11, SOFT, "LEFT")
-    g.cap:SetPoint("TOPLEFT", 10, -8)
-    g.cap:SetText("DEPTH")
-    g.value = Kit.Text(g, "large", C.white, "LEFT")
-    g.value:SetPoint("TOPLEFT", 10, -22)
+local function makeGauge(parent)
+    local g = glass(parent, GAUGE_W, GAUGE_H, .63)
+    g.max, g.shown, g.target, g.tubeH = 1, 0, 0, GAUGE_H - 148
+    surface(g, "DEPTH")
+    g.value = label(g, 24, C.white, "CENTER")
+    g.value:SetPoint("TOP", 0, -34)
+    g.goal = label(g, 13, SOFT, "CENTER")
+    g.goal:SetPoint("BOTTOM", 0, 17)
     local tube = CreateFrame("Frame", nil, g)
-    tube:SetPoint("TOPLEFT", 22, -50)
-    tube:SetSize(14, g.tubeH)
-    local rim = g:CreateTexture(nil, "BORDER")
-    rim:SetPoint("TOPLEFT", tube, -1, 1)
-    rim:SetPoint("BOTTOMRIGHT", tube, 1, -1)
-    rim:SetColorTexture(0.30, 0.52, 0.62, 0.9)
-    local glass = tube:CreateTexture(nil, "BACKGROUND")
-    glass:SetAllPoints()
-    glass:SetColorTexture(0.02, 0.05, 0.08, 1)
+    tube:SetPoint("TOPLEFT", 40, -95)
+    tube:SetSize(3, g.tubeH)
+    Kit.Fill(tube, ACCENT, .20)
     g.water = tube:CreateTexture(nil, "ARTWORK")
-    g.water:SetTexture(MEDIA .. "kr-water")
     g.water:SetPoint("TOPLEFT")
     g.water:SetPoint("TOPRIGHT")
-    g.line = tube:CreateTexture(nil, "OVERLAY")
-    g.line:SetColorTexture(1, 1, 1, 1)
-    g.line:SetSize(20, 2)
-    g.marker = g:CreateTexture(nil, "OVERLAY")
-    g.marker:SetTexture(MEDIA .. "kr-marker")
-    g.marker:SetTexCoord(1, 0, 0, 1) -- drawn pointing left; here it points at the tube from the left
-    g.marker:SetSize(12, 12)
+    g.water:SetColorTexture(.42, .87, 1, .93)
+    g.marker = art(g, "diver", 41, "OVERLAY")
+    local glow = g:CreateTexture(nil, "BORDER")
+    glow:SetTexture(UI .. "glow-soft")
+    glow:SetSize(72, 72)
+    glow:SetPoint("CENTER", g.marker)
+    glow:SetVertexColor(.25,.85,1,.40)
+    glow:SetBlendMode("ADD")
     g.marks = {}
-    for i, m in ipairs(marks) do
-        local y = -g.tubeH * m[1] / top
+    for i, name in ipairs({ "Surface", "Sunlit", "Twilight", "Midnight", "Abyss" }) do
+        local y = -g.tubeH * (i - 1) / 4
         local tick = g:CreateTexture(nil, "ARTWORK")
-        tick:SetColorTexture(1, 1, 1, 0.55)
-        tick:SetSize(6, 1)
-        tick:SetPoint("LEFT", tube, "TOPRIGHT", 2, y)
-        local label = Kit.Text(g, 11, SOFT, "LEFT")
-        label:SetPoint("LEFT", tube, "TOPRIGHT", 11, y)
-        label:SetWidth(GAUGE_W - 22 - 14 - 13)
-        label:SetWordWrap(true)
-        label:SetText(m[2])
-        g.marks[i] = { depth = m[1], label = label, color = m[3] or C.white, lit = false }
+        tick:SetColorTexture(.65, .95, 1, .75)
+        tick:SetSize(11, 2)
+        tick:SetPoint("CENTER", tube, "TOP", 0, y)
+        local title = label(g, 13, SOFT, "LEFT", name)
+        title:SetPoint("LEFT", tube, "TOPRIGHT", 24, y)
+        g.marks[i] = title
     end
-    g.tube = tube
     function g:Paint()
-        local frac = max(0, min(1, self.shown / self.max))
+        local frac = min(1, self.shown / self.max)
         local h = self.tubeH * frac
         self.water:SetHeight(max(1, h))
-        self.water:SetTexCoord(0, 1, 0, max(0.004, frac))
-        self.water:SetAlpha(frac > 0 and 1 or 0)
-        self.line:ClearAllPoints()
-        self.line:SetPoint("CENTER", self.tube, "TOP", 0, -h)
         self.marker:ClearAllPoints()
-        self.marker:SetPoint("RIGHT", self.tube, "TOPLEFT", -4, -h)
-        local shownM = floor(self.shown / 10 + 0.5) * 10
-        if self.text ~= shownM then
-            self.text = shownM
-            self.value:SetText(commas(shownM) .. " m")
+        self.marker:SetPoint("CENTER", tube, "TOP", -3, -h)
+        local m = floor(self.shown + .5)
+        if self.last ~= m then
+            self.last = m
+            self.value:SetText(commas(m) .. " m")
         end
-        for i = 1, #self.marks do
-            local m = self.marks[i]
-            local lit = self.shown >= m.depth - 0.5
-            if m.lit ~= lit then
-                m.lit = lit
-                local c = lit and m.color or SOFT
-                m.label:SetTextColor(c[1], c[2], c[3])
+        local layer = floor(frac * 4) + 1
+        if self.layer ~= layer then
+            self.layer = layer
+            for i, mark in ipairs(self.marks) do
+                mark:SetTone(i == layer and (i == 5 and GOLD or ACCENT) or SOFT)
             end
         end
+        ocean(frac)
     end
-    -- gauge:Set(depth) glides there; gauge:Set(depth, true) jumps
-    function g:Set(depth, now)
-        self.target = min(self.max, max(0, depth or 0))
-        if now or not self:IsVisible() then
+    function g:Set(m, now, limit)
+        if limit then
+            self.max = max(1, limit)
+            self.goal:SetText("Goal   " .. commas(limit) .. " m")
+        end
+        self.target = min(self.max, max(0, m))
+        if now or not self:IsVisible() or not Games.Motion() then
             self.shown = self.target
             self:Paint()
-        elseif self.shown ~= self.target and loop then
-            loop:Start()
-        end
+        elseif self.shown ~= self.target and loop then loop:Start()
+        else self:Paint() end
     end
     function g:Step(dt)
         if self.shown == self.target then return false end
-        local d = self.target - self.shown
-        if math.abs(d) < 2 then
-            self.shown = self.target
-        else
-            self.shown = self.shown + d * min(1, dt * 5)
-        end
+        local delta = self.target - self.shown
+        if math.abs(delta) < 1 or not Games.Motion() then self.shown = self.target
+        else self.shown = self.shown + delta * min(1, dt * 5.8) end
         self:Paint()
         return self.shown ~= self.target
     end
-    g:EnableMouse(true)
-    g:SetScript("OnEnter", function(self) if self.tip then Kit.Tip(self, "Depth gauge", self.tip) end end)
-    g:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
-    g:Paint()
     return g
 end
 
@@ -385,7 +439,7 @@ local function makeTimer(parent, width)
             self.bar:SetColorTexture(c[1], c[2], c[3], 1)
             self.bar:SetHeight(low and 10 or 6)
             self.track:SetHeight(low and 10 or 6)
-            if low then
+            if low and Games.Motion() then
                 if not self.pulse:IsPlaying() then self.pulse:Play() end
             elseif self.pulse:IsPlaying() then
                 self.pulse:Stop()
@@ -446,12 +500,19 @@ local function pick(p, n, rarest, skip)
     end
     return out
 end
-local function mostSay(p) return "Most say " .. table.concat(pick(p, 2), ", ") end
+local function example(p, except)
+    local item
+    for _, a in ipairs(p.answers) do
+        if a ~= except and (not item or a.tier > item.tier) then item = a end
+    end
+    if not item then return "" end
+    return item.name .. "  " .. soft("+" .. commas(TIERS[item.tier].pts * 10) .. " m")
+end
 
 local function plateFor(plate, a, m, sub)
     if a and a.tier then
         local t = TIERS[a.tier]
-        plate:Say(t.read, t.name, "+" .. commas(m or t.pts * 10) .. " m", sub or SAY[a.tier])
+        plate:Say(t.read, t.name, "+" .. commas(m or t.pts * 10) .. " m", sub or a.name)
     else
         plate:Say(MISS, "Missed", "0 m", sub or "Nothing gained on this one.")
     end
@@ -472,9 +533,8 @@ local showHome, showPlay, showSummary
 local function current()
     if run and run.practice then return run end
     local s = store()
-    -- keep today's questions fixed once picked, even if the question list grows
-    if s.list and not s.listDay and (#(s.answers or {}) > 0 or s.done) then s.listDay = s.day end
-    if not s.list or #s.list ~= PER_DAY or s.listDay ~= s.day then s.list, s.listDay = dayPrompts(s.day), s.day end
+    dailyList(s)
+    remember(s)
     return s
 end
 
@@ -494,6 +554,7 @@ local function record(text)
             st.played = st.played + 1
             st.total = st.total + m
             st.best = max(st.best, m)
+            remember(r)
             share(true)
             Games.Notify("krillion")
         end
@@ -508,6 +569,8 @@ local function paintPips(f, r)
         if i > #r.list then
             pip:Hide()
         else
+            pip:ClearAllPoints()
+            pip:SetPoint("BOTTOM", (i - (#r.list + 1) / 2) * 29, 17)
             pip:Show()
             if a then
                 local c = a.tier and TIERS[a.tier].read or MISS
@@ -523,7 +586,8 @@ end
 
 local function submit(text, why)
     local f = win.play
-    if f.waiting then return end
+    if f.waiting or not f.run or f.run.done or not f.run.qStart then return end
+    if not f.run.practice and f.run.day ~= today() then win.tabs:Select("dive") return end
     f.waiting = true
     f.box:ClearFocus()
     f.timer:Rest()
@@ -533,40 +597,48 @@ local function submit(text, why)
     local r = current()
     local practice = r.practice and r or nil
     if a.tier then
-        plateFor(f.plate, a, nil, a.name .. "  ·  " .. SAY[a.tier])
-        sound.Play("sf-note" .. min(20, a.tier * 3))
+        local best = a.pts == p.best
+        plateFor(f.plate, a, nil, a.name .. (best and "   |cffffd67bBest answer|r" or ""))
+        Games.Glint(f.plate.pts, "sky", 44, a.tier >= 4)
+        playDepth(a.tier, depth(r.answers) / course(r))
+        if a.tier == 6 then Games.Glint(f.plate.title, "gold", 66, true) end
     else
-        f.plate:Say(MISS, why or (a.text and "Not on our list" or "Out of time"), "0 m", p and mostSay(p) or "Nothing gained on this one.")
-        sound.Play("jewel-bad")
+        f.plate:Say(MISS, why or (a.text and "Not on our list" or "Out of time"), "0 m", p and ("Best answer    " .. example(p)) or "")
+        sound.Play("sk-edge")
     end
     paintPips(f, r)
     f.gauge:Set(depth(r.answers))
-    C_Timer.After(PAUSE, function()
+    local ticket = (f.ticket or 0) + 1
+    f.ticket = ticket
+    C_Timer.After(a.tier and (a.tier == 6 and 2 or PAUSE) or 2.3, function()
+        if f.ticket ~= ticket then return end
         f.waiting = nil
         -- only carry on if they are still looking at the dive
         if not (win and win:IsShown()) or win.tabs.current ~= "dive" then return end
         local now = current()
         if practice and now ~= practice then return end -- that practice dive was ended meanwhile
-        if now.done then showSummary() else showPlay() end
+        if now.done then showSummary(true) else showPlay() end
     end)
 end
 
 -- A wrong guess doesn't end the question: say so and let them keep trying
 -- until they get one or the clock runs out.
 local function idlePlate(f)
-    f.plate:Say(SOFT, "Any answer that fits will do", "", "The rarer your answer, the deeper you dive.", true)
+    local p = f.run and load()[f.run.list[#f.run.answers + 1]]
+    f.plate:Say(ACCENT, "Best possible", p and (commas(p.best * 10) .. " m") or "", "Your first correct answer counts.", true)
 end
 local function guess(text)
     local f = win.play
     if f.waiting or not text:match("%S") then return end
     local r = current()
     local p = load()[r.list[#r.answers + 1]]
-    if p and judge(p, text) then submit(text) return end
+    if not p or not r.qStart then return end
+    if judge(p, text) then submit(text) return end
     f.lastWrong = text
     f.box:SetText("")
     f.box:SetFocus()
-    f.plate:Say(MISS, "Not on our list", "", "Have another go.")
-    sound.Play("jewel-bad")
+    f.plate:Say(MISS, "Not on the list", "", "Try another answer.")
+    sound.Play("sk-edge")
     local stamp = (f.wrongAt or 0) + 1
     f.wrongAt = stamp
     C_Timer.After(1.5, function() if f.wrongAt == stamp and not f.waiting then idlePlate(f) end end)
@@ -582,6 +654,8 @@ function showPlay()
     win.summary:Hide()
     f:Show()
     f.head.text:SetText(("%s   ·   question %d of %d"):format(r.practice and "Practice dive" or ("Dive #" .. Games.Number(store().day, EPOCH)), i, #r.list))
+    f.ticket = (f.ticket or 0) + 1
+    f.run = r
     f.prompt:SetText(p.q)
     idlePlate(f)
     f.box:SetText("")
@@ -594,7 +668,7 @@ function showPlay()
     f.timer.low = nil
     f.timer:Set(1, false)
     paintPips(f, r)
-    f.gauge:Set(depth(r.answers), not f.gauge:IsVisible() or f.gauge.fresh ~= r)
+    f.gauge:Set(depth(r.answers), not f.gauge:IsVisible() or f.gauge.fresh ~= r, course(r))
     f.gauge.fresh = r
     loop:Start()
 end
@@ -605,40 +679,60 @@ local function shareLine(r, day)
     for _, a in ipairs(r.answers) do if a.tier and a.tier >= 4 then counts[a.tier] = (counts[a.tier] or 0) + 1 end end
     local bits = {}
     for t = #TIERS, 4, -1 do if counts[t] then bits[#bits + 1] = TIERS[t].name .. " x" .. counts[t] end end
-    return ("Krillion dive #%d: %s m deep"):format(Games.Number(day, EPOCH), commas(depth(r.answers))) .. (#bits > 0 and (" (" .. table.concat(bits, ", ") .. ")") or "")
+    return ("Krillion #%d  ·  %s / %s m  ·  %s"):format(Games.Number(day, EPOCH), commas(depth(r.answers)), commas(course(r)), percentText(percentage(r))) .. (#bits > 0 and (" (" .. table.concat(bits, ", ") .. ")") or "")
 end
-KR.ShareLine = function() local s = store() return shareLine(s, s.day) end
+KR.ShareLine = function() local s = store() dailyList(s) return shareLine(s, s.day) end
 
-function showSummary()
+function showSummary(celebrate)
     local r = current()
     local f = win.summary
     win.home:Hide()
     win.play:Hide()
     f:Show()
-    local total = depth(r.answers)
-    f.title:SetText((r.practice and "PRACTICE DIVE" or ("DIVE #" .. Games.Number(store().day, EPOCH))) .. "   ·   " .. #r.list .. " QUESTIONS")
-    f.big:SetText(commas(total) .. " m")
+    f.practice = r.practice
+    -- Keep this separate from both the daily record and the shuffled practice bag.
+    local again, bank = {}, load()
+    for i, id in ipairs(r.list) do
+        local answer = r.answers[i]
+        if answer and (answer.pts or 0) < bank[id].best then again[#again + 1] = id end
+    end
+    f.redo.list = again
+    f.redo:SetLabel("Retry (" .. #again .. ")")
+    f.redo:SetShown(#again > 0)
+    f.returnDay:SetShown(r.practice and store().done or false)
+    local total, ceiling, rate = depth(r.answers), course(r), percentage(r)
+    local perfect = total == ceiling
+    ocean(total / ceiling)
+    f.medal:SetShown(perfect)
+    f.title:SetText((perfect and "|cffffd67bPERFECT DIVE|r" or "FINAL DEPTH") ..
+        (r.practice and "   ·   PRACTICE" or "   ·   #" .. Games.Number(store().day, EPOCH)))
+    f.big:SetText(commas(total) .. " / " .. commas(ceiling) .. " m   " .. percentText(rate))
+    if celebrate then
+        if perfect then
+            sound.Play("dive-perfect")
+            Games.Glint(f.medal, "gold", 68, true)
+            Games.Pop(f.medal, 1.38, .36)
+        elseif total > 0 then sound.Play("dive-finish") end
+    end
     local top = 0
     for _, a in ipairs(r.answers) do if a.tier and a.tier > top then top = a.tier end end
-    local sc = top > 0 and TIERS[top].read or SOFT
+    local sc = perfect and GOLD or top > 0 and TIERS[top].read or SOFT
     f.stripe:SetColorTexture(sc[1], sc[2], sc[3], 1)
     local st = store().stats
     if r.practice then
         f.best:SetText(soft("Practice dive"))
         f.next:SetText("")
     else
-        f.best:SetText(soft("Deepest ") .. commas(st.best) .. " m" .. soft(("   ·   %d dive%s"):format(st.played, st.played == 1 and "" or "s")))
+        f.best:SetText(soft("Personal best   ") .. percentText(st.bestRate or rate))
         f.next:SetText("Next dive in " .. nextIn())
     end
-    f.practice = r.practice and true or false
-    -- the depth strip: one coloured piece per answer, out of a perfect 7,000 m
     local width = W - 62
     local x = 0
     for i = 1, PER_DAY do
         local seg = f.segs[i]
         local a = r.answers[i]
         if a and a.tier then
-            local w = max(1, width * (a.pts / (100 * PER_DAY)))
+            local w = max(1, width * (a.pts * 10 / ceiling))
             local c = TIERS[a.tier].read
             seg:ClearAllPoints()
             seg:SetPoint("LEFT", f.gauge, "LEFT", x, 0)
@@ -651,8 +745,8 @@ function showSummary()
         end
     end
     -- every row is as tall as its question and answer need, so neither is ever cut short
-    local rowW = W - 32
-    local y = -98
+    local rowW = W - 42
+    local y = 0
     for i, idx in ipairs(r.list) do
         local p = load()[idx]
         local a = r.answers[i] or {}
@@ -671,9 +765,7 @@ function showSummary()
         if a.tier then
             row.a:SetText(a.name or a.text)
         else
-            -- what you typed and what most say, when both go on one line; otherwise just what you typed
-            row.a:SetText(soft((a.text or "no answer") .. "   ·   most say ") .. (pick(p, 1)[1] or ""))
-            if a.text and (row.a:GetStringHeight() or 0) > 22 then row.a:SetText(soft(a.text)) end
+            row.a:SetText(soft("Best answer    ") .. example(p))
         end
         if a.pts and a.pts > 0 then
             row.p:SetText("|cff" .. hexOf(c) .. "+" .. commas(a.pts * 10) .. " m|r")
@@ -686,25 +778,18 @@ function showSummary()
         row.prompt, row.mine = p, a.tier and p.keys[norm(a.name or "", p.strip)] or nil
         row:Show()
     end
-    -- stacked with a small gap, closed up if long answers have made the rows tall
-    local used = 0
-    for i = 1, #r.list do used = used + f.rows[i].h end
-    local gap = used + #r.list * 4 > (H - 74) - 98 - 46 and 1 or 4
     for i = 1, #r.list do
         local row = f.rows[i]
         row:ClearAllPoints()
-        row:SetPoint("TOPLEFT", 16, y)
-        row:SetPoint("TOPRIGHT", -16, y)
-        y = y - row.h - gap
+        row:SetPoint("TOPLEFT", 0, y)
+        row:SetPoint("TOPRIGHT", 0, y)
+        y = y - row.h - 5
     end
+    f.list:SetContentHeight(-y)
+    f.list:To(0)
     for i = #r.list + 1, #f.rows do f.rows[i]:Hide() end
-    local canShare = (not r.practice and IsInGuild and IsInGuild()) and true or false
-    f.line.text:SetText(r.practice and soft("Practice dives don't count towards today.") or shareLine(r, store().day))
-    -- the line for guild chat sits under the rows, and steps aside if they need its room
-    f.line:ClearAllPoints()
-    f.line:SetPoint("TOPLEFT", 16, y)
-    f.line:SetPoint("TOPRIGHT", -16, y)
-    f.line:SetShown(y - 26 >= -(H - 74) + 46)
+    local canShare = not r.practice and IsInGuild and IsInGuild()
+    f.line.text:SetText(r.practice and (perfect and "Top answers on every question" or "Practice   ·   Unranked") or shareLine(r, store().day))
     f.share:SetShown(canShare)
 end
 
@@ -715,16 +800,20 @@ function showHome()
     win.play:Hide()
     win.summary:Hide()
     f:Show()
-    f.title:SetText("Daily Dive #" .. Games.Number(s.day, EPOCH))
-    f.go:SetLabel(#(s.answers or {}) > 0 and "Continue dive" or "Start dive")
+    dailyList(s)
+    ocean(0)
+    f.title:SetText("Daily dive  #" .. Games.Number(s.day, EPOCH))
+    f.go:SetLabel(#s.answers > 0 and "Continue dive" or "Start dive")
     local st = s.stats
-    f.stats.text:SetText(st.played > 0 and (soft("Deepest dive ") .. commas(st.best) .. " m" .. soft(("    ·    %d dive%s so far"):format(st.played, st.played == 1 and "" or "s")))
-        or soft("Your first dive is waiting."))
+    f.stats:SetText("Today's goal    |cffffffff" .. commas(course(s)) .. " m|r" ..
+        (st.bestRate and ("      Personal best    |cffffffff" .. percentText(st.bestRate) .. "|r") or "") ..
+        (st.played > 0 and ("      Dives    |cffffffff" .. commas(st.played) .. "|r") or ""))
 end
 
 local function startDaily()
     run = nil
     local s = current()
+    if not s.qStart and not s.done then sound.Play("dive-start") end
     -- a question left open past its time counts as unanswered
     if s.qStart and time() - s.qStart >= ROUND then record("") end
     if s.done then showSummary() else showPlay() end
@@ -752,7 +841,7 @@ local function drawQuestions(n, limit)
     local pool = load()
     local size = min(#pool, limit or #pool)
     local daily = {}
-    for _, i in ipairs(dayPrompts(s.day)) do daily[i] = true end
+    for _, i in ipairs(dailyList(s)) do daily[i] = true end
     local list, taken = {}, {}
     local function take(skipDaily)
         local open = {}
@@ -789,103 +878,352 @@ local function drawQuestions(n, limit)
 end
 KR._draw = drawQuestions
 
-local function startPractice()
-    run = { practice = true, list = drawQuestions(PER_DAY), answers = {} }
+local function startPractice(retry)
+    sound.Play("dive-start")
+    run = { practice = true, list = retry or drawQuestions(PER_DAY), answers = {} }
     showPlay()
 end
 
 ---------------------------------------------------------------- party dive
 
--- Party dive: the group answers the same questions at the same time. No daily
--- limit and nothing here touches your daily dive or its stats. The host picks the
--- questions and keeps time; everyone shares their own answers, so every screen
--- scores the round the same way. Answers nobody else gave are worth half again.
 local P_ROUNDS, P_ROUND, P_GRACE, P_REVEAL = 5, 20, 1.5, 5
--- how many questions a version from before the list grew has; a player who doesn't say how many
--- they have ("N~sid~count", sent to the host as the dive starts) is taken to have this many
-local P_LEGACY = 112
-local party -- { players, round, idx, t0, answers = { [round] = { [key] = { tier, name, text } } }, phase }
-local paintParty
-
+local party, plobby, paintParty, pAnswer
 local function pScore(round, k)
-    local a = party.answers[round] and party.answers[round][k]
+    local answers = party.answers[round]
+    local a = answers and answers[k]
     if not a or not a.tier then return 0, false, 0 end
     local same = 0
-    for other, b in pairs(party.answers[round]) do
-        if other ~= k and b.tier and b.name == a.name then same = same + 1 end
+    for other, b in pairs(answers) do
+        if other ~= k and b.name == a.name then same = same + 1 end
     end
     local m = TIERS[a.tier].pts * 10
-    if same == 0 and #party.players > 1 then return floor(m * 1.5), true, 0 end
-    return m, false, same
+    if same == 0 and #party.players > 1 then return floor(m * (a.doubled and 2 or 1.5)), true, 0 end
+    return a.doubled and 0 or m, false, same
 end
 local function pTotal(k)
-    local t = 0
-    for r = 1, party.round do t = t + (pScore(r, k)) end
-    return t
+    return party and party.depth[k] or 0
 end
 
-local plobby
--- only questions every diver's version has
+do
+-- V2 uses positions in the question and answer lists. Increment the version
+-- if an existing answer slot changes meaning. Old lobbies keep the five-round
+-- name-based protocol, with no wagers or spectators.
+local VERSION, LEGACY_SIZE, WATCH_LIMIT = 2, 112, 4
+local key, wire = Games.Key, Games.Wire
+local watchRequest
+local function length(n) return n == 5 or n == 7 or n == 10 end
+function KR.PartyClassic()
+    if plobby:IsHost() then
+        for _, n in ipairs(plobby:Players()) do
+            if key(n) ~= key(me()) and plobby.hello[key(n)] ~= VERSION then return true end
+        end
+    end
+    return false
+end
+function KR.PartyLength()
+    local n = FojjiCoreDB and FojjiCoreDB.krillion and FojjiCoreDB.krillion.partyRounds
+    if party and not party.over then return party.rounds end
+    return not KR.PartyClassic() and length(n) and n or P_ROUNDS
+end
+function KR.SetPartyLength(n)
+    if not length(n) then return false, "Choose 5, 7 or 10 questions." end
+    if party and not party.over then return false, "Finish this dive first." end
+    if plobby:Active() and not plobby:IsHost() then return false, "Only the host can change this." end
+    if KR.PartyClassic() and n ~= 5 then return false, "Older versions play five questions." end
+    store().partyRounds = n
+    if paintParty then paintParty() end
+    return true
+end
+
+local function newDive(players, host, sid)
+    return { players = players, host = host, sid = sid, rounds = P_ROUNDS, round = 0, phase = "wait",
+        answers = {}, questions = {}, sizes = {}, depth = {}, wagers = {}, left = {}, viewers = {} }
+end
+local function plusRound(g, r, before)
+    local results = {}
+    for _, n in ipairs(g.players) do
+        local k = key(n)
+        results[k] = (before[k] or 0) + pScore(r, k)
+    end
+    return results
+end
+local function toTotals(g)
+    local out = {}
+    for i, n in ipairs(g.players) do out[i] = g.depth[key(n)] or 0 end
+    return table.concat(out, ",")
+end
+local function fromTotals(g, text, r)
+    if not text or #text > #g.players * 6 then return end
+    local totals, i = {}, 0
+    for field in (text .. ","):gmatch("([^,]*),") do
+        i = i + 1
+        local m = tonumber(field:match("^%d+$"))
+        if not m or not g.players[i] or m > r * 1500 + (g.modern and 500 or 0) then return end
+        totals[key(g.players[i])] = m
+    end
+    if i == #g.players then return totals end
+end
+
+-- No partial scores or wagers on view while the question is open.
+function KR.Standings()
+    local list, g = {}, party
+    if not g then return list end
+    for _, n in ipairs(g.players) do
+        local k = key(n)
+        local m = pTotal(k)
+        local gain = (g.phase == "reveal" or g.phase == "end") and pScore(g.round, k) or 0
+        list[#list + 1] = { n = n, m = m, gain = gain, prev = max(0, m - gain), left = g.left[k] }
+    end
+    table.sort(list, function(a, b) if a.m ~= b.m then return a.m > b.m end return key(a.n) < key(b.n) end)
+    for i, e in ipairs(list) do
+        e.rank = i > 1 and e.m == list[i - 1].m and list[i - 1].rank or i
+        e.prevRank = 1
+        for _, other in ipairs(list) do if other.prev > e.prev then e.prevRank = e.prevRank + 1 end end
+    end
+    return list
+end
+function KR.Awards()
+    local g, awards = party, {}
+    if not g or not g.over or g.why then return awards end
+    local best, lonely, rare, rareName = 0, 0, 0
+    local results = KR.Standings()
+    for _, e in ipairs(results) do
+        local k = key(e.n)
+        best = max(best, e.m)
+        e.count, e.lone, e.rare = 0, 0, 0
+        for r = 1, g.rounds do
+            local a = g.answers[r] and g.answers[r][k]
+            if a and a.tier then
+                local _, solo = pScore(r, k)
+                e.count = e.count + 1
+                if solo then e.lone = e.lone + 1 end
+                e.rare = max(e.rare, a.tier)
+                if a.tier > rare then rare, rareName = a.tier, a.name
+                elseif a.tier == rare and a.name ~= rareName then rareName = nil end
+            end
+        end
+        lonely = max(lonely, e.lone)
+    end
+    local function award(title, field, value, reason)
+        if value < 1 then return end
+        local names = {}
+        for _, e in ipairs(results) do if e[field] == value then names[#names + 1] = e.n end end
+        if #names > 0 then awards[#awards + 1] = { title = title, names = names, reason = reason } end
+    end
+    award("Deepest dive", "m", best, commas(best) .. " m")
+    award("Lone diver", "lone", lonely, lonely .. (lonely == 1 and " unique answer" or " unique answers"))
+    if rare > 0 then award("Hidden gem", "rare", rare, rareName or TIERS[rare].name) end
+    award("Perfect run", "count", g.rounds, g.rounds .. " of " .. g.rounds)
+    return awards
+end
+function KR._pShare()
+    if not (party and party.over and not party.why and IsInGuild and IsInGuild()) then return end
+    local line, list = "Krillion party dive:", KR.Standings()
+    for i, e in ipairs(list) do
+        local bit = (" %d. %s %s m"):format(e.rank, Games.Name(e.n) or "?", commas(e.m))
+        if #line + #bit > (i < #list and 238 or 250) then
+            line = line .. "  +" .. (#list - i + 1) .. " more"
+            break
+        end
+        line = line .. bit
+    end
+    FDJ.Say(line, "GUILD")
+end
+
+-- Two printable characters per slot keep even the complete ten-question,
+-- ten-player replay to 220 bytes. A lost question or reveal doesn't change the
+-- final standings or awards. A zero slot means no answer; the low bit is Double.
+local alphabet, digits = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_", {}
+for i = 1, #alphabet do digits[alphabet:byte(i)] = i - 1 end
+local function encode(n)
+    local a, b = floor(n / 64) + 1, n % 64 + 1
+    return alphabet:sub(a, a) .. alphabet:sub(b, b)
+end
+local function decode(s, i)
+    local a, b = digits[s:byte(i)], digits[s:byte(i + 1)]
+    if a and b then return a * 64 + b end
+end
+local function packRound(g, r)
+    local fields = { encode(g.questions[r]) }
+    for i, name in ipairs(g.players) do
+        local a = g.answers[r][key(name)]
+        fields[i + 1] = a and encode(a.id * 2 + (a.doubled and 1 or 0)) or "00"
+    end
+    return table.concat(fields)
+end
+local function unpackRound(g, data, at, r, wagers)
+    local idx = decode(data, at)
+    local p = idx and load()[idx]
+    if not p then return end
+    local answers = {}
+    for i, n in ipairs(g.players) do
+        local code = decode(data, at + i * 2)
+        if not code then return end
+        if code > 0 then
+            local id, k, doubled = floor(code / 2), key(n), code % 2 == 1
+            local a = p.answers[id]
+            if not a or doubled and wagers[k] and wagers[k] ~= r then return end
+            if doubled then wagers[k] = r end
+            answers[k] = { id = id, name = a.name, tier = a.tier, doubled = doubled }
+        end
+    end
+    return answers, idx
+end
+local function restore(g, data)
+    local width = (#g.players + 1) * 2
+    local count = #data / width
+    if not length(count) then return false end
+    local answers, questions, wagers = {}, {}, {}
+    for r = 1, count do
+        answers[r], questions[r] = unpackRound(g, data, (r - 1) * width + 1, r, wagers)
+        if not answers[r] then return false end
+    end
+    g.answers, g.questions, g.wagers = answers, questions, wagers
+    g.round, g.rounds, g.idx, g.depth, g.modern = count, count, questions[count], {}, true
+    for r = 1, count do g.depth = plusRound(g, r, g.depth) end
+    g.betRound = wagers[key(me())]
+    return true
+end
+
+-- Watch requests are private and opt-in. They never occupy a diver's seat.
+-- Only people who share a group or guild with the host may join. The game
+-- sharing setting on the host also applies to every subsequent update.
+local function canWatch(who)
+    return Games.Near(who) or Games.Near(Games.Name(who)) or Games.Roster().full[key(who)]
+end
+local function sendView(who, body)
+    return FDJ.Comm.Send("KV", body, "WHISPER", who, true)
+end
+local function viewers(g, op, data)
+    if not next(g.viewers) then return end
+    local payload = op .. "~" .. g.sid .. "~" .. (data or "")
+    for k, n in pairs(g.viewers) do
+        if Games.ShareOn() and (not g.recheck or canWatch(n)) then
+            sendView(n, payload)
+        else
+            sendView(n, "Z~" .. g.sid .. "~")
+            g.viewers[k] = nil
+        end
+    end
+    g.recheck = nil
+end
+local function recheck()
+    if party and next(party.viewers) then party.recheck = true end
+end
+FDJ:On("GROUP_ROSTER_UPDATE", recheck)
+FDJ:On("GUILD_ROSTER_UPDATE", recheck)
+local function broadcast(op, data)
+    plobby:Send(op, data)
+    viewers(party, op, data)
+end
+local function stopWatching()
+    watchRequest = nil
+    if party and party.spectator and not party.over then sendView(party.host, "L~" .. party.sid .. "~") end
+end
+function KR.LeaveParty()
+    stopWatching()
+    if party and plobby:IsHost() and not party.over then viewers(party, "Z") end
+    party = nil
+    plobby:Leave()
+    Games.Notify("krillion-party")
+    if paintParty then paintParty() end
+end
+function KR.Rematch()
+    local g = party
+    if not g or not g.over or plobby:Active() then return false, "Finish this dive first." end
+    if g.spectator or key(g.host) ~= key(me()) then return false, "Only the host can invite everyone back." end
+    -- Reuse the normal accept/decline flow. Group members receive one group
+    -- offer; only the remaining divers need individual invitations.
+    if not plobby:Host(true) then return false, "Could not open the lobby." end
+    local sid = plobby.sid
+    local function invite()
+        if plobby.sid ~= sid or plobby.started then return end
+        for _, n in ipairs(g.players) do
+            if key(n) ~= key(me()) and not g.left[key(n)] and not Games.Near(n) then plobby:Invite(n) end
+        end
+    end
+    -- Give the last seats time to receive their results first.
+    C_Timer.After(0.8, invite)
+    return true
+end
+
 local function pickQuestions()
     local limit = #load()
-    local mine = Games.Key(me())
     for _, n in ipairs(party.players) do
-        local k = Games.Key(n)
-        if k ~= mine then limit = min(limit, party.sizes[k] or P_LEGACY) end
+        local k = key(n)
+        if k ~= key(me()) then limit = min(limit, party.sizes[k] or LEGACY_SIZE) end
     end
-    return drawQuestions(P_ROUNDS, max(P_ROUNDS, limit))
+    return drawQuestions(party.rounds, max(party.rounds, limit))
 end
-
 local function pHostNext()
-    if not (party and plobby:IsHost()) or party.over then return end
-    if not party.list then party.list = pickQuestions() end
-    if party.round >= P_ROUNDS then
-        plobby:Send("E")
+    local g = party
+    if not g or not plobby:IsHost() or g.over then return end
+    if g.round >= g.rounds then
+        if g.modern then
+            local records = {}
+            for i = 1, g.rounds do records[i] = packRound(g, i) end
+            broadcast("E", "!" .. table.concat(records))
+        else
+            plobby:Send("E", toTotals(g))
+        end
         KR._pEnd()
         return
     end
-    local r = party.round + 1
-    plobby:Send("Q", r, party.list[r])
-    KR._pQuestion(r, party.list[r])
+    if not g.list then g.list = pickQuestions() end
+    local r = g.round + 1
+    if g.modern then broadcast("Q", table.concat({ r, g.list[r], VERSION, g.rounds }, "~"))
+    elseif g.relay then plobby:Send("Q", r, g.list[r], 1)
+    else plobby:Send("Q", r, g.list[r]) end
+    KR._pQuestion(r, g.list[r])
 end
 local function pHostWrap(r)
-    if not (party and plobby:IsHost()) or party.over or party.round ~= r or party.phase ~= "ask" then return end
     local g = party
-    plobby:Send("W", r)
+    if not g or not plobby:IsHost() or g.over or g.round ~= r or g.phase ~= "ask" then return end
     KR._pWrap(r)
-    -- a little longer to read when there are many different answers
-    local kinds, seen = 0, {}
-    for _, a in pairs(g.answers[r] or {}) do
-        if a.name and not seen[a.name] then seen[a.name], kinds = true, kinds + 1 end
+    if g.modern then
+        broadcast("W", table.concat({ r, g.rounds, packRound(g, r), toTotals(g) }, "~"))
+    elseif g.relay then
+        local answers = {}
+        for i, n in ipairs(g.players) do
+            local a = g.answers[r][key(n)]
+            answers[i] = a and (a.tier .. a.name:gsub("[~|%c]", ""):sub(1, 60)) or "-"
+        end
+        plobby:Send("W", r, table.concat(answers, "~"))
+    else
+        plobby:Send("W", r)
     end
-    C_Timer.After(P_REVEAL + min(3, max(0, kinds - 3) * 0.6), function() if party == g then pHostNext() end end)
+    local kinds, seen = 0, {}
+    for _, a in pairs(g.answers[r]) do
+        if not seen[a.name] then seen[a.name], kinds = true, kinds + 1 end
+    end
+    C_Timer.After(P_REVEAL + min(3, max(0, kinds - 3) * 0.6), function()
+        if party == g and g.phase == "reveal" and g.round == r then pHostNext() end
+    end)
 end
 
--- someone who isn't the host hears nothing for too long: the host is gone
+local function stopDive(why)
+    if party and not party.over then party.over, party.phase, party.why = true, "end", why end
+    Games.Notify("krillion-party")
+    if paintParty then paintParty() end
+end
 local function pWatch(g)
     g.heard = GetTime()
     local wait = P_ROUND + P_REVEAL + 15
     C_Timer.After(wait + 1, function()
-        if party ~= g or g.over or plobby:IsHost() then return end
-        if GetTime() - (g.heard or 0) < wait then return end
-        g.over, g.phase, g.why = true, "end", "Lost contact with the host."
+        if party ~= g or g.over or plobby:IsHost() or GetTime() - g.heard < wait then return end
+        stopWatching()
         plobby:Leave(true)
-        Games.Notify("krillion-party")
-        if paintParty then paintParty() end
+        stopDive("Lost contact with the host.")
     end)
 end
-
-function KR._pQuestion(r, idx)
-    if not party or party.over then return end
-    r, idx = tonumber(r), tonumber(idx)
-    -- a round number from another player is never trusted past the real count
-    if not r or not idx or r < 1 or r > P_ROUNDS or idx < 1 then return end
+function KR._pQuestion(r, idx, age)
     local g = party
-    g.round, g.idx, g.phase, g.t0 = r, idx, "ask", GetTime()
-    g.answers[r] = g.answers[r] or {}
-    g.mine, g.allAt, g.timeUp, g.warned = nil, nil, nil, nil
-    local asked = load()[idx]
-    if asked and FojjiCoreDB then markUsed(asked.q) end
+    r, idx = tonumber(r), tonumber(idx)
+    if not g or g.over or not r or r <= g.round or r > g.rounds or not idx or not load()[idx] then return end
+    g.round, g.idx, g.phase, g.t0 = r, idx, "ask", GetTime() - (age or 0)
+    g.answers[r], g.questions[r] = {}, idx
+    g.mine, g.allAt, g.timeUp, g.warned, g.locks, g.update = nil, nil, nil, nil, nil, nil
+    if FojjiCoreDB and not g.spectator then markUsed(load()[idx].q) end
     if plobby:IsHost() then
         C_Timer.After(P_ROUND + P_GRACE, function() if party == g then pHostWrap(r) end end)
     else
@@ -893,50 +1231,91 @@ function KR._pQuestion(r, idx)
     end
     paintParty()
 end
-function KR._pWrap(r)
-    if not party or party.over or tonumber(r) ~= party.round then return end
-    party.phase = "reveal"
-    if not plobby:IsHost() then pWatch(party) end
+function KR._pWrap(r, totals)
+    local g = party
+    if not g or g.over or tonumber(r) ~= g.round or g.phase ~= "ask" then return end
+    g.phase = "reveal"
+    g.depth = totals or plusRound(g, g.round, g.depth)
+    if not plobby:IsHost() then
+        pWatch(g)
+        g.reveals = (g.reveals or 0) + 1
+        -- V2 sends current totals with every reveal, so even a lost end
+        -- message leaves enough information to put the podium in order.
+        if g.round == g.rounds and (g.modern or g.reveals == g.rounds) then
+            C_Timer.After(P_REVEAL + 6, function()
+                if party == g and not g.over and g.phase == "reveal" then KR._pEnd() end
+            end)
+        end
+    end
     paintParty()
 end
 function KR._pEnd()
     if not party or party.over then return end
-    party.phase, party.over = "end", true
+    party.phase, party.over, party.viewers = "end", true, {}
     plobby:Leave(true)
     Games.Notify("krillion-party")
     paintParty()
-    if win and win:IsVisible() then sound.Play("sf-win") end
+    if win and win.party:IsVisible() then sound.Play("dive-finish") end
 end
 
--- everyone has answered: a 3-2-1 and then the reveal, instead of waiting out the clock
+-- A single compact snapshot of locks rather than broadcasting individual
+-- answers. Coalesce bursts and piggyback the countdown on the last snapshot.
+local function locks(g)
+    local bits = {}
+    for i, n in ipairs(g.players) do bits[i] = g.answers[g.round][key(n)] and "1" or "0" end
+    return table.concat(bits)
+end
+function KR.Locked(n)
+    local g, k = party, key(n)
+    return g and ((g.locks and g.locks[k]) or (g.answers[g.round] and g.answers[g.round][k] ~= nil)) or false
+end
 local function pCheckAll()
-    if not party or party.phase ~= "ask" or party.allAt then return end
-    local got = party.answers[party.round] or {}
-    for _, n in ipairs(party.players) do if not got[Games.Key(n)] then return end end
-    party.allAt = GetTime()
-    local g, r = party, party.round
-    if plobby:IsHost() then C_Timer.After(3, function() if party == g then pHostWrap(r) end end) end
+    local g = party
+    if not g or g.phase ~= "ask" or g.allAt then return end
+    local r = g.round
+    local got = g.answers[r]
+    for _, n in ipairs(g.players) do
+        if not got[key(n)] and not g.left[key(n)] then
+            if g.modern and plobby:IsHost() and not g.update then
+                g.update = true
+                C_Timer.After(2, function()
+                    if party ~= g or g.round ~= r or g.phase ~= "ask" or g.allAt then return end
+                    g.update = nil
+                    broadcast("C", r .. "~0~" .. locks(g))
+                end)
+            end
+            return
+        end
+    end
+    g.allAt = GetTime()
+    if plobby:IsHost() then
+        if g.modern then broadcast("C", r .. "~1~" .. locks(g)) end
+        C_Timer.After(3, function() if party == g then pHostWrap(r) end end)
+    end
     if loop and win and win:IsVisible() then loop:Start() end
 end
-
-function KR._pShare()
-    if not (party and IsInGuild and IsInGuild()) then return end
-    local list = {}
-    for _, n in ipairs(party.players) do list[#list + 1] = { n = Games.Name(n) or "?", m = pTotal(Games.Key(n)) } end
-    table.sort(list, function(a, b) if a.m ~= b.m then return a.m > b.m end return a.n < b.n end)
-    local line = "Krillion party dive:"
-    for i, e in ipairs(list) do
-        local bit = (" %d. %s %s m"):format(i, e.n, commas(e.m))
-        if #line + #bit > 250 then break end
-        line = line .. bit
-    end
-    FDJ.Say(line, "GUILD")
+function KR.CanDouble()
+    local g = party
+    return g and g.modern and not g.spectator and g.phase == "ask" and g.mine ~= nil
+        and not g.betRound and GetTime() - g.t0 < P_ROUND and (not g.allAt or GetTime() - g.allAt < 3) or false
 end
-
-local function pAnswer(text)
-    if not party or party.phase ~= "ask" or party.mine then return end
-    if not text:match("%S") then return end
-    local p = load()[party.idx]
+function KR.Double()
+    if not KR.CanDouble() then return false, "Double is unavailable." end
+    local g, k = party, key(me())
+    g.betRound = g.round
+    local a = g.answers[g.round][k]
+    if plobby:IsHost() then
+        a.doubled, g.wagers[k] = true, g.round
+    else
+        plobby:Whisper(g.host, "D", g.round, a.id)
+    end
+    paintParty()
+    return true
+end
+pAnswer = function(text)
+    local g = party
+    if not g or g.spectator or g.phase ~= "ask" or g.mine or g.timeUp or not text:match("%S") then return end
+    local p = load()[g.idx]
     if not p then return end
     local a = judge(p, text)
     local f = win.party
@@ -945,86 +1324,386 @@ local function pAnswer(text)
         f.result:SetText("|cff" .. hexOf(MISS) .. "Not on our list - try again|r")
         f.box:SetText("")
         f.box:SetFocus()
-        sound.Play("jewel-bad")
+        sound.Play("sk-edge")
         return
     end
-    party.mine = a
-    local k = Games.Key(me())
-    party.answers[party.round][k] = { tier = a.tier, name = a.name, text = text }
-    plobby:Send("A", party.round, a.tier, (a.name:gsub("~", "")))
+    local pick = { tier = a.tier, name = a.name }
+    g.mine, g.answers[g.round][key(me())] = pick, pick
+    if g.modern then
+        for i, choice in ipairs(p.answers) do if choice == a then pick.id = i break end end
+        if not plobby:IsHost() then plobby:Whisper(g.host, "A", g.round, pick.id) end
+    else
+        local guess = a.name:gsub("[~|%c]", ""):sub(1, 60)
+        if g.relay then
+            if not plobby:IsHost() then plobby:Whisper(g.host, "A", g.round, a.tier, guess) end
+        else
+            plobby:Send("A", g.round, a.tier, guess)
+        end
+    end
     f.box:ClearFocus()
-    sound.Play("sf-note" .. min(20, a.tier * 3))
-    pCheckAll()
+    sound.Play("dive-lock")
+    if not g.modern or plobby:IsHost() then pCheckAll() end
     paintParty()
 end
 
 local function pStart(L)
-    party = { players = {}, round = 0, answers = {}, phase = "wait", sizes = {} }
-    local g = party
-    for _, n in ipairs(L:Players()) do g.players[#g.players + 1] = n end
+    local rounds, classic = KR.PartyLength(), KR.PartyClassic()
+    local g = newDive({}, L.host, L.sid)
+    party = g
+    for i, n in ipairs(L:Players()) do g.players[i] = n end
     Games.Notify("krillion-party")
-    if not L:IsHost() then L:Send("N", #load()) end
-    if not win then return end
+    if not L:IsHost() then
+        L:Whisper(L.host, "N", #load())
+        pWatch(g)
+    else
+        g.modern, g.rounds = not classic, rounds
+        if classic and next(L.remote or {}) then
+            g.relay = true
+            for _, n in ipairs(g.players) do
+                local k = key(n)
+                if k ~= key(me()) and L.hello[k] ~= VERSION and L.hello[k] ~= 1 then g.relay = false break end
+            end
+        end
+        -- The opener carries the full roster to every seat. On a large
+        -- whisper lobby let it drain before starting anyone's answer clock.
+        local deadline = GetTime() + 14
+        local function begin()
+            if party ~= g or g.over or not L:IsHost() then return end
+            if L.fast and GetTime() < deadline and FDJ.Comm.Room(28) < L:Reach() then
+                C_Timer.After(0.35, begin)
+            else
+                pHostNext()
+            end
+        end
+        C_Timer.After(1.5, begin)
+    end
+    if not win then KR.Show() end
     win:Show()
     win.tabs:Select("party")
-    if L:IsHost() then
-        -- a moment for everyone to say how many questions they have
-        C_Timer.After(1.5, function() if party == g then pHostNext() end end)
-    else
-        pWatch(g)
-    end
     paintParty()
 end
-
+local function hostUpdate(g, sub, rest)
+    if sub == "Q" then
+        local r, idx, ver, count = rest:match("^(%d+)~(%d+)~(%d+)~(%d+)$")
+        if not r then r, idx, ver = rest:match("^(%d+)~(%d+)~?(%d*)$") end
+        r, idx, ver, count = tonumber(r), tonumber(idx), tonumber(ver) or 0, tonumber(count) or P_ROUNDS
+        if not r or r <= g.round or not length(count) or r > count or not load()[idx] then return end
+        if ver ~= 0 and ver ~= 1 and ver ~= VERSION then return end
+        if g.modern and ver ~= VERSION then return end
+        g.rounds, g.relay, g.modern = count, ver == 1, ver == VERSION
+        KR._pQuestion(r, idx)
+    elseif sub == "C" and g.modern and g.phase == "ask" and not g.allAt then
+        local r, all, bits = rest:match("^(%d+)~([01])~([01]+)$")
+        if tonumber(r) ~= g.round or not bits or #bits ~= #g.players then return end
+        g.locks = {}
+        for i, n in ipairs(g.players) do g.locks[key(n)] = bits:sub(i, i) == "1" end
+        if all == "1" then g.allAt = GetTime() end
+        paintParty()
+    elseif sub == "W" then
+        local r, count, data, sums = rest:match("^(%d+)~(%d+)~([%w_%-]+)~([%d,]+)$")
+        if r then
+            r, count = tonumber(r), tonumber(count)
+            if not length(count) or r < 1 or r > count or #data ~= (#g.players + 1) * 2 then return end
+            if r < g.round or (r == g.round and g.phase ~= "ask") then return end
+            local wagers = {}
+            for k, v in pairs(g.wagers) do wagers[k] = v end
+            local answers, idx = unpackRound(g, data, 1, r, wagers)
+            if not answers or g.questions[r] and g.questions[r] ~= idx then return end
+            g.modern = true
+            local totals = fromTotals(g, sums, r)
+            if not totals then return end
+            g.round, g.rounds, g.idx, g.phase = r, count, idx, "ask"
+            g.questions[r], g.answers[r], g.wagers, g.betRound = idx, answers, wagers, wagers[key(me())]
+            KR._pWrap(r, totals)
+            return
+        end
+        if g.modern then return end
+        r, data = rest:match("^(%d+)~?(.*)$")
+        if not r or tonumber(r) ~= g.round or g.phase ~= "ask" then return end
+        if g.relay then
+            local answers, i = {}, 0
+            for field in data:gmatch("[^~]+") do
+                i = i + 1
+                if not g.players[i] then return end
+                if field ~= "-" then
+                    local tier, name = field:match("^(%d)(.+)$")
+                    tier = tonumber(tier)
+                    if not tier or not TIERS[tier] or #name > 60 then return end
+                    answers[key(g.players[i])] = { tier = tier, name = name:gsub("[|%c]", "") }
+                end
+            end
+            if i ~= #g.players then return end
+            g.answers[g.round] = answers
+        end
+        KR._pWrap(r)
+    elseif sub == "E" then
+        if rest:sub(1, 1) == "!" then
+            if not restore(g, rest:sub(2)) then return end
+        elseif g.modern then return
+        elseif rest ~= "" then
+            local totals = fromTotals(g, rest, P_ROUNDS)
+            if not totals then return end
+            g.depth = totals
+        end
+        KR._pEnd()
+    end
+end
+local function receive(L, sub, rest, from, private)
+    local g, k = party, key(from)
+    if not g or g.over or g.spectator or not L.started or not L:Has(from) or #rest > 720 then return end
+    if k == key(g.host) and sub ~= "A" then
+        hostUpdate(g, sub, rest)
+    elseif sub == "N" and L:IsHost() and g.round == 0 then
+        local count = tonumber(rest:match("^(%d+)$"))
+        if count and count >= LEGACY_SIZE and count < 4096 then g.sizes[k] = count end
+    elseif (sub == "A" or sub == "D") and g.phase == "ask" then
+        local got = g.answers[g.round]
+        if g.modern then
+            if not private or not L:IsHost() then return end
+            local r, id = rest:match("^(%d+)~(%d+)$")
+            r, id = tonumber(r), tonumber(id)
+            if r ~= g.round or not id or id < 1 or id > 2047 then return end
+            local a = load()[g.idx].answers[id]
+            if not a then return end
+            if sub == "D" then
+                if g.wagers[k] or got[k] and got[k].id ~= id then return end
+                g.wagers[k] = r
+            elseif got[k] then return end
+            got[k] = { tier = a.tier, name = a.name, id = id, doubled = sub == "D" }
+        else
+            if got[k] or sub ~= "A" or g.relay and not L:IsHost() then return end
+            local r, tier, name = rest:match("^(%d+)~(%d)~(.+)$")
+            if tonumber(r) ~= g.round or #name > 60 or name:find("[~|%c]") then return end
+            local a = load()[g.idx].keys[norm(name, load()[g.idx].strip)]
+            if not a or not TIERS[tonumber(tier)] then return end
+            got[k] = { tier = a.tier, name = a.name }
+        end
+        pCheckAll()
+        if paintParty then paintParty() end
+    end
+end
 plobby = Games.Party.Make("KP", "Krillion Party Dive", {
-    onLobby = function() if paintParty then paintParty() end end,
-    onJoined = function()
-        KR.Show()
-        win.tabs:Select("party")
-    end,
-    onStart = function(L) if not win then KR.Show() end pStart(L) end,
-    onClosed = function(_, why)
-        if party and not party.over then party.over, party.phase, party.why = true, "end", why end
-        Games.Notify("krillion-party")
+    fastRelay = true, hello = VERSION, rosterDelay = 1.5,
+    canStart = function(L) return #L:Players() >= 2 and #L:Players() <= 10 end,
+    onLobby = function(L)
+        if L:Active() and not L.started then
+            stopWatching()
+            party = nil
+        end
         if paintParty then paintParty() end
     end,
-    onMessage = function(L, sub, rest, from)
-        if not party then return end
-        if sub == "Q" and Games.Same(from, L.host) then
-            local r, idx = rest:match("^(%d+)~(%d+)$")
-            KR._pQuestion(r, idx)
-        elseif sub == "W" and Games.Same(from, L.host) then
-            KR._pWrap(rest:match("^(%d+)$"))
-        elseif sub == "E" and Games.Same(from, L.host) then
-            KR._pEnd()
-        elseif sub == "N" then
-            local k, count = Games.Key(from), tonumber(rest:match("^(%d+)$"))
-            if k and count and L:IsHost() then party.sizes[k] = count end
-        elseif sub == "A" then
-            local r, tier, name = rest:match("^(%d+)~(%d)~(.+)$")
-            r, tier = tonumber(r), tonumber(tier)
-            if not r or not tier or tier < 1 or tier > #TIERS or r < 1 or r > P_ROUNDS then return end
-            local k = Games.Key(from)
-            if not k then return end
-            party.answers[r] = party.answers[r] or {}
-            party.answers[r][k] = { tier = tier, name = name:sub(1, 60) }
-            if r == party.round then pCheckAll() end
-            if paintParty then paintParty() end
-        end
+    onJoined = function() KR.Show() win.tabs:Select("party") end,
+    onStart = pStart,
+    onLeft = function(_, who)
+        if party and not party.over then party.left[key(who)] = true pCheckAll() end
     end,
+    onClosed = function(_, why) stopDive(why) end,
+    onMessage = receive,
 })
+
+-- Spectators request a single private snapshot from the host. Thereafter
+-- they receive just the same questions, lock indicators and reveals, with
+-- no chat announcements, ranking entries, or messages sent to other viewers.
+local errors = {
+    busy = "No live party dive from that host.",
+    old = "Watching requires matching game versions.",
+    full = "All four spectator places are taken.",
+    off = "The host has game sharing off.",
+}
+local function requestView(who, token, ver)
+    local g, k = party, key(who)
+    if not k or not canWatch(who) then return end
+    local why
+    if not Games.ShareOn() then why = "off"
+    elseif not g or g.over or not plobby:IsHost() or g.round < 1 or plobby:Has(who) then why = "busy"
+    elseif not g.modern or ver ~= VERSION then why = "old"
+    else
+        local n = 0
+        for _ in pairs(g.viewers) do n = n + 1 end
+        if n >= WATCH_LIMIT and not g.viewers[k] then why = "full" end
+    end
+    if why then sendView(who, "F~" .. token .. "~" .. why) return end
+    local age = min(300, floor((GetTime() - g.t0) * 10))
+    local picks = g.phase == "reveal" and packRound(g, g.round) or ""
+    g.viewers[k] = wire(who)
+    sendView(who, table.concat({ "S", token, g.sid, g.round, g.rounds, g.idx, age, table.concat(g.players, ","), toTotals(g), picks }, "~"))
+end
+function KR.Watch(name)
+    if plobby:Active() or party and not party.over then return false, "Leave this dive first." end
+    if watchRequest then return false, "Waiting for the host." end
+    name = type(name) == "string" and wire(name)
+    if not key(name) or #name > 64 or name:find("[~|,%c]") then return false, "Enter the host's name." end
+    if Games.Same(name, me()) then return false, "Choose another player." end
+    if not canWatch(name) then return false, "Choose a guildmate or someone in your group." end
+    local ticket = { token = ("%x"):format(math.random(1, 16777215)), host = name }
+    if not sendView(name, "V~" .. ticket.token .. "~" .. VERSION) then return false, "Could not contact the host." end
+    watchRequest = ticket
+    C_Timer.After(10, function()
+        if watchRequest == ticket then watchRequest = nil FDJ.Print("No reply from the Krillion host.") end
+    end)
+    return true
+end
+local function snapshot(who, rest)
+    local sid, r, count, idx, age, names, sums, data = rest:match("^(%x+)~(%d+)~(%d+)~(%d+)~(%d+)~([^~]+)~([%d,]+)~([%w_%-]*)$")
+    r, count, idx, age = tonumber(r), tonumber(count), tonumber(idx), tonumber(age)
+    if not sid or #sid > 12 or not length(count) or r < 1 or r > count or not load()[idx] or age > 300 then return end
+    local seen, players = {}, {}
+    for n in names:gmatch("[^,]+") do
+        local k = key(n)
+        if not k or seen[k] or #n > 64 or n:find("[|%c]") or #players >= 10 then return end
+        seen[k], players[#players + 1] = true, n
+    end
+    if #players < 2 or key(players[1]) ~= key(who) then return end
+    local g = newDive(players, wire(who), sid)
+    g.modern, g.spectator, g.rounds = true, true, count
+    local totals = fromTotals(g, sums, r)
+    if not totals then return end
+    local answers, q
+    if data ~= "" then
+        if #data ~= (#players + 1) * 2 then return end
+        answers, q = unpackRound(g, data, 1, r, g.wagers)
+        if not answers or q ~= idx then return end
+    end
+    watchRequest, party = nil, g
+    if not win then KR.Show() end
+    win.tabs:Select("party")
+    if answers then
+        g.phase, g.answers[r], g.questions[r], g.idx, g.round = "ask", answers, idx, idx, r
+        KR._pWrap(r, totals)
+    else
+        g.depth = totals
+        KR._pQuestion(r, idx, age / 10)
+    end
+    Games.Notify("krillion-party")
+end
+local lastReply = {}
+FDJ:On("FDJ_COMM", function(kind, payload, from, channel)
+    if kind ~= "KV" or channel ~= "WHISPER" or type(payload) ~= "string" or #payload > 800 then return end
+    local op, token, rest = payload:match("^(%u)~(%x+)~(.*)$")
+    local k = key(from)
+    if not k or not op or #token > 12 then return end
+    if op == "V" then
+        local now = GetTime()
+        if now < (lastReply[k] or 0) then return end
+        local recent = 0
+        for n, untilAt in pairs(lastReply) do
+            if now >= untilAt then lastReply[n] = nil else recent = recent + 1 end
+        end
+        if recent >= 8 then return end
+        lastReply[k] = now + 3
+        requestView(from, token, tonumber(rest))
+    elseif op == "L" then
+        if party and party.sid == token then party.viewers[k] = nil end
+    elseif op == "F" or op == "S" then
+        if not watchRequest or watchRequest.token ~= token or k ~= key(watchRequest.host) or plobby:Active() then return end
+        if op == "F" then
+            watchRequest = nil
+            FDJ.Print(errors[rest] or errors.busy)
+        else
+            snapshot(from, rest)
+        end
+    elseif party and party.spectator and not party.over and party.sid == token and key(party.host) == k then
+        if op == "Z" then stopDive("The host stopped sharing.")
+        else hostUpdate(party, op, rest) end
+    end
+end)
+end
 
 ---------------------------------------------------------------- the clock
 
 -- One loop for the whole window. It runs while a clock is counting or a gauge is gliding, and
 -- puts itself to sleep the moment nothing is moving.
+local function nameOf(n) return "|cff" .. Games.ClassHex(Games.Name(n), true) .. (Games.Name(n) or "?") .. "|r" end
+local function classRGB(n)
+    local hex = Games.ClassHex(Games.Name(n), true)
+    return (tonumber(hex:sub(1, 2), 16) or 255) / 255, (tonumber(hex:sub(3, 4), 16) or 255) / 255, (tonumber(hex:sub(5, 6), 16) or 255) / 255
+end
+
+-- Party standings move locally when the host reveals the scores.
+local function moveBars(f, dt)
+    if not f.race:IsShown() then return false end
+    local busy = false
+    for _, b in ipairs(f.race.rows) do
+        if b:IsShown() and b.to and b.now ~= b.to then
+            local delta = b.to - b.now
+            if not Games.Motion() or math.abs(delta) < 1 then b.now = b.to
+            else b.now = b.now + delta * min(1, dt * 5) end
+            b.fill:SetWidth(max(1, b.now))
+            busy = busy or b.now ~= b.to
+        end
+    end
+    return busy
+end
+
+local function makeRace(pp)
+    local race = glass(pp, 212, H-102, .82)
+    race:SetPoint("TOPLEFT", 12, -14)
+    race.title = surface(race, "STANDINGS")
+    race.rows = {}
+    for i=1,10 do
+        local b = CreateFrame("Frame", nil, race)
+        b:SetSize(188, 47)
+        b:SetPoint("TOPLEFT", 12, -38-(i-1)*47)
+        b.name = label(b, 12, C.white, "LEFT")
+        b.name:SetWidth(188)
+        b.name:SetWordWrap(true)
+        b.name:SetPoint("TOPLEFT")
+        b.score = label(b, 11, SOFT, "LEFT")
+        b.score:SetPoint("TOPLEFT", 0, -18)
+        b.change = label(b, 11, ACCENT, "RIGHT")
+        b.change:SetPoint("TOPRIGHT", 0, -18)
+        local track = b:CreateTexture(nil,"BACKGROUND")
+        track:SetPoint("BOTTOMLEFT",0, -1+10)
+        track:SetSize(188,2)
+        track:SetColorTexture(.32,.57,.8,.26)
+        b.fill = b:CreateTexture(nil,"ARTWORK")
+        b.fill:SetPoint("LEFT",track)
+        b.fill:SetHeight(2)
+        b.diver = art(b,"diver",17,"OVERLAY")
+        b.diver:SetPoint("CENTER",b.fill,"RIGHT",0,0)
+        race.rows[i] = b
+    end
+    return race
+end
+local function showRace(f, standings, reveal)
+    local race = f.race
+    local best = max(1000, standings[1] and standings[1].m or 0)
+    local last = 1000
+    for _,e in ipairs(standings) do last = max(last,e.prev) end
+    local reset = race.game ~= party or race.turn ~= party.round or race.reveal ~= reveal
+    race.game, race.turn, race.reveal = party, party.round, reveal
+    local locked = 0
+    for i, b in ipairs(race.rows) do
+        local e = standings[i]
+        b:SetShown(e ~= nil)
+        if e then
+            local mine, done = Games.Same(e.n, me()), KR.Locked(e.n)
+            if done then locked = locked + 1 end
+            b.name:SetText(nameOf(e.n))
+            b.score:SetText((best > 1000 or standings[1].m > 0) and ("#" .. e.rank .. "   " .. commas(e.m) .. " m") or "0 m")
+            b.change:SetText(e.left and "Left" or reveal and (e.gain>0 and ("+" .. commas(e.gain) .. " m") or "–")
+                or done and "Ready" or "")
+            b.fill:SetColorTexture(mine and 1 or .31,mine and .8 or .77,mine and .34 or 1,1)
+            if reset then
+                b.to = 181 * e.m / best
+                b.now = reveal and Games.Motion() and 181 * e.prev / last or b.to
+                b.fill:SetWidth(max(1,b.now))
+                b.fill:SetShown(e.m>0)
+                b.diver:SetShown(e.m>0 and (mine or e.rank==1))
+            end
+        end
+    end
+    race.title:SetText(reveal and "STANDINGS" or ("READY    " .. locked .. " / " .. #standings))
+end
+
+
 local function step(dt, self)
     local busy = false
     local f = win.play
     if f:IsShown() then
         local r = f.run
         if r and not f.waiting and not r.done then
-            if not r.qStart then
+            if not r.qStart or (not r.practice and r.day ~= win.day) then
                 -- the day rolled over under an open question
                 self:Stop()
                 win.tabs:Select("dive")
@@ -1040,7 +1719,7 @@ local function step(dt, self)
             end
             if left <= 5 and not f.warned then
                 f.warned = true
-                sound.Play("chess-lowtime")
+                sound.Play("dive-alert")
             end
             if left <= 0 then
                 local typed = f.box:GetText() or ""
@@ -1055,10 +1734,12 @@ local function step(dt, self)
         if party.phase == "ask" and party.t0 then
             local now = GetTime()
             local left = P_ROUND - (now - party.t0)
-            pp.timer:Set(left / P_ROUND, left <= 5 and left > 0)
-            if left <= 5 and left > 0 and not party.warned and not party.mine then
+            pp.timer:Set(left / P_ROUND, left <= 5 and left > 0 and not party.spectator and not party.mine)
+            local secs = max(0, math.ceil(left))
+            if pp.secs ~= secs then pp.secs = secs pp.clock:SetText(secs .. "s") end
+            if left <= 5 and left > 0 and not party.warned and not party.mine and not party.spectator then
                 party.warned = true
-                sound.Play("chess-lowtime")
+                sound.Play("dive-alert")
             end
             if party.allAt then
                 local c = 3 - (now - party.allAt)
@@ -1070,12 +1751,14 @@ local function step(dt, self)
                     if n > 0 then Games.Pop(pp.count, 1.4, 0.25) end
                 end
             end
-            if left <= 0 and not party.mine and not party.timeUp then
+            if left <= 0 and not party.mine and not party.timeUp and not party.spectator then
                 -- whatever is in the box when the clock stops is their answer
                 local typed = pp.box:GetText() or ""
                 if typed:match("%S") then pAnswer(typed) end
                 if not party.mine then
                     party.timeUp = true
+                    pp.answer:Hide()
+                    pp.double:Hide()
                     pp.box:ClearFocus()
                     pp.note:SetEdge(MISS[1], MISS[2], MISS[3], 0.9)
                     pp.result:SetText("|cff" .. hexOf(MISS) .. "Time's up|r")
@@ -1084,7 +1767,8 @@ local function step(dt, self)
             -- keep going until the host wraps the round up
             if left > -(P_GRACE + 1) then busy = true end
         end
-        if pp.gauge:IsShown() and pp.gauge:Step(dt) then busy = true end
+        if pp.double:IsShown() and not KR.CanDouble() then pp.double:Hide() pp.risk:SetText("") end
+        if moveBars(pp,dt) then busy=true end
     end
     if not busy then self:Stop() end
 end
@@ -1104,21 +1788,15 @@ local function boardRow(p, i)
     r.bg:SetAllPoints()
     r.rank = Kit.Text(r, "small", SOFT, "RIGHT")
     r.rank:SetPoint("LEFT", 4, 0)
-    r.rank:SetWidth(24)
+    r.rank:SetWidth(32)
     r.name = Kit.Text(r, "small", C.white, "LEFT")
     r.name:SetPoint("LEFT", 38, 0)
-    r.name:SetWidth(260)
+    r.name:SetWidth(362)
     r.name:SetWordWrap(false)
     r.m = Kit.Text(r, "small", C.white, "RIGHT")
     r.m:SetPoint("RIGHT", -8, 0)
     p.rows[i] = r
     return r
-end
-
-local function nameOf(n) return "|cff" .. Games.ClassHex(Games.Name(n), true) .. (Games.Name(n) or "?") .. "|r" end
-local function classRGB(n)
-    local hex = Games.ClassHex(Games.Name(n), true)
-    return (tonumber(hex:sub(1, 2), 16) or 255) / 255, (tonumber(hex:sub(3, 4), 16) or 255) / 255, (tonumber(hex:sub(5, 6), 16) or 255) / 255
 end
 
 function refreshBoard()
@@ -1130,16 +1808,19 @@ function refreshBoard()
     local myKey = plain(me()) or "?"
     local list = {}
     if s.done then list[1] = { name = Games.Name(me()) or "?", m = depth(s.answers), me = true } end
+    local id, target = cardId(s), course(s)
     for k, e in pairs(s.guild) do
-        if e.day == s.day and k ~= myKey and Games.InRoster(roster, k) then list[#list + 1] = { name = e.full or k, m = e.m } end
+        if e.day == s.day and e.id == id and k ~= myKey and Games.InRoster(roster, k) then list[#list + 1] = { name = e.full or k, m = e.m } end
     end
     table.sort(list, function(a, b) if a.m ~= b.m then return a.m > b.m end return a.name < b.name end)
+    local rank = 0
     for i, e in ipairs(list) do
+        if i == 1 or e.m ~= list[i-1].m then rank = i end
         local r = boardRow(p, i)
         r.bg:SetColorTexture(1, 1, 1, e.me and 0.07 or (i % 2 == 0 and 0.025 or 0))
-        r.rank:SetText(tostring(i))
+        r.rank:SetText(tostring(rank))
         r.name:SetText(nameOf(e.name))
-        r.m:SetText(commas(e.m) .. " m")
+        r.m:SetText(commas(e.m) .. " m" .. (e.m == target and "   |cffffd67bPerfect|r" or ""))
         r:Show()
     end
     for i = #list + 1, #p.rows do p.rows[i]:Hide() end
@@ -1176,11 +1857,128 @@ end
 local BODY_X = 12 + GAUGE_W + 2 -- where the question column starts when the gauge is showing
 local BODY_W = W - BODY_X
 
+-- Every winner keeps the same place in a tie. The remaining standings
+-- and awards scroll separately if a full group has long names.
+local function finishPanel(pb)
+    local p = CreateFrame("Frame", nil, pb)
+    p:SetAllPoints()
+    p.pads, p.rows, p.awards = {}, {}, {}
+    for i=1,3 do
+        local card = glass(p,198,102,.83)
+        card.place = label(card,12,SOFT,"CENTER")
+        card.place:SetPoint("TOP",0,-12)
+        card.who = label(card,15,C.white,"CENTER")
+        card.who:SetPoint("TOP",0,-33)
+        card.who:SetWidth(182)
+        card.who:SetWordWrap(true)
+        card.score = label(card,20,C.white,"CENTER")
+        card.score:SetPoint("BOTTOM",0,10)
+        card.medal = art(card,"medal",56,"OVERLAY")
+        card.medal:SetPoint("BOTTOM",card,"TOP",0,-5)
+        p.pads[i] = card
+    end
+    p.rest = glass(p,286,241,.74)
+    p.rest:SetPoint("TOPLEFT",16,-237)
+    surface(p.rest,"FINAL DEPTHS")
+    p.more = Kit.Scroller(p.rest)
+    p.more:SetPoint("TOPLEFT",8,-41)
+    p.more:SetPoint("BOTTOMRIGHT",-8,9)
+    p.rewards = glass(p,340,241,.74)
+    p.rewards:SetPoint("TOPRIGHT",-16,-237)
+    surface(p.rewards,"DIVE AWARDS")
+    p.list = Kit.Scroller(p.rewards)
+    p.list:SetPoint("TOPLEFT",12,-36)
+    p.list:SetPoint("BOTTOMRIGHT",-8,10)
+    p.empty = label(p.rewards,14,SOFT,"CENTER","No awards this time.")
+    p.empty:SetPoint("CENTER")
+    return p
+end
+local function finalResults(f)
+    local p, standings, awards = f.finish, KR.Standings(), KR.Awards()
+    local slots = min(3,#standings)
+    local width = slots == 2 and 232 or 198
+    for i, card in ipairs(p.pads) do
+        local e=standings[i]
+        card:SetShown(i <= slots)
+        if i <= slots then
+            local top = e.rank==1 and e.m>0
+            local tone = top and GOLD or SOFT
+            local pos = i
+            if slots==3 then pos=({2,1,3})[i] end
+            card:ClearAllPoints()
+            card:SetSize(width, top and 116 or 102)
+            card:SetPoint("BOTTOM",p,"TOP",(pos-(slots+1)/2)*(width+12),-222)
+            card:SetEdge(tone[1],tone[2],tone[3],top and .9 or .32)
+            card.place:SetText("#"..e.rank)
+            card.place:SetTone(tone)
+            card.who:SetText(nameOf(e.n))
+            card.who:SetWidth(width-12)
+            Kit.SetFont(card.who,15)
+            if card.who:GetStringHeight()>34 then Kit.SetFont(card.who,12) end
+            card.score:SetText(commas(e.m).." m")
+            card.score:SetTone(top and GOLD or C.white)
+            card.medal:SetShown(top)
+            if top and p.played~=party and not party.why then Games.Glint(card.medal,"gold",56,true) end
+        end
+    end
+    p.played=party
+    local expanded=#standings<=3
+    p.rest:SetShown(not expanded)
+    p.rewards:SetWidth(expanded and 636 or 340)
+    local y=0
+    for i=4,10 do
+        local e = standings[i]
+        local r = p.rows[i]
+        if e then
+            if not r then
+                r=label(p.more.content,12,C.white,"LEFT")
+                r:SetWidth(252)
+                r:SetWordWrap(true)
+                p.rows[i]=r
+            end
+            r:SetText(soft("#"..e.rank.."    ")..nameOf(e.n).."   "..commas(e.m).." m")
+            r:ClearAllPoints()
+            r:SetPoint("TOPLEFT",5,-y)
+            y=y+max(26,math.ceil(r:GetStringHeight() or 12)+8)
+        end
+        if r then r:SetShown(e~=nil) end
+    end
+    p.more:SetContentHeight(y)
+    p.more:To(0)
+    p.empty:SetShown(#awards==0)
+    y=0
+    for i=1,4 do
+        local a, r = awards[i], p.awards[i]
+        if a then
+            if not r then
+                r=label(p.list.content,13,C.white,"LEFT")
+                r:SetWordWrap(true)
+                p.awards[i]=r
+            end
+            local names={}
+            for j,n in ipairs(a.names) do names[j]=nameOf(n) end
+            r:SetWidth(expanded and 598 or 302)
+            r:ClearAllPoints()
+            r:SetPoint("TOPLEFT",4,-y)
+            r:SetText("|cffffd77d"..a.title.."|r    "..soft(a.reason).."\n"..table.concat(names,", "))
+            y=y+max(46,math.ceil(r:GetStringHeight() or 28)+15)
+        end
+        if r then r:SetShown(a~=nil) end
+    end
+    p.list:SetContentHeight(y)
+    p.list:To(0)
+end
+
 local function build()
     local f = Kit.Window("FojjiCoreKrillion", "Krillion", W, H)
     f:SetFrameStrata("DIALOG")
     win = f
     Games.Dress(f, "krillion")
+    if f.backdrop then
+        f.backdrop:ClearAllPoints()
+        f.backdrop:SetPoint("TOPLEFT", 1, -73)
+        f.backdrop:SetPoint("BOTTOMRIGHT", -1, 1)
+    end
     sound.frame = f
     -- A practice dive can be ended (it never counts anyway) and a party dive can be left, the same
     -- way as its Leave button. Today's dive can't: it is one go a day against the clock.
@@ -1205,103 +2003,96 @@ local function build()
     }, help = {
         "Answer seven Warcraft questions a day.",
         "Any answer that fits counts.",
-        "The fewer people pick it, the deeper you dive.",
+        "Rare answers earn more metres.",
+        "Party dives give 50% extra for a unique answer.",
+        "Double or nothing can be used once per dive. A shared answer scores zero.",
         "Wrong guesses are free. Keep trying.",
     } })
     f.sub = Kit.Text(f.head, "small", SOFT, "RIGHT")
     f.sub:SetPoint("RIGHT", tools.list[#tools.list], "LEFT", -8, 0)
-    f.sub:SetText("Daily Warcraft trivia")
+    f.sub:SetText("Warcraft trivia")
     loop = Games.Loop(f, step)
 
-    -- home
     local home = panel(f)
     f.home = home
-    local info = darkCard(home)
-    info:SetPoint("TOP", 0, -26)
-    info:SetSize(W - 64, 236)
-    home.title = Kit.Text(info, 22, C.white, "CENTER")
-    home.title:SetPoint("TOP", 0, -16)
-    local intro = Kit.Text(info, "normal", C.text, "CENTER")
-    intro:SetPoint("TOP", home.title, "BOTTOM", 0, -12)
-    intro:SetWidth(W - 110)
-    intro:SetWordWrap(true)
-    intro:SetText("Seven Warcraft questions, " .. ROUND .. " seconds each. Rare answers dive deeper. One dive a day.")
-    -- the six kinds of answer, shallowest to deepest
-    local lx, ly = 0, 0
-    local legend = CreateFrame("Frame", nil, info)
-    legend:SetPoint("BOTTOM", 0, 14)
-    legend:SetSize(W - 100, 84)
-    local lw = (W - 100 - 8) / 2
+    local mascot = art(home, "krill", 98)
+    mascot:SetPoint("TOP", 0, -20)
+    home.title = label(home, 31, C.white, "CENTER")
+    home.title:SetPoint("TOP", 0, -125)
+    local intro = label(home, 15, C.white, "CENTER", "7 questions     ·     25 seconds each")
+    intro:SetPoint("TOP", 0, -169)
+    local legend = glass(home, 468, 149, .69)
+    legend:SetPoint("TOP", 0, -212)
+    surface(legend, "RARER ANSWERS GO DEEPER")
     for t = 1, #TIERS do
-        local c = TIERS[t].read
-        local chip = Games.Chip(legend, lw, 24)
-        chip:SetPoint("TOPLEFT", lx, ly)
-        chip:SetEdge(c[1], c[2], c[3], 0.7)
-        chip.text:SetText(tierText(t) .. soft("   " .. commas(TIERS[t].pts * 10) .. " m"))
-        if t % 2 == 1 then lx = lw + 8 else lx, ly = 0, ly - 30 end
+        local tier = TIERS[t]
+        local x, y = 22 + floor((t-1)/3)*220, -55 - ((t-1)%3)*31
+        local dot = legend:CreateTexture(nil, "ARTWORK")
+        dot:SetSize(6, 6)
+        dot:SetPoint("LEFT", legend, "TOPLEFT", x, y)
+        local c = tier.read
+        dot:SetColorTexture(c[1], c[2], c[3], 1)
+        local title = label(legend, 13, C.white, "LEFT", tier.name)
+        title:SetPoint("LEFT", dot, "RIGHT", 8, 0)
+        local val = label(legend, 13, c, "RIGHT", commas(tier.pts * 10) .. " m")
+        val:SetPoint("RIGHT", legend, "TOPLEFT", x + 197, y)
     end
-    home.go = Kit.Button(home, "Start dive", 180, 34, function() startDaily() end, "primary")
-    home.go:SetPoint("TOP", info, "BOTTOM", 0, -22)
-    Kit.Showy(home.go)
-    local practice = Kit.Button(home, "Practice", 180, 28, function() startPractice() end)
-    practice:SetPoint("TOP", home.go, "BOTTOM", 0, -10)
+    home.go = Kit.Button(home, "Start dive", 196, 38, function() startDaily() end, "primary")
+    home.go:SetPoint("TOP", -72, -389)
+    local practice = Kit.Button(home, "Practice", 132, 38, function() startPractice() end)
+    practice:SetPoint("LEFT", home.go, "RIGHT", 12, 0)
     practice.tip = "Practice"
-    practice.tipBody = "Random questions, just for fun."
-    home.stats = strip(home, 0, 26, "CENTER")
-    home.stats:ClearAllPoints()
-    home.stats:SetPoint("BOTTOMLEFT", 32, 18)
-    home.stats:SetPoint("BOTTOMRIGHT", -32, 18)
-    Kit.SetFont(home.stats.text, "small")
+    practice.tipBody = "Seven random questions. No score on the guild board."
+    home.stats = label(home, 14, SOFT, "CENTER")
+    home.stats:SetPoint("BOTTOM", 0, 45)
 
-    -- play
     local play = panel(f)
     f.play = play
-    local marks = {}
-    for t = 1, #TIERS do marks[t] = { TIERS[t].pts * 10 * PER_DAY, TIERS[t].name, TIERS[t].read } end
-    play.gauge = makeGauge(play, 1000 * PER_DAY, marks)
-    play.gauge:SetPoint("TOPLEFT", 12, -10)
-    play.gauge.tip = { "How deep you've gone today." }
+    play.gauge = makeGauge(play)
+    play.gauge:SetPoint("TOPLEFT", 14, -14)
     local body = CreateFrame("Frame", nil, play)
     body:SetPoint("TOPLEFT", BODY_X, 0)
     body:SetPoint("BOTTOMRIGHT")
     local bw = BODY_W - 28
-    play.head = Games.Chip(body, bw, 26)
-    play.head:SetPoint("TOPLEFT", 12, -10)
+    play.head = Games.Chip(body, bw, 32)
+    play.head:SetFill(.02, .055, .105, .76)
+    play.head:SetPoint("TOPLEFT", 12, -14)
     play.head.text:ClearAllPoints()
     play.head.text:SetPoint("LEFT", 12, 0)
-    play.head.text:SetTextColor(SOFT[1], SOFT[2], SOFT[3])
-    play.secs = Kit.Text(play.head, "normal", C.white, "RIGHT")
+    Kit.SetFont(play.head.text,13)
+    play.head.text:SetTextColor(ACCENT[1], ACCENT[2], ACCENT[3])
+    play.secs = Kit.Text(play.head, 15, C.white, "RIGHT")
     play.secs:SetPoint("RIGHT", -12, 0)
-    local qcard = darkCard(body)
-    qcard:SetPoint("TOPLEFT", 12, -44)
-    qcard:SetSize(bw, 128)
-    play.prompt = Kit.Text(qcard, 20, C.white, "CENTER")
-    play.prompt:SetPoint("CENTER", 0, 8)
-    play.prompt:SetWidth(bw - 32)
+    local qcard = glass(body, bw, 153)
+    qcard:SetPoint("TOPLEFT", 12, -56)
+    play.prompt = Kit.Text(qcard, 22, C.white, "CENTER")
+    play.prompt:SetPoint("CENTER", 0, 9)
+    play.prompt:SetWidth(bw - 42)
     play.prompt:SetWordWrap(true)
     play.pips = {}
     for i = 1, PER_DAY do
         local pip = qcard:CreateTexture(nil, "ARTWORK")
-        pip:SetSize(18, 4)
-        pip:SetPoint("BOTTOM", (i - (PER_DAY + 1) / 2) * 22, 10)
+        pip:SetSize(24, 3)
+        pip:SetPoint("BOTTOM", (i - (PER_DAY + 1) / 2) * 29, 17)
         play.pips[i] = pip
     end
     play.timer = makeTimer(body, bw)
-    play.timer:SetPoint("TOPLEFT", 12, -178)
-    play.box = Kit.Input(body, bw - 100, 32, "Type your answer and press Enter")
-    play.box:SetPoint("TOPLEFT", 12, -198)
+    play.timer:SetPoint("TOPLEFT", 12, -211)
+    play.box = Kit.Input(body, bw - 110, 38, "Your answer")
+    play.box:SetPoint("TOPLEFT", 12, -239)
+    Kit.SetFont(play.box, 16)
     play.box:SetMaxLetters(60)
     play.box:SetScript("OnEnterPressed", function(self) guess(self:GetText() or "") end)
     play.box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
-    local go = Kit.Button(body, "Answer", 92, 32, function() guess(play.box:GetText() or "") end, "primary")
-    Kit.Showy(go)
-    go:SetPoint("LEFT", play.box, "RIGHT", 8, 0)
+    local go = Kit.Button(body, "Answer", 100, 38, function() guess(play.box:GetText() or "") end, "primary")
+    go:SetPoint("LEFT", play.box, "RIGHT", 10, 0)
     play.plate = makePlate(body, bw)
-    play.plate:SetPoint("TOPLEFT", 12, -242)
-    local skip = Kit.Button(body, "Skip this question", 150, 26, function() submit("", "Skipped") end)
-    skip:SetPoint("BOTTOM", 0, 20)
+    play.plate:SetFill(.02,.06,.11,.79)
+    play.plate:SetPoint("TOPLEFT", 12, -291)
+    local skip = Kit.Button(body, "Skip", 94, 28, function() submit("", "Skipped") end)
+    skip:SetPoint("BOTTOMRIGHT", -16, 17)
     skip.tip = "Skip"
-    skip.tipBody = "Move on. No depth for this one."
+    skip.tipBody = "No points for this question."
     play.skip = skip
 
     -- summary
@@ -1312,13 +2103,15 @@ local function build()
     card:SetPoint("TOPRIGHT", -16, -10)
     card:SetHeight(80)
     Games.Panel(card, "dark")
+    sum.medal = art(card,"medal",58,"OVERLAY")
+    sum.medal:SetPoint("TOP",48,-3)
     sum.stripe = card:CreateTexture(nil, "ARTWORK")
     sum.stripe:SetPoint("TOPLEFT", 1, -1)
     sum.stripe:SetPoint("BOTTOMLEFT", 1, 1)
     sum.stripe:SetWidth(4)
     sum.title = Kit.Text(card, 11, SOFT, "LEFT")
     sum.title:SetPoint("TOPLEFT", 16, -10)
-    sum.big = Kit.Text(card, 28, C.white, "LEFT")
+    sum.big = Kit.Text(card, 22, C.white, "LEFT")
     sum.big:SetPoint("TOPLEFT", 16, -24)
     sum.best = Kit.Text(card, "small", C.white, "RIGHT")
     sum.best:SetPoint("TOPRIGHT", -14, -12)
@@ -1337,9 +2130,12 @@ local function build()
         sum.segs[i] = t
     end
     -- one chip per question
+    sum.list = Kit.Scroller(sum)
+    sum.list:SetPoint("TOPLEFT",16,-101)
+    sum.list:SetPoint("BOTTOMRIGHT",-16,86)
     sum.rows = {}
     for i = 1, PER_DAY do
-        local row = Games.Chip(sum, 100, 36)
+        local row = glass(sum.list.content, 100, 36, .82)
         row:ClearAllPoints()
         row:SetPoint("TOPLEFT", 16, -98 - (i - 1) * 40)
         row:SetPoint("TOPRIGHT", -16, -98 - (i - 1) * 40)
@@ -1355,7 +2151,7 @@ local function build()
         row.n:SetPoint("LEFT", 8, 0)
         row.n:SetWidth(16)
         row.n:SetText(i)
-        row.q = Kit.Text(row, 11, SOFT, "LEFT")
+        row.q = Kit.Text(row, 12, SOFT, "LEFT")
         row.q:SetPoint("TOPLEFT", 30, -4)
         row.q:SetWordWrap(true)
         row.a = Kit.Text(row, "normal", C.white, "LEFT")
@@ -1376,8 +2172,12 @@ local function build()
             self.hl:SetColorTexture(1, 1, 1, 0.05)
             if not self.prompt then return end
             local d = pick(self.prompt, 3, true, self.mine)
-            Kit.Tip(self, self.prompt.q, { "Most say: " .. table.concat(pick(self.prompt, 3), ", "),
-                #d > 0 and ("Deeper answers: " .. table.concat(d, ", ")) or "You found one of the deepest answers." })
+            local lines = { "Examples    " .. table.concat(pick(self.prompt, 3), ", ") }
+            if self.mine and TIERS[self.mine.tier].pts == self.prompt.best then
+                lines[2] = "You found a top answer."
+            else lines[2] = "Best answer    " .. example(self.prompt) end
+            if #d>0 then lines[#lines+1] = "Rare picks    " .. table.concat(d,", ") end
+            Kit.Tip(self, self.prompt.q, lines)
         end)
         row:SetScript("OnLeave", function(self)
             self.hl:SetColorTexture(1, 1, 1, 0)
@@ -1386,10 +2186,10 @@ local function build()
         sum.rows[i] = row
     end
     -- the line that goes to guild chat
-    sum.line = strip(sum, -98 - PER_DAY * 40 - 4, 26)
+    sum.line = strip(sum, -(H-74)+76, 26, "CENTER")
     sum.share = Kit.Button(sum, "Share to guild", 130, 26, function()
         local s = store()
-        if IsInGuild and IsInGuild() then FDJ.Say(shareLine(s, s.day), "GUILD") end
+        if s.done and not sum.practice and IsInGuild and IsInGuild() then FDJ.Say(shareLine(s, s.day), "GUILD") end
     end, "primary")
     sum.share:SetPoint("BOTTOMRIGHT", -16, 14)
     sum.share.tip = "Share to guild"
@@ -1397,7 +2197,19 @@ local function build()
     sum.again = Kit.Button(sum, "Practice", 90, 26, function() startPractice() end)
     sum.again:SetPoint("BOTTOMLEFT", 16, 14)
     sum.again.tip = "Practice"
-    sum.again.tipBody = "Random questions, just for fun."
+    sum.again.tipBody = "Seven random questions. Unranked."
+    sum.redo = Kit.Button(sum, "Retry", 96, 26, function()
+        local list = sum.redo.list
+        if sum:IsShown() and list and #list > 0 then startPractice(list) end
+    end)
+    sum.redo:SetPoint("LEFT", sum.again, "RIGHT", 8, 0)
+    sum.redo.tip = "Retry questions"
+    sum.redo.tipBody = "Practise just the questions where you missed the top answer. Your daily score stays the same."
+    sum.returnDay = Kit.Button(sum, "Daily result", 120, 26, function()
+        run = nil
+        f.tabs:Select("dive")
+    end)
+    sum.returnDay:SetPoint("BOTTOMRIGHT", -16, 14)
 
     -- guild board
     local board = panel(f)
@@ -1423,137 +2235,131 @@ local function build()
     board.note.text:SetTextColor(SOFT[1], SOFT[2], SOFT[3])
     board:SetScript("OnShow", function() share() refreshBoard() end)
 
-    -- party dive
     local pp = panel(f)
     f.party = pp
-    pp.gauge = makeGauge(pp, 1500 * P_ROUNDS, { { 1500, "1,500 m" }, { 3000, "3,000 m" }, { 4500, "4,500 m" }, { 6000, "6,000 m" }, { 7500, "7,500 m" } })
-    pp.gauge:SetPoint("TOPLEFT", 12, -10)
-    pp.gauge.tip = { "How deep you've gone this dive." }
-    pp.gauge:Hide()
+    pp.race = makeRace(pp)
     local pb = CreateFrame("Frame", nil, pp)
     pb:SetPoint("TOPLEFT", 0, 0)
     pb:SetPoint("BOTTOMRIGHT")
     pp.body = pb
-    pp.head = strip(pb, -10, 26)
-    pp.head.text:SetTextColor(SOFT[1], SOFT[2], SOFT[3])
-    -- title card: the invite screen, the lobby and the final standings
-    pp.card = darkCard(pb)
-    pp.card:SetPoint("TOPLEFT", 16, -44)
-    pp.card:SetPoint("TOPRIGHT", -16, -44)
-    pp.card:SetHeight(64)
-    pp.title = Kit.Text(pp.card, 20, C.white, "CENTER")
-    pp.title:SetPoint("TOPLEFT", 12, -14)
-    pp.title:SetPoint("TOPRIGHT", -12, -14)
+    pp.head = strip(pb,-14,30)
+    pp.head:SetFill(.02,.06,.11,.8)
+    pp.head.text:SetTextColor(ACCENT[1],ACCENT[2],ACCENT[3])
+    Kit.SetFont(pp.head.text,13)
+    pp.clock = label(pp.head,14,C.white,"RIGHT")
+    pp.clock:SetPoint("RIGHT",-12,0)
+    pp.card = glass(pb,W-32,62)
+    pp.card:SetPoint("TOP",0,-56)
+    pp.title = label(pp.card,21,C.white,"CENTER")
+    pp.title:SetPoint("TOP",0,-16)
+    pp.title:SetWidth(W-72)
     pp.title:SetWordWrap(true)
-    pp.intro = Kit.Text(pp.card, "normal", C.text, "CENTER")
-    pp.intro:SetPoint("TOPLEFT", 20, -50)
-    pp.intro:SetPoint("TOPRIGHT", -20, -50)
-    pp.intro:SetWordWrap(true)
-    pp.intro:SetText("Five questions with your group, 20 seconds each. Rare answers go deeper, and an answer nobody else gave goes deeper still.")
-    -- question card
-    pp.qcard = darkCard(pb)
-    pp.qcard:SetPoint("TOPLEFT", 16, -44)
-    pp.qcard:SetPoint("TOPRIGHT", -16, -44)
-    pp.qcard:SetHeight(84)
-    pp.prompt = Kit.Text(pp.qcard, 18, C.white, "CENTER")
-    pp.prompt:SetPoint("LEFT", 14, 0)
-    pp.prompt:SetPoint("RIGHT", -14, 0)
+
+    local setup = CreateFrame("Frame", nil, pb)
+    pp.setup=setup
+    setup:SetAllPoints()
+    art(setup,"krill",94):SetPoint("TOP",0,-22)
+    local heading=label(setup,30,C.white,"CENTER","Party dive")
+    heading:SetPoint("TOP",0,-122)
+    local intro=label(setup,15,C.white,"CENTER","2–10 players     ·     20 seconds per question")
+    intro:SetPoint("TOP",0,-166)
+    local deck=glass(setup,446,117,.81)
+    deck:SetPoint("TOP",0,-203)
+    local note=label(deck,14,C.white,"CENTER","Unique answers earn 50% extra.")
+    note:SetPoint("TOP",0,-17)
+    local risk=label(deck,13,SOFT,"CENTER","Once per dive, risk double or nothing.")
+    risk:SetPoint("TOP",0,-40)
+    local count=label(deck,13,C.white,"LEFT","Questions")
+    count:SetPoint("BOTTOMLEFT",47,23)
+    local function report(ok,why)
+        if not ok and why then FDJ.Print(why) end
+    end
+    pp.length=Kit.Segmented(pb,{{5,"5"},{7,"7"},{10,"10"}},function(n)
+        report(KR.SetPartyLength(n))
+        pp.length:Select(KR.PartyLength(),true)
+    end)
+    pp.length:SetSize(205,28)
+    local function watch()
+        local ok, why=KR.Watch(pp.hostName:GetText())
+        if ok then pp.hostName:ClearFocus() else report(ok,why) end
+    end
+    pp.hostName=Kit.Input(setup,213,32,"Host name",nil,watch)
+    pp.hostName:SetPoint("TOP",-63,-450)
+    local watchBtn=Kit.Button(setup,"Spectate",116,32,watch)
+    watchBtn:SetPoint("LEFT",pp.hostName,"RIGHT",10,0)
+    watchBtn.tip="Spectate"
+    watchBtn.tipBody="Watch a guildmate or group member who shares scores."
+    local w= W-224-32
+    pp.qcard = glass(pb,w,125)
+    pp.qcard:SetPoint("TOPLEFT",16,-55)
+    pp.prompt = label(pp.qcard,20,C.white,"CENTER")
+    pp.prompt:SetPoint("CENTER")
+    pp.prompt:SetWidth(w-32)
     pp.prompt:SetWordWrap(true)
-    pp.timer = makeTimer(pb, BODY_W - 32)
-    pp.timer:SetPoint("TOPLEFT", 16, -134)
-    pp.box = Kit.Input(pb, BODY_W - 32 - 100, 32, "Type your answer and press Enter")
-    pp.box:SetPoint("TOPLEFT", 16, -154)
+    pp.timer = makeTimer(pb,w)
+    pp.timer:SetPoint("TOPLEFT",16,-182)
+    pp.box = Kit.Input(pb,w-100,36,"Your answer")
+    pp.box:SetPoint("TOPLEFT",16,-206)
     pp.box:SetMaxLetters(60)
+    Kit.SetFont(pp.box,16)
     pp.box:SetScript("OnEnterPressed", function(self) pAnswer(self:GetText() or "") end)
     pp.box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
-    pp.answer = Kit.Button(pb, "Answer", 92, 32, function() pAnswer(pp.box:GetText() or "") end, "primary")
-    pp.answer:SetPoint("LEFT", pp.box, "RIGHT", 8, 0)
-    Kit.Showy(pp.answer)
-    pp.note = Games.Chip(pb, BODY_W - 32, 40)
-    pp.note:SetPoint("TOPLEFT", 16, -194)
-    pp.result = pp.note.text
-    Kit.SetFont(pp.result, "small")
-    pp.result:SetWidth(BODY_W - 32 - 20)
+    pp.answer=Kit.Button(pb,"Answer",92,36,function() pAnswer(pp.box:GetText() or "") end,"primary")
+    pp.answer:SetPoint("LEFT",pp.box,"RIGHT",8,0)
+    pp.note=Games.Chip(pb,w,55)
+    pp.note:SetFill(.015,.045,.1,.78)
+    pp.note:SetPoint("TOPLEFT",16,-255)
+    pp.result=pp.note.text
+    Kit.SetFont(pp.result,14)
+    pp.result:SetWidth(w-24)
     pp.result:SetWordWrap(true)
-    -- one board an answer, once the round is turned over (made as they are needed)
-    pp.boards = {}
-    -- the big 3-2-1 once everyone has answered
-    pp.count = Kit.Text(pp.qcard, 30, ACCENT, "CENTER")
-    pp.count:SetPoint("RIGHT", pp.qcard, "RIGHT", -14, 0)
-    pp.count:SetDrawLayer("OVERLAY", 7)
-    pp.count:Hide()
-    -- who has locked an answer in: one pill per diver, two to a row, wide enough for a whole name
-    pp.pills = {}
-    local pw = (BODY_W - 32 - 6) / 2
-    for i = 1, 10 do
-        local c = Games.Chip(pb, pw, 24)
-        local col, row = (i - 1) % 2, floor((i - 1) / 2)
-        c:SetPoint("TOPLEFT", 16 + col * (pw + 6), -244 - row * 28)
-        c.text:Hide()
-        c.name = Kit.Text(c, 11, C.white, "LEFT")
-        c.name:SetPoint("LEFT", 8, 0)
-        c.name:SetPoint("RIGHT", -24, 0)
-        c.name:SetWordWrap(false)
-        c.state = Kit.Text(c, 11, SOFT, "RIGHT")
-        c.state:SetPoint("RIGHT", -7, 0)
-        c.icon = c:CreateTexture(nil, "ARTWORK")
-        c.icon:SetTexture(UI .. "icon-check")
-        c.icon:SetSize(13, 13)
-        c.icon:SetPoint("RIGHT", -7, 0)
-        c:EnableMouse(true)
-        c:SetScript("OnEnter", function(self) if self.tipText then Kit.Tip(self, self.tipText) end end)
-        c:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
-        c:Hide()
-        pp.pills[i] = c
+    pp.double=Kit.Button(pb,"Double or nothing",195,34,function()
+        local ok, reason=KR.Double()
+        if ok then sound.Play("dive-stake") else report(ok,reason) end
+    end,"primary")
+    pp.double:SetPoint("TOP",0,-328)
+    pp.risk=label(pb,13,C.white,"CENTER")
+    pp.risk:SetWidth(w-22)
+    pp.risk:SetPoint("TOP",0,-375)
+    pp.risk:SetWordWrap(true)
+    pp.count=label(pb,40,GOLD,"CENTER")
+    pp.count:SetPoint("TOP",0,-430)
+
+    pp.reveal=Kit.Scroller(pb)
+    pp.reveal:SetPoint("TOPLEFT",16,-131)
+    pp.reveal:SetPoint("BOTTOMRIGHT",-12,12)
+    pp.boards={}
+    pp.finish=finishPanel(pb)
+    pp.rows={}
+    for i=1,10 do
+        local row=glass(pb,302,43)
+        row:SetPoint("TOPLEFT",24+((i-1)%2)*318,-190-floor((i-1)/2)*50)
+        row.name=label(row,14,C.white,"LEFT")
+        row.name:SetPoint("LEFT",12,0)
+        row.name:SetWidth(220)
+        row.name:SetWordWrap(true)
+        row.role=label(row,12,ACCENT,"RIGHT")
+        row.role:SetPoint("RIGHT",-12,0)
+        pp.rows[i]=row
     end
-    pp.rows = {}
-    for i = 1, 10 do
-        local row = Games.Chip(pb, 100, 24)
-        row.text:Hide()
-        row.stripe = row:CreateTexture(nil, "ARTWORK")
-        row.stripe:SetPoint("TOPLEFT", 1, -1)
-        row.stripe:SetPoint("BOTTOMLEFT", 1, 1)
-        row.stripe:SetWidth(3)
-        row.right = Kit.Text(row, "small", C.white, "RIGHT")
-        row.right:SetPoint("RIGHT", -10, 0)
-        row.right:SetWidth(68)
-        row.mid = Kit.Text(row, "small", C.text, "RIGHT")
-        row.mid:SetPoint("RIGHT", row.right, "LEFT", -8, 0)
-        row.mid:SetWidth(60)
-        row.name = Kit.Text(row, "small", C.white, "LEFT")
-        row.name:SetPoint("LEFT", 12, 0)
-        row.name:SetPoint("RIGHT", row.mid, "LEFT", -8, 0)
-        row:Hide()
-        pp.rows[i] = row
-    end
-    pp.go = Kit.Button(pb, "Start party dive", 190, 32, function()
-        -- in the lobby this button starts the dive; anywhere else it opens a new lobby
+    pp.go = Kit.Button(pb,"Host a dive",198,36,function()
         if plobby:Active() and not plobby.started then
             if plobby:IsHost() then plobby:Start() end
-            return
-        end
-        if plobby:Host(true) then
-            party = nil
+        elseif party and party.over and Games.Same(party.host,me()) and not party.why then
+            report(KR.Rematch())
+        elseif plobby:Host(true) then
+            party=nil
             Games.Notify("krillion-party")
             paintParty()
         end
-    end, "primary")
-    pp.go:SetPoint("BOTTOM", 0, 58)
-    pp.inviteRow = Games.InviteRow(pb, plobby, W - 100)
-    pp.inviteRow:SetPoint("TOPLEFT", 16, -110)
-    pp.inviteRow:Hide()
-    Kit.Showy(pp.go)
-    local function leaveParty()
-        plobby:Leave()
-        party = nil
-        Games.Notify("krillion-party")
-        paintParty()
-    end
-    pp.cancel = Kit.Button(pb, "Cancel", 100, 26, leaveParty)
-    f.leaveParty = leaveParty
-    pp.cancel:SetPoint("BOTTOM", 0, 20)
-    pp.share = Kit.Button(pb, "Share to guild", 130, 26, function() KR._pShare() end, "primary")
-    pp.share:SetPoint("BOTTOMRIGHT", -16, 20)
+    end,"primary")
+    pp.inviteRow=Games.InviteRow(pb,plobby,W-86)
+    pp.inviteRow:SetPoint("TOPLEFT",43,-139)
+    pp.cancel=Kit.Button(pb,"Leave",114,32,KR.LeaveParty)
+    pp.cancel:SetPoint("BOTTOMLEFT",16,20)
+    f.leaveParty=KR.LeaveParty
+    pp.share=Kit.Button(pb,"Share to guild",142,32,function() KR._pShare() end)
+    pp.share:SetPoint("BOTTOMRIGHT",-16,20)
 
     f.tabs = Kit.Tabs(f, { { "dive", "Today's dive" }, { "party", "Party dive" }, { "board", "Guild leaderboard" } }, function(k)
         board:SetShown(k == "board")
@@ -1562,6 +2368,7 @@ local function build()
             home:Hide() play:Hide() sum:Hide()
             paintParty()
         elseif k == "board" then
+            ocean(.65)
             home:Hide() play:Hide() sum:Hide()
             refreshBoard()
         elseif run and run.practice and not run.done then
@@ -1599,6 +2406,9 @@ local function build()
         if not f.clock then f.clock = C_Timer.NewTicker(1, tick) end
     end)
     f:HookScript("OnHide", function()
+        play.box:ClearFocus()
+        pp.box:ClearFocus()
+        pp.hostName:ClearFocus()
         if f.clock then f.clock:Cancel() f.clock = nil end
         loop:Stop()
         play.timer:Rest()
@@ -1700,157 +2510,156 @@ local function arrive(b, delay)
     g:Play()
 end
 
-local PARTS = { "head", "card", "intro", "qcard", "timer", "box", "answer", "note", "go", "cancel", "share", "count", "gauge" }
+local PARTS = { "head", "card", "setup", "length", "qcard", "timer", "box", "answer", "note", "go",
+    "cancel", "share", "count", "race", "reveal", "finish", "double", "risk" }
 local want = {}
 local function only(f, ...)
     for k in pairs(want) do want[k] = nil end
     for i = 1, select("#", ...) do want[(select(i, ...))] = true end
-    for i = 1, #PARTS do
-        local k = PARTS[i]
-        f[k]:SetShown(want[k] or false)
+    for _,k in ipairs(PARTS) do f[k]:SetShown(want[k] or false) end
+end
+local function prepParty(f)
+    local active, host = plobby:Active() and not plobby.started, plobby:IsHost()
+    f.length:Select(KR.PartyLength(), true)
+    f.length:ClearAllPoints()
+    f.go:ClearAllPoints()
+    f.title:ClearAllPoints()
+    ocean(0)
+    if not active then
+        only(f, "setup", "length", "go")
+        f.length:SetPoint("TOP",57,-274)
+        f.go:SetPoint("TOP",0,-342)
+        f.go:SetEnabled(true)
+        f.go:SetAlpha(1)
+        f.go:SetLabel(FDJ.GroupChannel() and "Invite group" or "Create lobby")
+        return
+    end
+    only(f, "card", "head", "cancel")
+    local players, classic = plobby:Players(), KR.PartyClassic()
+    f.card:SetHeight(65)
+    f.title:SetWidth(324)
+    f.title:SetPoint("LEFT",20,0)
+    f.title:SetJustifyH("LEFT")
+    f.title:SetText("Party lobby    " .. #players .. "/10")
+    f.head.text:SetText(host and (classic and "Classic rules   ·   5 questions   ·   Older addon in the lobby" or "Questions per dive") or
+        ("Waiting for " .. nameOf(plobby.host) .. " to start"))
+    f.go:SetPoint("BOTTOM",0,18)
+    f.go:SetShown(host)
+    f.go:SetLabel("Start dive")
+    f.go:SetEnabled(#players>=2)
+    f.go:SetAlpha(#players>=2 and 1 or .45)
+    f.length:SetPoint("TOPRIGHT",-31,-74)
+    f.length:SetShown(host and not classic)
+    for i,n in ipairs(players) do
+        local r=f.rows[i]
+        if r then
+            local c=Games.Same(n,me()) and ACCENT or SOFT
+            r:SetEdge(c[1],c[2],c[3],Games.Same(n,me()) and .65 or .23)
+            r.name:SetText(nameOf(n))
+            r.role:SetText(Games.Same(n,plobby.host) and "Host" or Games.Same(n,me()) and "You" or "")
+            r:Show()
+        end
+    end
+    f.cancel:SetLabel(host and "Cancel" or "Leave")
+end
+local function ask(f, standings)
+    if party.spectator or party.mine or party.timeUp then
+        only(f, "head", "qcard", "timer", "note", "race")
+    else
+        only(f, "head", "qcard", "timer", "note", "race", "box", "answer")
+    end
+    showRace(f,standings,false)
+    f.clock:Show()
+    local fresh=f.askRound~=party.round or f.askGame~=party
+    if fresh then
+        f.askRound, f.askGame = party.round, party
+        f.timer.low=nil
+        f.timer:Set(1,false)
+        f.box:SetText("")
+        f.countShown=nil
+        f.secs = nil
+        f.clock:SetText("")
+    end
+    f.count:SetShown(party.allAt~=nil)
+    f.qcard:SetHeight(125)
+    Kit.SetFont(f.prompt,20)
+    f.head.text:SetText(((party.spectator and "SPECTATING" or "PARTY DIVE").."   ·   %d / %d"):format(party.round, party.rounds))
+    f.prompt:SetText(load()[party.idx].q)
+    f.note:SetEdge(.35,.68,.92,.4)
+    if party.spectator then
+        f.cancel:Show()
+        f.cancel:SetLabel("Stop watching")
+        f.result:SetText("Watching " .. nameOf(party.host))
+    elseif party.mine then
+        local a = party.mine
+        local c = TIERS[a.tier].read
+        f.note:SetEdge(c[1],c[2],c[3],.9)
+        f.result:SetText(a.name .. "    " .. tierText(a.tier))
+        f.risk:Show()
+        if KR.CanDouble() then
+            f.double:Show()
+            f.risk:SetText("Unique    |cffffd57a+" .. commas(TIERS[a.tier].pts*20) .. " m|r     ·     Shared    |cffff99800 m|r")
+        elseif party.betRound==party.round then
+            f.risk:SetText("|cffffd57aDouble or nothing|r")
+        else
+            f.risk:SetText("Answer locked in")
+        end
+    elseif party.timeUp then
+        f.result:SetText("Time's up")
+    else
+        f.box:Show()
+        f.answer:Show()
+        if fresh then f.box:SetFocus() end
+        if fresh or f.note.round~=party.round then
+            f.note.round=party.round
+            f.result:SetText("Unique answers earn 50% extra.")
+        end
     end
 end
 
 function paintParty()
     local f = win and win.party
     if not (f and f:IsVisible()) then return end
-    for i = 1, #f.rows do f.rows[i]:Hide() end
-    for i = 1, #f.pills do f.pills[i]:Hide() end
-    for i = 1, #f.boards do f.boards[i]:Hide() end
-    -- with a dive under way the gauge takes the left edge and everything else moves over
-    local function bodyAt(x)
-        if f.bodyX ~= x then
-            f.bodyX = x
-            f.body:ClearAllPoints()
-            f.body:SetPoint("TOPLEFT", x, 0)
-            f.body:SetPoint("BOTTOMRIGHT")
-        end
+    for _,r in ipairs(f.rows) do r:Hide() end
+    for _,b in ipairs(f.boards) do b:Hide() end
+    f.clock:Hide()
+    local racing=party and (party.phase=="ask" or party.phase=="reveal")
+    local x=racing and 224 or 0
+    if f.bodyX ~= x then
+        f.bodyX = x
+        f.body:ClearAllPoints()
+        f.body:SetPoint("TOPLEFT",x,0)
+        f.body:SetPoint("BOTTOMRIGHT")
     end
-    bodyAt(party ~= nil and party.phase ~= "wait" and BODY_X - 4 or 0)
-    -- the question is large while you answer and smaller once the answers are up
-    local turned = party ~= nil and party.phase == "reveal"
-    if f.turned ~= turned then
-        f.turned = turned
-        f.qcard:SetHeight(turned and 52 or 84)
-        Kit.SetFont(f.prompt, turned and 14 or 18)
-    end
-    local function rowsAt(y)
-        for i = 1, #f.rows do
-            local r = f.rows[i]
-            r:ClearAllPoints()
-            r:SetPoint("TOPLEFT", f.body, "TOPLEFT", 16, y - (i - 1) * 27)
-            r:SetPoint("TOPRIGHT", f.body, "TOPRIGHT", -16, y - (i - 1) * 27)
-        end
-    end
-    -- no game: the invite screen, or the lobby
-    f.inviteRow:SetShown(not party and plobby:Active() and not plobby.started and plobby:IsHost() and #plobby:Players() < 10 or false)
-    if not party then
-        if plobby:Active() and not plobby.started then
-            only(f, "card", "go", "cancel", "head")
-            f.card:SetHeight(58)
-            f.title:SetText("Party lobby")
-            local players = plobby:Players()
-            f.head.text:SetText(#players .. (#players == 1 and " diver" or " divers") .. " ready")
-            rowsAt(f.inviteRow:IsShown() and -146 or -112)
-            for i, n in ipairs(players) do
-                local r = f.rows[i]
-                if r then
-                    r.name:SetText(nameOf(n))
-                    r.mid:SetText("")
-                    r.right:SetText(Games.Same(n, plobby.host) and soft("host") or "")
-                    r.stripe:SetColorTexture(ACCENT[1], ACCENT[2], ACCENT[3], 0.8)
-                    r:SetEdge(C.borderDim[1], C.borderDim[2], C.borderDim[3], 1)
-                    r:Show()
-                end
-            end
-            if plobby:IsHost() then
-                f.go:SetLabel("Start the dive")
-                f.go:SetEnabled(#players >= 2)
-                f.go:SetAlpha(#players >= 2 and 1 or 0.5)
-                f.go.tip, f.go.tipBody = nil, nil
-                f.cancel:SetLabel("Cancel")
-            else
-                f.go:Hide()
-                f.head.text:SetText("Waiting for " .. nameOf(plobby.host) .. " to start")
-                f.cancel:SetLabel("Leave")
-            end
-            return
-        end
-        only(f, "card", "intro", "go")
-        f.card:SetHeight(170)
-        f.title:SetText("Party Dive")
-        local grouped = FDJ.GroupChannel() ~= nil
-        f.go:SetLabel(grouped and "Start party dive" or "Invite players")
-        f.go:SetEnabled(true)
-        f.go:SetAlpha(1)
-        f.go.tip = "Party dive"
-        f.go.tipBody = grouped and "Invites everyone in your group who has FojjiCore." or "Opens a lobby you can invite your guild to."
+    f.inviteRow:SetShown(not party and plobby:Active() and not plobby.started and plobby:IsHost() and #plobby:Players()<10 or false)
+    if not party then prepParty(f) return end
+    if party.phase=="wait" then
+        only(f,"card")
+        f.card:SetHeight(62)
+        f.title:ClearAllPoints()
+        f.title:SetPoint("CENTER")
+        f.title:SetJustifyH("CENTER")
+        f.title:SetText("Get ready")
         return
     end
+    local standings = KR.Standings()
     local myKey = Games.Key(me())
-    if party.phase == "wait" then
-        only(f, "card", "head")
-        f.card:SetHeight(58)
-        f.head.text:SetText("PARTY DIVE")
-        f.title:SetText("Get ready...")
-        f.gauge.fresh = nil
-        return
-    end
-    f.gauge:Show()
-    f.gauge:Set(pTotal(myKey), f.gauge.fresh ~= party)
-    f.gauge.fresh = party
+    local mine = party.spectator and (standings[1] and standings[1].m or 0) or pTotal(myKey)
+    ocean(mine/(1500*party.rounds+(party.modern and 500 or 0)))
     if party.phase == "ask" then
-        only(f, "head", "qcard", "timer", "box", "answer", "note", "count", "gauge")
-        f.count:SetShown(party.allAt ~= nil)
-        if not party.allAt then f.countShown = nil end
-        local p = load()[party.idx]
-        f.head.text:SetText(("PARTY DIVE   ·   question %d of %d"):format(party.round, P_ROUNDS))
-        f.prompt:SetText(p and p.q or "This question needs a newer FojjiCore")
-        if f.askRound ~= party.round or f.askGame ~= party then
-            f.askRound, f.askGame = party.round, party
-            f.timer.low = nil
-            f.timer:Set(1, false)
-        end
-        if party.mine then
-            f.box:SetText("")
-            f.box:Disable()
-            f.answer:SetEnabled(false)
-            local c = TIERS[party.mine.tier].read
-            f.note:SetEdge(c[1], c[2], c[3], 0.9)
-            f.result:SetText("Locked in: " .. party.mine.name .. soft("  ·  ") .. tierText(party.mine.tier))
-        elseif party.timeUp then
-            f.box:Disable()
-            f.answer:SetEnabled(false)
-        else
-            f.box:Enable()
-            f.answer:SetEnabled(true)
-            if not f.box:HasFocus() then f.box:SetText("") f.box:SetFocus() end
-            f.note:SetEdge(C.borderDim[1], C.borderDim[2], C.borderDim[3], 1)
-            f.result:SetText(soft("Answers nobody else gives go deeper."))
-        end
-        for i, n in ipairs(party.players) do
-            local c = f.pills[i]
-            if c then
-                local done = party.answers[party.round][Games.Key(n)] ~= nil
-                local r, g, b = classRGB(n)
-                c.name:SetText(nameOf(n))
-                c.icon:SetShown(done)
-                c.icon:SetVertexColor(0.45, 0.92, 0.52, 1)
-                c.state:SetText(done and "" or "...")
-                c.tipText = done and "Locked in" or "Still thinking"
-                c:SetEdge(r, g, b, done and 1 or 0.4)
-                c:Show()
-            end
-        end
-        if win:IsVisible() then loop:Start() end
+        ask(f,standings)
+        loop:Start()
         return
     end
+    f.timer:Rest()
     if party.phase == "reveal" then
-        only(f, "head", "qcard", "gauge")
-        f.timer:Rest()
-        local p = load()[party.idx]
-        f.head.text:SetText(("PARTY DIVE   ·   question %d of %d   ·   answers"):format(party.round, P_ROUNDS))
-        f.prompt:SetText(p and p.q or "")
+        only(f, "head", "qcard", "race", "reveal")
+        showRace(f,standings,true)
+        f.head.text:SetText(("ANSWERS    ·    %d / %d"):format(party.round,party.rounds))
+        f.prompt:SetText(load()[party.idx].q)
+        f.qcard:SetHeight(66)
+        Kit.SetFont(f.prompt,15)
+
         local answers = party.answers[party.round] or {}
         -- everyone who gave the same answer shares a board; the ones with no answer share the last
         local groups, byAnswer = {}, {}
@@ -1858,7 +2667,7 @@ function paintParty()
             local k = Games.Key(n)
             local a = answers[k]
             if a and not a.tier then a = nil end
-            local id = a and ("a:" .. a.name) or "none"
+            local id = a and ((a.doubled and "d:" or "a:") .. a.name) or "none"
             local g = byAnswer[id]
             if not g then
                 local m, lone = pScore(party.round, k)
@@ -1871,13 +2680,14 @@ function paintParty()
         end
         table.sort(groups, function(a, b)
             if (a.a ~= nil) ~= (b.a ~= nil) then return a.a ~= nil end
+            if a.a and b.a and a.a.tier ~= b.a.tier then return a.a.tier > b.a.tier end
             if a.m ~= b.m then return a.m > b.m end
             return (a.a and a.a.name or "") < (b.a and b.a.name or "")
         end)
         for i, g in ipairs(groups) do
             local b = f.boards[i]
             if not b then
-                b = makeBoard(f.body)
+                b = makeBoard(f.reveal.content)
                 f.boards[i] = b
             end
             local c = g.a and TIERS[g.a.tier].read or MISS
@@ -1886,7 +2696,9 @@ function paintParty()
             for k, n in ipairs(g.names) do who[k] = nameOf(n) end
             b.answer:SetText(g.a and g.a.name or "No answer")
             if g.a then b.answer:SetTextColor(1, 1, 1) else b.answer:SetTextColor(MISS[1], MISS[2], MISS[3]) end
-            b.who:SetText(table.concat(who, soft(", ")) .. (g.lone and "   |cffffd133lone diver|r" or ""))
+            local bonus = g.a and g.a.doubled and (g.lone and "   |cffffd57aDouble|r" or "   |cffff8669Shared · 0 m|r")
+                or g.lone and "   |cffffd57aUnique|r" or ""
+            b.who:SetText(table.concat(who, soft(", ")) .. bonus)
             b.pts:SetText(g.m > 0 and ("+" .. commas(g.m) .. " m" .. (#g.names > 1 and " each" or "")) or "0 m")
             b.pts:SetTextColor(c[1], c[2], c[3])
             b.tier:SetText(g.a and TIERS[g.a.tier].name or "")
@@ -1896,80 +2708,48 @@ function paintParty()
             b.tint:SetVertexColor(c[1], c[2], c[3])
             b.tint:SetAlpha(g.mine and 0.10 or 0)
         end
-        -- One column beside the gauge while that fits. With many different answers the gauge steps
-        -- aside for this screen and the boards go two abreast across the whole window.
-        local top, gap = -104, 6
-        local room = (H - 74) + top - 12
-        local function place(cols, wide, small, between)
-            between = between or gap
-            local bodyW = wide and (W - 32) or (W - (BODY_X - 4) - 32)
-            local w = cols == 1 and bodyW or floor((bodyW - gap) / 2)
-            local y = top
-            for i = 1, #groups, cols do
-                local h = 0
-                for k = i, min(#groups, i + cols - 1) do h = max(h, layBoard(f.boards[k], w, cols == 2, small)) end
-                for k = i, min(#groups, i + cols - 1) do
-                    local b = f.boards[k]
-                    b:SetHeight(h)
-                    b:ClearAllPoints()
-                    b:SetPoint("TOPLEFT", f.body, "TOPLEFT", 16 + (k - i) * (w + gap), y)
-                end
-                y = y - h - between
-            end
-            return top - y - between
-        end
-        local wide = place(1, false, false) > room
-        if wide and place(2, true, false) > room and place(2, true, true) > room then place(2, true, true, 2) end
-        bodyAt(wide and 0 or BODY_X - 4)
-        f.gauge:SetShown(not wide)
-        -- the first time a round's answers are shown they arrive one after another, the deepest last
-        local fresh = f.shownRound ~= party.round or f.shownGame ~= party
-        f.shownRound, f.shownGame = party.round, party
-        local beat = min(0.22, 1.3 / max(1, #groups))
-        for i = 1, #groups do
-            local b = f.boards[i]
+        local fresh = f.shownRound~=party.round or f.shownGame~=party
+        f.shownRound, f.shownGame=party.round, party
+        local beat = min(.23,1.35 / max(1,#groups))
+        local y=0
+        for i=1,#groups do
+            local b=f.boards[i]
+            local h=layBoard(b,W-224-38,false,#groups>7)
+            b:SetHeight(h)
+            b:ClearAllPoints()
+            b:SetPoint("TOPLEFT",0,-y)
+            y=y+h+5
             b:Show()
-            if fresh then arrive(b, 0.05 + (#groups - i) * beat) end
+            if fresh and Games.Motion() then arrive(b,.04+(#groups-i)*beat) end
         end
-        if win:IsVisible() then loop:Start() end
+        f.reveal:SetContentHeight(y)
+        if fresh then
+            f.reveal:To(0)
+            local top=groups[1]
+            if top and top.a then
+                local g=party
+                C_Timer.After(Games.Motion() and (#groups-1)*beat+.05 or .01,function()
+                    if party==g and g.phase=="reveal" and f:IsVisible() then
+                        playDepth(top.a.tier, g.round/g.rounds)
+                        if top.a.tier==6 or top.a.doubled then Games.Glint(f.boards[1].pts,"gold",50,true) end
+                    end
+                end)
+            end
+        end
+        loop:Start()
         return
     end
-    -- end: final standings
-    only(f, "head", "card", "cancel", "go", "share", "gauge")
-    f.timer:Rest()
-    f.share:SetShown(IsInGuild and IsInGuild() and true or false)
-    f.head.text:SetText(party.why or "PARTY DIVE   ·   FINAL DEPTHS")
-    local list = {}
-    for _, n in ipairs(party.players) do list[#list + 1] = { n = n, m = pTotal(Games.Key(n)) } end
-    table.sort(list, function(a, b) if a.m ~= b.m then return a.m > b.m end return (Games.Name(a.n) or "") < (Games.Name(b.n) or "") end)
-    local top = list[1] and list[1].m or 0
-    local winners = {}
-    for _, e in ipairs(list) do if e.m == top and top > 0 then winners[#winners + 1] = nameOf(e.n) end end
-    f.title:SetText(#winners > 0 and (table.concat(winners, ", ") .. (#winners == 1 and " dives deepest!" or " tie for deepest!")) or "Nobody found the bottom")
-    -- the card is as tall as the winners' names need
-    f.title:SetWidth(W - (BODY_X - 4) - 32 - 24)
-    local th = math.ceil(tall(f.title, 20))
-    f.card:SetHeight(max(72, th + 30))
-    rowsAt(-54 - max(72, th + 30))
-    for i, e in ipairs(list) do
-        local r = f.rows[i]
-        if r then
-            local gold = e.m == top and top > 0
-            r.name:SetText(nameOf(e.n))
-            r.mid:SetText(soft(gold and "deepest" or ("#" .. i)))
-            r.right:SetText((gold and "|cffffd133" or "") .. commas(e.m) .. " m" .. (gold and "|r" or ""))
-            r.stripe:SetColorTexture(gold and GOLD[1] or ACCENT[1], gold and GOLD[2] or ACCENT[2], gold and GOLD[3] or ACCENT[3], 1)
-            if gold then r:SetEdge(GOLD[1], GOLD[2], GOLD[3], 0.8) else r:SetEdge(C.borderDim[1], C.borderDim[2], C.borderDim[3], 1) end
-            r:Show()
-        end
-    end
-    f.go:SetLabel("New party dive")
-    f.go:SetShown(true)
+    only(f, "head", "cancel", "finish")
+    f.head.text:SetText(party.why or ("FINAL DEPTHS    ·    "..party.rounds.." questions"))
+    f.share:SetShown(not party.why and not party.spectator and IsInGuild and IsInGuild() or false)
+    f.cancel:SetLabel("Done")
+    f.go:ClearAllPoints()
+    f.go:SetPoint("BOTTOM",0,18)
     f.go:SetEnabled(true)
     f.go:SetAlpha(1)
-    f.go.tip, f.go.tipBody = nil, nil
-    f.cancel:SetLabel("Done")
-    if win:IsVisible() then loop:Start() end
+    f.go:SetLabel("Rematch")
+    f.go:SetShown(not party.spectator and not party.why and Games.Same(party.host,me()) or false)
+    finalResults(f)
 end
 
 function KR.Show()
@@ -1995,9 +2775,8 @@ function KR.RemindOn() return FojjiCoreDB and FojjiCoreDB.krillionRemind == true
 local function drawTile(t)
     if t.krillArt then return end
     local icon = t:CreateTexture(nil, "ARTWORK")
-    icon:SetTexture("Interface\\Icons\\INV_Misc_Fish_02")
-    icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-    icon:SetSize(28, 28)
+    icon:SetTexture(MEDIA .. "dive-krill")
+    icon:SetSize(33, 33)
     icon:SetPoint("CENTER")
     t.krillArt = true
 end
@@ -2014,15 +2793,15 @@ Games.Register({
     status = function()
         if not FojjiCoreDB then return nil end
         local s = store()
-        return { stat = s.stats.best > 0 and ("Deepest " .. commas(s.stats.best)) or nil, badge = s.done and "done" or "new" }
+        return { stat = s.stats.bestRate and ("Best " .. percentText(s.stats.bestRate)) or s.stats.best > 0 and ("Deepest " .. commas(s.stats.best)) or nil, badge = s.done and "done" or "new" }
     end,
 })
 -- the same game's party mode, listed with the party games
 Games.Register({
-    key = "krillion-party", name = "Krillion Party Dive", category = "party", order = 30, players = "2-6",
-    desc = "Five questions with your group, all at once.",
+    key = "krillion-party", name = "Krillion Party Dive", category = "party", order = 30, players = "2-10",
+    desc = "Race your friends. Unique answers earn extra depth.",
     slash = { "partydive", "krillionparty" },
-    draw = drawTile, cover = "cover-krillion", theme = "krillion",
+    draw = drawTile, cover = "cover-krillion-party", theme = "krillion",
     open = function() KR.Party() end,
     isOpen = function() return win ~= nil and win:IsShown() and win.party:IsShown() end,
     status = function()

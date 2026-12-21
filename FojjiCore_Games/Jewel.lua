@@ -12,17 +12,17 @@ local N, CELL = 8, 46
 local function cellXY(c, r) return (c - 0.5) * CELL, (r - 0.5) * CELL end
 local MOVES = 25
 local STARS = { 8000, 13000, 18000 }
-local ICON = "Interface\\Icons\\"
+local ART = Games.Media .. "jewel-"
 local GEMS = {
-    { ICON .. "INV_Misc_Gem_Ruby_01", { 1, 0.3, 0.3 } },
-    { ICON .. "INV_Misc_Gem_Sapphire_02", { 0.35, 0.6, 1 } },
-    { ICON .. "INV_Misc_Gem_Emerald_02", { 0.35, 0.95, 0.45 } },
-    { ICON .. "INV_Misc_Gem_Topaz_02", { 1, 0.7, 0.2 } },
-    { ICON .. "INV_Misc_Gem_Amethyst_01", { 0.75, 0.45, 1 } },
-    { ICON .. "INV_Misc_Gem_Diamond_01", { 0.9, 0.95, 1 } },
+    { ART .. "gem1", { 1, 0.3, 0.3 } },
+    { ART .. "gem2", { 0.35, 0.6, 1 } },
+    { ART .. "gem3", { 0.35, 0.95, 0.45 } },
+    { ART .. "gem4", { 1, 0.7, 0.2 } },
+    { ART .. "gem5", { 0.75, 0.45, 1 } },
+    { ART .. "gem6", { 0.9, 0.95, 1 } },
 }
-local META_ICON = ICON .. "INV_Misc_Gem_Variety_01"
-local CORNER_ICON = ICON .. "INV_Misc_Gem_Diamond_02"
+local META_ICON = ART .. "gem-meta"
+local CORNER_ICON = ART .. "gem4"
 local BLANK = "Interface\\Buttons\\WHITE8X8"
 local TEX = "Interface\\AddOns\\FojjiCore\\textures\\UI\\"
 local floor, abs, max, min = math.floor, math.abs, math.max, math.min
@@ -341,15 +341,12 @@ local function loopAlpha(region, from, to, secs)
     return g
 end
 local function playIf(g, on)
-    if on then
+    if on and Games.Motion() then
         if not g:IsPlaying() then g:Play() end
     elseif g:IsPlaying() then
         g:Stop()
     end
 end
--- the client's icons have a square frame; this trims it off
-local function trim(t) t:SetTexCoord(0.08, 0.92, 0.08, 0.92) end
-
 local function look(g)
     local f = g.frame
     if not f then return end
@@ -357,17 +354,17 @@ local function look(g)
     local tex = sp == "meta" and META_ICON or GEMS[g.k][1]
     if f.tex ~= tex then
         f.tex = tex
-        f.icon:SetTexture(tex)
-        f.flash:SetTexture(tex)
+        f.icon:SetTexture(tex,nil,nil,"TRILINEAR")
+        f.flash:SetTexture(tex,nil,nil,"TRILINEAR")
     end
-    local col = g.k > 0 and GEMS[g.k][2] or WHITE
+    local col = sp ~= "meta" and g.k > 0 and GEMS[g.k][2] or WHITE
     f.bandH:SetShown(sp == "row")
     f.bandV:SetShown(sp == "col")
     local ringed = sp == "bomb" or sp == "meta"
     f.ring:SetShown(ringed)
     f.ring:SetVertexColor(col[1], col[2], col[3], 0.95)
     f.glow:SetShown(sp ~= nil)
-    f.glow:SetVertexColor(col[1], col[2], col[3], 1)
+    f.glow:SetVertexColor(col[1], col[2], col[3], .75)
     playIf(f.glowPulse, sp ~= nil)
     playIf(f.bandPulseH, sp == "row")
     playIf(f.bandPulseV, sp == "col")
@@ -382,8 +379,8 @@ local function sizeGem(f, s, squash)
     f.shade:SetSize(w * 0.95, h * 0.95)
     f.ring:SetSize((CELL + 2) * s, (CELL + 2) * s)
     f.glow:SetSize((CELL + 14) * s, (CELL + 14) * s)
-    f.bandH:SetSize(w, 6 * s)
-    f.bandV:SetSize(6 * s, h)
+    f.bandH:SetSize(w, h)
+    f.bandV:SetSize(w, h)
 end
 
 local function frameFor(g)
@@ -392,7 +389,7 @@ local function frameFor(g)
         f = CreateFrame("Frame", nil, win.board)
         f:SetSize(CELL, CELL)
         f.glow = f:CreateTexture(nil, "BACKGROUND")
-        f.glow:SetTexture(TEX .. "ui-disc")
+        f.glow:SetTexture(TEX .. "glow-soft")
         f.glow:SetPoint("CENTER")
         f.glow:SetBlendMode("ADD")
         -- a soft drop shadow so the gems sit in their sockets
@@ -402,21 +399,20 @@ local function frameFor(g)
         f.shade:SetPoint("CENTER", 2, -3)
         f.icon = f:CreateTexture(nil, "ARTWORK")
         f.icon:SetPoint("CENTER")
-        trim(f.icon)
         f.flash = f:CreateTexture(nil, "ARTWORK", nil, 2)
         f.flash:SetPoint("CENTER")
-        trim(f.flash)
         f.flash:SetBlendMode("ADD")
         f.bandH = f:CreateTexture(nil, "OVERLAY")
         f.bandH:SetPoint("CENTER")
-        f.bandH:SetTexture(BLANK)
+        f.bandH:SetTexture(ART .. "band",nil,nil,"TRILINEAR")
         f.bandH:SetBlendMode("ADD")
         f.bandV = f:CreateTexture(nil, "OVERLAY")
         f.bandV:SetPoint("CENTER")
-        f.bandV:SetTexture(BLANK)
+        f.bandV:SetTexture(ART .. "band",nil,nil,"TRILINEAR")
+        f.bandV:SetRotation(math.pi/2)
         f.bandV:SetBlendMode("ADD")
         f.ring = f:CreateTexture(nil, "OVERLAY", nil, 1)
-        f.ring:SetTexture(TEX .. "ui-ring")
+        f.ring:SetTexture(ART .. "volatile",nil,nil,"TRILINEAR")
         f.ring:SetPoint("CENTER")
         f.ring:SetBlendMode("ADD")
         f.glowPulse = loopAlpha(f.glow, 0.5, 0.11, 0.63)
@@ -502,7 +498,7 @@ local function stepPopups(dt)
             local a = f.age + dt
             f.age = a
             f:ClearAllPoints()
-            f:SetPoint("CENTER", win.board, "TOPLEFT", f.x, -(f.y - a * 30))
+            f:SetPoint("CENTER", win.board, "TOPLEFT", f.x, -(f.y - (Games.Motion() and a * 30 or 0)))
             f:SetAlpha(max(0, 1 - a / 0.9))
             if a >= 0.9 then f.on = nil f:Hide() end
         end
@@ -538,6 +534,10 @@ local function place(t, x, y)
     t:SetPoint("CENTER", win.board, "TOPLEFT", x, -y)
 end
 function JC.Burst(gone, fx, chain, made)
+    if not Games.Motion() then
+        snd(#fx > 0 and "blast" or made and "special" or "match" .. min(6, chain))
+        return
+    end
     -- seven sparks a gem, two of them big and white; fewer each when a lot goes at once
     local per = #gone > 14 and 4 or 7
     for i = 1, #gone do
@@ -579,13 +579,14 @@ function JC.Burst(gone, fx, chain, made)
         big = true
     end
     if big then
-        win.shake = 0.28
+        if Games.Motion() then win.shake = 0.19 end
         snd("blast")
     elseif made then
         snd("special")
+    else
+        snd("match" .. min(6, chain))
     end
-    snd("match" .. min(6, chain))
-    if chain >= 4 then win.flashAge = 0 end
+    if chain >= 4 and Games.Motion() then win.flashAge = 0 end
     local w = WORDS[min(6, chain)]
     if w then
         win.word:SetText(w[1])
@@ -695,6 +696,7 @@ local function paintHud()
         if g.score > (win.target or 0) and not g.fresh then hud:Pop("score") end
         win.target = g.score
     end
+    if not Games.Motion() then win.shown = g.score end
     if win.shown == g.score then hud:Set("score", commas(g.score)) end
     -- five moves or fewer: the count turns amber and pulses
     local low = g.moves <= 5 and not g.over
@@ -703,7 +705,14 @@ local function paintHud()
     if low and win.movesWas ~= g.moves and not g.fresh then hud:Pop("moves") end
     win.movesWas = g.moves
     local s = store()
+    win.sub:SetWidth(g.daily and BOARD - 22 or BOARD - 114)
     local sub = g.daily and ("Daily puzzle #%d  ·  today's best %s"):format(Games.Number(s.day), commas(s.best or 0)) or ("Free play  ·  your best %s"):format(commas(s.bestFree or 0))
+    if not g.over and g.score > 0 then
+        local nextStar = STARS[starsFor(g.score) + 1]
+        local goal = nextStar and (commas(nextStar - g.score) .. " to next star") or "All 3 stars"
+        sub = (g.daily and ("Daily #" .. Games.Number(s.day)) or "Free play") .. "  ·  " .. goal
+        if (g.longest or 0) >= 2 then sub = sub .. "  ·  Best x" .. g.longest end
+    end
     if win.subText ~= sub then win.subText = sub win.sub:SetText(sub) end
     local frac = min(1, g.score / STARS[3])
     win.barFill:SetWidth(max(1, win.barW * frac))
@@ -712,7 +721,11 @@ local function paintHud()
         st:SetVertexColor(on and 1 or 0.3, on and 0.82 or 0.3, on and 0.2 or 0.33)
         if on and (g.lit or 0) < i then
             g.lit = i
-            if not g.fresh then Games.Pop(st, 1.8, 0.4) snd("special") end
+            if not g.fresh then
+                Games.Pop(st, 1.26, .25)
+                Games.Glint(st, "gold", 40, true)
+                if JC.SoundsOn() then sound.Play("arc-glass") end
+            end
         end
     end
     g.fresh = nil
@@ -734,7 +747,7 @@ local function select(c, r)
     local g = game
     g.selBox = g.selBox or {}
     g.selBox[1], g.selBox[2] = c, r
-    g.sel = g.selBox
+    g.sel, g.selAge = g.selBox, 0
     local x, y = cellXY(c, r)
     win.sel:ClearAllPoints()
     win.sel:SetPoint("CENTER", win.board, "TOPLEFT", x, -y)
@@ -750,17 +763,23 @@ local function clearHint()
         local gem = at(g.hint[i], g.hint[i + 1])
         if gem and gem.x then placeFrame(gem) end
     end
-    g.hint = nil
+    g.hint, g.hintAge = nil, nil
+    win.haloA:Hide()
+    win.haloB:Hide()
 end
 local function showHint()
     local g = game
-    if not g or g.over or g.state ~= "idle" or g.hint or g.press then return end
+    if not g or g.over or g.state ~= "idle" or g.hint or g.press or win.mode == "board" or not win:IsVisible() then return end
     local c1, r1, c2, r2 = findMove()
     if not c1 then return end
     g.hintBox = g.hintBox or {}
     local h = g.hintBox
     h[1], h[2], h[3], h[4] = c1, r1, c2, r2
-    g.hint = h
+    g.hint, g.hintAge = h, 0
+    place(win.haloA, cellXY(c1,r1))
+    place(win.haloB, cellXY(c2,r2))
+    win.haloA:Show()
+    win.haloB:Show()
     wake()
 end
 -- six quiet seconds, then two gems lean toward each other; asking twice does not start it again
@@ -878,7 +897,8 @@ local function useMode(mode)
     game = keep
     win.shown, win.target = game.score, game.score
     win.hud:Set("score", commas(game.score))
-    if game.state == "clearing" then game.state = "falling" end
+    -- Releasing a tab removes its dying sprites. Leave the clearing state
+    -- intact so the next step still refills the holes and resolves cascades.
     if game.over then showCard(game) else win.result:Close() end
     game.fresh = true
     paintHud()
@@ -914,6 +934,9 @@ local function endGame()
         card.lines = { "Next puzzle in " .. nextIn() }
         card.buttons = { { "Leaderboard", toBoard }, { "Free play", toFree } }
     end
+    if (g.longest or 0) >= 2 then
+        card.lines[#card.lines+1] = "Best chain x" .. g.longest
+    end
     g.card = card
     showCard(g)
     snd("end")
@@ -930,8 +953,10 @@ local function resolve(swapped, metaKind, forced)
     if forced then for gem, p in pairs(forced) do doomed[gem] = p end end
     local more, gone = blast(doomed, metaKind)
     g.chain = g.chain + 1
+    g.longest = max(g.longest or 0, g.chain)
     local total = ((points or 0) + more) * g.chain
     g.score = g.score + total
+    if g.daily and g.day == today() then store().dailyScore = g.score end
     local sx, sy, n = 0, 0, 0
     for _, e in ipairs(gone) do
         local x, y = cellXY(e[2], e[3])
@@ -1011,10 +1036,9 @@ end
 -- is still and every effect has finished, the loop switches itself off until the next click.
 local function step(dt)
     local g = game
-    if not g then if loop then loop:Stop() end return end
+    if not g or win.mode == "board" or not win:IsVisible() then if loop then loop:Stop() end return end
+    local motion = Games.Motion()
     local busy, moving = false, false
-    local clock = (win.clock or 0) + dt
-    win.clock = clock
     local grid = g.grid
     for c = 1, N do
         local col = grid[c]
@@ -1024,7 +1048,15 @@ local function step(dt)
                 local f = gem.frame
                 if not f then f = frameFor(gem) placeFrame(gem) end
                 local moved = false
-                if gem.delay and gem.delay > 0 then
+                if not motion then
+                    if gem.tw or gem.x ~= gem.tx or gem.y ~= gem.ty or gem.cut or gem.glint or gem.squash then
+                        gem.x, gem.y, gem.tw, gem.delay, gem.vy = gem.tx, gem.ty, nil, nil, 0
+                        gem.cut, gem.glint, gem.squash = nil, nil, nil
+                        f.flash:SetAlpha(0)
+                        sizeGem(f, 1)
+                        moved = true
+                    end
+                elseif gem.delay and gem.delay > 0 then
                     gem.delay = gem.delay - dt
                 elseif gem.tw then
                     local tw = gem.tw
@@ -1079,7 +1111,7 @@ local function step(dt)
     for i = #dying, 1, -1 do
         busy = true
         local gem = dying[i]
-        gem.die = gem.die + dt
+        gem.die = motion and (gem.die + dt) or 0.28
         local f = gem.frame
         local t = gem.die
         if f and gem.mergeTo then
@@ -1143,16 +1175,18 @@ local function step(dt)
     end
     if not g.over then
         -- the picked gem swells and shrinks a little while it waits
-        if g.sel then
+        if g.sel and motion and g.selAge < 1.2 then
+            g.selAge = g.selAge + dt
             busy = true
             local gem = at(g.sel[1], g.sel[2])
-            if gem and gem.frame and not gem.squash and not gem.cut then sizeGem(gem.frame, 1.06 + 0.05 * sin(clock * 8)) end
+            if gem and gem.frame and not gem.squash and not gem.cut then sizeGem(gem.frame, 1 + max(0, 1 - g.selAge/1.2) * (0.08 + 0.07 * sin(g.selAge * 10))) end
         end
         local h = g.hint
-        if h then
+        if h and motion and g.hintAge < 1.8 then
+            g.hintAge = g.hintAge + dt
             busy = true
             local a, b = at(h[1], h[2]), at(h[3], h[4])
-            local k = max(0, sin(clock * 7)) * 4
+            local k = g.hintAge < 1.8 and max(0, sin(g.hintAge * 7)) * 4 or 0
             local dx, dy = (h[3] - h[1]) * k, (h[4] - h[2]) * k
             if a and a.frame then a.frame:ClearAllPoints() a.frame:SetPoint("CENTER", win.board, "TOPLEFT", a.x + dx, -(a.y + dy)) end
             if b and b.frame then b.frame:ClearAllPoints() b.frame:SetPoint("CENTER", win.board, "TOPLEFT", b.x - dx, -(b.y - dy)) end
@@ -1365,16 +1399,15 @@ local function legendIcon(parent, i)
     gem:SetPoint("CENTER")
     gem:SetSize(22, 22)
     gem:SetTexture(i == 1 and GEMS[2][1] or i == 2 and GEMS[1][1] or META_ICON)
-    trim(gem)
     local over = b:CreateTexture(nil, "OVERLAY")
     over:SetPoint("CENTER")
     over:SetBlendMode("ADD")
     if i == 1 then
-        over:SetTexture(BLANK)
+        over:SetTexture(ART .. "band",nil,nil,"TRILINEAR")
         over:SetVertexColor(1, 1, 1, 0.8)
-        over:SetSize(22, 3)
+        over:SetSize(24, 24)
     else
-        over:SetTexture(TEX .. "ui-ring")
+        over:SetTexture(ART .. "volatile",nil,nil,"TRILINEAR")
         over:SetSize(27, 27)
         over:SetVertexColor(col[1], col[2], col[3], 0.95)
     end
@@ -1447,8 +1480,8 @@ local function build()
         local t = bd:CreateTexture(nil, "BACKGROUND", nil, 1)
         t:SetSize(CELL, CELL)
         t:SetPoint("TOPLEFT", (c - 1) * CELL, -(r - 1) * CELL)
-        t:SetTexture(TEX .. "jewel-cell")
-        if (c + r) % 2 == 0 then t:SetVertexColor(0.78, 0.62, 1.0, 0.9) else t:SetVertexColor(0.55, 0.42, 0.78, 0.7) end
+        t:SetTexture(ART .. "socket",nil,nil,"TRILINEAR")
+        if (c + r) % 2 == 0 then t:SetVertexColor(.53, .49, .67, 1) else t:SetVertexColor(.38, .35, .51, 1) end
     end end
     -- a soft glow around the board and a gem on each corner
     local halo = play:CreateTexture(nil, "BACKGROUND", nil, 4)
@@ -1460,7 +1493,6 @@ local function build()
     for _, corner in ipairs({ "TOPLEFT", "TOPRIGHT", "BOTTOMLEFT", "BOTTOMRIGHT" }) do
         local g = play:CreateTexture(nil, "OVERLAY", nil, 6)
         g:SetTexture(CORNER_ICON)
-        g:SetTexCoord(0.1, 0.9, 0.1, 0.9)
         g:SetSize(14, 14)
         g:SetPoint("CENTER", bd, corner, 0, 0)
     end
@@ -1491,6 +1523,18 @@ local function build()
     if f.word.SetShadowOffset then f.word:SetShadowOffset(2, -2) f.word:SetShadowColor(0, 0, 0, 1) end
     f.wordBox:Hide()
 
+    -- Keep suggested swaps easy to see after two short nudges. These
+    -- rings remain still, including when motion is reduced.
+    local function hintRing()
+        local tex = f.fx:CreateTexture(nil, "OVERLAY")
+        tex:SetTexture(TEX .. "ui-ring", nil, nil, "TRILINEAR")
+        tex:SetSize(CELL-3, CELL-3)
+        tex:SetVertexColor(.34, .97, 1, .94)
+        tex:SetBlendMode("ADD")
+        tex:Hide()
+        return tex
+    end
+    f.haloA, f.haloB = hintRing(), hintRing()
     -- the picked gem: a glowing gold socket that breathes
     f.sel = CreateFrame("Frame", nil, bd)
     f.sel:SetSize(CELL, CELL)
@@ -1501,14 +1545,14 @@ local function build()
     selGlow:SetVertexColor(1, 0.85, 0.40, 1)
     selGlow:SetBlendMode("ADD")
     local selRing = f.sel:CreateTexture(nil, "OVERLAY")
-    selRing:SetTexture(TEX .. "ui-ring")
+    selRing:SetTexture(ART .. "selring",nil,nil,"TRILINEAR")
     selRing:SetPoint("CENTER")
     selRing:SetSize(CELL + 10, CELL + 10)
     selRing:SetVertexColor(1, 0.85, 0.40, 1)
     selRing:SetBlendMode("ADD")
     local breathe = loopAlpha(selGlow, 1, 0.55, 0.5)
     local breathe2 = loopAlpha(selRing, 0.9, 0.5, 0.5)
-    f.sel:SetScript("OnShow", function() breathe:Play() breathe2:Play() end)
+    f.sel:SetScript("OnShow", function() if Games.Motion() then breathe:Play() breathe2:Play() end end)
     f.sel:SetScript("OnHide", function() breathe:Stop() breathe2:Stop() end)
     f.sel:Hide()
 
@@ -1559,11 +1603,15 @@ local function build()
     restart:SetPoint("BOTTOMRIGHT", -6, 5)
 
     loop = Games.Loop(f, step)
-    f:HookScript("OnShow", function()
+    local function resumeBoard()
+        if f.mode == "board" or not f:IsVisible() then return end
         wake()
-        if not f.twinkleTicker then f.twinkleTicker = C_Timer.NewTicker(GLINT_EVERY, twinkle) end
-    end)
+        if not f.twinkleTicker and Games.Motion() then f.twinkleTicker = C_Timer.NewTicker(GLINT_EVERY, twinkle) end
+    end
+    f.resumeBoard = resumeBoard
+    f:HookScript("OnShow", resumeBoard)
     f:HookScript("OnHide", function()
+        loop:Stop()
         if f.twinkleTicker then f.twinkleTicker:Cancel() f.twinkleTicker = nil end
         if game then calm() end
     end)
@@ -1575,9 +1623,12 @@ local function build()
         board:SetShown(k == "board")
         if k == "board" then
             if game then calm() end
+            loop:Stop()
+            if f.twinkleTicker then f.twinkleTicker:Cancel() f.twinkleTicker = nil end
             refreshBoard()
         else
             useMode(k)
+            resumeBoard()
         end
     end)
     f.tabs.first:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -38)
@@ -1604,8 +1655,7 @@ function JC.Open(mode)
         win:Show()
     elseif fresh then
         -- a new window is already on screen: start what Show would have started
-        wake()
-        if not win.twinkleTicker then win.twinkleTicker = C_Timer.NewTicker(GLINT_EVERY, twinkle) end
+        win.resumeBoard()
     end
     if win.Raise then win:Raise() end
 end
@@ -1619,7 +1669,6 @@ local function tile(t, gemIndex)
     t.jewelArt = true
     local icon = t:CreateTexture(nil, "ARTWORK")
     icon:SetTexture(GEMS[gemIndex][1])
-    icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
     icon:SetSize(32, 32)
     icon:SetPoint("CENTER")
 end

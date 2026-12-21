@@ -1864,7 +1864,7 @@ local function buildBrowse(view, kit)
                 if k.rep then subBits[#subBits + 1] = "at " .. (k.rep:match("^%a+") or k.rep) end
                 if k.cost then subBits[#subBits + 1] = k.cost end
                 local right = (k.kind == "vendor" and k.price) and money(k.price)
-                    or (k.kind == "drop" and k.chance) and (DIM .. (k.chance >= 1 and ("%.0f%%"):format(k.chance) or ("%.2g%%"):format(k.chance)) .. "|r") or ""
+                    or (k.kind == "drop" and k.chance) and (DIM .. (k.chance >= 10 and ("%.0f%%"):format(k.chance) or ("%.2g%%"):format(k.chance)) .. "|r") or ""
                 local line = det:Line(nil, "|cffffffff" .. (k.name or "?") .. "|r", right, { spot = who[i] or nil, pinSpace = true,
                     sub = DIM .. table.concat(subBits, " · ") .. "|r", band = false, h = 42, wrap = true })
                 if n == 1 and k.kind == "vendor" and line.edge then line.edge:Show() end

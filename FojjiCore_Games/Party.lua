@@ -31,7 +31,7 @@ end
 
 local function reset(L)
     L.sid, L.host, L.players, L.started, L.invited, L.hostNear = nil, nil, nil, nil, nil, nil
-    L.remote, L.viaRelay = nil, nil
+    L.remote, L.viaRelay, L.hello, L.pendingRoll, L.fast = nil, nil, nil, nil, nil
 end
 
 function Party.Make(kind, label, cb)
@@ -53,7 +53,11 @@ function Party.Make(kind, label, cb)
             if k ~= key(me()) and (self.viaRelay or remote[k]) then FDJ.Comm.Send(kind .. "G", text, "WHISPER", p, bulk) end
         end
     end
-    function L:Send(sub, ...) out(self, false, sub, ...) end
+    function L:Send(sub, ...)
+        -- A guild lobby can have nine separate whisper destinations. Keep the ordered
+        -- sequence on the rate-limited bulk lane, including its final roster and start.
+        out(self, self.fast or false, sub, ...)
+    end
     -- the same, on the lane kept for bulk data
     function L:SendBulk(sub, ...) out(self, true, sub, ...) end
     -- how many messages one Send costs: one for the group, and one for each player outside it
@@ -127,11 +131,25 @@ function Party.Make(kind, label, cb)
     end
     local function changed() if L.cb.onLobby then pcall(L.cb.onLobby, L) end end
 
+    function L:RefreshRoster()
+        if self.pendingRoll then return end
+        local sid = self.sid
+        self.pendingRoll = sid
+        C_Timer.After(self.cb.rosterDelay or 0.65, function()
+            if self.pendingRoll ~= sid or self.sid ~= sid then return end
+            self.pendingRoll = nil
+            if self:IsHost() and not self.started then
+                out(self, self:Reach() > 1, "P", self:Roll())
+            end
+        end)
+    end
+
     -- alone is fine too when the game invites by name
     function L:Host(alone)
         if not FDJ.GroupChannel() and not alone then return false end
         self.sid, self.host, self.players, self.started, self.invited = newSid(), Games.Wire(me()), { Games.Wire(me()) }, false, nil
         self.remote, self.viaRelay, self.hostNear = {}, nil, nil
+        self.hello, self.fast, self.pendingRoll = {}, nil, nil
         if FDJ.GroupChannel() then self:Send("O") end
         changed()
         return true
@@ -140,13 +158,17 @@ function Party.Make(kind, label, cb)
         self.sid, self.host, self.players, self.started = sid, host, { host, Games.Wire(me()) }, false
         self.viaRelay, self.remote = viaRelay and true or nil, {}
         self.hostNear = Games.Near(host) or Games.Near(Games.Name(host))
-        self:Send("J")
+        self.hello, self.fast, self.pendingRoll = {}, nil, nil
+        if self.cb.hello then self:Send("J", self.cb.hello) else self:Send("J") end
         changed()
     end
     function L:Start()
         if not self:IsHost() or self.started then return end
+        if self.cb.canStart and not self.cb.canStart(self) then return end
+        self.fast = self.cb.fastRelay and self:Reach() > 1
         self.started = true
-        self:Send("S", self:Roll())
+        -- S includes the full roster even if the host skipped the final P.
+        out(self, self:Reach() > 1, "S", self:Roll())
         if self.cb.onStart then pcall(self.cb.onStart, self) end
     end
     function L:Leave(quiet)
@@ -223,7 +245,7 @@ function Party.JoinLatest()
     return true
 end
 
-FDJ:On("FDJ_COMM", function(kind, payload, who, channel)
+FDJ:On("FDJ_COMM", function(kind, payload, who, channel, bulk)
     local L = lobbies[kind]
     -- a whisper under the "G" kind is a message meant for everyone in the game
     local relay = not L and channel == "WHISPER" and relayed[kind]
@@ -279,15 +301,26 @@ FDJ:On("FDJ_COMM", function(kind, payload, who, channel)
     -- a lobby we were offered closed or started without us
     if (sub == "Z" or sub == "S") and sid ~= L.sid then dropOffer(L, sid) end
     if sid ~= L.sid then return end
-    if sub == "J" and L:IsHost() and not L.started then
+    if sub == "F" and relay and L.cb.hello and not L.started and Games.Same(who, L.host) then
+        reset(L)
+        if L.cb.onClosed then pcall(L.cb.onClosed, L, rest == "busy" and "That game has started." or "That lobby is full.") end
+        if L.cb.onLobby then pcall(L.cb.onLobby, L) end
+    elseif sub == "J" and L:IsHost() then
         local k = key(who)
-        if not k or L:Has(who) or #L.players >= 10 then return end
+        if not k or L:Has(who) then return end
+        if L.started or #L.players >= 10 then
+            if L.cb.hello and rest == tostring(L.cb.hello) then
+                FDJ.Comm.Send(L.kind .. "G", "F~" .. sid .. (L.started and "~busy" or "~full"), "WHISPER", who, true)
+            end
+            return
+        end
+        L.hello[k] = tonumber(rest)
         L.players[#L.players + 1] = Games.Wire(who)
         if L.invited then L.invited[k] = nil end
         if relay then L.remote[k] = true end
-        L:Send("P", L:Roll())
+        L:RefreshRoster()
         if L.cb.onLobby then pcall(L.cb.onLobby, L) end
-    elseif sub == "P" and not L:IsHost() and Games.Same(who, L.host) then
+    elseif sub == "P" and not L.started and not L:IsHost() and Games.Same(who, L.host) then
         local list, remote = {}, {}
         for n in rest:gmatch("[^,]+") do
             local far, name = n:match("^(!?)(.+)$")
@@ -296,10 +329,12 @@ FDJ:On("FDJ_COMM", function(kind, payload, who, channel)
         end
         L.players, L.remote = list, remote
         if L.cb.onLobby then pcall(L.cb.onLobby, L) end
-    elseif sub == "L" then
+    elseif sub == "L" and L:Has(who) then
         for i = #(L.players or {}), 1, -1 do if Games.Same(L.players[i], who) then table.remove(L.players, i) end end
         local k = key(who)
         if k and L.remote then L.remote[k] = nil end
+        if k and L.hello then L.hello[k] = nil end
+        if not L.started and L:IsHost() then L:RefreshRoster() end
         if L.cb.onLeft then pcall(L.cb.onLeft, L, who) end
         if L.cb.onLobby then pcall(L.cb.onLobby, L) end
     elseif sub == "Z" and Games.Same(who, L.host) then
@@ -307,6 +342,9 @@ FDJ:On("FDJ_COMM", function(kind, payload, who, channel)
         if L.cb.onClosed then pcall(L.cb.onClosed, L, "The host ended the game.") end
         if L.cb.onLobby then pcall(L.cb.onLobby, L) end
     elseif sub == "S" and Games.Same(who, L.host) and not L.started then
+        -- Match the host's start lane. On an older host the ordinary start message
+        -- can still be queued for other seats when a fast guest would answer.
+        L.fast = L.cb.fastRelay and bulk or false
         local list, remote = {}, {}
         for n in rest:gmatch("[^,]+") do
             local far, name = n:match("^(!?)(.+)$")

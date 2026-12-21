@@ -1,9 +1,9 @@
 ## Interface: 16001
 ## AllowLoadGameType: camelot
 ## Title: |cff66b3ffFojji|r|cffff4444Core|r: Games
-## Notes: A games menu with arcade, multiplayer, classic and daily games: Chess, Deathroll, the Daily Word, Jewelcrafter, Starfall, Siegebreaker, Darkmoon Solitaire, Goblin Minefield, Krillion and more, with other FojjiCore players.
+## Notes: A games menu with arcade, multiplayer, classic and daily games: Chess, Deathroll, Ember Pool, Starglass, the Daily Word, Jewelcrafter, Starfall, Siegebreaker, Darkmoon Solitaire, Goblin Minefield, Krillion and more, with other FojjiCore players.
 ## Author: Fojji
-## Version: 4.1.25
+## Version: 4.1.28
 ## X-Curse-Project-ID: 899951
 ## Dependencies: FojjiCore
 ## OptionalDeps: FojjiCore_DungeonJournal
@@ -18,6 +18,7 @@ Base\Kit.lua
 Base\Comm.lua
 Games.lua
 GamesUI.lua
+Polish.lua
 Duel.lua
 Scores.lua
 Party.lua
@@ -59,8 +60,17 @@ Wordforge.lua
 WordforgeUI.lua
 SkillCheckRounds.lua
 SkillCheckMore.lua
+SkillCheckExtras.lua
 SkillCheck.lua
 SketchWords.lua
 SketchCanvas.lua
 Sketch.lua
+EmberPoolSim.lua
+EmberPool.lua
+StarglassLogic.lua
+StarglassState.lua
+DailyRanks.lua
+Starglass.lua
+IceLevels.lua
+Icebound.lua
 Hub.lua
