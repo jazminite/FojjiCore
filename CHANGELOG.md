@@ -1,5 +1,6 @@
 # Changelog
 ## Versions
+## 4.1.29
 **Characters**
 - New Characters tab under Trackers, accessible via /fc alts
 - Track rested XP, time until fully rested, gold, location and profession cooldowns across your characters
