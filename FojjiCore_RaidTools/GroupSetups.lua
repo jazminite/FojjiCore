@@ -89,6 +89,25 @@ function GS:Token(t)
     return "name", t
 end
 
+-- Deleting a setup leaves gaps. Never give an unnamed import a title already in use.
+local function fillSetupNames(setups, defaultName)
+    local list, used = db().list, {}
+    for _, setup in ipairs(list) do if setup.name then used[setup.name] = true end end
+    for _, setup in ipairs(setups) do if setup.name then used[setup.name] = true end end
+    local i, n = #list, 0
+    for _, setup in ipairs(setups) do
+        if not setup.name then
+            if defaultName and defaultName ~= "" then
+                n = n + 1
+                setup.name = defaultName .. (n > 1 and (" " .. n) or "")
+            else
+                repeat i = i + 1 until not used["Setup " .. i]
+                setup.name = "Setup " .. i
+            end
+        end
+    end
+end
+
 function GS:Parse(text, defaultName)
     text = (text or ""):gsub("\r", ""):gsub("[\n;|]", ",")
     local out, warn = {}, {}
@@ -107,20 +126,22 @@ function GS:Parse(text, defaultName)
             local num, rest = t:match("^[Gg]?(%d+)%s*[%-%.:%)]%s*(.*)$")
             if num then
                 num = tonumber(num)
-                if num >= 1 and num <= 8 then g = num else warn[#warn + 1] = "group " .. num .. " ignored (1-8 only)" end
+                if num >= 1 and num <= 8 then
+                    g = num
+                else
+                    g = nil
+                    warn[#warn + 1] = "Group " .. num .. " skipped. Use groups 1 to 8."
+                end
                 t = trim(rest)
             end
-            if t ~= "" then
+            if g and t ~= "" then
                 local grp = cur.groups[g]
                 if #grp < 5 then grp[#grp + 1] = t
                 else warn[#warn + 1] = t .. " skipped (group " .. g .. " already has 5)" end
             end
         end
     end
-    local n = 0
-    for i, s in ipairs(out) do
-        if not s.name then n = n + 1; s.name = (defaultName and defaultName ~= "" and defaultName .. (n > 1 and (" " .. n) or "")) or ("Setup " .. (#db().list + i)) end
-    end
+    fillSetupNames(out, defaultName)
     return out, warn
 end
 
@@ -136,19 +157,26 @@ end
 
 function GS:Import(text, name)
     local setups, warn = self:Parse(text, name)
-    local added = 0
+    local list, added, last = db().list, 0
     for _, s in ipairs(setups) do
         if self:Count(s) > 0 then
-            local list, done = db().list, false
-            for i, old in ipairs(list) do if old.name == s.name then list[i] = s; done = true break end end
-            if not done then list[#list + 1] = s end
+            last = #list + 1
+            for i, old in ipairs(list) do
+                if old.name == s.name then last = i break end
+            end
+            list[last] = s
             added = added + 1
         end
     end
     for _, w in ipairs(warn) do say("|cffffaa00" .. w .. "|r") end
-    if added > 0 then say(("Imported %d group setup%s."):format(added, added == 1 and "" or "s"))
-    else say("Nothing to import - expected 1-Name,Name,2-Name,...") end
-    changed()
+    if last then
+        -- Imports also replace named setups. Select the actual row before notifying either view.
+        if self.popup then self.popup.sel = last end
+        self:LoadDraft(last)
+        say(("Imported %d group setup%s."):format(added, added == 1 and "" or "s"))
+    else
+        say("No groups found. Paste a setup such as 1-Fojji Riya,2-Mage.")
+    end
     return added
 end
 
@@ -188,15 +216,75 @@ function GS:ImportRoster(text, title)
     return #pairs_
 end
 
-function GS:Delete(i) table.remove(db().list, i); changed() end
-function GS:Rename(i, name) local s = db().list[i]; if s and name and trim(name) ~= "" then s.name = trim(name); changed() end end
+function GS:Delete(i)
+    local list, draft = self:List(), self.draft
+    if not list[i] then return end
+    table.remove(list, i)
+    if self.popup and self.popup.sel > i then self.popup.sel = self.popup.sel - 1 end
+    if draft and draft.src then
+        if draft.src == i then return self:LoadDraft(nil) end
+        if draft.src > i then draft.src = draft.src - 1 end
+    end
+    changed()
+end
+
+local function confirmDelete(i)
+    local setup = GS:Get(i)
+    if not setup then return end
+    local name = setup.name
+    K.AskBox("Delete setup", ('Delete the saved setup "%s"?'):format(name or ("Setup " .. i)), "Delete", function()
+        -- The dialog can stay open while the list changes.
+        if GS:Get(i) == setup and setup.name == name then GS:Delete(i) end
+    end)
+end
+
+function GS:Rename(i, name)
+    local s, title = self:Get(i), trim(name)
+    if not s or title == "" then return end
+    local d = self.draft
+    if d and d.src == i and d.name == s.name then d.name = title end
+    s.name = title
+    changed()
+end
+
+-- Class hints are for display only. Never count a guild match as a raid member.
+local guildClasses, onlineGuild
+local function classKey(n) return ((strsplit("-", n)):gsub("%s", ""):lower()) end
+local function readGuild()
+    if guildClasses then return end
+    guildClasses, onlineGuild = {}, {}
+    if not (GetNumGuildMembers and GetGuildRosterInfo) then return end
+    for i = 1, GetNumGuildMembers() or 0 do
+        local n, _, _, _, _, _, _, _, online, _, c = GetGuildRosterInfo(i)
+        if type(n) == "string" and not (issecretvalue and (issecretvalue(n) or issecretvalue(c) or issecretvalue(online))) then
+            guildClasses[classKey(n)] = c
+            if online then onlineGuild[#onlineGuild + 1] = n end
+        end
+    end
+end
+local guildEvents = CreateFrame("Frame")
+guildEvents:RegisterEvent("GUILD_ROSTER_UPDATE")
+guildEvents:RegisterEvent("PLAYER_GUILD_UPDATE")
+guildEvents:SetScript("OnEvent", function()
+    guildClasses, onlineGuild = nil, nil
+end)
+local function knownClass(n, setup)
+    readGuild()
+    local k = classKey(n)
+    return guildClasses[k] or (setup and setup.classes and setup.classes[k])
+end
 
 function GS:CaptureRaid()
     if not IsInRaid() then say("You are not in a raid.") return end
     local s = newSetup(date("Raid %d/%m %H:%M"))
     for i = 1, GetNumGroupMembers() do
-        local name, _, sub = GetRaidRosterInfo(i)
-        if name and sub and #s.groups[sub] < 5 then s.groups[sub][#s.groups[sub] + 1] = GS.KnownFull(trim((strsplit("-", name)))) end
+        local name, _, sub, _, _, class = GetRaidRosterInfo(i)
+        if name and sub and #s.groups[sub] < 5 then
+            local full = GS.KnownFull(trim((strsplit("-", name))))
+            s.groups[sub][#s.groups[sub] + 1] = full
+            s.classes = s.classes or {}
+            s.classes[classKey(full)] = class
+        end
     end
     local list = db().list
     list[#list + 1] = s
@@ -335,7 +423,7 @@ driver:SetScript("OnEvent", function()
 end)
 
 function GS:Apply(setup)
-    if not setup then return end
+    if not setup or busy then return end
     if not IsInRaid() then say("You need to be in a raid.") return end
     if not canMove() then say("You need to be raid leader or assistant to move players.") return end
     local fighting = inCombat()
@@ -367,7 +455,7 @@ function GS:Apply(setup)
     end
     if #missing > 0 then say("|cffffaa00Not in raid:|r " .. table.concat(missing, ", ")) end
     if not next(need) then return finish("Nobody from \"" .. (setup.name or "?") .. "\" is in the raid.") end
-    busy, passes = setup.name, 0
+    busy, passes = setup.name or "Current groups", 0
     setup.used = time()
     driver:RegisterEvent("GROUP_ROSTER_UPDATE")
     say("Applying \"" .. (setup.name or "?") .. "\"...")
@@ -429,7 +517,8 @@ local function GroupGrid(parent)
                         fs:SetTextColor(classColor(u.class))
                     else
                         fs:SetText(label .. (inRaid and "  |cffff5555missing|r" or ""))
-                        fs:SetTextColor(0.6, 0.62, 0.66)
+                        local c = knownClass(n, setup)
+                        if c then fs:SetTextColor(classColor(c)) else fs:SetTextColor(0.6, 0.62, 0.66) end
                     end
                 else
                     fs:SetText("")
@@ -488,9 +577,9 @@ function GS:OpenPaste()
         if Addon.EscapeCloses then Addon.EscapeCloses("FojjiCoreGroupPaste") end
         local t = K.T(f, 16, "white"); t:SetPoint("TOPLEFT", 18, -16); t:SetText("Import group setup")
         local n = K.T(f, 12, "dim"); n:SetPoint("TOPLEFT", 18, -40); n:SetPoint("RIGHT", -18, 0); n:SetWordWrap(true)
-        n:SetText("1-Name,Name,2-Name,Name  -  a class (1-Warrior) takes anyone of that class")
+        n:SetText("Use names or classes, e.g. 1-Fojji Riya,Warrior,2-Mage. Start each setup with #Title.")
         f.name = K.Input(f); f.name:SetPoint("TOPLEFT", 18, -66); f.name:SetPoint("RIGHT", -18, 0)
-        f.nameHint = K.T(f.name, 12, "dim"); f.nameHint:SetPoint("LEFT", 9, 0); f.nameHint:SetText("Title (optional)")
+        f.nameHint = K.T(f.name, 12, "dim"); f.nameHint:SetPoint("LEFT", 9, 0); f.nameHint:SetText("Setup name (optional)")
         f.name.box:HookScript("OnTextChanged", function(self) f.nameHint:SetShown(self:GetText() == "") end)
         local field = CreateFrame("Frame", nil, f)
         K.Surface(field, "field", 1, "border", 1)
@@ -505,15 +594,26 @@ function GS:OpenPaste()
         field:EnableMouse(true); field:SetScript("OnMouseDown", function() eb:SetFocus() end)
         eb:SetScript("OnEscapePressed", function() f:Hide() end)
         f.eb = eb
-        local ok = K.Button(f, "Import", 120, 28, "primary"); ok:SetPoint("BOTTOMRIGHT", -16, 14)
+        local ok = K.Button(f, "Import", 120, 28, "primary", "icon-import"); ok:SetPoint("BOTTOMRIGHT", -16, 14)
+        local example = n:GetText()
+        eb:HookScript("OnTextChanged", function(self)
+            n:SetText(example)
+            ok:SetEnabled(self:GetText():find("%S") ~= nil)
+        end)
+        f.ok = ok
         local cancel = K.Button(f, "Cancel", 100, 28); cancel:SetPoint("RIGHT", ok, "LEFT", -8, 0)
         cancel:SetScript("OnClick", function() f:Hide() end)
         ok:SetScript("OnClick", function()
-            if GS:Import(eb:GetText(), trim(f.name.box:GetText())) > 0 then f:Hide(); if GS.popup and GS.popup:IsShown() then GS.popup:Select(#GS:List()) end end
+            if GS:Import(eb:GetText(), trim(f.name.box:GetText())) > 0 then
+                f:Hide()
+            else
+                n:SetText("No players found. Check the names and group numbers.")
+                eb:SetFocus()
+            end
         end)
         pasteDlg = f
     end
-    pasteDlg.eb:SetText(""); pasteDlg.name.box:SetText("")
+    pasteDlg.eb:SetText(""); pasteDlg.name.box:SetText(""); pasteDlg.ok:Disable()
     pasteDlg:ClearAllPoints(); pasteDlg:SetPoint("CENTER", UIParent, "CENTER", 0, 80)
     pasteDlg:Show(); pasteDlg:Raise(); pasteDlg.eb:SetFocus()
     K.repaint()
@@ -556,13 +656,13 @@ local function buildPopup()
     local apply = K.Button(f, "Apply groups", 140, 30, "primary", "icon-play"); apply:SetPoint("BOTTOMRIGHT", -14, 12)
     local export = K.Button(f, "Export", 90, 30); export:SetPoint("RIGHT", apply, "LEFT", -8, 0)
     local ren = K.Button(f, "Rename", 90, 30); ren:SetPoint("RIGHT", export, "LEFT", -8, 0)
-    local del = K.Button(f, "Delete", 90, 30, "danger"); del:SetPoint("RIGHT", ren, "LEFT", -8, 0)
-    local imp = K.Button(f, "Import...", 110, 30); imp:SetPoint("BOTTOMLEFT", 14, 12)
+    local del = K.Button(f, "Delete", 90, 30, "danger", "icon-trash"); del:SetPoint("RIGHT", ren, "LEFT", -8, 0)
+    local imp = K.Button(f, "Import", 110, 30, nil, "icon-import"); imp:SetPoint("BOTTOMLEFT", 14, 12)
     local cap = K.Button(f, "Save current raid", 150, 30); cap:SetPoint("LEFT", imp, "RIGHT", 8, 0)
     K.Tip(apply, "Apply groups", "Moves everyone into their group. Needs raid lead or assist, out of combat.")
     K.Tip(cap, "Save current raid", "Stores the raid's current groups as a new setup.")
 
-    f.sel = 1
+    f.sel = GS.draft and GS.draft.src or 1
     function f:Select(i) self.sel = i; self:Refresh() end
     function f:Refresh()
         local list = GS:List()
@@ -595,7 +695,7 @@ local function buildPopup()
         local s = list[self.sel]
         grid:Show(s)
         local has = s ~= nil
-        apply:SetEnabled(has and IsInRaid() and not GS:IsBusy()); export:SetEnabled(has); del:SetEnabled(has); ren:SetEnabled(has); ren:SetAlpha(has and 1 or 0.45)
+        apply:SetEnabled(has and IsInRaid() and canMove() and not GS:IsBusy()); export:SetEnabled(has); del:SetEnabled(has); ren:SetEnabled(has); ren:SetAlpha(has and 1 or 0.45)
         apply:SetAlpha(apply:IsEnabled() and 1 or 0.45); export:SetAlpha(has and 1 or 0.45); del:SetAlpha(has and 1 or 0.45)
         cap:SetEnabled(IsInRaid()); cap:SetAlpha(IsInRaid() and 1 or 0.45)
         if GS:IsBusy() then self.status:SetText("|cffffcc44applying " .. GS:IsBusy() .. "...|r")
@@ -609,13 +709,14 @@ local function buildPopup()
         local s = GS:Get(f.sel)
         if s and K.CopyBox then K.CopyBox("Export: " .. (s.name or ""), GS:Export(s), "Paste into another FojjiCore (Import...) or the sheet.") end
     end)
-    del:SetScript("OnClick", function() GS:Delete(f.sel) end)
+    del:SetScript("OnClick", function() confirmDelete(f.sel) end)
     ren:SetScript("OnClick", function() GS:OpenRename(f.sel) end)
     imp:SetScript("OnClick", function() GS:OpenPaste() end)
     cap:SetScript("OnClick", function() local i = GS:CaptureRaid(); if i then f:Select(i) end end)
 
     f:SetScript("OnShow", function(self) K.repaint(); self:Refresh() end)
     f:RegisterEvent("GROUP_ROSTER_UPDATE")
+    f:RegisterEvent("GUILD_ROSTER_UPDATE")
     f:SetScript("OnEvent", function(self) if self:IsShown() then self:Refresh() end end)
     GS:OnChange(function() if f:IsShown() then f:Refresh() end end)
     local pos = db().popupPos
@@ -892,7 +993,7 @@ local function buildSetupsView(view, UI, openBuilder)
     local stack = K.CardStack(view, -44, UI)
 
     local imp = stack:Add(K.Card(view, "Import setups",
-        "1-Fojji,Farsan,2-Midori,Shoop - the number starts a group. A class (1-Warrior,Priest) takes anyone of that class. #Title names a setup; one setup per line."))
+        "Use a number to start a group, e.g. 1-Fojji Riya,Warrior,2-Mage. For multiple setups, start each with #Title."))
     local name, eb, clearField = pasteField(imp, 120)
     local row = CreateFrame("Frame", nil, imp); row.fill = false; row:SetSize(400, 28)
     local go = K.Button(row, "Import", 120, 28, "primary"); go:SetPoint("LEFT", 0, 0)
@@ -916,14 +1017,14 @@ local function buildSetupsView(view, UI, openBuilder)
                 l = CreateFrame("Frame", nil, holder); l:SetHeight(30)
                 l:SetPoint("TOPLEFT", 0, -(i - 1) * 34); l:SetPoint("RIGHT", 0, 0)
                 K.Surface(l, "field", 0.7, "borderDim")
-                l.label = K.T(l, 13, "text"); l.label:SetPoint("LEFT", 10, 0); l.label:SetPoint("RIGHT", -330, 0)
-                l.del = K.Button(l, "", 26, 22, "danger", "icon-minus"); l.del:SetPoint("RIGHT", -4, 0)
+                l.label = K.T(l, 13, "text"); l.label:SetPoint("LEFT", 10, 0); l.label:SetPoint("RIGHT", -362, 0)
+                l.del = K.Button(l, "", 26, 22, "danger", "icon-trash"); l.del:SetPoint("RIGHT", -4, 0)
                 l.exp = K.Button(l, "Export", 70, 22); l.exp:SetPoint("RIGHT", l.del, "LEFT", -6, 0)
                 l.app = K.Button(l, "Apply", 70, 22, "primary"); l.app:SetPoint("RIGHT", l.exp, "LEFT", -6, 0)
                 l.edit = K.Button(l, "Edit", 60, 22); l.edit:SetPoint("RIGHT", l.app, "LEFT", -6, 0)
                 l.ren = K.Button(l, "Rename", 70, 22); l.ren:SetPoint("RIGHT", l.edit, "LEFT", -6, 0)
                 l.ren:SetScript("OnClick", function() GS:OpenRename(l.i) end)
-                l.del:SetScript("OnClick", function() GS:Delete(l.i) end)
+                l.del:SetScript("OnClick", function() confirmDelete(l.i) end)
                 l.app:SetScript("OnClick", function() GS:Apply(GS:Get(l.i)) end)
                 l.exp:SetScript("OnClick", function() local s2 = GS:Get(l.i); if s2 then K.CopyBox("Export: " .. (s2.name or ""), GS:Export(s2), "Paste into another FojjiCore or the sheet.") end end)
                 l.edit:SetScript("OnClick", function() openBuilder(l.i) end)
@@ -951,7 +1052,7 @@ end
 local CLASSES = { "WARRIOR", "PALADIN", "HUNTER", "ROGUE", "PRIEST", "SHAMAN", "MAGE", "WARLOCK", "DRUID" }
 
 local function emptyDraft()
-    local d = { name = "", groups = {} }
+    local d = { name = "", groups = {}, classes = {} }
     for g = 1, 8 do d.groups[g] = { "", "", "", "", "" } end
     return d
 end
@@ -961,6 +1062,7 @@ function GS:LoadDraft(i)
     local s = i and self:Get(i)
     if s then
         d.name, d.src = s.name or "", i
+        for key, c in pairs(s.classes or {}) do d.classes[key] = c end
         for g = 1, 8 do for k, n in ipairs(s.groups[g] or {}) do if k <= 5 then d.groups[g][k] = n end end end
     end
     self.draft = d
@@ -973,10 +1075,14 @@ function GS:DraftFromRaid()
     if IsInRaid() then
         local fill = {}
         for i = 1, GetNumGroupMembers() do
-            local name, _, sub = GetRaidRosterInfo(i)
+            local name, _, sub, _, _, class = GetRaidRosterInfo(i)
             if name and sub then
                 fill[sub] = (fill[sub] or 0) + 1
-                if fill[sub] <= 5 then d.groups[sub][fill[sub]] = knownFull(trim((strsplit("-", name)))) end
+                if fill[sub] <= 5 then
+                    local full = knownFull(trim((strsplit("-", name))))
+                    d.groups[sub][fill[sub]] = full
+                    d.classes[classKey(full)] = class
+                end
             end
         end
     end
@@ -986,7 +1092,16 @@ end
 
 local function draftToSetup(d)
     local s = newSetup(trim(d.name) ~= "" and trim(d.name) or nil)
-    for g = 1, 8 do for k = 1, 5 do local n = trim(d.groups[g][k]); if n ~= "" then s.groups[g][#s.groups[g] + 1] = n end end end
+    s.classes = {}
+    for g = 1, 8 do
+        for k = 1, 5 do
+            local n = trim(d.groups[g][k])
+            if n ~= "" then
+                s.groups[g][#s.groups[g] + 1] = n
+                if not classOf(n) then s.classes[classKey(n)] = knownClass(n, d) end
+            end
+        end
+    end
     return s
 end
 
@@ -996,7 +1111,10 @@ function GS:SaveDraft()
     local s = draftToSetup(d)
     if self:Count(s) == 0 then say("Nothing to save - the groups are empty.") return end
     local list = db().list
-    if not s.name then s.name = "Setup " .. (#list + 1) end
+    if not s.name then
+        if d.src and list[d.src] then s.name = list[d.src].name end
+        if not s.name then fillSetupNames({ s }) end
+    end
     local at
     if d.src and list[d.src] and (list[d.src].name == s.name or trim(d.name) == "") then at = d.src end
     if not at then for i, old in ipairs(list) do if old.name == s.name then at = i break end end end
@@ -1009,32 +1127,65 @@ end
 local function buildBuilderView(view)
     if not GS.draft then GS.draft = emptyDraft() end
     local slots, pool = {}, {}
-    local selected
+    local selected, shownDraft, roster
     local source = "raid"
 
     local bar = CreateFrame("Frame", nil, view)
-    bar:SetPoint("TOPLEFT", 0, -44); bar:SetPoint("RIGHT", -18, 0); bar:SetHeight(28)
+    bar:SetPoint("TOPLEFT", 0, -44); bar:SetPoint("RIGHT", -18, 0)
     local loadDD = K.Dropdown(bar, 180, function(self)
-        local e = { { text = "New (empty)", onClick = function() GS:LoadDraft(nil) end } }
-        for i, s in ipairs(GS:List()) do e[#e + 1] = { text = s.name or ("Setup " .. i), tag = tostring(GS:Count(s)), checked = GS.draft.src == i, onClick = function() GS:LoadDraft(i) end } end
-        K.openMenu(self, e)
+        local entries = { { text = "New setup", checked = not GS.draft.src, onClick = function() GS:LoadDraft(nil) end } }
+        local width = math.max(220, self:GetWidth())
+        for i, setup in ipairs(GS:List()) do
+            local title = setup.name or ("Setup " .. i)
+            width = math.max(width, K.TextWidth(title, 12) + 84)
+            entries[#entries + 1] = { text = title, tag = tostring(GS:Count(setup)), checked = GS.draft.src == i, onClick = function() GS:LoadDraft(i) end }
+        end
+        K.openMenu(self, entries, math.min(width, 480))
     end)
-    loadDD:SetPoint("LEFT", 0, 0)
-    local nameIn = K.Input(bar, function(val) GS.draft.name = val or "" end)
-    nameIn.box:SetMaxLetters(60)
-    nameIn:SetWidth(180); nameIn:SetPoint("LEFT", loadDD, "RIGHT", 8, 0)
-    nameIn.box:HookScript("OnTextChanged", function(self) GS.draft.name = self:GetText() end)
-    local nameHint = K.T(nameIn, 12, "dim"); nameHint:SetPoint("LEFT", 9, 0); nameHint:SetText("Title")
-    nameIn.box:HookScript("OnTextChanged", function(self) nameHint:SetShown(self:GetText() == "") end)
-    local fromRaid = K.Button(bar, "From raid", 96, 28); fromRaid:SetPoint("LEFT", nameIn, "RIGHT", 8, 0)
-    local clearB = K.Button(bar, "Clear", 70, 28); clearB:SetPoint("LEFT", fromRaid, "RIGHT", 8, 0)
-    local apply = K.Button(bar, "Apply", 80, 28, "primary", "icon-play"); apply:SetPoint("RIGHT", 0, 0)
-    local save = K.Button(bar, "Save", 80, 28); save:SetPoint("RIGHT", apply, "LEFT", -8, 0)
+    local del = K.Button(bar, "Delete", 78, 30, "danger", "icon-trash")
+    local fromRaid = K.Button(bar, "From raid", 82, 30)
+    local clearB = K.Button(bar, "Clear", 58, 30)
+    local imp = K.Button(bar, "Import", 80, 30, nil, "icon-import")
+    local exp = K.Button(bar, "Export", 80, 30, nil, "icon-export")
+    local nameIn = K.Input(bar)
+    nameIn.box:SetMaxLetters(0)
+    local nameHint = K.T(nameIn, 12, "dim"); nameHint:SetPoint("LEFT", 9, 0); nameHint:SetText("Setup name")
+    nameIn.box:HookScript("OnTextChanged", function(self)
+        local name = self:GetText()
+        GS.draft.name = name
+        nameHint:SetShown(name == "")
+    end)
+    local save = K.Button(bar, "Save", 62, 30)
+    local apply = K.Button(bar, "Apply", 80, 30, "primary", "icon-play")
+    del:SetScript("OnClick", function() confirmDelete(GS.draft.src) end)
+    imp:SetScript("OnClick", function() GS:OpenPaste() end)
+    exp:SetScript("OnClick", function()
+        local setup = draftToSetup(GS.draft)
+        K.CopyBox("Export: " .. (setup.name or "setup"), GS:Export(setup), "Paste into another FojjiCore or the sheet.")
+    end)
     fromRaid:SetScript("OnClick", function() GS:DraftFromRaid() end)
-    clearB:SetScript("OnClick", function() local n, src = GS.draft.name, GS.draft.src; GS.draft = emptyDraft(); GS.draft.name, GS.draft.src = n, src; changed() end)
+    clearB:SetScript("OnClick", function()
+        local previous = GS.draft
+        GS.draft = emptyDraft()
+        GS.draft.name, GS.draft.src = previous.name, previous.src
+        changed()
+    end)
     save:SetScript("OnClick", function() GS:SaveDraft() end)
     apply:SetScript("OnClick", function() GS:Apply(draftToSetup(GS.draft)) end)
-    K.Tip(fromRaid, "From raid", "Copies the raid's current groups.")
+    K.Tip(del, "Delete setup", "Remove the selected saved setup.")
+    K.Tip(fromRaid, "From raid", "Copy the current raid groups into a new setup.")
+    K.Tip(clearB, "Clear groups", "Empty the editor. The saved setup stays unchanged.")
+    K.Tip(imp, "Import setups", "Paste group assignments. Start each setup with #Title when importing several.")
+    K.Tip(save, "Save setup", "Use a new name to save a separate copy.")
+    K.Tip(apply, "Apply groups", "Move players into these groups. Requires raid leader or assistant.")
+
+    local function showSelection()
+        local i = GS.draft.src
+        local saved = i and GS:Get(i)
+        local title = saved and saved.name or "New setup"
+        if saved and K.TextWidth(title, 12) > loadDD:GetWidth() - 42 then title = "Saved setups" end
+        loadDD:SetText(title)
+    end
 
     local gridArea = CreateFrame("Frame", nil, view)
     gridArea:SetPoint("TOPLEFT", bar, "BOTTOMLEFT", 0, -10); gridArea:SetPoint("BOTTOMRIGHT", -236, 30)
@@ -1042,39 +1193,38 @@ local function buildBuilderView(view)
     poolArea:SetPoint("TOPLEFT", gridArea, "TOPRIGHT", 12, 0); poolArea:SetPoint("BOTTOMRIGHT", -18, 30)
     K.Surface(poolArea, "field", 0.8, "borderDim")
 
-    local leftBtns, rightBtns = { loadDD, nameIn, fromRaid, clearB }, { save, apply }
+    local function anchor(button, x, y)
+        button:ClearAllPoints()
+        button:SetPoint("LEFT", bar, "TOPLEFT", x, -y - 15)
+        return x + button:GetWidth()
+    end
     local function layout()
-        local W = (view:GetWidth() or 0) - 18
+        local W = math.floor((view:GetWidth() or 0) - 18)
         local H = view:GetHeight() or 0
         if W < 200 or H < 120 then return end
-        local GAP = 8
-        local fixedL = fromRaid:GetWidth() + clearB:GetWidth() + GAP * 3
-        local rightW = 0
-        for i, b in ipairs(rightBtns) do rightW = rightW + b:GetWidth() + (i > 1 and GAP or 0) end
-        local flex = math.floor((W - rightW - 16 - fixedL) / 2)
-        local rows = 1
-        if flex >= 120 then
-            flex = math.min(flex, 180)
-        else
-            rows = 2
-            flex = math.max(100, math.min(180, math.floor((W - fixedL) / 2)))
-        end
+        local gap, split = 6, 14
+        local toolsW = fromRaid:GetWidth() + clearB:GetWidth() + imp:GetWidth() + exp:GetWidth() + gap * 2 + split
+        local ends = del:GetWidth() + save:GetWidth() + gap * 2
+        local free = W - ends - toolsW - apply:GetWidth() - split * 3
+        local wrap = free < 234
+        local flex = math.floor((wrap and W - ends - split or free) / 2)
+        flex = math.max(96, math.min(flex, wrap and 300 or 210))
         loadDD:SetWidth(flex)
         nameIn:SetWidth(flex)
-        local x = 0
-        for _, b in ipairs(leftBtns) do
-            b:ClearAllPoints()
-            b:SetPoint("LEFT", bar, "TOPLEFT", x, -14)
-            x = x + b:GetWidth() + GAP
-        end
-        local rx, cy = W, rows == 1 and -14 or -50
-        for i = #rightBtns, 1, -1 do
-            local b = rightBtns[i]
-            b:ClearAllPoints()
-            b:SetPoint("RIGHT", bar, "TOPLEFT", rx, cy)
-            rx = rx - b:GetWidth() - GAP
-        end
-        local barH = rows == 1 and 28 or 64
+        local x = anchor(loadDD, 0, 0)
+        x = anchor(del, x + gap, 0)
+        local y = wrap and 38 or 0
+        x = anchor(fromRaid, wrap and 0 or x + split, y)
+        x = anchor(clearB, x + gap, y)
+        x = anchor(imp, x + split, y)
+        anchor(exp, x + gap, y)
+        local endX = W - apply:GetWidth()
+        anchor(apply, endX, y)
+        local saveX = (wrap and W or endX - split) - save:GetWidth()
+        anchor(save, saveX, 0)
+        anchor(nameIn, saveX - gap - flex, 0)
+        showSelection()
+        local barH = y + 30
         bar:SetHeight(barH)
         local poolW = math.max(160, math.min(236, W - 12 - 4 * 80 - 24))
         local top = 44 + barH + 10
@@ -1108,8 +1258,10 @@ local function buildBuilderView(view)
         if not n or n == "" then return "" end
         local cls = classOf(n)
         if cls then return classHex(cls) .. "Any " .. className(cls) .. "|r" end
-        local u = GS:Resolve(GS:Roster(), n)
-        return u and (classHex(u.class) .. n .. "|r") or n
+        local u = GS:Resolve(roster or {}, n)
+        local c = u and u.class or knownClass(n, GS.draft)
+        if c then GS.draft.classes[classKey(n)] = c end
+        return c and (classHex(c) .. n .. "|r") or n
     end
 
     local function slotUnderMouse()
@@ -1150,11 +1302,10 @@ local function buildBuilderView(view)
         local b = CreateFrame("Frame", nil, gridArea)
         K.Surface(b, "field", 1, "borderDim")
         b.title = K.T(b, 11, "accent"); b.title:SetPoint("TOPLEFT", 8, -6); b.title:SetText("Group " .. g)
+        b.count = K.T(b, 11, "dim", "RIGHT"); b.count:SetPoint("TOPRIGHT", -8, -6)
         for s = 1, 5 do
             local sl = CreateFrame("Button", nil, b)
             sl.g, sl.s = g, s
-            sl:SetHeight(20)
-            sl:SetPoint("TOPLEFT", 4, -4 - s * 22); sl:SetPoint("RIGHT", -4, 0)
             sl.bg = sl:CreateTexture(nil, "BACKGROUND"); sl.bg:SetAllPoints(); sl.bg:SetTexture(K.WHITE)
             sl.t = K.T(sl, 12, "text"); sl.t:SetPoint("LEFT", 6, 0); sl.t:SetPoint("RIGHT", -4, 0)
             sl:RegisterForDrag("LeftButton")
@@ -1189,8 +1340,16 @@ local function buildBuilderView(view)
     end
     gridArea:SetScript("OnSizeChanged", function(_, w, h)
         local cw, ch = (w - 3 * 8) / 4, math.min(140, (h - 8) / 2)
+        local pitch = math.max(14, math.min(22, math.floor((ch - 26) / 5)))
         for g = 1, 8 do
             local b = boxes[g]
+            for j = 1, 5 do
+                local sl = slots[(g - 1) * 5 + j]
+                sl:ClearAllPoints()
+                sl:SetPoint("TOPLEFT", 4, -24 - (j - 1) * pitch)
+                sl:SetPoint("RIGHT", -4, 0)
+                sl:SetHeight(pitch - 2)
+            end
             b:ClearAllPoints(); b:SetSize(cw, ch)
             b:SetPoint("TOPLEFT", ((g - 1) % 4) * (cw + 8), -math.floor((g - 1) / 4) * (ch + 8))
         end
@@ -1248,20 +1407,26 @@ local function buildBuilderView(view)
             local k = norm(n)
             if seen[k] then return end
             seen[k] = true
-            out[#out + 1] = { name = n, class = class }
+            out[#out + 1] = { name = n, class = class or knownClass(n, GS.draft) }
         end
         if source == "raid" then
-            if IsInRaid() then for i = 1, GetNumGroupMembers() do local n, _, _, _, _, c = GetRaidRosterInfo(i); if n then add(knownFull(trim((strsplit("-", n)))), c) end end
-            else for _, u in ipairs({ "player", "party1", "party2", "party3", "party4" }) do if UnitExists(u) then add(UnitName(u), select(2, UnitClass(u))) end end end
+            if IsInRaid() then
+                for key, u in pairs(roster) do
+                    if key ~= "__first" then add(u.full, u.class) end
+                end
+            else
+                for _, u in ipairs({ "player", "party1", "party2", "party3", "party4" }) do
+                    if UnitExists(u) then
+                        local n, c = (Addon.FullName or UnitName)(u), select(2, UnitClass(u))
+                        if n and c then GS.draft.classes[classKey(n)] = c; add(n, c) end
+                    end
+                end
+            end
         elseif source == "roster" then
             for _, n in ipairs(GS:RosterNames()) do add(n) end
         else
-            if GetNumGuildMembers then
-                for i = 1, GetNumGuildMembers() do
-                    local n, _, _, _, _, _, _, _, online, _, c = GetGuildRosterInfo(i)
-                    if online then add(n, c) end
-                end
-            end
+            readGuild()
+            for _, n in ipairs(onlineGuild) do add(n, guildClasses[classKey(n)]) end
         end
         table.sort(out, function(a, b) return a.name < b.name end)
         return out
@@ -1299,26 +1464,59 @@ local function buildBuilderView(view)
         empty:SetText(source == "roster" and "No roster names left." or (source == "guild" and "Nobody online left." or "Nobody left to place."))
     end
 
+    local function enable(button, active)
+        button:SetEnabled(active and true or false)
+        button:SetAlpha(active and 1 or 0.45)
+    end
     local function refresh()
         if not view:IsVisible() then return end
         local d = GS.draft
-        if not nameIn.box:HasFocus() then nameIn.box:SetText(d.name or "") end
-        loadDD:SetText(d.src and GS:Get(d.src) and (GS:Get(d.src).name or "Setup") or "Load setup...")
-        for _, sl in ipairs(slots) do sl:Paint() end
+        if shownDraft ~= d then
+            shownDraft = d
+            selected, drag, editor.slot = nil, nil, nil
+            ghost:Hide()
+            editor:Hide()
+            nameIn.box:ClearFocus()
+        end
+        if not nameIn.box:HasFocus() then
+            nameIn:SetValue(d.name)
+            nameHint:SetShown(d.name == "")
+        end
+        showSelection()
+        -- Share one roster snapshot across the 40 slots and their hover effects.
+        roster = GS:Roster()
+        local total = 0
+        for g = 1, 8 do
+            local count = 0
+            for j = 1, 5 do
+                if d.groups[g][j] ~= "" then count = count + 1 end
+                slots[(g - 1) * 5 + j]:Paint()
+            end
+            boxes[g].count:SetText(count .. "/5")
+            total = total + count
+        end
         local inRaid = IsInRaid()
-        apply:SetEnabled(inRaid and canMove()); apply:SetAlpha(apply:IsEnabled() and 1 or 0.45)
-        fromRaid:SetEnabled(inRaid); fromRaid:SetAlpha(inRaid and 1 or 0.45)
+        enable(del, d.src and GS:Get(d.src))
+        enable(clearB, total > 0)
+        enable(save, total > 0)
+        enable(exp, total > 0)
+        enable(apply, total > 0 and inRaid and canMove() and not GS:IsBusy())
+        enable(fromRaid, inRaid)
         refreshPool()
     end
     -- only repaint what's on screen; opening the page repaints anyway
     local function refreshIfShown() if view:IsVisible() then refresh() end end
     GS:OnChange(refreshIfShown)
     view:RegisterEvent("GROUP_ROSTER_UPDATE")
+    view:RegisterEvent("GUILD_ROSTER_UPDATE")
     view:SetScript("OnEvent", refreshIfShown)
     view:HookScript("OnShow", function() if GetNumGuildMembers and C_GuildInfo and C_GuildInfo.GuildRoster then pcall(C_GuildInfo.GuildRoster) end; refresh() end)
-    view:HookScript("OnHide", function() ghost:Hide(); drag = nil; editor:Hide() end)
-    return bar, save, clearB, { load = loadDD, name = nameIn, fromRaid = fromRaid, clear = clearB, apply = apply,
-        setRight = function(list) rightBtns = list; layout() end }
+    view:HookScript("OnHide", function()
+        ghost:Hide()
+        editor:Hide()
+        drag, selected, shownDraft, roster = nil, nil, nil, nil
+    end)
+    if view:IsVisible() then layout(); refresh() end
 end
 
 local function buildRosterView(view, UI)
@@ -1406,7 +1604,8 @@ local function buildRosterView(view, UI)
             local nm = r.keys[key] or ""
             local u = GS:Resolve(raid, nm)
             row[1]:SetText("|cffffcc66" .. key .. "|r")
-            row[2]:SetText(u and (classHex(u.class) .. nm .. "|r") or nm)
+            local c = u and u.class or knownClass(nm)
+            row[2]:SetText(c and (classHex(c) .. nm .. "|r") or nm)
             row[3]:SetText(not inRaid and "|cff8a8f98-|r" or (u and (u.online and "|cff44ff88yes|r" or "|cffffaa33offline|r") or "|cffff5555no|r"))
             row.bg:Show(); for c = 1, #cols do row[c]:Show() end
         end
@@ -1420,47 +1619,14 @@ local function buildRosterView(view, UI)
     end
     GS:OnChange(function() if view:IsVisible() then refresh() end end)
     view:RegisterEvent("GROUP_ROSTER_UPDATE")
+    view:RegisterEvent("GUILD_ROSTER_UPDATE")
     view:SetScript("OnEvent", function() if view:IsVisible() then refresh() end end)
     view:HookScript("OnShow", refresh)
 end
 
 function Addon.BuildGroupsView(view)
     kit()
-    local bar, save, clearB, parts = buildBuilderView(view)
-    local del = K.Button(bar, "", 28, 28, "danger", "icon-minus")
-    del:SetPoint("RIGHT", save, "LEFT", -8, 0)
-    K.Tip(del, "Delete setup", "Deletes the saved setup you loaded.")
-    local exp = K.Button(bar, "Export", 80, 28, nil, "icon-export")
-    exp:SetPoint("RIGHT", del, "LEFT", -8, 0)
-    local imp = K.Button(bar, "Import", 80, 28)
-    imp:SetPoint("RIGHT", exp, "LEFT", -8, 0)
-    K.Tip(imp, "Import setups", "1-Fojji,Farsan,2-Midori,Shoop - the number starts a group. A class (1-Warrior) takes anyone of that class. #Title names a setup; one setup per line.")
-    imp:SetScript("OnClick", function() GS:OpenPaste() end)
-    parts.setRight({ imp, exp, del, save, parts.apply })
-    exp:SetScript("OnClick", function()
-        local s = draftToSetup(GS.draft)
-        K.CopyBox("Export: " .. (GS.draft.name ~= "" and GS.draft.name or "setup"), GS:Export(s), "Paste into another FojjiCore or the sheet.")
-    end)
-    local armed
-    del:SetScript("OnClick", function()
-        local i = GS.draft.src
-        if not (i and GS:Get(i)) then return end
-        if not armed then
-            armed = true
-            K.Tip(del, "Click again to delete", GS:Get(i).name or "")
-            C_Timer.After(3, function() armed = nil end)
-            return
-        end
-        armed = nil
-        GS:Delete(i)
-        GS:LoadDraft(nil)
-    end)
-    local function sync()
-        local has = GS.draft.src and GS:Get(GS.draft.src) ~= nil
-        del:SetEnabled(has and true or false); del:SetAlpha(has and 1 or 0.4)
-    end
-    GS:OnChange(function() if view:IsVisible() then sync() end end)
-    view:HookScript("OnShow", sync)
+    buildBuilderView(view)
 end
 
 function Addon.BuildRosterView(view, UI)

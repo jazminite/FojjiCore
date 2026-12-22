@@ -625,7 +625,7 @@ attFrame:SetScript("OnEvent", function(_, event, encounterID, encounterName, _, 
     instance = readable(instance)
     if readable(kind) ~= "raid" or not instance then return end
     local name = readable(encounterName)
-    RL.lastBoss = { name = name, t = GetTime() }
+    RL.lastBoss = { name = name, instance = instance, t = GetTime() }
     local session, list = nil, {}
     for i = 1, GetNumGroupMembers() do
         local player, _, _, _, _, class, _, online = GetRaidRosterInfo(i)
@@ -736,13 +736,50 @@ local function linkQuality(link)
     return hex and QUALITY_HEX[hex:lower()] or 1
 end
 
+-- Same local calendar day and instance as Attendance, including loot without a kill.
+-- Keep each night's drops in acquisition order so recording a drop is an append.
+local function appendLoot(nights, e)
+    local day = e.t and date("%Y-%m-%d", e.t) or ""
+    local instance = e.instance or ""
+    local n = #nights
+    local night = nights[n]
+    if not night or night.date ~= day or night.instance ~= instance then
+        night = nil
+        for i = n, 1, -1 do
+            local other = nights[i]
+            if other.date ~= day then break end
+            if other.instance == instance then night = table.remove(nights, i) break end
+        end
+        night = night or { date = day, instance = instance, items = {} }
+        nights[#nights + 1] = night
+    end
+    night.items[#night.items + 1] = e
+end
+
+function RL:LootNights()
+    local c = db().loot
+    if not c.nights or (c.list and #c.list > 0) then
+        -- Older versions store the newest item first. Keep their list available
+        -- in case an earlier build records more loot between logins.
+        local nights = {}
+        for i, night in ipairs(c.nights or {}) do nights[i] = night end
+        local list = c.list or {}
+        for i = #list, 1, -1 do appendLoot(nights, list[i]) end
+        c.nights, c.list = nights, {}
+    end
+    return c.nights
+end
+
 local lootFrame = CreateFrame("Frame")
 lootFrame:RegisterEvent("CHAT_MSG_LOOT")
-lootFrame:SetScript("OnEvent", function(_, _, msg)
+lootFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+lootFrame:SetScript("OnEvent", function(_, event, msg)
+    if event == "PLAYER_ENTERING_WORLD" then RL.lastBoss = nil return end
     msg = readable(msg)
     if not msg then return end
     local c = db().loot
     local instName, kind = GetInstanceInfo()
+    instName, kind = readable(instName), readable(kind)
     if c.where == "raid" and kind ~= "raid" then return end
     if c.where == "instance" and kind ~= "raid" and kind ~= "party" then return end
     for _, p in ipairs(LOOT_PATTERNS) do
@@ -750,12 +787,12 @@ lootFrame:SetScript("OnEvent", function(_, _, msg)
             local a, b = msg:match(p[1])
             if a then
                 local who, link
-                if p[2] == "self" then who, link = UnitName("player"), a else who, link = a, b end
+                if p[2] == "self" then who, link = (Addon.FullName and Addon.FullName("player")) or readable(UnitName("player")), a else who, link = a, b end
                 if link and link:find("|Hitem:") then
                     if linkQuality(link) >= (c.minQuality or 4) then
-                        local boss = RL.lastBoss and (GetTime() - RL.lastBoss.t) < 600 and RL.lastBoss.name or nil
-                        table.insert(c.list, 1, { who = short(who), link = link, t = time(), instance = instName, boss = boss })
-                        while #c.list > 1000 do table.remove(c.list) end
+                        local last = RL.lastBoss
+                        local boss = kind == "raid" and last and last.instance == instName and GetTime() - last.t < 600 and last.name or nil
+                        appendLoot(RL:LootNights(), { who = short(who), link = link, t = time(), instance = instName, boss = boss })
                         changed("loot")
                     end
                 end
@@ -765,16 +802,74 @@ lootFrame:SetScript("OnEvent", function(_, _, msg)
     end
 end)
 
-function RL:Loot() return db().loot.list end
-function RL:LootCSV()
+local function lootItem(e)
+    return e.link:match("%[(.-)%]") or e.link
+end
+
+-- Without a search, skip whole nights outside the page. Only materialise the
+-- requested rows unless exporting or confirming a removal.
+function RL:Loot(selected, query, offset, limit)
+    local nights, matches, count = self:LootNights(), {}, 0
+    local first = (offset or 0) + 1
+    local last = (offset or 0) + (limit or math.huge)
+    query = trim(query):lower()
+    for i = #nights, 1, -1 do
+        local night = nights[i]
+        if not selected or selected == night then
+            local items = night.items
+            if query == "" or night.instance:lower():find(query, 1, true) or night.date:find(query, 1, true) then
+                local start = #items - math.max(0, first - count - 1)
+                local stop = math.max(1, #items - (last - count) + 1)
+                for j = start, stop, -1 do matches[#matches + 1] = items[j] end
+                count = count + #items
+            else
+                for j = #items, 1, -1 do
+                    local e = items[j]
+                    if (e.who or ""):lower():find(query, 1, true) or lootItem(e):lower():find(query, 1, true)
+                        or (e.boss or ""):lower():find(query, 1, true) then
+                        count = count + 1
+                        if count >= first and count <= last then matches[#matches + 1] = e end
+                    end
+                end
+            end
+            if selected then break end
+        end
+    end
+    return matches, count
+end
+
+local function csvField(value)
+    return '"' .. (value or ""):gsub('"', '""') .. '"'
+end
+function RL:LootCSV(selected, query)
     local out = { "date,player,item,boss,instance" }
-    for _, e in ipairs(self:Loot()) do
-        local item = e.link:match("%[(.-)%]") or e.link
-        out[#out + 1] = ('%s,%s,"%s",%s,%s'):format(date("%Y-%m-%d %H:%M", e.t), e.who, item, e.boss or "", e.instance or "")
+    local rows = self:Loot(selected, query)
+    for _, e in ipairs(rows) do
+        out[#out + 1] = table.concat({ e.t and date("%Y-%m-%d %H:%M", e.t) or "", csvField(e.who),
+            csvField(lootItem(e)), csvField(e.boss), csvField(e.instance) }, ",")
     end
     return table.concat(out, "\n")
 end
-function RL:ClearLoot() wipe(db().loot.list); changed("loot") end
+function RL:ClearLoot(rows)
+    local nights = self:LootNights()
+    if not rows then
+        for _, night in ipairs(nights) do wipe(night.items) end
+        wipe(nights)
+    else
+        -- A new drop may have arrived while the confirmation was open.
+        local remove = {}
+        for _, e in ipairs(rows) do remove[e] = true end
+        for i = #nights, 1, -1 do
+            local items, keep = nights[i].items, 0
+            for j = 1, #items do
+                if not remove[items[j]] then keep = keep + 1; items[keep] = items[j] end
+            end
+            for j = #items, keep + 1, -1 do items[j] = nil end
+            if keep == 0 then table.remove(nights, i) end
+        end
+    end
+    changed("loot")
+end
 
 function RL.Slash(cmd, rest)
     if cmd == "onyxia" and RL.CheckOnyxia then RL:CheckOnyxia() return true end
@@ -792,6 +887,24 @@ local function classColor(class)
     local c = class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
     if c then return ("|cff%02x%02x%02x"):format(math.floor(c.r * 255), math.floor(c.g * 255), math.floor(c.b * 255)) end
     return "|cffd8dbe0"
+end
+
+local function lootTip(b)
+    if not b.entry or not GameTooltip then return end
+    GameTooltip:SetOwner(b, "ANCHOR_RIGHT")
+    GameTooltip:SetHyperlink(b.entry)
+    GameTooltip:Show()
+end
+local function hideLootTip(b)
+    if GameTooltip and GameTooltip:GetOwner() == b then GameTooltip:Hide() end
+end
+local function lootClick(link)
+    if not link then return end
+    if Addon.IsLinkClick and Addon.IsLinkClick("LeftButton") and Addon.InsertLink(link) then return end
+    if HandleModifiedItemClick and HandleModifiedItemClick(link) then return end
+    if IsModifiedClick and IsModifiedClick() then return end
+    local item = link:match("|H(item:[^|]+)|h")
+    if item and SetItemRef then SetItemRef(item, link, "LeftButton") end
 end
 
 local function Table(card, columns, onClick)
@@ -856,8 +969,14 @@ local function Table(card, columns, onClick)
                     button:SetAllPoints(row.bg)
                     local hover = K.solid(button:CreateTexture(nil, "HIGHLIGHT"), "accent", 0.14)
                     hover:SetAllPoints()
-                    local arrow = K.Glyph(button, "icon-chevron-right", 12, "accent")
-                    arrow:SetPoint("RIGHT", -6, 0)
+                    if onClick == lootClick then
+                        button:SetScript("OnEnter", lootTip)
+                        button:SetScript("OnLeave", hideLootTip)
+                        button:SetScript("OnHide", hideLootTip)
+                    else
+                        local arrow = K.Glyph(button, "icon-chevron-right", 12, "accent")
+                        arrow:SetPoint("RIGHT", -6, 0)
+                    end
                     button:SetScript("OnClick", function(b) onClick(b.entry) end)
                     row.button = button
                 end
@@ -869,8 +988,10 @@ local function Table(card, columns, onClick)
             for i = 1, #self.cols do row[i]:SetText(values[i] or ""); row[i]:Show() end
             row.span = #values == 1
             if row.button then
+                local hovered = onClick == lootClick and GameTooltip and GameTooltip:GetOwner() == row.button
                 row.button.entry = values.entry
                 row.button:SetShown(values.entry ~= nil)
+                if hovered and values.entry then lootTip(row.button) end
             end
         end
         for r = #data + 1, #self.rows do
@@ -1358,7 +1479,7 @@ function Addon.CreateRaidLeadPage(page, UI)
 
     do
         local v = view("loot")
-        local query = ""
+        local selected, query, offset, limit = nil, "", 0, 20
         local WHERE = { { "raid", "In raids" }, { "instance", "In raids and dungeons" }, { "always", "Always" } }
         local function whereText() for _, w in ipairs(WHERE) do if w[1] == d.loot.where then return w[2] end end return "In raids" end
         local rec = v.stack:Add(wide(K.Card(v.frame, "Record loot")))
@@ -1367,37 +1488,118 @@ function Addon.CreateRaidLeadPage(page, UI)
             for _, w in ipairs(WHERE) do e[#e + 1] = { text = w[2], checked = d.loot.where == w[1], onClick = function() d.loot.where = w[1]; v.refresh() end } end
             K.openMenu(self, e)
         end)
-        rec:Add(buttonRow({ whereDD }), 28, 6)
-        local card = v.stack:Add(wide(K.Card(v.frame, "Loot history", "The last 60 items - search or export for more.")))
-        local search = K.Search(UIParent, 200, function(text) query = (text or ""):lower(); v.refresh() end)
-        local qDD = K.Dropdown(UIParent, 150, function(self)
+        local qDD = K.Dropdown(UIParent, 178, function(self)
             local entries = {}
             for q = 2, 4 do entries[#entries + 1] = { text = THRESHOLDS[q] .. " and better", checked = d.loot.minQuality == q, onClick = function() d.loot.minQuality = q; v.refresh() end } end
             K.openMenu(self, entries)
         end)
-        local exp = K.Button(UIParent, "Export CSV", 120, 26, nil, "icon-export")
-        exp:SetScript("OnClick", function() K.CopyBox("Loot history", RL:LootCSV(), "Paste into a spreadsheet.", true) end)
-        local clear = K.Button(UIParent, "Clear", 80, 26, "danger")
-        local armed
-        clear:SetScript("OnClick", function()
-            if armed then armed = nil; clear.label:SetText("Clear"); RL:ClearLoot()
-            else armed = true; clear.label:SetText("Sure?"); C_Timer.After(3, function() armed = nil; clear.label:SetText("Clear") end) end
+        rec:Add(buttonRow({ whereDD, qDD }), 30, 6)
+        local card = v.stack:Add(wide(K.Card(v.frame, "Loot history")))
+        local function nightLabel(night)
+            if not night then return "All history" end
+            local day = night.date ~= "" and night.date or "Unknown date"
+            return day .. "   ·   " .. (night.instance ~= "" and night.instance or "Other loot")
+        end
+        local function itemCount(n)
+            return n == 1 and "1 item" or n .. " items"
+        end
+        local function choose(night)
+            selected, offset = night, 0
+            v.refresh()
+            v.stack.scroll:SetVerticalScroll(0)
+        end
+        local history = K.Dropdown(UIParent, 250, function(self)
+            local nights = RL:LootNights()
+            local entries = { { text = "All history", checked = selected == nil, onClick = function() choose(nil) end } }
+            local total = 0
+            for i = #nights, 1, -1 do
+                local night = nights[i]
+                total = total + #night.items
+                entries[#entries + 1] = { text = nightLabel(night), tag = itemCount(#night.items),
+                    checked = selected == night, onClick = function() choose(night) end }
+            end
+            entries[1].tag = itemCount(total)
+            K.openMenu(self, entries, math.max(330, self:GetWidth()))
         end)
-        card:Add(buttonRow({ search, qDD, exp, clear }), 28, 8)
-        local lt = Table(card, { { title = "When", w = 0.16 }, { title = "Player", w = 0.18 }, { title = "Item", w = 0.40 }, { title = "Boss", w = 0.26 } })
+        local search = K.Search(UIParent, 188, function(text)
+            query, offset = trim(text), 0
+            v.refresh()
+        end)
+        local exp = K.Button(UIParent, "Export CSV", 116, 30, nil, "icon-export")
+        exp:SetScript("OnClick", function()
+            K.CopyBox("Loot history", RL:LootCSV(selected, query), nightLabel(selected), true)
+        end)
+        K.Tip(exp, "Export CSV", "Includes matching items on every page.")
+        local clear = K.Button(UIParent, "Clear", 86, 30, "danger")
+        clear:SetScript("OnClick", function()
+            local rows = RL:Loot(selected, query)
+            if #rows == 0 then return end
+            local scope = selected and nightLabel(selected) or "all loot history"
+            local match = query ~= "" and " matching your search" or ""
+            K.AskBox("Clear loot history", "Remove " .. itemCount(#rows) .. match .. " from " .. scope .. "?",
+                "Remove", function() RL:ClearLoot(rows) end)
+        end)
+        card:Add(buttonRow({ history, search, exp, clear }), 30, 10)
+        local nextPage = K.Button(card, "", 24, 24, "ghost", "icon-chevron-right")
+        nextPage:SetPoint("TOPRIGHT", -16, -10)
+        local prevPage = K.Button(card, "", 24, 24, "ghost", "icon-chevron-left")
+        prevPage:SetPoint("RIGHT", nextPage, "LEFT", -4, 0)
+        local range = K.T(card, 12, "dim", "RIGHT")
+        local function turn(step)
+            offset = math.max(0, offset + step)
+            v.refresh()
+            v.stack.scroll:SetVerticalScroll(0)
+        end
+        prevPage:SetScript("OnClick", function() turn(-limit) end)
+        nextPage:SetScript("OnClick", function() turn(limit) end)
+        K.Tip(prevPage, "Newer items")
+        K.Tip(nextPage, "Older items")
+        local lt = Table(card, { { title = "When", w = 0.16, wrap = true }, { title = "Player", w = 0.19, wrap = true },
+            { title = "Item", w = 0.38, wrap = true }, { title = "Boss", w = 0.27, wrap = true } }, lootClick)
         card:Add(lt, 22, 4)
+        v.frame.history = { dropdown = history, search = search, export = exp, clear = clear, prev = prevPage,
+            next = nextPage, range = range, table = lt }
         v.refresh = function()
             dropdownText(qDD, THRESHOLDS[d.loot.minQuality] .. " and better")
             whereDD:SetText(whereText())
-            local data = {}
-            for _, e in ipairs(RL:Loot()) do
-                local hay = (e.who .. " " .. (e.link:match("%[(.-)%]") or "") .. " " .. (e.boss or "")):lower()
-                if query == "" or hay:find(query, 1, true) then
-                    data[#data + 1] = { date("%d/%m %H:%M", e.t), e.who, e.link, e.boss or (e.instance or "") }
-                    if #data >= 60 then break end
-                end
+            if selected and #selected.items == 0 then selected, offset = nil, 0 end
+            local label = nightLabel(selected)
+            history:SetWidth(math.max(250, K.TextWidth(label, K.Style.type.body) + 46))
+            history:SetText(label)
+            local rows, count = RL:Loot(selected, query, offset, limit)
+            if offset > 0 and offset >= count then
+                offset = math.max(0, math.floor((count - 1) / limit) * limit)
+                rows = RL:Loot(selected, query, offset, limit)
             end
-            if #data == 0 then data[1] = { "|cff8a8f98Nothing yet.|r" } end
+            local paged = count > limit
+            prevPage:SetShown(paged)
+            nextPage:SetShown(paged)
+            prevPage:SetEnabled(offset > 0)
+            nextPage:SetEnabled(offset + limit < count)
+            range:ClearAllPoints()
+            if paged then
+                range:SetPoint("RIGHT", prevPage, "LEFT", -10, 0)
+                range:SetText(("%d–%d of %d"):format(offset + 1, offset + #rows, count))
+            else
+                range:SetPoint("TOPRIGHT", -16, -16)
+                range:SetText(itemCount(count))
+            end
+            exp:SetEnabled(count > 0)
+            clear:SetEnabled(count > 0)
+            clear.label:SetText(query ~= "" and "Delete matches" or (selected and "Clear run" or "Clear all"))
+            clear:SetWidth(math.max(86, K.OwnWidth(clear.label) + 26))
+            lt.head[4]:SetText(selected and "Boss" or "Boss / Raid")
+            local data = {}
+            for _, e in ipairs(rows) do
+                local when = e.t and date(selected and "%H:%M" or "%d/%m/%y  %H:%M", e.t) or "-"
+                local source = e.boss or "-"
+                if not selected and e.instance and e.instance ~= "" then
+                    source = e.boss and (e.boss .. "\n|cffabb4c2" .. e.instance .. "|r") or e.instance
+                end
+                data[#data + 1] = { when, e.who or "-", e.link, source,
+                    entry = e.link:find("|Hitem:", 1, true) and e.link or nil }
+            end
+            if #data == 0 then data[1] = { query ~= "" and "|cffabb4c2No matching items.|r" or "|cffabb4c2No loot recorded yet.|r" } end
             lt:Set(data)
             v.stack:Layout()
         end

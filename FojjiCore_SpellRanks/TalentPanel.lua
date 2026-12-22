@@ -182,9 +182,11 @@ local function load(tpl)
     if tpl then
         plan.order = {}
         for _, p in ipairs(tpl.picks) do
-            if data.byID[p.id] then
-                for _ = (plan.ranks[p.id] or 0) + 1, p.rank do plan.order[#plan.order + 1] = p.id end
-                plan.ranks[p.id] = math.max(plan.ranks[p.id] or 0, p.rank)
+            local node = data.byID[p.id]
+            if node then
+                local rank = math.min(p.rank, node.max or p.rank)
+                for _ = (plan.ranks[p.id] or 0) + 1, rank do plan.order[#plan.order + 1] = p.id end
+                plan.ranks[p.id] = math.max(plan.ranks[p.id] or 0, rank)
             end
         end
     else
@@ -248,11 +250,20 @@ end
 -- an unsaved, unedited copy of your own talents is only a snapshot: read it fresh each time
 local function snapshot(p) return p and data and data.mine and p.class == data.class and not p.tpl and not p.dirty end
 local function usePlan()
-    if plan.loaded and plan.class == data.class and not snapshot(plan) then paint() return end
     if plan.loaded and plan.class then plans[plan.class] = plan end
     if not plans[data.class] then plans[data.class] = restore() end
     local p = plans[data.class]
-    if p and not snapshot(p) then plan = p paint() else load(nil) end
+    -- A template may have been edited on another character. Only an unsaved
+    -- draft owns its own ranks. Clean templates use the current saved picks.
+    if p and p.dirty then plan = p paint() return end
+    local active = data.mine and Talents.Following()
+    if active and (Panel.planner or not p or snapshot(p)) then load(active) return end
+    if p and p.tpl then
+        for _, tpl in ipairs(Talents.List(data.class)) do
+            if tpl == p.tpl then load(tpl) return end
+        end
+    end
+    load(nil)
 end
 
 -- Talent text is read from a private tooltip: reading it through GameTooltip
@@ -654,7 +665,7 @@ local function templateMenu(anchor)
     local active = data.mine and Talents.Following() or nil
     if #list > 0 then items[#items + 1] = { text = L.TAL_SAVED, title = true } end
     for _, tpl in ipairs(list) do
-        local sum = Talents.Summary(tpl)
+        local sum = Talents.Summary(tpl, data.byID)
         items[#items + 1] = {
             text = tpl.name .. "  " .. FDJ.Paint("dim", sum) .. (tpl == active and ("  " .. FDJ.Paint("accent", L.TAL_ACTIVE)) or ""),
             checked = plan.tpl == tpl,
@@ -790,7 +801,12 @@ local function toggleAuto(anchor)
         if tpl.picks and #tpl.picks > 0 then
             items[#items + 1] = { text = tpl.name, onClick = function()
                 for _, saved in ipairs(Talents.List()) do
-                    if saved == tpl then Talents.Follow(saved) return end
+                    if saved == tpl then
+                        Talents.Follow(saved)
+                        if Talents.Following() == saved and snapshot(plan)
+                            and ((ov and ov:IsVisible()) or (win and win:IsVisible())) then load(saved) end
+                        return
+                    end
                 end
             end }
         end
@@ -1162,13 +1178,19 @@ local function layoutOverlay()
     local left, width = treeFrame:GetLeft(), treeFrame:GetWidth()
     if left and width and width > 0 then
         -- rows as drawn, counted across all three trees so an empty row in one tree still counts
-        local ys, place = {}, {}
+        local ys, place, columns = {}, {}, {}
+        local scale = treeFrame:GetEffectiveScale()
         for id, btn in pairs(map) do
             local x, y = btn:GetCenter()
-            if x and y and data.byID[id] then
-                local tab = math.min(3, math.max(1, math.floor((x - left) / (width / 3)) + 1))
-                place[id] = { tab = tab, y = math.floor(y / 4 + 0.5) }
-                ys[#ys + 1] = place[id].y
+            if x and y and data.byID[id] and btn:IsShown() then
+                -- The game can scale talent buttons separately from their tree.
+                local ratio = btn:GetEffectiveScale() / scale
+                local tab = math.floor((x * ratio - left) / (width / 3)) + 1
+                if tab >= 1 and tab <= 3 then
+                    columns[tab] = true
+                    place[id] = { tab = tab, y = math.floor(y * ratio / 4 + 0.5) }
+                    ys[#ys + 1] = place[id].y
+                end
             end
         end
         table.sort(ys, function(a, b) return a > b end)
@@ -1177,14 +1199,18 @@ local function layoutOverlay()
             if not last or last - y > 3 then tier = tier + 1 end
             tierOfY[y], last = tier, y
         end
+        -- A partially laid-out window cannot reliably identify the three trees.
+        local complete = columns[1] and columns[2] and columns[3]
         for id, p in pairs(place) do
             local tal = data.byID[id]
-            if tal.tab ~= p.tab then
+            if complete and tal.tab ~= p.tab then
+                data.trees[tal.tab].points = data.trees[tal.tab].points - tal.rank
+                data.trees[p.tab].points = data.trees[p.tab].points + tal.rank
                 data.trees[tal.tab].list[id] = nil
                 data.trees[p.tab].list[id] = tal
                 tal.tab = p.tab
             end
-            tal.tier = tierOfY[p.y] or tal.tier
+            tal.tier = complete and tierOfY[p.y] or tal.tier
             tal.row = tal.tier
         end
     end
@@ -1878,6 +1904,8 @@ function Panel.TogglePlanner()
     elseif not (win and win:IsShown()) then
         openWindow(nil)
     end
+    local active = data and data.mine and Talents.Following()
+    if active and not plan.dirty and plan.tpl ~= active then load(active) end
     showLevels(true)
     paint()
 end

@@ -2,6 +2,13 @@ local _, Addon = ...
 
 -- shown once, a short while after logging in on a new version
 Addon.WhatsNew = {
+    ["4.1.29"] = {
+        "Use /fc alts to check rested XP, gold and profession cooldowns",
+        "Browse past loot by raid and date in Raid Management",
+        "Imported raid setups now open in the Groups editor",
+        "Choose cooldown alerts for each recipe and character",
+        "The talent planner shows the correct points in each tree",
+    },
     ["4.1.28"] = {
         "Try two new daily puzzles, Icebound and Starglass",
         "Play Ember Pool against a friend or the computer",

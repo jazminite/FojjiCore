@@ -420,6 +420,7 @@ end
 
 function A.HasPrices()
     if AH.UseTSM and AH.UseTSM() then return true end
+    if AH.AuctionatorLatest and AH.AuctionatorLatest() then return true end
     if (AH.LastScan() or 0) > 0 then return true end
     return _G.Auctionator ~= nil and Auctionator.API ~= nil
 end
@@ -460,7 +461,7 @@ local function sellFor(it, link, n, bound, c)
     local de, deWho
     if A.Get("disenchant") and gear and (q == 2 or q == 3) then
         local can = c.enchantMe or (not soul and c.enchantAlt ~= nil)
-        local v = can and AH.DisenchantValue(id)
+        local v = can and AH.DisenchantValue(id, link)
         if v then
             de = v * CUT * n
             res.disenchant = de

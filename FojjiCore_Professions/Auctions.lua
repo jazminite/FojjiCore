@@ -1,5 +1,5 @@
 local Addon = FojjiCoreNS
-if not (Addon and Addon.IsForever) then return end
+if not (Addon and Addon.IsForever and Addon.ForeverModules ~= false) then return end
 
 local AH = {}
 Addon.Auctions = AH
@@ -8,6 +8,9 @@ local HISTORY_DAYS = 7
 -- a price nobody has listed for this long says nothing any more, and is let go at the next full scan
 local FORGET_DAYS = 90
 local FULL_WAIT = 15 * 60
+local REPLY_WAIT = 300
+local MAX_ROWS, READ_MS = 320, 1.5
+local function inCombat() return InCombatLockdown and InCombatLockdown() end
 
 local function secret(v) return issecretvalue ~= nil and issecretvalue(v) == true end
 
@@ -24,14 +27,14 @@ end
 -- time after login.
 local function num(v) return v ~= nil and tostring(v) or "-" end
 local function pack(e)
-    return table.concat({ num(e.min), num(e.fair), num(e.n), num(e.t), e.atLeast and "a" or "-", num(e.before),
+    return table.concat({ num(e.min), num(e.fair), num(e.n), num(e.t), e.atLeast and "a" or e.atr and "u" or "-", num(e.before),
         type(e.h) == "string" and e.h or "-", type(e.name) == "string" and e.name or "" }, " ")
 end
 local LINE = "^(%S+) (%S+) (%S+) (%S+) (%S+) (%S+) (%S+) ?(.*)$"
 local function unpackLine(line)
     local min, fair, n, t, flag, before, h, name = line:match(LINE)
     if not min then return nil end
-    return { min = tonumber(min), fair = tonumber(fair), n = tonumber(n), t = tonumber(t), atLeast = flag == "a" or nil,
+    return { min = tonumber(min), fair = tonumber(fair), n = tonumber(n), t = tonumber(t), atLeast = flag == "a" or nil, atr = flag == "u" or nil,
         before = tonumber(before), h = h ~= "-" and h or nil, name = name ~= "" and name or nil }
 end
 local caches = setmetatable({}, { __mode = "k" })
@@ -122,12 +125,15 @@ function AH.LastScan()
     local s = store()
     local t = math.max(s.scanned or 0, s.partial or 0)
     if t <= 0 then
+        local cache = caches[s]
+        if cache and cache.lastOld ~= nil then return cache.lastOld end
         -- older saves: the newest price we have
         for _, e in pairs(s.items or {}) do if type(e) == "table" and (e.t or 0) > t then t = e.t end end
         for _, line in pairs(s.p or {}) do
             local seen = tonumber(line:match("^%S+ %S+ %S+ (%S+)"))
-            if seen and seen > t then t = seen end
+            if seen and seen > t and not line:find("^%S+ %S+ %S+ %S+ u ") then t = seen end
         end
+        if cache then cache.lastOld = t end
     end
     return t
 end
@@ -136,33 +142,54 @@ local function today() return math.floor(time() / 86400) end
 
 -- Auctionator's price, when it has one (its public API: the latest price and how many days ago it was seen)
 local atrPrice, atrAge, atrAt = {}, {}, 0 -- false = looked up, nothing there
+local function resetAuctionator()
+    wipe(atrPrice)
+    wipe(atrAge)
+    atrAt = GetTime()
+end
+function AH.HasAuctionator()
+    local api = Auctionator and Auctionator.API and Auctionator.API.v1
+    return api and type(api.GetAuctionPriceByItemID) == "function" and type(api.GetAuctionAgeByItemID) == "function"
+end
+function AH.AuctionatorLatest()
+    local s = store()
+    return s.atrAt and s.atrAt > math.max(s.scanned or 0, s.partial or 0) and s.atrAt or nil
+end
+local function readPrice(api, itemID)
+    local ok, p = pcall(api.GetAuctionPriceByItemID, "FojjiCore", itemID)
+    if not (ok and type(p) == "number" and not secret(p) and p > 0 and p < math.huge) then return nil end
+    local ok2, age = pcall(api.GetAuctionAgeByItemID, "FojjiCore", itemID)
+    if not (ok2 and type(age) == "number" and not secret(age) and age >= 0 and age <= FORGET_DAYS) then return nil end
+    return p, age
+end
 local function auctionator(itemID)
     local api = Auctionator and Auctionator.API and Auctionator.API.v1
     if not (api and api.GetAuctionPriceByItemID and api.GetAuctionAgeByItemID) then return nil end
-    if GetTime() - atrAt > 30 then
-        wipe(atrPrice)
-        wipe(atrAge)
-        atrAt = GetTime()
-    end
+    if GetTime() - atrAt > 30 then resetAuctionator() end
     local price = atrPrice[itemID]
     if price == false then return nil end
     if price then return price, atrAge[itemID] end
-    local ok, p = pcall(api.GetAuctionPriceByItemID, "FojjiCore", itemID)
-    local ok2, age = pcall(api.GetAuctionAgeByItemID, "FojjiCore", itemID)
-    if not (ok and ok2 and type(p) == "number" and p > 0 and type(age) == "number") then
-        atrPrice[itemID] = false
-        return nil
-    end
-    atrPrice[itemID], atrAge[itemID] = p, age
+    local p, age = readPrice(api, itemID)
+    atrPrice[itemID], atrAge[itemID] = p or false, age
     return p, age
 end
 
--- TradeSkillMaster's market value (DBMarket), used whenever TSM is loaded
+-- TradeSkillMaster's market value (DBMarket).
 local tsmPrice, tsmAt = {}, 0 -- false = looked up, nothing there
 function AH.HasTSM()
     return TSM_API ~= nil and type(TSM_API.GetCustomPriceValue) == "function"
 end
-AH.UseTSM = AH.HasTSM
+function AH.TSMEnabled()
+    return not FojjiCoreDB or FojjiCoreDB.profUseTSM ~= false
+end
+function AH.UseTSM() return AH.TSMEnabled() and AH.HasTSM() end
+function AH.SetTSM(enabled)
+    if AH.TSMEnabled() == enabled then return end
+    FojjiCoreDB = FojjiCoreDB or {}
+    FojjiCoreDB.profUseTSM = enabled == true
+    wipe(tsmPrice)
+    AH.Changed()
+end
 local function tsm(itemID)
     if GetTime() - tsmAt > 30 then
         wipe(tsmPrice)
@@ -172,7 +199,7 @@ local function tsm(itemID)
     if price == false then return nil end
     if price then return price end
     local ok, p = pcall(TSM_API.GetCustomPriceValue, "DBMarket", "i:" .. itemID)
-    if not (ok and type(p) == "number" and p > 0) or (issecretvalue and issecretvalue(p)) then
+    if not (ok and type(p) == "number" and not secret(p) and p > 0) then
         tsmPrice[itemID] = false
         return nil
     end
@@ -180,30 +207,31 @@ local function tsm(itemID)
     return p
 end
 
--- TSM's market value when TSM is loaded; otherwise our price from the last scan, or Auctionator's when it
+-- TSM's market value when enabled; otherwise our price from the last scan, or Auctionator's when it
 -- saw the item on a later day
 function AH.Price(itemID)
-    if type(itemID) ~= "number" then return nil end
+    if type(itemID) ~= "number" or secret(itemID) then return nil end
     if AH.UseTSM() then
         local p = tsm(itemID)
         if p then return p, nil, time(), "tsm" end
     end
-    local e = store().items[itemID]
+    local s = store()
+    local e = s.items[itemID]
     local aPrice, aAge = auctionator(itemID)
     if aPrice then
-        local ours = e and e.t and (today() - math.floor(e.t / 86400)) or nil
+        local ours = e and e.t and (today() - math.floor(math.max(e.t, s.scanned or 0) / 86400)) or nil
         -- only when it's newer than ours (a newer scan of ours that found none up still wins)
-        if not e or not ours or aAge < ours then
+        if not e or not ours or aAge < ours or (aAge == ours and e.atr and e.n == nil) then
             return aPrice, nil, (today() - aAge) * 86400, "auctionator"
         end
     end
     if not e then return nil end
-    return e.fair or e.min, e.n, e.t
+    return e.fair or e.min, e.n, e.t, e.atr and "auctionator" or nil
 end
 
 function AH.Lowest(itemID)
     local e = type(itemID) == "number" and store().items[itemID]
-    return e and e.min or nil
+    return e and not e.atr and e.min or nil
 end
 
 -- what a vendor pays for one (0 or nil when it can't be sold to a vendor)
@@ -228,7 +256,7 @@ function AH.BestSale(itemID, count, useBuyout)
     local p, source
     if useBuyout then
         local e = store().items[itemID]
-        if e and e.min then p, source = e.min, e.n == 0 and "last" or "buyout" end
+        if e and e.min and not e.atr then p, source = e.min, e.n == 0 and "last" or "buyout" end
     end
     if not p then
         local value, _, _, provider = AH.Price(itemID)
@@ -349,6 +377,13 @@ function AH.Ago(t)
     return math.floor(d / 86400) .. " days ago"
 end
 
+function AH.Seen(e)
+    if not (e and e.atr and e.t) then return AH.Ago(e and e.t) end
+    local days = today() - math.floor(e.t / 86400)
+    if days < 1 then return "today" end
+    return days == 1 and "yesterday" or days .. " days ago"
+end
+
 local merchant = CreateFrame("Frame")
 merchant:RegisterEvent("MERCHANT_SHOW")
 merchant:SetScript("OnEvent", function()
@@ -398,6 +433,7 @@ local function group3(n)
 end
 -- what the scan is doing right now, in a few words, and a longer line for tooltips
 function AH.Phase()
+    if saving and saving.atr then return "auctionator" end
     if saving then return "saving" end
     if not scan then return nil end
     if scan.retryAt or scan.retrying then return "retry" end
@@ -406,14 +442,16 @@ function AH.Phase()
 end
 function AH.StatusText(long)
     local p = AH.Phase()
-    if p == "waiting" then
+    if p == "auctionator" then
+        return ("Auctionator  %s prices"):format(group3(saving.n))
+    elseif p == "waiting" then
         local secs = math.floor(GetTime() - (scan.t0 or GetTime()))
-        if long then return ("Asked the auction house for every auction %ds ago. The server gathers them all before it sends anything, which can take up to a minute on a busy realm."):format(secs) end
+        if long then return ("Waiting for the auction house. %ds of %ds elapsed."):format(secs, REPLY_WAIT) end
         return ("Waiting for the server  %ds"):format(secs)
     elseif p == "reading" then
         return ("Reading auctions  %s / %s"):format(group3(scan.index - 1), group3(scan.total))
     elseif p == "retry" then
-        return ("Fetching %d auctions the game hadn't loaded yet"):format(#(scan.unread or {}))
+        return ("Retrying %d auctions"):format(math.max(0, #(scan.retryList or scan.unread) - (scan.retryPos or 1) + 1))
     elseif p == "saving" then
         return ("Saving prices  %s / %s items"):format(group3(saving.n), group3(saving.of))
     end
@@ -432,6 +470,20 @@ end
 
 local reader = CreateFrame("Frame")
 reader:Hide()
+local runner = CreateFrame("Frame")
+local failed
+
+-- Limit the number of entries as well as elapsed time, including on empty scans.
+local function slice()
+    local start, count = debugprofilestop(), 0
+    return function()
+        count = count + 1
+        if count >= MAX_ROWS or debugprofilestop() - start >= READ_MS then
+            coroutine.yield()
+            start, count = debugprofilestop(), 0
+        end
+    end
+end
 
 local lastTell = 0
 local function progress()
@@ -453,35 +505,11 @@ local function finish(complete)
     if not (sc and sc.total) then changed() return end
     local s = store()
     local now, day, n = time(), today(), 0
-    -- the auction house answered with no auctions at all: nothing is up, and that's a full scan
-    if sc.total == 0 then
-        if complete then
-            for id, e in pairs(s.items) do
-                if type(e) == "table" then
-                    e.n, e.atLeast, e.before = 0, nil, nil
-                    keep(s, id, e)
-                end
-            end
-            for id in pairs(s.p) do
-                local e = s.items[id]
-                if e and (e.n ~= 0 or e.atLeast or e.before) then
-                    e.n, e.atLeast, e.before = 0, nil, nil
-                    keep(s, id, e)
-                end
-            end
-            s.scanned = now
-            if Addon.Print then Addon.Print("Auction scan done: the auction house is empty.") end
-        end
-        changed()
-        return
-    end
+    sc.retryList, sc.unread = nil, nil
     saving = { n = 0, of = sc.distinct or 0 }
     changed()
     local merge = coroutine.create(function()
-        local budget = debugprofilestop()
-        local function yieldIfLong()
-            if debugprofilestop() - budget > 4 then coroutine.yield() budget = debugprofilestop() end
-        end
+        local yieldIfLong = slice()
         for id, price in pairs(sc.mins) do
             price = math.floor(price * 10 + 0.5) / 10
             local e = s.items[id] or {}
@@ -495,7 +523,7 @@ local function finish(complete)
             else
                 e.atLeast, e.before = nil, nil
             end
-            e.min, e.n, e.t = price, count, now
+            e.min, e.n, e.t, e.atr = price, count, now, nil
             local fair = AH.Fair(sc.low[id], count) or price
             local usual, seen = AH.Average(id)
             if usual and seen and seen >= 3 and fair > usual * 1.5 then fair = math.max(price, usual * 1.5) end
@@ -506,6 +534,7 @@ local function finish(complete)
             if not days[day] or fair < days[day] then days[day] = fair end
             writeDays(e, days, day)
             keep(s, id, e)
+            sc.low[id], sc.names[id] = nil, nil
             n = n + 1
             saving.n = n
             yieldIfLong()
@@ -537,19 +566,24 @@ local function finish(complete)
                 yieldIfLong()
             end
             if (sc.missing or 0) == 0 then s.scanned = now else s.partial = now end
-        elseif complete then
+        elseif n > 0 then
             s.partial = now
         end
     end)
-    local runner = CreateFrame("Frame")
     runner:SetScript("OnUpdate", function(self)
+        if inCombat() then return end
         local ok, err = coroutine.resume(merge)
-        if not ok and Addon.Report then Addon.Report(err) end
         if coroutine.status(merge) ~= "dead" then progress() return end
         self:SetScript("OnUpdate", nil)
         saving = nil
+        failed = not ok or not complete
+        if not ok and Addon.Report then Addon.Report(err) end
         if Addon.Print then
-            if complete then
+            if not ok then
+                Addon.Print("Could not save all auction prices.")
+            elseif complete and sc.total == 0 then
+                Addon.Print("Auction scan done: the auction house is empty.")
+            elseif complete then
                 local gaps = sc.missing or 0
                 Addon.Print(("Auction scan done: %d auctions, prices for %d items%s."):format(sc.total, n,
                     gaps > 0 and (" (" .. gaps .. " auctions the game didn't send in time were left out)") or ""))
@@ -614,7 +648,7 @@ local function readOne(i)
     -- a row the game hasn't filled in, or one with nothing readable in it, is a gap, not an empty slot
     -- "all" being false only means the item's name and details aren't cached yet; the price, stack and item are still good
     if type(itemID) ~= "number" or secret(itemID) then gap(i) return end
-    if all == false and (type(buyout) ~= "number" or secret(buyout) or type(count) ~= "number" or secret(count)) then
+    if secret(buyout) or secret(count) or secret(all) or (all == false and (type(buyout) ~= "number" or type(count) ~= "number")) then
         gap(i, itemID)
         return
     end
@@ -629,9 +663,8 @@ local function readOne(i)
     end
 end
 
-local MAX_ROWS = 800
 reader:SetScript("OnUpdate", function()
-    if not scan or not scan.total then return end
+    if not scan or not scan.total or inCombat() then return end
     local start = debugprofilestop()
     if scan.retryAt then
         if GetTime() < scan.retryAt then return end
@@ -641,11 +674,12 @@ reader:SetScript("OnUpdate", function()
             scan.unread = {}
         end
         local list, pos = scan.retryList, scan.retryPos
-        while pos <= #list do
+        local last = math.min(#list, pos + MAX_ROWS - 1)
+        while pos <= last do
             local ok = pcall(readOne, list[pos])
             if not ok then scan.errors = (scan.errors or 0) + 1 gap(list[pos]) end
             pos = pos + 1
-            if debugprofilestop() - start > 3 then break end
+            if debugprofilestop() - start >= READ_MS then break end
         end
         scan.retryPos = pos
         progress()
@@ -657,7 +691,7 @@ reader:SetScript("OnUpdate", function()
         local ok = pcall(readOne, i)
         if not ok then scan.errors = (scan.errors or 0) + 1 gap(i) end
         i = i + 1
-        if debugprofilestop() - start > 3 then break end
+        if debugprofilestop() - start >= READ_MS then break end
     end
     scan.index = i
     progress()
@@ -667,17 +701,16 @@ reader:SetScript("OnUpdate", function()
 end)
 
 local function startReading(total)
-    if not scan or scan.total then return end
-    scan.total, scan.index = total or 0, 1
+    if not scan or scan.total or secret(total) or type(total) ~= "number" or total < 0 then return end
+    scan.total, scan.index = total, 1
     if scan.total == 0 then finish(true) return end
     reader:Show()
 end
 
-local REPLY_WAIT = 60
-local function stopWaiting(sc)
-    if scan ~= sc or sc.total then return end
-    scan = nil
-    giveBack(sc)
+local function stopWaiting(token)
+    if not scan or scan.token ~= token or scan.total then return end
+    giveBack(scan)
+    scan, failed = nil, true
     if Addon.Print then Addon.Print("The auction house didn't send the scan. Try again later.") end
     changed()
 end
@@ -688,10 +721,13 @@ pcall(events.RegisterEvent, events, "REPLICATE_ITEM_LIST_UPDATE")
 pcall(events.RegisterEvent, events, "AUCTION_ITEM_LIST_UPDATE")
 events:SetScript("OnEvent", function(_, event)
     if event == "AUCTION_HOUSE_CLOSED" then
+        if saving and saving.atr then saving.closed = true end
         if scan then
             if scan.total then finish(false) else
                 giveBack(scan)
-                scan = nil reader:Hide() changed()
+                scan, failed = nil, true
+                reader:Hide()
+                changed()
             end
         end
         return
@@ -701,20 +737,24 @@ events:SetScript("OnEvent", function(_, event)
         startReading(C_AuctionHouse.GetNumReplicateItems())
     elseif event == "AUCTION_ITEM_LIST_UPDATE" and scan.api == "legacy" then
         local batch, total = GetNumAuctionItems("list")
+        if secret(batch) or secret(total) then return end
         if (batch or 0) > 0 and (batch or 0) >= (total or 0) then startReading(batch)
         elseif batch == 0 and total == 0 then startReading(0) end
     end
 end)
 
-function AH.Scan()
-    if scan or saving then return false end
+local function fullScan()
+    if scan or saving or inCombat() then return false end
     if AH.Wait() > 0 then
         if Addon.Print then Addon.Print(("The auction house allows a full scan again in %d min."):format(math.ceil(AH.Wait() / 60))) end
         return false
     end
     local s = store()
     local before = s.fullAt
-    local sc = { mins = {}, counts = {}, low = {}, names = {}, unread = {}, unsure = {}, started = time(), t0 = GetTime() }
+    -- Retain only a token in the timeout, never the auction tables.
+    local token = {}
+    local sc = { token = token, mins = {}, counts = {}, low = {}, names = {}, unread = {}, unsure = {}, t0 = GetTime() }
+    failed = false
     local ok
     if classicWindow() then
         sc.api = "legacy"
@@ -741,9 +781,89 @@ function AH.Scan()
         return false
     end
     s.fullAt = time()
-    C_Timer.After(REPLY_WAIT, function() stopWaiting(sc) end)
+    C_Timer.After(REPLY_WAIT, function() stopWaiting(token) end)
     changed()
     return true
+end
+
+-- Auctionator exposes per-item prices and whole days, not listing counts or
+-- scan times. Never interpret a missing price as an empty auction house.
+local function readAuctionator(auto)
+    local s, day = store(), today()
+    local api = Auctionator.API.v1
+    local job = { atr = true, n = 0 }
+    saving, failed = job, false
+    resetAuctionator()
+    local import = coroutine.create(function()
+        local yieldIfLong = slice()
+        local seen = {}
+        local function visit(id, name)
+            if not seen[id] and type(id) == "number" then
+                seen[id] = true
+                local price, age = readPrice(api, id)
+                if price and age == 0 then
+                    local e = s.items[id] or {}
+                    -- A same-day native scan has real stock and buyouts, and is more precise.
+                    if (e.atr and e.n == nil) or math.max(e.t or 0, s.scanned or 0) < day * 86400 then
+                        e.n, e.fair, e.before, e.atLeast = nil, nil, nil, nil
+                        e.name, e.min, e.t, e.atr = e.name or name, price, day * 86400, true
+                        local days = readDays(e, scratchDays)
+                        if not days[day] or price < days[day] then days[day] = price end
+                        writeDays(e, days, day)
+                        keep(s, id, e)
+                        job.n = job.n + 1
+                    end
+                end
+            end
+            yieldIfLong()
+        end
+        local d = Addon.ProfessionData
+        if d and d.VisitPriceItems then d.VisitPriceItems(visit) end
+        for id in pairs(s.items) do visit(id) end
+        for id in pairs(s.p) do visit(id) end
+    end)
+    runner:SetScript("OnUpdate", function(self)
+        if inCombat() then return end
+        local ok, err = coroutine.resume(import)
+        if coroutine.status(import) ~= "dead" then progress() return end
+        self:SetScript("OnUpdate", nil)
+        saving = nil
+        if not ok and Addon.Report then Addon.Report(err) end
+        if ok and job.n > 0 then
+            s.atrAt, s.atrCount = time(), job.n
+            if not auto and Addon.Print then Addon.Print(("Updated %s prices from Auctionator."):format(group3(job.n))) end
+        else
+            if not auto and not job.closed and fullScan() then return end
+            failed = true
+        end
+        changed()
+    end)
+    changed()
+    return true
+end
+
+function AH.Scan(forceFull)
+    if AH.Scanning() or inCombat() then return false end
+    if not forceFull and AH.HasAuctionator() then return readAuctionator(false) end
+    return fullScan()
+end
+
+-- The public callback also fires for ordinary searches. Only bulk-read
+-- prices after a list larger than one search page has finished processing.
+local subscribed
+local function subscribe()
+    if subscribed or not AH.HasAuctionator() then return end
+    local api = Auctionator.API.v1
+    if type(api.RegisterForDBUpdate) ~= "function" then return end
+    subscribed = pcall(api.RegisterForDBUpdate, "FojjiCore", function()
+        resetAuctionator()
+        if AH.Scanning() or inCombat() or not GetNumAuctionItems then return end
+        local ok, batch, total = pcall(GetNumAuctionItems, "list")
+        if ok and not secret(batch) and not secret(total) and type(batch) == "number"
+            and batch > (NUM_AUCTION_ITEMS_PER_PAGE or 50) and batch == total then
+            readAuctionator(true)
+        end
+    end)
 end
 
 local button
@@ -879,7 +999,7 @@ local function buildButton(frame)
         self.state = nil
     end)
 
-    b:SetScript("OnClick", function(self) if self.state == "ready" then AH.Scan() end end)
+    b:SetScript("OnClick", function(self) if self.state == "ready" then AH.Scan(IsShiftKeyDown and IsShiftKeyDown()) end end)
     b:SetScript("OnMouseDown", function(self) if self.state == "ready" then self.down = true self:Paint(true) end end)
     b:SetScript("OnMouseUp", function(self) self.down = nil self:Paint(true) end)
     b:SetScript("OnEnter", function(self)
@@ -890,10 +1010,19 @@ local function buildButton(frame)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:AddLine("Scan prices", 1, 1, 1)
         local wait = AH.Wait()
-        if AH.Scanning() then GameTooltip:AddLine(AH.StatusText(true), 0.85, 0.87, 0.9, true)
-        elseif wait > 0 then GameTooltip:AddLine(("The game allows the next full scan in %d min."):format(math.ceil(wait / 60)), 1, 0.5, 0.5)
-        else GameTooltip:AddLine("Reads every auction up in one go and keeps the lowest price of each item, for tooltips and the Professions pages.", 0.85, 0.87, 0.9, true) end
-        GameTooltip:AddLine("Last scan: " .. AH.Ago(AH.LastScan()), 0.6, 0.62, 0.66)
+        if AH.Scanning() then
+            GameTooltip:AddLine(AH.StatusText(true), 0.85, 0.87, 0.9, true)
+        else
+            if AH.HasAuctionator() then
+                GameTooltip:AddLine("Uses today's Auctionator prices when available.", 0.85, 0.87, 0.9, true)
+                if wait <= 0 then GameTooltip:AddLine("Shift-click for a full scan with stock counts.", 1, 0.82, 0.48, true) end
+            elseif wait <= 0 then
+                GameTooltip:AddLine("Checks current buyouts and stock.", 0.85, 0.87, 0.9)
+            end
+            if wait > 0 then GameTooltip:AddLine(("Next full scan in %d min."):format(math.ceil(wait / 60)), 1, 0.5, 0.5) end
+        end
+        GameTooltip:AddLine("Last FojjiCore scan: " .. AH.Ago(AH.LastScan()), 0.6, 0.62, 0.66)
+        if AH.AuctionatorLatest() then GameTooltip:AddLine("Auctionator import: " .. AH.Ago(AH.AuctionatorLatest()), 0.6, 0.62, 0.66) end
         GameTooltip:Show()
     end)
     b:SetScript("OnLeave", function(self) self.hover, self.down = nil, nil self:Paint(true) if GameTooltip then GameTooltip:Hide() end end)
@@ -913,7 +1042,7 @@ local function buildButton(frame)
         local phase = AH.Phase()
         local now = GetTime()
         -- a scan that just ended: a flash, then "Done" for a moment
-        if self.wasBusy and not busy then
+        if self.wasBusy and not busy and not failed then
             self.doneUntil = now + 1.5
             self.flash:SetAlpha(0.25)
             self.flashAG:Play()
@@ -922,7 +1051,7 @@ local function buildButton(frame)
         local state
         if busy then state = (phase == "reading" or phase == "waiting") and "scanning" or "saving"
         elseif self.doneUntil and now < self.doneUntil then state = "done"
-        elseif wait > 0 then state = "cooldown"
+        elseif wait > 0 and not AH.HasAuctionator() then state = "cooldown"
         else state = "ready" end
         local was = self.state
         self.state = state
@@ -932,7 +1061,7 @@ local function buildButton(frame)
             label = phase == "reading" and ("Scanning " .. math.floor(AH.Progress() * 100) .. "%") or "Waiting..."
             widest = "Scanning 100%"
         elseif state == "saving" then
-            label = phase == "saving" and "Saving..." or "Finishing..."
+            label = phase == "auctionator" and "Importing..." or phase == "saving" and "Saving..." or "Finishing..."
             widest = "Finishing..."
         elseif state == "done" then
             label = "Done"
@@ -940,7 +1069,7 @@ local function buildButton(frame)
             label = wait >= 60 and ("Scan " .. math.ceil(wait / 60) .. "m") or ("Scan " .. math.ceil(wait) .. "s")
             widest = "Scan 15m"
         else
-            label = "Scan"
+            label = wait > 0 and "Auctionator" or "Scan"
         end
         if label ~= self.label or state ~= was then
             self.label = label
@@ -1041,8 +1170,9 @@ local show = CreateFrame("Frame")
 show:RegisterEvent("AUCTION_HOUSE_CLOSED")
 show:RegisterEvent("AUCTION_HOUSE_SHOW")
 show:SetScript("OnEvent", function(_, event)
-    atrAt = 0 -- Auctionator may have new prices
+    resetAuctionator()
     if event == "AUCTION_HOUSE_CLOSED" then if button then button:Hide() end return end
+    subscribe()
     for _, t in ipairs({ 0, 0.5 }) do C_Timer.After(t, placeButton) end
 end)
 
@@ -1061,16 +1191,44 @@ local DE = {
     { 55, 16204, 1.5, 16203, 1.5, 14344 },
     { 60, 16204, 3.5, 16203, 2, 14344 },
 }
-local NO_DE = { INVTYPE_BODY = true, INVTYPE_TABARD = true, INVTYPE_BAG = true, INVTYPE_QUIVER = true, INVTYPE_AMMO = true }
+local NO_DE = { INVTYPE_BODY = true, INVTYPE_TABARD = true, INVTYPE_BAG = true, INVTYPE_QUIVER = true,
+    INVTYPE_AMMO = true, INVTYPE_NON_EQUIP_IGNORE = true }
+
+-- The game's localised restriction overrides the usual rules for that equipment slot.
+function AH.CanDisenchant(itemID, classID, slot, link, tip)
+    if secret(itemID) or secret(classID) or secret(slot) or secret(link) then return false end
+    if (classID ~= 2 and classID ~= 4) or not slot or slot == "" or NO_DE[slot] then return false end
+    local marker = ITEM_DISENCHANT_NOT_DISENCHANTABLE
+    if type(marker) ~= "string" or marker == "" then return true end
+    local ok, data
+    if tip and tip.GetTooltipData then ok, data = pcall(tip.GetTooltipData, tip) end
+    if not (ok and data and data.lines) and C_TooltipInfo then
+        if type(link) == "string" and C_TooltipInfo.GetHyperlink then
+            ok, data = pcall(C_TooltipInfo.GetHyperlink, link)
+        elseif C_TooltipInfo.GetItemByID then
+            ok, data = pcall(C_TooltipInfo.GetItemByID, itemID)
+        end
+    end
+    if ok and data and data.lines then
+        for _, line in ipairs(data.lines) do
+            local left, right = line.leftText, line.rightText
+            if secret(left) or secret(right) then return false end
+            if (type(left) == "string" and left:find(marker, 1, true))
+                or (type(right) == "string" and right:find(marker, 1, true)) then return false end
+        end
+    end
+    return true
+end
 -- the average an item fetches when disenchanted, from the auction prices of what it gives; nil when it
 -- can't be disenchanted or its dust and essence have no price. Epics aren't counted.
-function AH.DisenchantValue(itemID)
-    if type(itemID) ~= "number" then return nil end
+function AH.DisenchantValue(itemID, link, tip)
+    if type(itemID) ~= "number" or secret(itemID) then return nil end
     local info = (C_Item and C_Item.GetItemInfo) or GetItemInfo
-    local _, _, quality, _, req, _, _, _, slot, _, _, classID = info(itemID)
+    if not info then return nil end
+    local _, itemLink, quality, _, req, _, _, _, slot, _, _, classID = info(itemID)
+    if secret(quality) or secret(req) or secret(link) then return nil end
     if not quality or (quality ~= 2 and quality ~= 3) then return nil end
-    if classID ~= 2 and classID ~= 4 then return nil end
-    if not slot or slot == "" or NO_DE[slot] then return nil end
+    if not AH.CanDisenchant(itemID, classID, slot, link or itemLink, tip) then return nil end
     local row
     for _, r in ipairs(DE) do if (req or 0) <= r[1] then row = r break end end
     if not row then return nil end
@@ -1109,7 +1267,7 @@ if Addon.Tooltips then
     TT.Register({ key = "deValue", group = "Items", order = 12, kind = "item", default = true,
         label = "Show the disenchant value",
         add = function(tooltip, item)
-            local v = AH.DisenchantValue(item.id)
+            local v = AH.DisenchantValue(item.id, item.link, tooltip)
             if not v then return end
             return TT.Line(tooltip, "Disenchant", AH.Money(v))
         end })

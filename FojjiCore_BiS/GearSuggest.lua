@@ -211,8 +211,18 @@ local function redLine(itemID)
 end
 Advisor.Blocked = redLine
 
+local library = {}
+for _, guide in ipairs(FDJ.Guides or {}) do
+    if guide.key == "books" then
+        for _, tier in ipairs(guide.tiers or {}) do
+            for _, id in ipairs(tier.items) do library[id] = tier end
+        end
+    end
+end
+
 local function reachable(itemID, req)
     local at = tierByItem[itemID] and math.max(60, req or 0) or (req or 0)
+    if library[itemID] then at = math.max(at, library[itemID].level) end
     local boss = Gear.Source(itemID)
     local low
     for _, src in ipairs(FDJ.LootSources[itemID] or {}) do
@@ -421,10 +431,86 @@ end
 -- its vendors serves your faction, with who sells it and where
 local vendored
 local PVP_TITLES = { "Supply Officer", "Armor Quartermaster", "Weapons Quartermaster", "Accessories Quartermaster" }
+local rewards = { pvp = {}, rep = {} }
+local bgRep = { stormpike = true, frostwolf = true, silverwing = true, warsong = true, arathor = true,
+    defilers = true, theramore = true, darkspear = true }
+local function flattenCost(parts)
+    if not parts then return end
+    local out = {}
+    for _, pair in ipairs(parts) do
+        out[#out + 1] = pair[1]
+        out[#out + 1] = pair[2]
+    end
+    return out
+end
+
+-- The Codex tracks rewards even when an individual quartermaster isn't known.
+-- Keep its faction and rank requirements separate from the vendor's faction.
+local function indexRewards(side)
+    local codex, opposite = Addon.Codex, {}
+    Gear.ItemSource = Gear.ItemSource or {}
+    Gear.ItemNames = Gear.ItemNames or {}
+    Gear.VendorCost = Gear.VendorCost or {}
+    local onForever = Gear.SodRangeOnForever or {}
+    Gear.SodRangeOnForever = onForever
+    local function add(kind, list, row)
+        local entry = type(row) == "table" and row or nil
+        local id = entry and entry[1] or row
+        if side and list.side and list.side ~= side then opposite[id] = true return end
+        -- Avoid requesting hundreds of known missing items during the first slot lookup.
+        if codex.Gone and codex.Gone[id] and not (C_Item.IsItemDataCachedByID and C_Item.IsItemDataCachedByID(id)) then return end
+        local group = Gear.SlotFor(id)
+        if not group or group.flavour then return end
+        -- Older season IDs are also present in the raw vendor lists.
+        -- Only let them through the planner's season filter on client confirmation.
+        if id >= 200000 and id < 250000 and not onForever[id] then
+            if not (C_Item.DoesItemExistByID and C_Item.DoesItemExistByID(id))
+                and not (C_Item.IsItemDataCachedByID and C_Item.IsItemDataCachedByID(id)) then return end
+            onForever[id] = true
+        end
+        rewards[kind][id] = true
+        if bgRep[list.key] then rewards.pvp[id] = true end
+        vendored[id] = true
+        if codex.Names and codex.Names[id] and not Gear.ItemNames[id] then Gear.ItemNames[id] = codex.Names[id] end
+        local source = Gear.ItemSource[id]
+        if not source or source[1] == "world" then
+            local name, detail = list.name, ""
+            if kind == "rep" and entry and (entry[2] or 0) > 0 and codex.StandingLabel then
+                name = name .. ", " .. codex.StandingLabel(entry[2] + 1)
+            elseif kind == "pvp" then
+                detail = codex.Ranks and codex.Ranks[id] or ""
+            end
+            Gear.ItemSource[id] = { kind, name, detail }
+        end
+        if entry and not Gear.VendorCost[id] and ((entry[4] or 0) > 0 or entry[5] or entry[6]) then
+            Gear.VendorCost[id] = { entry[4], flattenCost(entry[5]), flattenCost(entry[6]) }
+        end
+    end
+    for _, cat in ipairs(codex and codex.Data or {}) do
+        if rewards[cat.key] then
+            for _, list in ipairs(cat.lists) do
+                for _, row in ipairs(list.items) do add(cat.key, list, row) end
+            end
+        end
+    end
+    -- The Codex module is optional. Keep the signet progression in standalone plans.
+    if not (codex and codex.Data) then
+        local ranks = { "Friendly", "Honoured", "Revered", "Exalted" }
+        local signets = { 275968, 275969, 275970, 275971, 275972, 275973, 275974, 275975,
+            275976, 275977, 275979, 275980, 275981, 275982, 275983, 275984 }
+        for i, id in ipairs(signets) do
+            vendored[id], rewards.rep[id] = true, true
+            Gear.ItemSource[id] = { "rep", "The Watchers, " .. ranks[math.ceil(i / 4)], "" }
+        end
+    end
+    return opposite
+end
+
 function Gear.Vendored()
     if vendored then return vendored end
     vendored = {}
     local side = UnitFactionGroup and UnitFactionGroup("player")
+    local opposite = indexRewards(side)
     local mine = side == "Alliance" and "A" or (side == "Horde" and "H") or nil
     local V, items = Gear.Vendors or {}, Gear.VendorItems or {}
     local function zone(id)
@@ -437,20 +523,33 @@ function Gear.Vendored()
             local v = V[npc]
             if v and (not mine or (v[4] or "AH"):find(mine, 1, true)) then pick = v break end
         end
-        if pick then
+        if pick and (not opposite[id] or vendored[id]) then
             vendored[id] = true
-            Gear.ItemSource = Gear.ItemSource or {}
-            if not Gear.ItemSource[id] then
+            local src = Gear.ItemSource[id]
+            if not src then
                 local title, where = pick[2] or "", zone(pick[3])
                 local pvp = false
                 for _, t in ipairs(PVP_TITLES) do if title:find(t, 1, true) then pvp = true end end
                 local name = pick[1] .. (pick[1] == "Pix Xizzix" and " (Undermine)" or "")
                 local detail = (title ~= "" and title or "") .. (where and ((title ~= "" and ", " or "") .. where) or "")
                 Gear.ItemSource[id] = { pvp and "pvp" or "vendor", name, detail }
+            elseif rewards.rep[id] or rewards.pvp[id] then
+                if src[3] == "" then
+                    local where = zone(pick[3])
+                    src[3] = pick[1] .. (where and (", " .. where) or "")
+                end
             end
+            local kind = Gear.ItemSource[id][1]
+            if rewards[kind] then rewards[kind][id] = true end
         end
     end
     return vendored
+end
+
+function Gear.RewardFits(id, kind)
+    Gear.Vendored()
+    if kind then return rewards[kind][id] end
+    return rewards.rep[id] or rewards.pvp[id]
 end
 
 -- dungeon loot the Journal has on no boss (trash drops, summoned bosses, the tribute chest):
@@ -460,6 +559,10 @@ function Gear.Extras()
     if extras then return extras end
     extras = {}
     Gear.ItemSource = Gear.ItemSource or {}
+    for id, tier in pairs(library) do
+        extras[id] = true
+        Gear.ItemSource[id] = { "quest", tier.name, tier.books .. " library books  ·  Level " .. tier.level }
+    end
     for _, row in ipairs(Gear.DungeonExtras or {}) do
         for _, id in ipairs(row[4]) do
             if not (FDJ.LootSources and FDJ.LootSources[id]) then
@@ -550,6 +653,26 @@ function Advisor.Pool(group, c, level)
     recent[#recent + 1] = cacheKey
     pools[cacheKey] = bySlot
     return bySlot[group.key]
+end
+
+-- Planning for a rank or reputation is useful before the character has it.
+-- The manual picker includes unearned rewards, without relaxing auto-pick rules.
+function Advisor.RewardOptions(group, c, level, any, kind)
+    local out, waiting = {}, 0
+    local fit = c == class() and Addon.Codex and Addon.Codex.ClassFits
+    for _, id in ipairs(Advisor.Pool(group, c, level)) do
+        if Gear.RewardFits(id, kind) then
+            local ready = want(id)
+            if ready then
+                local req = select(5, C_Item.GetItemInfo(id))
+                if (any or (req or 0) <= level) and (not fit or fit(id)) then out[#out + 1] = id end
+            elseif ready == false then
+                waiting = waiting + 1
+            end
+        end
+    end
+    table.sort(out)
+    return out, waiting
 end
 
 -- The manual picker includes proc items and off-spec gear even when the scoring

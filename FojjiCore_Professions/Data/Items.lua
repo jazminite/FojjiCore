@@ -4058,3 +4058,9 @@ D.items = setmetatable({}, { __index = function(items, id)
     rawset(items, id, row)
     return row
 end })
+
+-- Visit names without unpacking the whole item library for a price update.
+function D.VisitPriceItems(visit)
+    for id, text in pairs(PACKED) do visit(id, text:match("^[^:]*:(.*)$")) end
+    for id, row in pairs(D.items) do visit(id, row[1]) end
+end

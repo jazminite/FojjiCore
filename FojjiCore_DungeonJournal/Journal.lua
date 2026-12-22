@@ -2490,17 +2490,33 @@ function Journal.RefreshHome()
     home.scroll:SetContentHeight(math.ceil(i / cols) * (ch + CARD_GAP))
 end
 
-local function arrive()
-    local here = not (host and window:GetParent() == host) and FDJ.CurrentDungeon()
-    if here then
-        Journal.Select(here)
-        return
+-- A suggestion is a starting point. Keep the player's choice until their next level.
+local function remember(key)
+    if FDJ.char and FDJ:Option("autoDungeon") then
+        FDJ.char.journalChoice, FDJ.char.journalLevel = key, FDJ.Level()
     end
-    if FDJ:Option("autoDungeon") then
-        Journal.Select(FDJ.BestDungeon())
+end
+
+local function arrive()
+    local here = FDJ.CurrentDungeon()
+    if here then
+        Journal.Select(here, nil, true)
         return
     end
     local last = FDJ.ByKey[FDJ.db.window.dungeon or ""]
+    if FDJ:Option("autoDungeon") then
+        local level, char = FDJ.Level(), FDJ.char
+        local key = char and char.journalLevel == level and char.journalChoice
+        local pick = key and (FDJ.ByKey[key] or (FDJ.RaidByKey and FDJ.RaidByKey[key]))
+        if not pick and key ~= "home" and level < 60 then pick = FDJ.BestDungeon() end
+        if pick then
+            Journal.Select(pick, nil, true)
+        else
+            if not current then Journal.Select(last or FDJ.SuggestedDungeon(), nil, true) end
+            Journal.Home(true)
+        end
+        return
+    end
     if last and FDJ.db.window.atHome == false then
         Journal.Select(last)
     else
@@ -2509,8 +2525,9 @@ local function arrive()
     end
 end
 
-function Journal.Home()
+function Journal.Home(automatic)
     if not window then return end
+    if not automatic then remember("home") end
     FDJ.db.window.atHome = true
     if current and home.showList and (current.raid and "raids" or "dungeons") ~= homeMode and not (home.wish and home.wish:IsShown()) then
         homeMode = current.raid and "raids" or "dungeons"
@@ -2618,9 +2635,10 @@ local function reveal()
     shell:Raise()
 end
 
-function Journal.Select(d, tab)
+function Journal.Select(d, tab, automatic)
     if not window then build() end
     if not d then return end
+    if not automatic then remember(d.key) end
     if shell and shell.wish and shell.wish:IsShown() then Journal.ShellWishlist(false) end
     current = d
     banner.world.Refresh()
@@ -2682,5 +2700,5 @@ function Journal.Current()
 end
 
 FDJ:On("FDJ_ENTERED", function(d)
-    if window and window:IsVisible() then Journal.Select(d) end
+    if window and window:IsVisible() then Journal.Select(d, nil, true) end
 end)

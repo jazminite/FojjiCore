@@ -3,7 +3,7 @@
 ## Title: |cff66b3ffFojji|r|cffff4444Core|r: BiS Manager
 ## Notes: Plan the gear you want for every slot, and see where it comes from.
 ## Author: Fojji
-## Version: 4.1.28
+## Version: 4.1.29
 ## X-Curse-Project-ID: 899951
 ## Dependencies: FojjiCore, FojjiCore_DungeonJournal
 ## Group: FojjiCore

@@ -90,7 +90,7 @@ local function shortFrom(itemID)
         local short = L["PLAN_SRC_SHORT_" .. src[1]]
         if short then
             local text = short:format(src[2] or "")
-            local cost = (src[1] == "vendor" or src[1] == "pvp") and Plan.CostText and Plan.CostText(itemID, true)
+            local cost = (src[1] == "vendor" or src[1] == "pvp" or src[1] == "rep") and Plan.CostText and Plan.CostText(itemID, true)
             -- the second is for a narrow row: the cost without the vendor's name
             if cost then return text .. "  ·  " .. cost, short:format(cost) end
             return text
@@ -1662,6 +1662,7 @@ local function buildPlanner(host, top, pad)
     end, nil, "fc:icon-search")
     drawer.search:SetPoint("TOPLEFT")
     local RAID, TIER, ALL = "Raid gear", "Tier 1", "All gear"
+    local REWARDS = { PvP = "pvp", Reputation = "rep" }
     local function raidLevel() return target() >= 60 or state.any end
     drawer.kind = Kit.Button(optsBox, ALL, 126, 20, function(self)
         local items = {}
@@ -1676,6 +1677,8 @@ local function buildPlanner(host, top, pad)
             choice(RAID, RAID)
             if Plan.TierSlots[state.open.group.key] then choice(TIER, TIER) end
         end
+        choice("PvP", "PvP")
+        choice("Reputation", "Reputation")
         local names = {}
         for k in pairs(state.kinds or {}) do names[#names + 1] = k end
         table.sort(names)
@@ -1862,12 +1865,14 @@ local function buildPlanner(host, top, pad)
         local query = (state.query or ""):lower()
         local cls = Plan.ClassOf(state.view)
         local raidOnly, tierOnly = state.kind == RAID, state.kind == TIER
+        local rewardOnly = REWARDS[state.kind]
         local wanted = tonumber(query:match("^%s*(%d+)%s*$"))
         if wanted and not Plan.TierTokens[wanted] then
             -- An exact item ID bypasses the list. A tier token can match several pieces.
             if not Plan.AllowedForClass(wanted, cls) then return {} end
             if tierOnly and not Plan.TierByItem[wanted] then return {} end
             if raidOnly and not (Plan.RaidGear[wanted] or Plan.TierByItem[wanted]) then return {} end
+            if rewardOnly and not Plan.RewardFits(wanted, rewardOnly) then return {} end
             if Plan.Fits(wanted, g, cls, 60) then return { wanted } end
             return {}
         end
@@ -1893,11 +1898,11 @@ local function buildPlanner(host, top, pad)
         end
         local weights = Measure.StatValues(Plan.ClassOf(state.view), Plan.SpecOf(state.view))
         local list, waiting = {}, 0
-        if not raidOnly and not tierOnly then
+        if not raidOnly and not tierOnly and not rewardOnly then
             list, waiting = Advisor.Contenders(g, { level = target(), any = state.any, weights = weights, class = cls })
         end
         state.waiting = waiting or 0
-        if (target() >= 60 or state.any or Plan.ActiveName and tostring(Plan.ActiveName()):find("Pre%-raid")) and Advisor.Curated and not raidOnly and not tierOnly then
+        if (target() >= 60 or state.any or Plan.ActiveName and tostring(Plan.ActiveName()):find("Pre%-raid")) and Advisor.Curated and not raidOnly and not tierOnly and not rewardOnly then
             local curated = Advisor.Curated(g, { level = 60, weights = weights, spec = Plan.SpecOf(state.view), class = cls })
             if curated and curated[1] then
                 local merged, seen = {}, {}
@@ -1914,13 +1919,15 @@ local function buildPlanner(host, top, pad)
             local kind = weapon and select(3, C_Item.GetItemInfoInstant(id)) or nil
             if kind == "" then kind = nil end
             if kind then kinds[kind] = (kinds[kind] or 0) + 1 end
-            if state.kind and not raidOnly and not tierOnly and kind ~= state.kind then return end
+            if state.kind and not raidOnly and not tierOnly and not rewardOnly and kind ~= state.kind then return end
             if query ~= "" then
                 local name = C_Item.GetItemInfo(id) or Plan.ItemNames[id] or ""
                 local tier = Plan.TierByItem[id]
                 local token = tier and Plan.TierToken(id)
                 local boss = Plan.Source(token or id)
+                local src = Plan.ItemSource and Plan.ItemSource[id]
                 if not name:lower():find(query, 1, true)
+                    and not (src and ((src[2] or ""):lower():find(query, 1, true) or (src[3] or ""):lower():find(query, 1, true)))
                     and not (token and (token == wanted or Plan.ItemNames[token]:lower():find(query, 1, true)))
                     and not (tier and tier[1]:lower():find(query, 1, true))
                     and not (boss and (boss.n:lower():find(query, 1, true)
@@ -1929,10 +1936,15 @@ local function buildPlanner(host, top, pad)
             out[#out + 1] = id
         end
         for _, e in ipairs(list) do consider(e.id) end
-        if raidLevel() then
+        if not raidOnly and not tierOnly then
+            local items, loading = Advisor.RewardOptions(g, cls, target(), state.any, rewardOnly)
+            if rewardOnly then state.waiting = loading end
+            for _, id in ipairs(items) do consider(id) end
+        end
+        if raidLevel() and not rewardOnly then
             for _, id in ipairs(Advisor.RaidOptions(g, cls, math.max(60, target()), tierOnly)) do consider(id) end
         end
-        state.kinds = weapon and kinds or nil
+        if not rewardOnly then state.kinds = weapon and kinds or nil end
         -- the biggest upgrade first (a two-hander counts against the off hand too)
         local gain, at = {}, {}
         for i, id in ipairs(out) do
@@ -2011,7 +2023,7 @@ local function buildPlanner(host, top, pad)
             else
                 local title = L["PLAN_SRC_" .. kind]
                 steps[1] = { title and title:format(what) or what, where }
-                local cost = (kind == "vendor" or kind == "pvp") and Plan.CostText and Plan.CostText(itemID)
+                local cost = (kind == "vendor" or kind == "pvp" or kind == "rep") and Plan.CostText and Plan.CostText(itemID)
                 if cost then steps[2] = { L.PLAN_SRC_COST:format(cost), "" } end
             end
             return { steps = steps }
@@ -2322,8 +2334,7 @@ local function buildPlanner(host, top, pad)
         local capped = target() < (GetMaxPlayerLevel and GetMaxPlayerLevel() or 60)
         if not capped then state.any = false end
         drawer.any:SetShown(capped)
-        local weapon = open.group.key == "mainhand" or open.group.key == "offhand" or open.group.key == "ranged"
-        local showFilter = not open.group.flavour and (weapon or raidLevel())
+        local showFilter = not open.group.flavour
         if not showFilter or (not raidLevel() and (state.kind == RAID or state.kind == TIER)) then state.kind = nil end
         drawer.kind:SetShown(showFilter)
         drawer.kind:ClearAllPoints()

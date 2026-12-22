@@ -1158,7 +1158,7 @@ goldMenu = function(anchor)
         { text = "At max level", on = mode == "cap", fn = pick("cap") },
         { text = "Always", on = mode == "always", fn = pick("always") },
         { text = "Never", on = mode == "never", fn = pick("never") },
-        (FojjiCore and FojjiCore.ToggleOptions) and { text = "More settings", action = true, fn = function() FojjiCore:ToggleOptions("levelling") end } or nil,
+        (FojjiCore and FojjiCore.ToggleOptions) and { text = "More settings", action = true, fn = function() FojjiCore:ToggleOptions(Addon.Characters and "trackerOptions" or "levelling") end } or nil,
     }, GOLD_C)
 end
 -- the window's cog: which panels show, the same choices as the settings page
@@ -1181,7 +1181,7 @@ local function campMenu(anchor)
         items[#items + 1] = { text = "Beside the window", toggle = true, on = Lev.CampOutOn(), fn = function() Lev.SetCampOut(not Lev.CampOutOn()) end }
     end
     if FojjiCore and FojjiCore.ToggleOptions then
-        items[#items + 1] = { text = "More settings", action = true, fn = function() FojjiCore:ToggleOptions("levelling") end }
+        items[#items + 1] = { text = "More settings", action = true, fn = function() FojjiCore:ToggleOptions(Addon.Characters and "trackerOptions" or "levelling") end }
     end
     levMenu(anchor, items, CAMP_C)
 end

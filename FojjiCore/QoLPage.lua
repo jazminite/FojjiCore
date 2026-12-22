@@ -353,10 +353,13 @@ function Page.Build(page, ctx)
                 function(on) DJq:SetOption("questItemCard", on and true or false) end, "Click the popup to start the quest. Right-click hides that item for good." }
         end
         if V then
-            quests[#quests + 1] = { "toggle", "Sparkle on quest loot", V.SparkleOn, function(on)
-                FojjiCoreDB.lootSparkles = on and true or false
-                V.ApplySparkle()
-            end, "Turns off the game's outline mode. Needs a restart." }
+            quests[#quests + 1] = { "choice", "Quest loot sparkles",
+                { { "default", "Game default" }, { "respect", "If outlines are off" }, { "replace", "Disable outlines" } },
+                V.SparkleMode, function(mode)
+                    FojjiCoreDB.lootSparkles = mode == "replace" and "replace" or mode == "respect"
+                    V.ApplySparkle()
+                end, "Sparkles need outline mode off. Disabling outlines also affects characters and raids.", 164,
+                changed = V.SparkleOn }
         end
         if QT then track[#track + 1] = { "toggle", "Only track the current dungeon's quests", QT.On, QT.Set } end
         local groups = {}

@@ -307,11 +307,20 @@ local function unspent(data)
     return nil
 end
 
-local function summary(tpl)
-    local counts, total = {}, 0
+local function summary(tpl, byID)
+    -- A levelling order lists successive ranks. A saved build can instead
+    -- contain just the final rank. Count each point once in either format.
+    local counts, total, ranks = {}, 0, {}
     for _, p in ipairs(tpl.picks) do
-        counts[p.tab] = (counts[p.tab] or 0) + p.rank
-        total = total + p.rank
+        local node = byID and byID[p.id]
+        local tab = node and node.tab or p.tab
+        local before = ranks[p.id] or 0
+        local rank = math.min(p.rank, node and node.max or p.rank)
+        if rank > before and tab and (not byID or node) then
+            counts[tab] = (counts[tab] or 0) + rank - before
+            total = total + rank - before
+            ranks[p.id] = rank
+        end
     end
     return ("%d/%d/%d"):format(counts[1] or 0, counts[2] or 0, counts[3] or 0), total
 end
@@ -401,7 +410,12 @@ local function spend(tpl, limit, job)
         local pick
         for _, p in ipairs(tpl.picks) do
             local tal = data.byID[p.id]
-            if tal and tal.rank < p.rank and tal.can then pick = tal break end
+            if tal and tal.rank < p.rank then
+                if tal.can then pick = tal break end
+                -- Currency can arrive before the next node becomes purchasable.
+                -- Preserve the plan's order. Never retry a purchase attempt.
+                if job then return "waiting" end
+            end
         end
         if not pick then break end
         local ok, done = pcall(C_Traits.PurchaseRank, data.cfg, pick.id)
@@ -568,21 +582,48 @@ FDJ:On("CONFIRM_TALENT_WIPE", function()
         say("Auto-spend off. Your talent plan is still saved.")
     end
 end)
-FDJ:On("TRAIT_CONFIG_UPDATED", function()
+local function checkRefund()
     local job = pendingLevel
-    if job and (configID() ~= job.cfg or staged(job.cfg, true)) then cancelLevel() end
-end)
+    if not job then return end
+    if GetTime() > job.expires or configID() ~= job.cfg or staged(job.cfg, true) then cancelLevel() return end
+    local left = unspent(job)
+    if left and left > 1 then cancelLevel() end
+end
+FDJ:On("TRAIT_CONFIG_UPDATED", checkRefund)
+FDJ:On("CHARACTER_POINTS_CHANGED", checkRefund)
+FDJ:On("TRAIT_TREE_CURRENCY_INFO_UPDATED", checkRefund)
 
--- Only the level event can issue this one-use request. Never queue work on combat exit,
--- point changes or spec changes. If credit is late, leave the point for the player.
+-- Only PLAYER_LEVEL_UP creates a request. The server can update the level and
+-- the point separately, and a killing blow often leaves us in combat.
 local function checkLevel(job)
     if pendingLevel ~= job then return end
     pendingLevel = nil
-    if FDJ.off or FDJ.char ~= job.char or GetTime() > job.expires or busy or InCombatLockdown() then return end
-    if playerLevel() ~= job.level or configID() ~= job.cfg or Talents.Following() ~= job.tpl then return end
+    if FDJ.off or FDJ.char ~= job.char or GetTime() > job.expires or busy then return end
+    if configID() ~= job.cfg or Talents.Following() ~= job.tpl then return end
     if job.tpl.picks ~= job.picks or not Talents.Available() or staged(job.cfg, true) then return end
-    if unspent(job) == 1 then spend(job.tpl, 1, job) end
+    if InCombatLockdown() then
+        job.inCombat, job.expires = true, job.combatLimit
+        pendingLevel = job
+        return
+    end
+    local level, left = playerLevel(), unspent(job)
+    if left and left > 1 then return end
+    if level == job.level and left == 1 then
+        if spend(job.tpl, 1, job) ~= "waiting" then return end
+    end
+    if (not level or level == job.level - 1 or level == job.level) and GetTime() + 0.5 <= job.expires then
+        pendingLevel = job
+        C_Timer.After(0.5, function() checkLevel(job) end)
+    end
 end
+
+FDJ:On("PLAYER_REGEN_ENABLED", function()
+    local job = pendingLevel
+    if not (job and job.inCombat) then return end
+    job.inCombat = nil
+    job.expires = math.min(job.combatLimit, GetTime() + 3)
+    C_Timer.After(0.5, function() checkLevel(job) end)
+end)
 
 FDJ:On("PLAYER_LEVEL_UP", function(level)
     if type(level) ~= "number" or secret(level) or level % 1 ~= 0 then return end
@@ -596,7 +637,9 @@ FDJ:On("PLAYER_LEVEL_UP", function(level)
     if not tpl or not Talents.Available() then return end
     local cfg = configID()
     if not cfg or staged(cfg, true) then return end
-    local job = { char = FDJ.char, cfg = cfg, tpl = tpl, picks = tpl.picks, level = level, expires = GetTime() + 3 }
+    local now = GetTime()
+    local job = { char = FDJ.char, cfg = cfg, tpl = tpl, picks = tpl.picks, level = level,
+        expires = now + 5, combatLimit = now + 90 }
     pendingLevel = job
     C_Timer.After(1, function() checkLevel(job) end)
 end)

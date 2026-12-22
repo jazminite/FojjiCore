@@ -294,6 +294,11 @@ function Chart:Layout()
     self:Draw()
 end
 
+local function loadTile(tex, file)
+    local success = tex:SetTexture(file, nil, nil, "TRILINEAR")
+    return success ~= false and (not tex.GetTexture or tex:GetTexture() ~= nil)
+end
+
 function Chart:DrawTiles()
     for _, tex in ipairs(self.tiles) do tex:Hide() end
     local chartID = self:ChartID()
@@ -306,7 +311,10 @@ function Chart:DrawTiles()
             tex = self.art:CreateTexture(nil, "ARTWORK")
             self.tiles[1] = tex
         end
-        tex:SetTexture(info.image, nil, nil, "TRILINEAR")
+        if not loadTile(tex, info.image) and not loadTile(tex, info.image .. ".tga") then
+            self.empty:Show()
+            return
+        end
         tex:SetTexCoord(0, 1, 0, info.bottom or 1)
         tex:ClearAllPoints()
         tex:SetPoint("TOPLEFT", self.art, "TOPLEFT", 0, 0)
@@ -324,7 +332,11 @@ function Chart:DrawTiles()
             self.tiles[i] = tex
         end
         local col, row = (i - 1) % cols, math.floor((i - 1) / cols)
-        tex:SetTexture(file, nil, nil, "TRILINEAR")
+        if not loadTile(tex, file) and not (info.fallback and info.fallback[i] and loadTile(tex, info.fallback[i])) then
+            for _, tile in ipairs(self.tiles) do tile:Hide() end
+            self.empty:Show()
+            return
+        end
         -- the first tile is shared with the one-picture maps, which crop it; undo that here
         tex:SetTexCoord(0, 1, 0, 1)
         tex:SetSize(size + 0.5, size + 0.5)
