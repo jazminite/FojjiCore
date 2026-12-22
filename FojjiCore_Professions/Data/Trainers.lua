@@ -217,7 +217,7 @@ D.trainers = {
     { 11070, "Lalina Summermoon", "A", { ["enchanting"]=75 }, 1457, 58.9, 12.8, "Darnassus" },
     { 11071, "Mot Dawnstrider", "H", { ["enchanting"]=75 }, 1456, 44.9, 39, "Thunder Bluff" },
     { 11072, "Kitta Firewind", "A", { ["enchanting"]=225 }, 1429, 64.9, 70.6, "Elwynn Forest" },
-    { 11073, "Annora", "B", { ["enchanting"]=300 }, nil, nil, nil, nil },
+    { 11073, "Annora", "B", { ["enchanting"]=300 }, 1418, 65.3, 42.6, "Badlands" },
     { 11074, "Hgarth", "H", { ["enchanting"]=225 }, 1442, 49.2, 57.1, "Stonetalon Mountains" },
     { 11081, "Faldron", "A", { ["leatherworking"]=150 }, 1457, 64.9, 21.6, "Darnassus" },
     { 11083, "Darianna", "A", { ["leatherworking"]=75 }, 1457, 64.5, 21, "Darnassus" },
@@ -738,6 +738,14 @@ D.rankQuests = {
 -- the skill a trainer wants before they help you, where it isn't the usual for their rank
 -- (the Artisan First Aid quest is given at 225)
 D.trainerMin = { [12920] = 225, [12939] = 225, [8125] = 225, [12919] = 225 }
+-- Coordinates can point to an entrance or to the wider zone's map.
+D.trainerDetails = {
+    [11072] = { note = "Top floor of the Tower of Azora." },
+    [11073] = { zone = "Uldaman", pin = "Uldaman back entrance", note = "Back entrance in the Badlands. Clear the scorpions inside to find Annora." },
+    [11074] = { note = "Above Sun Rock Retreat. Take the path behind the large tent." },
+    [251978] = { zone = "Dalaran", note = "Trade District." },
+    [259287] = { note = "Farholde Keep." },
+}
 
 -- who teaches each rank (wow-professions.com, Forever): profession -> rank -> npcs. Expert Cooking, Fishing and
 -- First Aid come from books (D.rankBooks); Artisan Cooking, Fishing and First Aid from a quest.

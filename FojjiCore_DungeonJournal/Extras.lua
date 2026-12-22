@@ -382,7 +382,7 @@ function Addon.CreateDungeonJournalPage(page, UI)
 
     g:Section("Journal")
     g:Toggle("Open the journal at a dungeon for my level", opt("autoDungeon"), setOpt("autoDungeon"),
-        "Instead of where you left it. Inside a dungeon it always opens at that dungeon.")
+        "Suggests a dungeon each level. At 60 the journal starts on the list. Your selection is remembered until you level up.")
     g:Column()
     local keyRow = g:Button("Key to open it", "", function()
         if FojjiCore and FojjiCore.ToggleOptions then FojjiCore:ToggleOptions("keybinds") end

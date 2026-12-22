@@ -315,6 +315,35 @@ function PG.ForName(name)
     return byName[name:lower()]
 end
 
+-- A live recipe can have different quantities after a hotfix. Update only
+-- exact matches with a complete set of ingredients from our own book.
+local function readQuantities(prof)
+    local p = prof and PG.ForName(prof)
+    local got = p and R.Get(prof)
+    if not (got and got.list) then return end
+    local bySpell, byName = {}, {}
+    for _, entry in ipairs(got.list) do
+        if not entry.unresolved and entry.reagents and #entry.reagents > 0 then
+            if entry.spell then bySpell[entry.spell] = entry
+            elseif entry.name and entry.item then byName[entry.name] = entry end
+        end
+    end
+    for _, rec in ipairs(D.recipes[p.slug] or {}) do
+        local entry = bySpell[rec.s] or byName[rec.n]
+        local rg = rec.rg
+        if entry and rg and #rg == #entry.reagents * 2 and (entry.spell or rec.i == entry.item) then
+            local match = true
+            for j, row in ipairs(entry.reagents) do
+                if row[1] ~= rg[j*2 - 1] or type(row[2]) ~= "number" or row[2] < 1 then match = false break end
+            end
+            if match then
+                for j, row in ipairs(entry.reagents) do rg[j*2] = row[2] end
+            end
+        end
+    end
+end
+if R and R.OnChange then R.OnChange(readQuantities) end
+
 -- the set is the same until the saved recipes change, so it is built once and handed out again
 local spellNames, knownCache = {}, {}
 if R and R.OnChange then R.OnChange(function() wipe(knownCache) end) end
@@ -961,6 +990,20 @@ end
 -- trainers teach it (Black Mageweave Shoulders is a 190 recipe, but only Master Tailors teach it,
 -- and they want 200). Recipes with no trainer list keep their own level.
 local trainerById, learnAt = nil, {}
+-- A trainer can offer more than one rank. A rank's own minimum still applies
+-- when learning that rank, but their earlier recipes are available sooner.
+local function recipeMinimum(slug, npc, max)
+    local ranks = D.rankTrainers and D.rankTrainers[slug]
+    if ranks and PG.CRAFT_RANKS[slug] then
+        for _, b in ipairs(BRACKETS) do
+            if b >= max then break end
+            for _, id in ipairs(ranks[b] or {}) do
+                if npc == id then return RANK_MIN[b] or 0 end
+            end
+        end
+    end
+    return RANK_MIN[max] or 0
+end
 function PG.LearnAt(slug, rec)
     local base = rec and rec.k and rec.k[1] or 1
     if not (rec and rec.m == "t" and rec.s and PG.CRAFT_RANKS[slug]) then return base end
@@ -979,7 +1022,7 @@ function PG.LearnAt(slug, rec)
         local lacks = D.trainerLacks and D.trainerLacks[npc]
         local max = t and t[4] and t[4][slug]
         if max and (t[3] == "B" or t[3] == side) and not (lacks and lacks[rec.s]) then
-            local m = (gMin and gMin[npc]) or RANK_MIN[max] or 0
+            local m = (gMin and gMin[npc]) or recipeMinimum(slug, npc, max)
             if not best or m < best then best = m end
         end
     end
@@ -1033,10 +1076,10 @@ function PG.Trainers(slug, need, spell, noGuide)
             end
         end
     end
-    -- trainers of a rank teach much the same, so one seen in game without a recipe passes over its rank
-    -- for it, unless another of that rank was seen with it (Journeyman Tailors don't teach Gloves of
-    -- Meditation; only Master Tailors teach Black Mageweave Shoulders)
+    -- Only extrapolate from another trainer of the same rank when the recipe's
+    -- own list is unknown. An observation applies to that particular NPC.
     local rankHas, says
+    local listed = spell and PG.TaughtBy(spell)
     if spell then
         rankHas, says = {}, {}
         local unknown = not knowsSpell(slug, spell)
@@ -1056,10 +1099,14 @@ function PG.Trainers(slug, need, spell, noGuide)
         local max = t[4] and t[4][slug]
         local v = says and says[t[1]]
         if v == false then max = nil
-        elseif max and v == nil and rankHas and rankHas[max] == false then max = nil end
-        if max and (only and only[t[1]] or (not only and max >= (need or 0))) and (t[3] == "B" or t[3] == side) then
-            local e = { id = t[1], name = t[2], max = max, min = (D.trainerMin and D.trainerMin[t[1]]) or (gMin and gMin[t[1]]) or PG.RankMin(max), map = t[5], x = t[6], y = t[7], zone = PG.TrueZone(t[5], t[6], t[7]) or t[8] }
-            if here and e.zone then e.dist = zoneDistance(here, e.zone, side) end
+        elseif not listed and max and v == nil and rankHas and rankHas[max] == false then max = nil end
+        if max and (v == true or only and only[t[1]] or (not only and max >= (need or 0))) and (t[3] == "B" or t[3] == side) then
+            local detail = D.trainerDetails and D.trainerDetails[t[1]]
+            local zone = (slug == "enchanting" and t[8]) or PG.TrueZone(t[5], t[6], t[7]) or t[8]
+            local min = (D.trainerMin and D.trainerMin[t[1]]) or (gMin and gMin[t[1]]) or (spell and recipeMinimum(slug, t[1], max)) or PG.RankMin(max)
+            local e = { id = t[1], name = t[2], max = max, min = min, map = t[5], x = t[6], y = t[7],
+                zone = (detail and detail.zone) or zone, note = detail and detail.note, pin = detail and detail.pin }
+            if here and zone then e.dist = zoneDistance(here, zone, side) end
             out[#out + 1] = e
         end
     end
@@ -1067,7 +1114,7 @@ function PG.Trainers(slug, need, spell, noGuide)
     -- Artisans); Apprentice has no trainers of its own, so the Journeyman trainers who teach it stand in.
     -- Gathering and secondary trainers teach every rank up to theirs, so they're listed wherever they can teach.
     -- none of the trainers we know teach it: fall back to the rank's trainers rather than none
-    if spell and #out == 0 then return PG.Trainers(slug, need) end
+    if spell and not listed and #out == 0 then return PG.Trainers(slug, need) end
     if not spell and only and not noGuide and #out == 0 then return PG.Trainers(slug, need, nil, true) end
     if need and not only and #out > 0 and PG.CRAFT_RANKS[slug] then
         local lowest
@@ -1076,7 +1123,14 @@ function PG.Trainers(slug, need, spell, noGuide)
         for _, e in ipairs(out) do if e.max == lowest then kept[#kept + 1] = e end end
         out = kept
     end
+    local skill = spell and PG.CRAFT_RANKS[slug] and (PG.Skill(slug) or 0)
     table.sort(out, function(a, b)
+        if skill then
+            local aReady, bReady = (a.min or 0) <= skill, (b.min or 0) <= skill
+            if aReady ~= bReady then return aReady end
+            if not aReady and a.min ~= b.min then return a.min < b.min end
+            if (a.pin ~= nil) ~= (b.pin ~= nil) then return not a.pin end
+        end
         if (a.dist ~= nil) ~= (b.dist ~= nil) then return a.dist ~= nil end
         if a.dist and b.dist and a.dist ~= b.dist then return a.dist < b.dist end
         if (a.map ~= nil) ~= (b.map ~= nil) then return a.map ~= nil end
@@ -1120,7 +1174,7 @@ function PG.Pin(t)
         Addon.Print("Map pins can't be set on " .. (t.zone or "that map") .. " here.")
         return false
     end
-    t = { map = map, x = x * 100, y = y * 100, name = t.name, zone = t.zone }
+    t = { map = map, x = x * 100, y = y * 100, name = t.pin or t.name, zone = t.zone }
     local DJ = Addon.DJ
     if DJ and DJ.Pins and DJ.Pins.WaypointAt then
         local ok, done = pcall(DJ.Pins.WaypointAt, t.map, x, y, t.name, true)
@@ -1366,21 +1420,69 @@ function PG.Route(slug, from, to, opts)
     else
         cheapest(from, to)
     end
-    local total, training, unknown, guessed = 0, 0, 0, false
+    local training, unknown, guessed = 0, 0, false
     local shop, plans, seenRec, firstUse, order = {}, {}, {}, {}, 0
     local trainList, firstFrom = {}, {}
-    for _, st in ipairs(steps) do
+    -- Count materials in route order. A later craft cannot supply an earlier
+    -- step. Keep the excess from multi-item crafts for the next requirement.
+    local stock, source, made, batches, checking = {}, {}, {}, {}, {}
+    local function canMake(id, skill)
+        if made[id] ~= nil then return made[id] end
+        -- Break reversible recipes by buying one side of the conversion.
+        if checking[id] then made[id] = false return false end
+        local _, kind = unit(id)
+        local mk = kind == "make" and makes[id].rec
+        if not mk or (not known[mk.n] and PG.LearnAt(slug, mk) > skill) then
+            made[id] = false
+            return false
+        end
+        checking[id] = true
+        for j = 1, #mk.rg, 2 do canMake(mk.rg[j], skill) end
+        checking[id] = nil
+        if made[id] == false then return false end
+        made[id] = mk
+        return mk
+    end
+    local function requireMaterial(id, n, skill, row)
+        local used = math.min(stock[id] or 0, n)
+        if used > 0 then
+            if row then row.used, row.step = used, source[id] end
+            stock[id] = stock[id] - used
+            n = n - used
+            if n == 0 then return end
+        end
+        shop[id] = (shop[id] or 0) + n
+        if not firstUse[id] then
+            order = order + 1
+            firstUse[id], firstFrom[id] = order, skill
+        end
+        local mk = canMake(id, skill)
+        if not mk then return end
+        local have = PG.Have and PG.Have(id) or 0
+        local count = math.ceil(math.max(0, shop[id] - have) / (mk.c or 1))
+        local extra = count - (batches[id] or 0)
+        if extra <= 0 then return end
+        batches[id] = count
+        for j = 1, #mk.rg, 2 do
+            requireMaterial(mk.rg[j], mk.rg[j + 1] * extra, skill)
+        end
+    end
+    for step, st in ipairs(steps) do
         st.n = math.ceil(st.crafts - 0.05)
         st.cost = math.floor(st.u.cost * st.n + 0.5)
-        total = total + st.cost
         if st.u.missing > 0 then unknown = unknown + 1 end
         if st.u.guessed then guessed = true end
         local rg = st.rec.rg
         st.mats = {}
         for i = 1, #rg, 2 do
-            shop[rg[i]] = (shop[rg[i]] or 0) + rg[i + 1] * st.n
-            if not firstUse[rg[i]] then order = order + 1 firstUse[rg[i]] = order firstFrom[rg[i]] = st.from end
-            st.mats[#st.mats + 1] = { id = rg[i], n = rg[i + 1] * st.n }
+            local row = { id = rg[i], n = rg[i + 1] * st.n }
+            st.mats[#st.mats + 1] = row
+            requireMaterial(row.id, row.n, st.from, row)
+        end
+        local id = st.rec.i
+        if id then
+            source[id] = (stock[id] or 0) == 0 and step or nil
+            stock[id] = (stock[id] or 0) + st.n * (st.rec.c or 1)
         end
         if not seenRec[st.rec] then
             seenRec[st.rec] = true
@@ -1391,44 +1493,17 @@ function PG.Route(slug, from, to, opts)
             if st.rec.m == "b" and not known[st.rec.n] then plans[#plans + 1] = st.rec end
         end
     end
-    local produced = {}
-    for _, st in ipairs(steps) do
-        if st.rec.i then produced[st.rec.i] = (produced[st.rec.i] or 0) + st.n * (st.rec.c or 1) end
-    end
-    for id, n in pairs(produced) do
-        if shop[id] then
-            local left = shop[id] - n
-            shop[id] = left > 0 and left or nil
-        end
-    end
-    local made = {}
-    for id, n in pairs(shop) do
-        local _, kind = unit(id)
-        -- cheaper to craft yourself (or no price to compare): list what it's made from instead
-        if kind == "make" then made[id] = n end
-    end
-    for id, n in pairs(made) do
-        local mk = makes[id].rec
-        -- only what's still to be made needs materials: bolts already in your bags or bank don't
-        local have = PG.Have and PG.Have(id) or 0
-        local crafts = math.ceil(math.max(0, n - (tonumber(have) or 0)) / (mk.c or 1))
-        for i = 1, #mk.rg, 2 do
-            local rid = mk.rg[i]
-            shop[rid] = (shop[rid] or 0) + mk.rg[i + 1] * crafts
-            if not firstUse[rid] then firstUse[rid] = (firstUse[id] or 999) - 0.5 firstFrom[rid] = firstFrom[id] end
-        end
-    end
     local shopping = {}
     local bought = 0
     for id, n in pairs(shop) do
         local v, kind = unit(id)
         if kind == "make" and not made[id] then v, kind = PG.Price(id) end
-        shopping[#shopping + 1] = { id = id, n = n, each = v, kind = kind, first = firstUse[id], from = firstFrom[id], made = made[id] and makes[id].rec or nil }
+        shopping[#shopping + 1] = { id = id, n = n, each = v, kind = kind, first = firstUse[id], from = firstFrom[id], made = made[id] or nil, crafts = batches[id] }
         if v and not made[id] then bought = bought + v * n end
     end
     -- the total is what the shopping list buys: things made along the way (and used later) aren't
     -- bought twice
-    total = math.floor(bought + 0.5)
+    local total = math.floor(bought + 0.5)
     table.sort(shopping, function(a, b) return (a.first or 999) < (b.first or 999) end)
     return {
         steps = steps, gaps = gaps, shopping = shopping, plans = plans, trainList = trainList,
@@ -1463,7 +1538,8 @@ local function bankDB()
 end
 local function bankBags()
     local out = { BANK_CONTAINER or -1 }
-    local first = (NUM_BAG_SLOTS or 4) + 1
+    -- The equipped reagent bag, when present, already counts as carried stock.
+    local first = (NUM_TOTAL_EQUIPPED_BAG_SLOTS or NUM_BAG_SLOTS or 4) + 1
     for i = first, first + (NUM_BANKBAGSLOTS or 7) - 1 do out[#out + 1] = i end
     if REAGENTBANK_CONTAINER then out[#out + 1] = REAGENTBANK_CONTAINER end
     local E = Enum and Enum.BagIndex
@@ -1488,7 +1564,7 @@ local function scanBank()
             local ok, n = pcall(C.GetContainerNumSlots, bag)
             for slot = 1, (ok and tonumber(n) or 0) do
                 local ok2, info = pcall(C.GetContainerItemInfo, bag, slot)
-                if ok2 and type(info) == "table" and info.itemID then
+                if ok2 and type(info) == "table" and not secret(info.itemID) and info.itemID and not secret(info.stackCount) then
                     counted[info.itemID] = (counted[info.itemID] or 0) + (info.stackCount or 1)
                 end
             end
@@ -1527,8 +1603,8 @@ local function haveCount(id)
     if not get then return 0 end
     local ok, live = pcall(get, id, true)
     local ok2, bags = pcall(get, id, false)
-    live = ok and tonumber(live) or 0
-    bags = ok2 and tonumber(bags) or 0
+    live = ok and not secret(live) and tonumber(live) or 0
+    bags = ok2 and not secret(bags) and tonumber(bags) or 0
     local all, key = bankDB()
     local banked = all[key][id] or 0
     hit = math.max(live, bags + banked)

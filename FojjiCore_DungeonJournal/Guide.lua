@@ -337,6 +337,7 @@ function Guide.Hide(g)
 end
 
 function Guide.SetDone(g, index, on)
+    if not on and g.itemSteps and Guide.Status(g, index) then return end
     Guide.Done(g)[index] = on and true or nil
     if Guide.IsShown(g) then
         FDJ.WorldLayer.ShowRoute(Guide.Route(g), false)
@@ -358,16 +359,20 @@ function Guide.PinStep(step)
     FDJ:Emit("FDJ_GUIDE")
 end
 
-local function bagNames()
+local function bagNames(idsOnly)
     local names = {}
     local C = C_Container
     -- the link alone where the game offers it: the full item info makes a table for every slot
     local linkOf = C and C.GetContainerItemLink
+    local idOf = idsOnly and ((C and C.GetContainerItemID) or GetContainerItemID)
     for bag = 0, 4 do
         local slots = (C and C.GetContainerNumSlots and C.GetContainerNumSlots(bag)) or (GetContainerNumSlots and GetContainerNumSlots(bag)) or 0
         for slot = 1, slots do
             local link
-            if linkOf then
+            if idOf then
+                local item = idOf(bag, slot)
+                if not FDJ.Secret(item) and type(item) == "number" then names[item] = true end
+            elseif linkOf then
                 link = linkOf(bag, slot)
             elseif C and C.GetContainerItemInfo then
                 local info = C.GetContainerItemInfo(bag, slot)
@@ -376,8 +381,13 @@ local function bagNames()
                 link = GetContainerItemLink(bag, slot)
             end
             if type(link) == "string" and not FDJ.Secret(link) then
-                local name = link:match("%[(.-)%]")
-                if name then names[name:lower()] = true end
+                local id = idsOnly and tonumber(link:match("item:(%d+)"))
+                if id then
+                    names[id] = true
+                else
+                    local name = link:match("%[(.-)%]")
+                    if name then names[name:lower()] = true end
+                end
             end
         end
     end
@@ -385,18 +395,6 @@ local function bagNames()
 end
 
 local function norm(t) return (t or ""):lower():gsub("[^%w]", "") end
--- step titles never change: their lower-case and plain forms are worked out once
-local lowerOf, plainOf = {}, {}
-local function lowerTitle(t)
-    local v = lowerOf[t]
-    if not v then v = t:lower() lowerOf[t] = v end
-    return v
-end
-local function plainTitle(t)
-    local v = plainOf[t]
-    if not v then v = norm(t) plainOf[t] = v end
-    return v
-end
 
 local function handed(g)
     local owner = g.account and FDJ.db or FDJ.char
@@ -404,10 +402,11 @@ local function handed(g)
     owner.guideHanded[g.key] = owner.guideHanded[g.key] or {}
     return owner.guideHanded[g.key]
 end
-local function learnt()
-    FojjiCoreDB = FojjiCoreDB or {}
-    FojjiCoreDB.bookQuests = FojjiCoreDB.bookQuests or {}
-    return FojjiCoreDB.bookQuests
+local function completed(id)
+    local check = C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted or IsQuestFlaggedCompleted
+    if not id or not check then return false end
+    local done = check(id)
+    return not FDJ.Secret(done) and done == true
 end
 
 local inBags = {}
@@ -423,7 +422,8 @@ function Guide.Status(g, i)
     return nil
 end
 
-function Guide.CheckBags()
+-- A bag change only affects possession. Read past hand-ins on login and on opening the guide.
+function Guide.CheckBags(bagsOnly)
     local names
     for _, g in ipairs(FDJ.Guides or {}) do
         local left = false
@@ -432,20 +432,18 @@ function Guide.CheckBags()
             for i = 1, #g.steps do if not given[i] then left = true break end end
         end
         if left then
-            names = names or bagNames()
+            names = names or bagNames(true)
             local done, hand, any = Guide.Done(g), handed(g), false
             local now = {}
-            local quests = learnt()
             for i, step in ipairs(g.steps) do
-                if names[lowerTitle(step.title)] then
-                    now[i] = true
-                    if not done[i] then done[i] = true any = true end
+                if not bagsOnly and not hand[i] and completed(step.handIn) then
+                    hand[i], any = true, true
                 end
-                local q = quests[plainTitle(step.title)]
-                if q and not hand[i] and C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted and C_QuestLog.IsQuestFlaggedCompleted(q) then
-                    hand[i] = true
-                    if not done[i] then done[i] = true end
-                    any = true
+                if not hand[i] and (names[step.item] or names[step.title:lower()]) then
+                    now[i] = true
+                end
+                if (hand[i] or now[i]) and not done[i] then
+                    done[i], any = true, true
                 end
             end
             local before = inBags[g.key] or {}
@@ -459,10 +457,16 @@ function Guide.CheckBags()
         end
     end
 end
-local function bagsChanged() if FDJ.char then pcall(Guide.CheckBags) end end
+local historyDue = true
+local function bagsChanged()
+    if FDJ.char and pcall(Guide.CheckBags, not historyDue) then historyDue = false end
+end
 local checkBags = FDJ.BackgroundScan("guidebags", 0.7, 2.5, bagsChanged)
 FDJ:On("BAG_UPDATE_DELAYED", checkBags)
-FDJ:On("PLAYER_ENTERING_WORLD", function() C_Timer.After(2.3, checkBags) end)
+FDJ:On("PLAYER_ENTERING_WORLD", function()
+    historyDue = true
+    C_Timer.After(2.3, checkBags)
+end)
 
 local function questIds()
     FojjiCoreDB = FojjiCoreDB or {}
@@ -533,22 +537,35 @@ FDJ:On("QUEST_REMOVED", function() FDJ.Calm("guidequests", 0.5, questsChanged) e
 FDJ:On("QUEST_ACCEPTED", function() FDJ.Calm("guidequests", 0.3, questsChanged) end)
 FDJ:On("PLAYER_ENTERING_WORLD", function() C_Timer.After(4, function() if FDJ.char then pcall(Guide.CheckQuests) end end) end)
 
-local handing, handTitle
+local handTitle
 local function snapshot()
-    handing = {}
-    for _, g in ipairs(FDJ.Guides or {}) do
-        if g.itemSteps then
-            local names = bagNames()
-            handing[g.key] = {}
-            for i, step in ipairs(g.steps) do if names[step.title:lower()] then handing[g.key][i] = true end end
-        end
-    end
     handTitle = GetTitleText and GetTitleText() or nil
 end
 FDJ:On("QUEST_PROGRESS", function() pcall(snapshot) end)
 FDJ:On("QUEST_COMPLETE", function() pcall(snapshot) end)
 FDJ:On("QUEST_TURNED_IN", function(questID)
-    local before, title = handing, handTitle
+    local title = handTitle
+    handTitle = nil
+    if not FDJ.char or FDJ.Secret(questID) or not questID then return end
+    for _, g in ipairs(FDJ.Guides or {}) do
+        if g.itemSteps then
+            for i, step in ipairs(g.steps) do
+                if step.handIn == questID then
+                    handed(g)[i], Guide.Done(g)[i] = true, true
+                    if inBags[g.key] then inBags[g.key][i] = nil end
+                    if Guide.IsShown(g) then FDJ.WorldLayer.ShowRoute(Guide.Route(g), false) end
+                    FDJ:Emit("FDJ_GUIDE")
+                    return
+                end
+            end
+            for _, tier in ipairs(g.tiers or {}) do
+                if tier.quest == questID then
+                    FDJ.Calm("guideReward", 0.3, function() FDJ:Emit("FDJ_GUIDE") end)
+                    return
+                end
+            end
+        end
+    end
     local qtitle = (C_QuestLog and C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(questID)) or title
     if type(qtitle) == "string" and not FDJ.Secret(qtitle) and FDJ.char then
         for _, g in ipairs(FDJ.Guides or {}) do
@@ -560,28 +577,6 @@ FDJ:On("QUEST_TURNED_IN", function(questID)
         end
         pcall(Guide.CheckQuests, qtitle)
     end
-    handing, handTitle = nil, nil
-    if not (FDJ.char and questID) then return end
-    C_Timer.After(0.8, function()
-        local names = bagNames()
-        for _, g in ipairs(FDJ.Guides or {}) do
-            if g.itemSteps then
-                local hit
-                for i, step in ipairs(g.steps) do
-                    local gone = before and before[g.key] and before[g.key][i] and not names[step.title:lower()]
-                    local sameName = title and norm(title) == norm(step.title)
-                    if gone or sameName then hit = i if sameName then break end end
-                end
-                if hit then
-                    learnt()[norm(g.steps[hit].title)] = questID
-                    handed(g)[hit] = true
-                    Guide.Done(g)[hit] = true
-                end
-            end
-        end
-        pcall(Guide.CheckBags)
-        FDJ:Emit("FDJ_GUIDE")
-    end)
 end)
 
 function Guide.PinNext(g)
@@ -767,7 +762,7 @@ function Addon.CreateGuidePage(page, g)
             t.count:SetPoint("TOPLEFT", 12, -10)
             t.count:SetText(tier.books .. " books")
             t.level = Kit.Text(t, "small", C.accent)
-            t.level:SetPoint("LEFT", t.count, "RIGHT", 10, -1)
+            t.level:SetPoint("BOTTOMRIGHT", -10, 22)
             t.level:SetText(L.LEVEL .. " " .. tier.level .. "+")
             t.state = Kit.Text(t, "small", C.muted, "RIGHT")
             t.state:SetPoint("TOPRIGHT", -12, -12)
@@ -791,7 +786,8 @@ function Addon.CreateGuidePage(page, g)
     local function layTiers(width)
         if #tierCards == 0 then return end
         local w = math.max(200, (width or top:GetWidth() or 700) - 32)
-        local cols = math.max(1, math.min(#tierCards, math.floor((w + 10) / 210)))
+        local cols = math.max(1, math.min(#tierCards, math.floor((w + 10) / 218)))
+        if cols == 3 and #tierCards == 4 then cols = 2 end
         local cw = math.floor((w - (cols - 1) * 10) / cols)
         for i, t in ipairs(tierCards) do
             local c, r = (i - 1) % cols, math.floor((i - 1) / cols)
@@ -803,10 +799,11 @@ function Addon.CreateGuidePage(page, g)
         wash:SetPoint("BOTTOMLEFT", top, "TOPLEFT", 1, -headH)
     end
     local function paintTiers()
-        local found = Guide.Progress(g)
+        local hand, found = handed(g), 0
+        for i in ipairs(g.steps) do if hand[i] then found = found + 1 end end
         for _, t in ipairs(tierCards) do
             local tier = t.tier
-            local turned = tier.quest and C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted and C_QuestLog.IsQuestFlaggedCompleted(tier.quest)
+            local turned = completed(tier.quest)
             if turned then
                 t.state:SetText(FDJ.Paint("good", "Done"))
                 Kit.EdgeColor(t, C.good, 0.6)
@@ -1140,7 +1137,10 @@ function Addon.CreateGuidePage(page, g)
         end
         scroll:SetContentHeight(y)
     end
-    view:SetScript("OnShow", refresh)
+    view:SetScript("OnShow", function()
+        if g.itemSteps and FDJ.char then Guide.CheckBags() end
+        refresh()
+    end)
     view:SetScript("OnSizeChanged", function() FDJ.Debounce("guideview", 0.05, refresh) end)
     FDJ:On("FDJ_GUIDE", refresh)
     FDJ:On("FDJ_PINS", function() FDJ.Debounce("guidepins", 0.1, refresh) end)

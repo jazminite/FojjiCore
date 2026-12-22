@@ -130,56 +130,61 @@ ding:SetScript("OnEvent", function(_, _, level)
     if tonumber(level) and tonumber(level) >= cap then C_Timer.After(1.2, function() pcall(Screenshot) end) end
 end)
 
-function Vendor.SparkleOn() return db().lootSparkles == true end
+function Vendor.SparkleMode()
+    local value = db().lootSparkles
+    if value == "replace" then return "replace" end
+    return value == true and "respect" or "default"
+end
+function Vendor.SparkleOn() return Vendor.SparkleMode() ~= "default" end
+local EFFECT = "outlineModeShowLootEffectWhenDisabled"
 local SPARKLE = {
     graphicsOutlineMode = "0", raidGraphicsOutlineMode = "0",
     OutlineEngineMode = "0", RAIDOutlineEngineMode = "0",
-    outlineModeShowLootEffectWhenDisabled = "1",
+    [EFFECT] = "1",
 }
 local function cvar(name)
     local ok, v = pcall(GetCVar, name)
     if ok and type(v) == "string" then return v end
 end
-local writing, tries = false, {}
-local function setCvar(name, value)
-    if (tries[name] or 0) >= 4 then return end
-    tries[name] = (tries[name] or 0) + 1
-    writing = true
-    pcall(SetCVar, name, value)
-    writing = false
-    if cvar(name) ~= value then tries[name] = 4 end
-end
 local pending = false
 local function applySparkle()
     if InCombatLockdown() then pending = true; return end
     pending = false
-    local d = db()
-    if Vendor.SparkleOn() then
-        d.sparkleBackup = d.sparkleBackup or {}
-        for name, value in pairs(SPARKLE) do
-            if d.sparkleBackup[name] == nil then d.sparkleBackup[name] = cvar(name) or false end
-            if cvar(name) ~= value then setCvar(name, value) end
+    local d, mode = db(), Vendor.SparkleMode()
+    local backup = type(d.sparkleBackup) == "table" and d.sparkleBackup or {}
+    -- Older versions disabled outlines for everyone using sparkles. Restore
+    -- only values we still own, before touching the loot effect itself.
+    -- Snapshot all four outline settings before changing any. Setting a
+    -- graphics preset can also change the corresponding engine setting.
+    local writes = {}
+    for name, value in pairs(SPARKLE) do
+        local now = cvar(name)
+        if mode == "replace" or (name == EFFECT and mode == "respect") then
+            if now and now ~= value then
+                backup[name] = now
+                writes[name] = value
+            end
+        elseif backup[name] ~= nil then
+            if backup[name] and now == value and backup[name] ~= value then writes[name] = backup[name] end
+            backup[name] = nil
         end
-    elseif d.sparkleBackup then
-        for name, old in pairs(d.sparkleBackup) do
-            tries[name] = nil
-            if old ~= false and cvar(name) ~= old then setCvar(name, old) end
-        end
-        d.sparkleBackup = nil
     end
+    for _, name in ipairs({ "graphicsOutlineMode", "raidGraphicsOutlineMode", "OutlineEngineMode", "RAIDOutlineEngineMode", EFFECT }) do
+        if writes[name] then pcall(SetCVar, name, writes[name]) end
+    end
+    d.sparkleBackup = next(backup) and backup or nil
 end
 Vendor.ApplySparkle = applySparkle
 local sparkle = CreateFrame("Frame")
 sparkle:RegisterEvent("PLAYER_LOGIN")
 sparkle:RegisterEvent("PLAYER_REGEN_ENABLED")
 local waiting = false
-sparkle:SetScript("OnEvent", function(_, event, name)
+sparkle:SetScript("OnEvent", function(_, event)
     if event == "PLAYER_REGEN_ENABLED" then
         if pending then C_Timer.After(4.8, function() if pending and not InCombatLockdown() then applySparkle() end end) end
         return
     end
     if not Vendor.SparkleOn() and not db().sparkleBackup then return end
-    if event == "CVAR_UPDATE" and (writing or not (type(name) == "string" and SPARKLE[name])) then return end
     if waiting then return end
     waiting = true
     C_Timer.After(0.5, function() waiting = false; applySparkle() end)

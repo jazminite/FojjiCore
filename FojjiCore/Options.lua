@@ -2153,7 +2153,7 @@ local function createOptions()
         djsettings = "Display, group sharing and your data",
         exploration = "Routes, pins and ways across the world",
         guides = "Questlines and collections, step by step",
-        levelling = "Group XP, campfires, gold per hour and group invites on screen",
+        levelling = "Group XP, rested XP, characters, campfires, gold per hour and group invites",
         professions = "Any profession: recipes, trainers, levelling cost and profit",
         guild = "Your guild's professions, and who can make what",
         worldroutes = "Routes, map pins and /way waypoints",
@@ -3171,7 +3171,16 @@ local function createOptions()
         local LV = Addon.Levelling
         local V = Addon.Vendor
         local QT = Addon.DJ and Addon.DJ.QuestTrack
-        local lPage = createPage("levelling","Trackers")
+        local lPage
+        if Addon.Characters then
+            local _, sub = tabbedPage("levelling", "Trackers", {
+                { "trackerOptions", "Trackers" }, { "alts", "Characters" },
+            })
+            lPage = sub.views.trackerOptions
+            Addon.Characters.Attach(sub.views.alts)
+        else
+            lPage = createPage("levelling","Trackers")
+        end
         local lGrid = K.Grid(lPage, -54, cardKit)
         local lRefresh = lGrid.refresh
 
@@ -4050,6 +4059,7 @@ local function createOptions()
     if Addon.DJ and Addon.DJ.SpellRanks and Addon.DJ.SpellRanks.Talents and Addon.DJ.SpellRanks.Talents.Panel then cmd("/fc talents", "Talent templates") end
     if Addon.CreateGearPage then cmd("/fc bis", "BiS Manager") end
     if pages.professions then cmd("/fc prof", "Professions") end
+    if SUBPAGE.alts then cmd("/fc alts", "Characters and rested XP") end
     if Addon.OpenGuild then cmd("/fc guild", "Guild professions") end
     if Addon.CreateSpeedrunPage then cmd("/fc speedrun", "Speedrun timer (start, stop, reset, lock, unlock)") end
     if Addon.CreateBattlegroundsPage then cmd("/fc bg", "Battlegrounds (history, preview, move)") end
@@ -4329,6 +4339,10 @@ SLASH_FOJJICORE2 = "/fc"
 SlashCmdList["FOJJICORE"] = function(msg)
     local cmd, rest = (msg or ""):match("^%s*(%S*)%s*(.-)%s*$")
     local lc = cmd and cmd:lower()
+    if lc == "alts" and SUBPAGE.alts then
+        FojjiCore:ToggleOptions("alts")
+        return
+    end
     if (lc == "dj" or lc == "journal") and SlashCmdList.FOJJICOREDJ then
         SlashCmdList.FOJJICOREDJ(rest or "")
         return

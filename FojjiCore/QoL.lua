@@ -837,8 +837,11 @@ local function canDisenchant(bag, slot)
     local info = C_Container.GetContainerItemInfo(bag, slot)
     if type(info) ~= "table" or secret(info.itemID) or not info.itemID then return false end
     local q = info.quality
-    if type(q) ~= "number" or q < 2 or q > 4 then return false end
+    if type(q) ~= "number" or secret(q) or q < 2 or q > 4 then return false end
     local _, _, _, equipLoc, _, classID = itemInstant(info.itemID)
+    if secret(equipLoc) or secret(classID) then return false end
+    local AH = Addon.Auctions
+    if AH and AH.CanDisenchant then return AH.CanDisenchant(info.itemID, classID, equipLoc, info.hyperlink) end
     return (classID == 2 or classID == 4) and equipLoc and equipLoc ~= "" and equipLoc ~= "INVTYPE_NON_EQUIP_IGNORE"
 end
 local function deHide()
@@ -952,6 +955,7 @@ local fishWait, fishDouble
 local line
 -- best first, each with the Fishing skill it needs
 local LURES = { { 6533, 100 }, { 6532, 100 }, { 7307, 100 }, { 6811, 50 }, { 6530, 50 }, { 6529, 1 } }
+if Addon.IsForever then table.insert(LURES, 4, { 291005, 50 }) end -- Camper's Lure, +60
 local fishingSkillOf
 local function lureToUse()
     if not Q.On("fishLure") then return nil end

@@ -1810,7 +1810,7 @@ D.recipes = {
         {s=1301442,n="Cloudy Stormsewn Cord",i=277013,k={50,55,58,60},m="b",b=276949,rp={2758,4},rg={2996,3,2320,3},src=sharedSources[37]},
         {s=1301440,n="Cloudy Stormsewn Cuffs",i=277011,k={50,55,58,60},m="b",b=276947,rp={2758,4},rg={2996,3,2320,3},src=sharedSources[37]},
         {s=1257368,n="Novice Arcanist's Sash",i=253885,k={35,55,55,55},m="t",cost=526,rg={2996,8,2321,2,2455,2}},
-        {s=1257369,n="Novice Ardent's Sash",i=253887,k={35,55,55,55},m="t",cost=526,rg={2996,8,2321,2,118,2}},
+        {s=1257369,n="Novice Ardent's Sash",i=253887,k={35,55,55,55},m="t",cost=526,rg={2996,12,2321,2,118,2}},
         {s=3841,n="Green Linen Bracers",i=4308,k={35,60,78,95},m="t",cost=200,rg={2996,3,2320,2,2605,1}},
         {s=2397,n="Reinforced Linen Cape",i=2580,k={35,60,78,95},m="t",cost=200,rg={2996,2,2320,3}},
         {s=7630,n="Blue Linen Vest",i=6240,k={35,60,78,95},m="b",b=6270,rg={2996,3,2320,1,6260,1},src={{"vendor",nil,"Tharynn Bouden","Elwynn Forest",nil,200,nil,1},{"vendor",nil,"Borya","Orgrimmar",nil,200,nil,1},{"vendor",nil,"Wrahk","Durotar",nil,200,nil,1},{"vendor",nil,"Valdaron","Felwood",nil,200,nil,1},{"vendor",nil,"Constance Brisboise","Tirisfal Glades",nil,200,nil,1}}},

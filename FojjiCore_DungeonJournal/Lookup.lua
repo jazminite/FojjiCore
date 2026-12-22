@@ -148,7 +148,7 @@ local zoneArt = {}
 local function worldTiles(mapID)
     if zoneArt[mapID] ~= nil then return zoneArt[mapID] or nil end
     local found = false
-    if C_Map.GetMapArtLayerTextures then
+    if C_Map and C_Map.GetMapArtLayerTextures then
         local ok, tiles = pcall(C_Map.GetMapArtLayerTextures, mapID, 1)
         if ok and type(tiles) == "table" and #tiles > 0 then
             local cols = 4
@@ -173,7 +173,10 @@ function FDJ.ChartTiles(chartID)
         if art then return art.list, art end
         return nil
     end
-    if chart.image then return { chart.image }, chart end
+    if chart.image then
+        chart.list = chart.list or { chart.image }
+        return chart.list, chart
+    end
     if not chart.list then
         if chart.seq then
             local list = {}
@@ -181,6 +184,17 @@ function FDJ.ChartTiles(chartID)
             chart.list = list
         else
             chart.list = chart.tiles
+        end
+        -- The static file numbers can point at English-only art. Take the
+        -- client's localised tiles when the whole floor uses the same grid.
+        local art = worldTiles(chartID)
+        if art and art.wide == 4 and #art.list == 12 then
+            local complete = true
+            for i = 1, 12 do
+                local file = art.list[i]
+                if type(file) ~= "number" or file <= 0 then complete = false break end
+            end
+            if complete then chart.fallback, chart.list = chart.list, art.list end
         end
     end
     return chart.list, chart

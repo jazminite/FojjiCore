@@ -292,10 +292,14 @@ function Way.MinimapView(fresh)
     end
     return (list[zoom] or list[0]) / 2, facing
 end
-function Way.MinimapPlace(pin, dx, dy, radius, facing)
+function Way.MinimapOffset(dx, dy, radius, facing)
     local px, py, edge = project(dx, dy, radius, facing)
+    return px * Minimap:GetWidth() / 2, py * Minimap:GetHeight() / 2, edge
+end
+function Way.MinimapPlace(pin, dx, dy, radius, facing)
+    local x, y, edge = Way.MinimapOffset(dx, dy, radius, facing)
     pin:ClearAllPoints()
-    pin:SetPoint("CENTER", Minimap, "CENTER", px * Minimap:GetWidth() / 2, py * Minimap:GetHeight() / 2)
+    pin:SetPoint("CENTER", Minimap, "CENTER", x, y)
     return edge
 end
 

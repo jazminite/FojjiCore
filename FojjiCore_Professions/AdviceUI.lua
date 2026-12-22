@@ -662,6 +662,8 @@ function Addon.CreateBagsPage(view, kit)
         det:Section("Prices")
         if AH.UseTSM and AH.UseTSM() then
             det:Row({ text = "Source", right = "TradeSkillMaster", small = true })
+        elseif AH.AuctionatorLatest and AH.AuctionatorLatest() then
+            det:Row({ text = "Auctionator import", right = AH.Ago(AH.AuctionatorLatest()), small = true })
         else
             det:Row({ text = "Last auction scan", right = AH.Ago(AH.LastScan()), small = true })
         end
@@ -698,10 +700,10 @@ function Addon.CreateBagsPage(view, kit)
         local e = AH.Store().items[r.id]
         if e and e.min then
             det:Section("Auction price for one")
-            fact("Lowest buyout", money(e.min))
+            fact(e.atr and "Auctionator price" or e.n == 0 and "Last buyout" or "Lowest buyout", money(e.min))
             local avg, days = AH.Average(r.id)
             if avg and (days or 0) >= 2 then fact(days .. "-day average", money(avg)) end
-            fact("Last seen", AH.Ago(e.t))
+            fact("Last seen", AH.Seen(e))
             local up = AH.CountText and AH.CountText(r.id)
             if up then fact("On the auction house", up) end
         end
@@ -821,6 +823,7 @@ function Addon.CreateBagsPage(view, kit)
         local room = (view:GetWidth() or 800) - 18 - (seg:GetWidth() or 0) - 14 - (gear:GetWidth() or 0) - 8 - (search:GetWidth() or 0) - 14
         local text
         if AH.UseTSM and AH.UseTSM() then text = K.PickFit(room, 11, "Prices from TradeSkillMaster", "Prices from TSM")
+        elseif AH.AuctionatorLatest and AH.AuctionatorLatest() then text = K.PickFit(room, 11, "Prices from Auctionator", "Auctionator")
         elseif not A.HasPrices() then text = K.PickFit(room, 11, "No auction prices yet", "No prices yet")
         else text = K.PickFit(room, 11, "Prices from your auction scan " .. AH.Ago(AH.LastScan()), "Scanned " .. AH.Ago(AH.LastScan())) end
         info:SetText(text)

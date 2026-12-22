@@ -394,9 +394,50 @@ end
 local function setDock(pin, dock)
     if pin.dock == dock then return end
     pin.dock, pin.text = dock, nil
+    pin.timerW, pin.timerH = nil, nil
     setSprite(pin, dock.kind)
     pin.when:SetText("")
 end
+
+-- Keep the combined icon and countdown inside the minimap, allowing for the
+-- shadow and the small movement of a docked ship. World pins use normal anchors.
+local function fitPin(pin)
+    local x, y = pin.mapX, pin.mapY
+    if not x then return end
+    local above = y < 0
+    if pin.above ~= above then
+        pin.above = above
+        pin.when:ClearAllPoints()
+        if above then pin.when:SetPoint("BOTTOM", pin, "TOP", 0, -2)
+        else pin.when:SetPoint("TOP", pin, "BOTTOM", 0, 2) end
+    end
+    local half = math.max(0, (pin.timerH or 0) - 2) / 2
+    local w = math.max(pin:GetWidth(), pin.timerW or 0) / 2 + 2
+    local h = pin:GetHeight() / 2 + half + 3
+    local shift = above and half or -half
+    local mw, mh = Minimap:GetWidth() / 2, Minimap:GetHeight() / 2
+    y = y + shift
+    if GetMinimapShape and GetMinimapShape() == "SQUARE" then
+        local mx, my = math.max(0, mw - w), math.max(0, mh - h)
+        x, y = math.max(-mx, math.min(mx, x)), math.max(-my, math.min(my, y))
+    else
+        -- Move along the radius only as far as the outermost corner requires.
+        local radius = math.min(mw, mh)
+        local a, b = x*x + y*y, math.abs(x)*w + math.abs(y)*h
+        local c = w*w + h*h - radius*radius
+        if a > 0 and a + 2*b + c > 0 then
+            local k = c >= 0 and 0 or -c / (math.sqrt(b*b - a*c) + b)
+            x, y = x*k, y*k
+        end
+    end
+    y = y - shift
+    if x ~= pin.fitX or y ~= pin.fitY then
+        pin.fitX, pin.fitY = x, y
+        pin:ClearAllPoints()
+        pin:SetPoint("CENTER", Minimap, "CENTER", x, y)
+    end
+end
+
 local function setWhen(pin, now)
     local state, sec = soonest(pin.dock, now)
     local text = ""
@@ -405,6 +446,11 @@ local function setWhen(pin, now)
     if pin.text ~= text then
         pin.text = text
         pin.when:SetText(text)
+        if pin.mapX then
+            pin.timerW = text ~= "" and pin.when:GetStringWidth() or 0
+            pin.timerH = text ~= "" and pin.when:GetStringHeight() or 0
+            fitPin(pin)
+        end
     end
     local docked = state == "here"
     if docked and not pin.bob:IsPlaying() then pin.bob:Play() elseif not docked and pin.bob:IsPlaying() then pin.bob:Stop() end
@@ -543,7 +589,9 @@ local function place()
                 local pin = pins[n] or newPin()
                 pins[n] = pin
                 setDock(pin, d)
-                local edge = Way.MinimapPlace(pin, east, south, radius, facing)
+                local edge
+                pin.mapX, pin.mapY, edge = Way.MinimapOffset(east, south, radius, facing)
+                fitPin(pin)
                 pin:SetAlpha(edge and 0.75 or 1)
                 pin:Show()
             end

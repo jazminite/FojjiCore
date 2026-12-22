@@ -1,5 +1,41 @@
 # Changelog
 ## Versions
+## 4.1.29
+**Characters**
+- New Characters tab under Trackers, accessible via /fc alts
+- Track rested XP, time until fully rested, gold, location and profession cooldowns across your characters
+- Rested XP accounts for the Well Rested perk, up to 180%
+- Automatically highlights your most rested alt
+- Log in on each character once to add them to the list
+
+**Raid Management**
+- Imported raid setups now load automatically
+- Added a confirmation window when deleting setups
+- Fixed class colours disappearing when moving players between groups
+- Added item tooltips and Shift-click linking to raid loot history
+
+**Professions & Auction House**
+- Corrected Enchanting trainer locations and levelling material calculations
+- The professions button can now be dragged. Right-click to reset its position
+- Fixed the button overlapping the Rogue Poisons tab
+- Profession cooldown alerts can now be configured individually per recipe and character
+- Improved auction scan performance and increased the timeout to five minutes
+- Added Auctionator integration. Shift-click to force a full scan
+- Added an option to disable TradeSkillMaster pricing
+- Improved disenchant value checks
+- Added support for Camper’s Lure
+
+**Talents, BiS & Guides**
+- Fixed incorrect talent totals and missed auto-spending on level-up
+- Added PvP and reputation filters to BiS Manager, including The Watchers rings
+- Library Books now automatically tracks all 40 hand-ins and includes the 35-book reward
+- Fixed the Dungeon Journal getting stuck on Scholomance
+- Added a fallback for missing dungeon map textures on localised clients
+
+**Other**
+- Fixed boat and zeppelin timers spilling outside the minimap
+- Quest loot sparkles now respect existing character outline settings by default
+
 ## 4.1.28
 **New games**
 - Icebound – catch fish, light lanterns and time your slides through shifting gates

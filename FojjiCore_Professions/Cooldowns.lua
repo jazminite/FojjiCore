@@ -44,13 +44,19 @@ function CD.SetAlert(kind, on) CD.Alerts()[kind] = on and true or false end
 function CD.NotifyOn() local a = CD.Alerts() return a.chat or a.banner end
 function CD.SetNotify(on) local a = CD.Alerts() a.chat, a.banner = on and true or false, on and true or false end
 
--- a cooldown's own alerts are kept with its character; the transmutes share one
-local function kindOf(spell, slot)
-    if TRANSMUTE[spell] then return "tm" end
-    return type(spell) == "number" and spell or slot
+-- Split the former shared transmute setting once. Each recipe needs its own copy.
+local function splitTransmutes(e)
+    local alerts = type(e) == "table" and e.alerts
+    local old = type(alerts) == "table" and alerts.tm
+    if type(old) ~= "table" then return end
+    for spell in pairs(TRANSMUTE) do
+        if not alerts[spell] then alerts[spell] = { chat = old.chat, banner = old.banner, sound = old.sound } end
+    end
+    alerts.tm = nil
 end
 function CD.AlertFor(key, kind)
     local e = key and db()[key]
+    if TRANSMUTE[kind] then splitTransmutes(e) end
     local own = type(e) == "table" and type(e.alerts) == "table" and e.alerts[kind]
     if type(own) == "table" then return own, true end
     return CD.Alerts(), false
@@ -99,6 +105,7 @@ function CD.SetAlertFor(key, kind, what, on)
     if not key or kind == nil then return end
     local all = db()
     local e = all[key]
+    if TRANSMUTE[kind] then splitTransmutes(e) end
     if what == nil then
         if type(e) == "table" and type(e.alerts) == "table" then
             e.alerts[kind] = nil
@@ -373,6 +380,27 @@ local function sortRows(rows, now)
     end)
 end
 
+-- The Characters tab only needs recorded timers, without scanning every saved recipe.
+function CD.ForCharacter(key, now)
+    local all = FojjiCoreDB and FojjiCoreDB.profCD
+    local entry = type(all) == "table" and all[key]
+    local timers = type(entry) == "table" and entry.cds
+    local rows, ready, soonest = {}, 0, nil
+    if type(timers) ~= "table" then return ready, soonest, rows end
+    now = now or time()
+    for slot, cd in pairs(timers) do
+        local at = type(cd) == "table" and cd.ready
+        if type(at) == "number" and at > 0 and type(cd.n) == "string" then
+            rows[#rows + 1] = { name = cd.n, icon = cd.icon, ready = at, spell = cd.spell,
+                item = slot == "i" .. SALT and SALT or nil }
+            if at <= now then ready = ready + 1
+            elseif not soonest or at < soonest then soonest = at end
+        end
+    end
+    if #rows > 1 then sortRows(rows, now) end
+    return ready, soonest, rows
+end
+
 -- one card per character: its cooldowns, and the cooldown recipes it knows but hasn't been seen using
 function CD.Cards()
     local now, me, cards, byKey = time(), R.CharKey and R.CharKey(), {}, {}
@@ -396,22 +424,10 @@ function CD.Cards()
     for k, e in pairs(db()) do
         if type(e) == "table" and type(e.cds) == "table" and next(e.cds) then
             local c = card(k)
-            local tm = {}
             for slot, cd in pairs(e.cds) do
                 c.seen[cd.spell or slot] = true
-                local r = { name = cd.n, icon = cd.icon, ready = cd.ready, dur = cd.dur, spell = cd.spell, item = slot == "i" .. SALT and SALT or nil,
-                    rec = cd.spell and recipeOf(cd.spell) or nil, kind = kindOf(cd.spell, slot) }
-                local same
-                if TRANSMUTE[cd.spell] and cd.ready then
-                    for _, t in ipairs(tm) do if math.abs(t.ready - cd.ready) <= 5 then same = t break end end
-                end
-                if same then
-                    same.count = (same.count or 1) + 1
-                    same.name, same.rec = "Transmutes", nil
-                else
-                    c.rows[#c.rows + 1] = r
-                    if TRANSMUTE[cd.spell] and cd.ready then tm[#tm + 1] = r end
-                end
+                c.rows[#c.rows + 1] = { name = cd.n, icon = cd.icon, ready = cd.ready, dur = cd.dur, spell = cd.spell, item = slot == "i" .. SALT and SALT or nil,
+                    rec = cd.spell and recipeOf(cd.spell) or nil, kind = cd.spell or slot }
             end
         end
     end
@@ -422,7 +438,7 @@ function CD.Cards()
                     local c = card(ch.key)
                     if not c.seen[rec.spell] then
                         c.seen[rec.spell] = true
-                        c.rows[#c.rows + 1] = { name = rec.name, icon = rec.icon, spell = rec.spell, rec = recipeOf(rec.spell), kind = kindOf(rec.spell) }
+                        c.rows[#c.rows + 1] = { name = rec.name, icon = rec.icon, spell = rec.spell, rec = recipeOf(rec.spell), kind = rec.spell }
                     end
                 end
             end
@@ -763,7 +779,7 @@ local function announce(again)
             local tmChat, tmBanner = {}, {}
             for slot, c in pairs(e.cds) do
                 if type(c) == "table" and c.n and ((c.ready and c.ready <= now and (again or c.told ~= c.ready or c.loud ~= c.ready)) or (again and not c.ready)) then
-                    local a = CD.AlertFor(key, kindOf(c.spell, slot))
+                    local a = CD.AlertFor(key, c.spell or slot)
                     local tm = TRANSMUTE[c.spell]
                     if again or c.told ~= c.ready then
                         c.told = c.ready
@@ -1128,7 +1144,6 @@ local function subLine(r, d, me, room)
     local PG, rec = Addon.ProfGuide, d.rec
     r.tipItem = rec and rec.i or d.item
     r.reagents = nil
-    if d.count then return K.PickFit(room, 11, d.count .. " recipes") end
     if not (rec and rec.i and PG) then return "" end
     local made = PG.ItemName(rec.i)
     local v = PG.Sells and PG.Sells(rec)
