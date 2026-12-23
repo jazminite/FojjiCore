@@ -202,7 +202,7 @@ local function makeEntrance()
     pin:SetScript("OnClick", function(self)
         local list = self.dungeons
         if not list then return end
-        if list[1].raid then
+        if list[1].raid and #list[1].floors == 0 then
             if FDJ.Journal and FDJ.Journal.Open then FDJ.Journal.Open(list[1], "overview") end
             return
         end

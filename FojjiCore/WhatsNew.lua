@@ -2,6 +2,12 @@ local _, Addon = ...
 
 -- shown once, a short while after logging in on a new version
 Addon.WhatsNew = {
+    ["4.1.30"] = {
+        "Explore Mount Hyjal and Barrow Deeps on seven new maps",
+        "Draw and share raid routes across floors",
+        "Follow the floor markers in Barrow Deeps",
+        "The classic version of Goblin Minefield is back",
+    },
     ["4.1.29"] = {
         "Use /fc alts to check rested XP, gold and profession cooldowns",
         "Browse past loot by raid and date in Raid Management",

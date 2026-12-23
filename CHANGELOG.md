@@ -1,5 +1,16 @@
 # Changelog
 ## Versions
+## 4.1.30
+**Dungeon Journal**
+- Added four maps for Mount Hyjal and three for Barrow Deeps
+- Open them from the Journal, the world map dropdown or a raid entrance pin
+- Draw, save and share routes across raid floors
+- Added clickable markers to Vor'danaar Prison and the Shadow Expanse
+- The Shadow Expanse marker is approximate
+
+**Games**
+- Restored the classic version of Goblin Minefield (Minesweeper)
+
 ## 4.1.29
 **Characters**
 - New Characters tab under Trackers, accessible via /fc alts

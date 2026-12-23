@@ -450,7 +450,7 @@ end
 
 function Routes.Where(route)
     if route.scope == "chart" then
-        local d = FDJ.ByKey[route.key]
+        local d = FDJ.ChartDungeon(route.key)
         return d and FDJ.DungeonTitle(d) or L.UNKNOWN_DUNGEON
     end
     local first = route.points[1] or route.strokes[1] or route.marks[1]
@@ -530,7 +530,7 @@ function Routes.FromData(data)
         author = type(data.a) == "string" and FDJ.Clip(data.a:gsub("[|\n\r]", ""), 48) or "?",
         made = time(),
     })
-    if route.scope == "chart" and not FDJ.ByKey[route.key or ""] then return nil, "dungeon" end
+    if route.scope == "chart" and not FDJ.ChartDungeon(route.key) then return nil, "dungeon" end
     local labels = type(data.l) == "table" and data.l or {}
     for i = 1, #data.p, 3 do
         local m, x, y = data.p[i], data.p[i + 1], data.p[i + 2]

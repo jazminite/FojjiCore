@@ -78,7 +78,9 @@ local function buildLootRows(d)
     d.lootRows = rows
 end
 for _, d in ipairs(FDJ.Dungeons) do buildLootRows(d) end
+local raidMaps = {}
 for _, raid in ipairs(FDJ.Raids or {}) do
+    if raid.mapInstance and #raid.floors > 0 then raidMaps[raid.mapInstance] = raid end
     for _, boss in ipairs(raid.bosses) do indexLoot(boss) end
     if raid.trashBoss then indexLoot(raid.trashBoss) end
     if raid.unknownBoss then indexLoot(raid.unknownBoss) end
@@ -476,9 +478,17 @@ function FDJ.ApplyLearnedInstances()
     end
 end
 
-function FDJ.CurrentDungeon()
+-- Map routes can belong to a raid without adding it to dungeon runs or quest tracking.
+function FDJ.ChartDungeon(key)
+    local d = FDJ.ByKey[key] or (FDJ.RaidByKey and FDJ.RaidByKey[key])
+    if d and #d.floors > 0 then return d end
+end
+
+local function currentInstance(includeRaidMaps)
     local name, kind, _, _, _, _, _, instanceID = GetInstanceInfo()
+    if FDJ.Secret(kind) or FDJ.Secret(instanceID) then return nil end
     if kind ~= "party" and kind ~= "raid" then return nil end
+    if includeRaidMaps and kind == "raid" and raidMaps[instanceID] then return raidMaps[instanceID] end
     local list = FDJ.ByInstance[instanceID] or adopt(name, instanceID)
     if not list then return nil end
     if #list == 1 then return list[1] end
@@ -487,6 +497,14 @@ function FDJ.CurrentDungeon()
         if d.key == key then return d end
     end
     return list[1]
+end
+
+function FDJ.CurrentDungeon()
+    return currentInstance(false)
+end
+
+function FDJ.CurrentMapInstance()
+    return currentInstance(true)
 end
 
 local HOME_SIDE = {
