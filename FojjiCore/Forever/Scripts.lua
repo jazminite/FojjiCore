@@ -4,7 +4,7 @@ local ForeverAurasSaved = Addon.AuraSaved
 local SharedMedia = LibStub("LibSharedMedia-3.0")
 
 FojjiCore = FojjiCore or {}
-FojjiCore_Version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata("FojjiCore", "Version")) or (GetAddOnMetadata and GetAddOnMetadata("FojjiCore", "Version")) or "4.1.29"
+FojjiCore_Version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata("FojjiCore", "Version")) or (GetAddOnMetadata and GetAddOnMetadata("FojjiCore", "Version")) or "4.1.30"
 
 FojjiCore.fontPatchGroups = {
 

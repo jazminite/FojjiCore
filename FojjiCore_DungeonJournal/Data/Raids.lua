@@ -31,7 +31,13 @@ FDJ.Raids = {
     { key = "raid_onyxia", name = "Onyxia's Lair", size = 40, icon = "Interface\\Icons\\INV_Misc_Head_Dragon_01", info = {
         Onyxia = { face = 8570, loot = {279032,279033,279031,18422,18423,18705,228165,278549,278551,228162,278550,18205,17067,278548,228166,278552,17064,278553,17078,18813,17068,279047,17075,21106,21108,17682,17413,22393,18600,17414,17683,17966,15410,11938,17962,17963,17964,17965,17969}, odds = {61.3,58.1,54.4,38.7,38.7,23,12,12,11.5,11.1,11.1,10.1,9.7,9.2,8.8,7.8,7.4,6.9,6.5,5.5,5.1,3.7,1.4,0.9,false,25.3,21.7,13.8,11.5,9.2,7.4,70.5,false,false,false,false,false,false,false}, tip = "Stand beside Onyxia, clear of her tail. Move sideways out of Deep Breath and run clear of Blast Nova.", spells = {17086,18435,18392,18500,15847,19633,19983,22686,1297589,22191,26662,20279,1297517,1298428,1298437} },
     }, bosses = { "Onyxia" }, quests = {7496,7491}, rewards = { { title = "Head of Onyxia", items = {18406,18403,18404} } } },
-    { key = "raid_barrow", name = "Barrow Deeps", size = 10, picture = "raid-barrow", icon = "Interface\\Icons\\Spell_Shadow_Twilight", bosses = { "Chillhowl", "Elder Tangleclaw", "Khalith the Dreadspinner", "Well of Sorrow",
+    { key = "raid_barrow", mapInstance = 3052,
+        floors = { { 910071, "Barrow Deeps" }, { 910072, "Vor'danaar Prison" }, { 910073, "The Shadow Expanse" } },
+        links = {
+            { f = 1, to = 2, at = { 65.1, 48.1 } }, -- Gate behind Chillhowl
+            { f = 2, to = 3, at = { 18.0, 56.0 } }, -- Approximate, pending an in-game check
+        },
+        name = "Barrow Deeps", size = 10, picture = "raid-barrow", icon = "Interface\\Icons\\Spell_Shadow_Twilight", bosses = { "Chillhowl", "Elder Tangleclaw", "Khalith the Dreadspinner", "Well of Sorrow",
         "Amethrax", "Del'lynar Songwood", "Ravus and Darlissa", "Sonya Darkhallow", "Umbrinoth" }, info = {
         ["Chillhowl"] = { face = 141938, loot = {278611,278666,278657,278616,278555,278656,278615,18204,278607,279493,277172}, odds = {13.1,13.1,12,11.7,11.2,10.8,9.7,6.5,5.7,2.3,90.3}, tip = "Run into the wind during Frigid Squall, then get clear of Furious Smash.", spells = {1302609,1302623,1302766,1302882,1302987,1304936,1305338,1311628} },
         ["Elder Tangleclaw"] = { face = 145087, loot = {278668,278669,278958,278960,278961,278963,278962,278947,278959,279497,277175}, odds = {14.5,13.9,13,11.4,11.4,10.8,9.3,6.3,5.1,3.6,91.6}, tip = "Break the Crushing Waters bubble to free the trapped player. Spread out for Chain Lightning.", spells = {1298801,1299004,1302131,1302496,1301177,1298920,1298962,1299020} },
@@ -43,7 +49,9 @@ FDJ.Raids = {
         ["Sonya Darkhallow"] = { face = 142071, icon = "Interface\\Icons\\Ability_Rogue_FanOfKnives", loot = {279037,279038,279039,278957,278977,278981,269027,279503,278944,278976,278978,278979,278980}, tip = "Dodge Shadow Barrage after Sonya blinks. If marked, kite the beam away from the raid.", spells = {1292395,1292989,1293251,1305053,1292753,1292396,1308908,1292836} },
         ["Umbrinoth"] = { secret = true, icon = "Interface\\Icons\\Spell_Fire_FelRainOfFire", loot = {278988,278946,278913,278985,278951,278924,278608,278925,278970,278678,278613,278655,278917,278922,278923,278926,278956,278973,278986,278990,280573}, tip = "Move away from the raid with Mark of Doom. Wait until the player is clear before removing the curse.", spells = {1295984,1296016,1295704,1295767,1295719,1295687,1295903,1296468,1296469,1295983,1295809} },
     }, uncertain = {278972,278915,278974}, rewards = { { title = "The Darkened Glaive", items = {276786} } }, trash = {278991,278992,279511,279512,279295,279298,279301,279303,279304,279305,279309,279310,279311,279313,279314,279316,279319,279321,279322,279307,18259,18291,275985,279297,279318,279296,279300,279302,279306,279308,279312,279315,279317,279320} },
-    { key = "raid_hyjal", name = "Mount Hyjal", aka = "Hyjal Summit", size = 20, picture = "raid-hyjal", icon = "Interface\\Icons\\Spell_Nature_Tranquility", bosses = { "Bandalar", "Ancient of Decay", "Time-Lost Battalion", "Sylvestris Dusksong", "Old Gloomlurker",
+    { key = "raid_hyjal", mapInstance = 2981,
+        floors = { { 910081, "Hyjal Summit" }, { 910082, "The Undergrove" }, { 910083, "Emerald Antechamber" }, { 910084, "Dreambound Pinnacle" } },
+        name = "Mount Hyjal", aka = "Hyjal Summit", size = 20, picture = "raid-hyjal", icon = "Interface\\Icons\\Spell_Nature_Tranquility", bosses = { "Bandalar", "Ancient of Decay", "Time-Lost Battalion", "Sylvestris Dusksong", "Old Gloomlurker",
         "Gharalis the Abyssal", "Kathris the Haunted", "Anara Chillwind", "Elder Minderel", "Tracker Stillwind",
         "Council of Thorns", "Nythus the Dreambound", "The Wild King" }, info = {
         ["Bandalar"] = { face = 136071, loot = {278214,278204,278207,278208,278206,278202,278212,278215,278509,278213,278203,278513,278210,278519,278209,18202,278211,278205,278496}, odds = {13.4,13.1,12.8,12.8,12.6,12,12,11.9,11.9,11.7,11.2,10.6,10.3,10.3,9.1,6.5,6,5.7,2.6}, tip = "Face Wild Slash away from the raid. Dispel Entangling Roots and dodge Heaven's Wrath.", spells = {1250494,1250316,1250381,1250387,1330887} },
@@ -66,7 +74,7 @@ FDJ.RaidByKey = {}
 for index, d in ipairs(FDJ.Raids) do
     d.index = #FDJ.Dungeons + index
     FDJ.RaidByKey[d.key] = d
-    d.raid, d.zone, d.range, d.floors, d.quests = true, "", { 60, 60 }, {}, d.quests or {}
+    d.raid, d.zone, d.range, d.floors, d.quests = true, "", { 60, 60 }, d.floors or {}, d.quests or {}
     for i, name in ipairs(d.bosses) do
         local e = d.info and d.info[name] or {}
         d.bosses[i] = { n = name, index = i, dungeon = d, f = 1, loot = e.loot or {}, odds = e.odds, tip = e.tip, spells = e.spells, face = e.face, icon = e.icon, secret = e.secret }

@@ -222,7 +222,7 @@ local function dungeonMenu(anchor, current, onPick)
     picker.anchor, picker.onPick = anchor, onPick
     pickerState(anchor, true)
     picker.box.icon:SetVertexColor(RGB(C.accent))
-    local here = FDJ.CurrentDungeon()
+    local here = FDJ.CurrentMapInstance()
     local ar, ag, ab = tint()
     picker.box.title:SetTextColor(ar, ag, ab)
     picker.box.rule:SetColorTexture(ar, ag, ab, 0.3)
@@ -239,6 +239,16 @@ local function dungeonMenu(anchor, current, onPick)
             for _, w in ipairs(FDJ.Dungeons) do
                 if w.family == d.family then list[#list + 1] = { d = w } end
             end
+        end
+    end
+    local raidHeader
+    for _, d in ipairs(FDJ.Raids or {}) do
+        if #d.floors > 0 then
+            if not raidHeader then
+                list[#list + 1] = { head = L.BROWSE_RAIDS }
+                raidHeader = true
+            end
+            list[#list + 1] = { d = d }
         end
     end
     -- cut in two without splitting a family
@@ -268,8 +278,8 @@ local function dungeonMenu(anchor, current, onPick)
             if side then row.dot:SetVertexColor(side[1], side[2], side[3]) end
             Kit.SetFont(row.name, "small")
             row.name:SetText(d.name .. (d == here and ("  " .. FDJ.Paint("good", L.MAP_HERE or "here")) or ""))
-            local color = FDJ.ListRangeColor(d, C.muted)
-            row.range:SetText(d.range[1] .. "-" .. d.range[2])
+            local color = d.raid and C.muted or FDJ.ListRangeColor(d, C.muted)
+            row.range:SetText(d.raid and L.RAID_PLAYERS:format(d.size) or d.range[1] .. "-" .. d.range[2])
             row.range:SetTextColor(RGB(color))
         else
             row.name:SetPoint("LEFT", 12, -2)
@@ -323,6 +333,7 @@ end
 InstanceMap.Menu = dungeonMenu
 
 local function guessFloor(d)
+    if d.raid then return 1 end
     for _, boss in ipairs(d.bosses) do
         if not boss.rare and not FDJ.Runs.Killed(boss) then return boss.f end
     end
@@ -612,7 +623,7 @@ local function build()
     frame.float = float
 
     local function targetDungeon()
-        return FDJ.CurrentDungeon() or chosen or (FDJ.Dock and FDJ.Dock.Dungeon and FDJ.Dock.Dungeon())
+        return FDJ.CurrentMapInstance() or chosen or (FDJ.Dock and FDJ.Dock.Dungeon and FDJ.Dock.Dungeon())
     end
     chooser = mapHalf(WorldMapFrame, "down", nil, function()
         dungeonMenu(toggle, targetDungeon(), function(d) InstanceMap.ShowDungeon(d) end)
@@ -926,7 +937,7 @@ function InstanceMap.Update()
     if not WorldMapFrame or not WorldMapFrame.ScrollContainer then return end
     if not frame then build() end
     placeButtons()
-    local here = FDJ:Option("instanceMap") and FDJ.CurrentDungeon() or nil
+    local here = FDJ:Option("instanceMap") and FDJ.CurrentMapInstance() or nil
     local d = chosen or here
     if not d then
         frame:Hide()
@@ -1003,7 +1014,7 @@ function InstanceMap.Init()
     FDJ.WatchFrame(WorldMapFrame, function()
         hidden = worldOnce
         worldOnce = false
-        local here = FDJ:Option("instanceMap") and FDJ.CurrentDungeon() or nil
+        local here = FDJ:Option("instanceMap") and FDJ.CurrentMapInstance() or nil
         if here then
             chosen = nil
         elseif chosen then

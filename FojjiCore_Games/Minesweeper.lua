@@ -118,12 +118,6 @@ local paintCell, paintAll, paintHud, paintFoot, setFace, showCard
 local pool = {}
 local function queue(i, delay, kind)
     local g = game
-    if not Games.Motion() then
-        if kind == "flag" then g.cells[i].late = nil end
-        if kind == "blast" then g.cells[i].scorch = true end
-        if kind ~= "card" then return end
-        delay = 0
-    end
     local a = table.remove(pool) or {}
     a.i, a.t, a.kind = i, delay, kind
     g.animN = g.animN + 1
@@ -134,7 +128,7 @@ end
 
 local puffs = {}
 local function puff(i, n, ember)
-    if not (win and win:IsVisible() and Games.Motion()) then return end
+    if not (win and win:IsVisible()) then return end
     local g = game
     local size = LEVELS[g.level].cell
     local cx, cy = ((i - 1) % g.cols + 0.5) * size, (floor((i - 1) / g.cols) + 0.5) * size
@@ -315,7 +309,7 @@ local function finish(won, at)
         g.line = LINES.lose[random(#LINES.lose)]
         setFace("lose")
         snd.Play("sb-explode")
-        win.shake = Games.Motion() and 0.22 or nil
+        win.shake = 0.35
         g.cells[at].scorch = true
         puff(at, 8, true)
         -- the other mines go off one after another, nearest first
@@ -399,15 +393,14 @@ local function click(i, button)
         if cell.open then return end
         cell.flag = not cell.flag
         g.flags = g.flags + (cell.flag and 1 or -1)
-        snd.Play("arc-click")
+        snd.Play("chess-move")
         paintCell(i)
         if cell.flag then Games.Pop(win.cells[i].flag, 1.4, 0.18) end
         paintHud()
         win.hud:Pop("flags")
         return
     end
-    -- Digging a marked square must not deal the field or start the clock.
-    if cell.flag or (button == "chord" and not cell.open) then return end
+    if button == "chord" and not cell.open then return end
     local dug = 0
     if not g.laid then
         layMines(i)
@@ -432,23 +425,15 @@ local function click(i, button)
     else
         dug = open(i)
     end
-    if dug > 0 and not g.over then
-        snd.Play(dug > 6 and "arc-resolve" or "arc-chalk")
-    end
+    if dug > 0 and not g.over then snd.Play(dug > 6 and "jewel-match2" or "jewel-swap") end
     paintAll()
 end
 
 ---------------------------------------------------------------- chord highlight
--- A number inspects its neighbours on hover. Only shown numbers and flags
--- count here. A matching flag count is never a guarantee of safety.
-local FOCUS = { { 1, .78, .34 }, { .38, .83, 1 }, { 1, .31, .18 } }
+-- While a number is held down, the squares it would dig sink a little so you can see what it checks.
 local function pressOn(j)
     local c = game.cells[j]
-    if not c.open and not c.flag then
-        win.targets = win.targets + 1
-        c.press = win.focus
-        paintCell(j)
-    end
+    if not c.open and not c.flag then c.press = true paintCell(j) end
 end
 local function pressOff(j)
     local c = game.cells[j]
@@ -457,33 +442,17 @@ end
 local function chordHide()
     if not (win and win.chordAt) then return end
     local i = win.chordAt
-    win.chordAt, win.focus, win.inspect = nil, nil, nil
-    if game and game.cells[i] then around(i, pressOff) paintFoot() end
+    win.chordAt = nil
+    if game and game.cells[i] then around(i, pressOff) end
 end
 local function chordShow(i)
     chordHide()
     local g = game
     if not g or g.over then return end
     local cell = g.cells[i]
-    if not (cell and cell.open and not cell.pending and cell.n > 0) or win.paused then return end
-    chordFlags = 0
-    around(i, countFlag)
-    local need = cell.n - chordFlags
-    win.chordAt, win.targets = i, 0
-    win.focus = need == 0 and 2 or need < 0 and 3 or 1
+    if not (cell and cell.open and cell.n > 0) then return end
+    win.chordAt = i
     around(i, pressOn)
-    local tally = ("%d/%d flagged"):format(chordFlags, cell.n)
-    if need < 0 then
-        win.inspect = FDJ.Paint("bad", tally .. "  ·  Too many flags")
-    elseif win.targets > 0 then
-        if need == 0 then
-            local verb = store().swap and "Right-click" or "Click"
-            win.inspect = tally .. "  ·  " .. verb .. " to dig " .. win.targets .. (win.targets == 1 and " square" or " squares")
-        else
-            win.inspect = tally .. "  ·  " .. need .. (need == 1 and " more flag needed" or " more flags needed")
-        end
-    end
-    if win.inspect then paintFoot() end
 end
 
 ---------------------------------------------------------------- drawing
@@ -491,13 +460,9 @@ end
 function setFace(mood)
     if not win or win.mood == mood then return end
     win.mood = mood
-    local file = mood == "win" and "mf-clear" or mood == "lose" and "mf-blast"
-        or mood == "worry" and "mf-panic" or "mf-tinker"
-    win.face.icon:SetTexture(MEDIA .. file, nil, nil, "TRILINEAR")
-    if mood == "win" or mood == "lose" then
-        Games.Pop(win.face, 1.09, 0.21)
-        if mood == "win" then Games.Glint(win.face, "gold", 44, true) end
-    end
+    local file = mood == "win" and "ms-face-win" or mood == "lose" and "ms-face-lose" or mood == "worry" and "ms-face-worry" or "ms-face"
+    win.face.icon:SetTexture(TEX .. file, nil, nil, "TRILINEAR")
+    if mood == "win" or mood == "lose" then Games.Pop(win.face, 1.2, 0.25) end
 end
 
 local function pressTex(b)
@@ -543,11 +508,11 @@ function paintCell(i)
     b.code = code
 
     if raised then
-        if b.face ~= "tile" then b.face = "tile" b.tile:SetTexture(MEDIA .. "mf-plate") end
+        if b.face ~= "tile" then b.face = "tile" b.tile:SetTexture(TEX .. "ms-tile") end
         local v = cell.press and 0.60 or hot and 1 or b.shade
-        b.tile:SetVertexColor(v, v, v * (hot and 0.87 or 1))
+        b.tile:SetVertexColor(v, v, v * (hot and 0.92 or 1))
     else
-        if b.face ~= "open" then b.face = "open" b.tile:SetTexture(MEDIA .. "mf-earth") end
+        if b.face ~= "open" then b.face = "open" b.tile:SetTexture(TEX .. "ms-open") end
         if cell.mine and g.boom == i then b.tile:SetVertexColor(1, 0.45, 0.35) else b.tile:SetVertexColor(1, 1, 1) end
     end
     if not raised and not cell.mine and cell.n > 0 then
@@ -565,11 +530,7 @@ function paintCell(i)
     b.cross:SetShown(flag and lost and not cell.mine and not cell.pending or false)
     b.mine:SetShown(not raised and cell.mine or false)
     b.boom:SetShown(not raised and cell.mine and (g.boom == i or cell.blasting) or false)
-    if cell.press and raised then
-        local tex, col = pressTex(b), FOCUS[cell.press]
-        tex:SetVertexColor(col[1], col[2], col[3])
-        tex:Show()
-    elseif b.press then b.press:Hide() end
+    if cell.press and raised then pressTex(b):Show() elseif b.press then b.press:Hide() end
     if not raised and cell.mine and cell.scorch then scorchTex(b):Show() elseif b.scorch then b.scorch:Hide() end
 end
 
@@ -587,24 +548,19 @@ function paintFoot()
     local s = store()
     local st = s.stats[g.level]
     local L = LEVELS[g.level]
-    local foot = ("%d × %d   ·   %d mines   ·   Best  %s   ·   Wins  %d/%d"):format(
-        L.cols, L.rows, L.mines, st.best and clock(st.best) or "-", st.won, st.played)
+    local foot = ("%s   ·   %s   ·   best %s   ·   won %d of %d"):format(L.name, L.sub, st.best and clock(st.best) or "-", st.won, st.played)
     if win.footText ~= foot then win.footText = foot win.foot:SetText(foot) end
     local msg
     if g.over then
         if g.won then
             msg = FDJ.Paint("good", g.line)
         else
-            msg = FDJ.Paint("bad", g.line) .. "   Click the goblin to restart."
+            msg = FDJ.Paint("bad", g.line) .. "   Click the goblin to dig again."
         end
-    elseif win.inspect then
-        msg = win.inspect
     elseif g.laid then
-        local left = g.cols * g.rows - g.mines - g.opened
-        msg = left == 1 and "1 safe square left" or (left .. " safe squares left")
+        msg = ""
     else
-        msg = s.swap and "Right-click to dig  ·  Left-click to flag  ·  First dig is safe"
-            or "Left-click to dig  ·  Right-click to flag  ·  First dig is safe"
+        msg = (s.swap and "Right-click to dig, left-click to flag a mine." or "Left-click to dig, right-click to flag a mine.") .. " The first dig is always safe."
     end
     if win.msgText ~= msg then win.msgText = msg win.msg:SetText(msg) end
 end
@@ -673,7 +629,6 @@ local function cellUp(_, button)
     if game and not game.over and win.mood == "worry" then setFace("idle") end
 end
 local function cellClick(self, button)
-    chordHide()
     if win.gesture then
         if not win.gestureDid then
             win.gestureDid = true
@@ -688,16 +643,13 @@ local function cellClick(self, button)
     end
     if IsShiftKeyDown and IsShiftKeyDown() then button = button == "LeftButton" and "RightButton" or "LeftButton" end
     click(self.i, button)
-    if self.hot then chordShow(self.i) end
 end
 local function cellEnter(self)
     self.hot = true
-    chordShow(self.i)
     if game and self.i <= #game.cells then paintCell(self.i) end
 end
 local function cellLeave(self)
     self.hot = nil
-    if win.chordAt == self.i then chordHide() end
     if game and self.i <= #game.cells then paintCell(self.i) end
 end
 
@@ -712,7 +664,7 @@ local function newCell(parent, i)
     b.num:SetShadowOffset(1, -1)
     b.num:Hide()
     b.mine = b:CreateTexture(nil, "ARTWORK")
-    b.mine:SetTexture(MEDIA .. "mf-bomb", nil, nil, "TRILINEAR")
+    b.mine:SetTexture(TEX .. "ms-mine", nil, nil, "TRILINEAR")
     b.mine:SetPoint("CENTER")
     b.mine:Hide()
     b.boom = b:CreateTexture(nil, "OVERLAY", nil, 1)
@@ -721,8 +673,8 @@ local function newCell(parent, i)
     b.boom:SetBlendMode("ADD")
     b.boom:Hide()
     b.flag = b:CreateTexture(nil, "ARTWORK", nil, 1)
-    b.flag:SetTexture(MEDIA .. "mf-flag", nil, nil, "TRILINEAR")
-    b.flag:SetPoint("CENTER")
+    b.flag:SetTexture(TEX .. "ms-flag", nil, nil, "TRILINEAR")
+    b.flag:SetPoint("CENTER", 0, 1)
     b.flag:Hide()
     b.cross = b:CreateTexture(nil, "OVERLAY", nil, 2)
     b.cross:SetTexture(TEX .. "wp-cancel", nil, nil, "TRILINEAR")
@@ -743,9 +695,9 @@ local function sizeCell(b, cell)
     b.sized = cell
     b:SetSize(cell, cell)
     b.num:SetFont(FDJ.Font(), floor(cell * 0.62), "OUTLINE")
-    b.mine:SetSize(cell - 4, cell - 4)
+    b.mine:SetSize(floor(cell * 0.82), floor(cell * 0.82))
     b.boom:SetSize(floor(cell * 1.5), floor(cell * 1.5))
-    b.flag:SetSize(cell - 2, cell - 2)
+    b.flag:SetSize(floor(cell * 0.8), floor(cell * 0.8))
     b.cross:SetSize(floor(cell * 0.62), floor(cell * 0.62))
 end
 
@@ -780,7 +732,7 @@ function newGame(level)
         local c, r = (i - 1) % L.cols, floor((i - 1) / L.cols)
         b:SetPoint("TOPLEFT", c * cell, -r * cell)
         -- a faint chequer so rows and columns are easy to follow
-        b.shade = (c + r) % 2 == 0 and 0.86 or 0.78
+        b.shade = (c + r) % 2 == 0 and 0.90 or 0.80
         b.hot, b.code = nil, nil
         b:Show()
     end
@@ -795,7 +747,7 @@ end
 local function rivet(parent, point, x, y)
     local t = parent:CreateTexture(nil, "OVERLAY")
     t:SetTexture(TEX .. "ui-dot")
-    t:SetSize(4, 4)
+    t:SetSize(6, 6)
     t:SetVertexColor(0.95, 0.80, 0.45)
     t:SetPoint(point, x, y)
 end
@@ -835,15 +787,14 @@ local function build()
     local hud = Games.Hud(f, { { "FLAGS LEFT", "flags", "LEFT" }, { "TIME", "time", "RIGHT" } })
     hud:SetPoint("TOPLEFT", PAD, -(HEAD + TABS + 6))
     hud:SetPoint("TOPRIGHT", -PAD, -(HEAD + TABS + 6))
-    hud.plate:SetColorTexture(0.070, 0.074, 0.101, 0.93)
-    Kit.Edge(hud, BRASS, 0.60)
+    Kit.Edge(hud, BRASS, 0.55)
     f.hud = hud
     local flagIcon = hud:CreateTexture(nil, "ARTWORK")
-    flagIcon:SetTexture(MEDIA .. "mf-flag", nil, nil, "TRILINEAR")
+    flagIcon:SetTexture(TEX .. "ms-flag", nil, nil, "TRILINEAR")
     flagIcon:SetSize(30, 30)
     flagIcon:SetPoint("LEFT", 8, 0)
     local glass = hud:CreateTexture(nil, "ARTWORK")
-    glass:SetTexture(MEDIA .. "mf-watch", nil, nil, "TRILINEAR")
+    glass:SetTexture(TEX .. "ms-hourglass", nil, nil, "TRILINEAR")
     glass:SetSize(26, 26)
     glass:SetPoint("RIGHT", -10, 0)
     local bf, bt = hud.blocks.flags, hud.blocks.time
@@ -856,7 +807,7 @@ local function build()
     bt.label:SetTextColor(SOFT[1], SOFT[2], SOFT[3])
 
     local face = CreateFrame("Button", nil, hud)
-    face:SetSize(54, 48)
+    face:SetSize(40, 40)
     face:SetPoint("CENTER")
     face.glow = face:CreateTexture(nil, "BACKGROUND", nil, -1)
     face.glow:SetTexture(TEX .. "glow-soft")
@@ -866,32 +817,19 @@ local function build()
     face.glow:SetPoint("BOTTOMRIGHT", 14, -14)
     face.glow:Hide()
     face.ring = face:CreateTexture(nil, "BACKGROUND")
-    face.ring:SetPoint("CENTER")
-    face.ring:SetSize(40, 40)
+    face.ring:SetAllPoints()
     face.ring:SetTexture(TEX .. "ui-dot")
-    face.ring:SetVertexColor(0.085, 0.048, 0.046)
+    face.ring:SetVertexColor(BRASS[1] * 0.5, BRASS[2] * 0.5, BRASS[3] * 0.5)
     face.icon = face:CreateTexture(nil, "ARTWORK")
-    face.icon:SetPoint("CENTER", 0, 1)
-    face.icon:SetSize(54, 54)
-    for _, side in ipairs({ -1, 1 }) do
-        local stripe = hud:CreateTexture(nil, "ARTWORK")
-        stripe:SetColorTexture(0.92, 0.69, 0.32, 0.41)
-        stripe:SetPoint("CENTER", hud, "CENTER", side * 63, 0)
-        stripe:SetSize(40, 1)
-        for i = 0, 1 do
-            local pin = hud:CreateTexture(nil, "ARTWORK")
-            pin:SetColorTexture(1, 0.77, 0.33, i == 0 and 0.82 or 0.35)
-            pin:SetSize(2, i == 0 and 9 or 5)
-            pin:SetPoint("CENTER", hud, "CENTER", side * (34 + 5 * i), 0)
-        end
-    end
+    face.icon:SetPoint("TOPLEFT", 3, -3)
+    face.icon:SetPoint("BOTTOMRIGHT", -3, 3)
     face:SetScript("OnEnter", function(self)
         self.ring:SetVertexColor(BRASS[1], BRASS[2], BRASS[3])
         self.glow:Show()
         Kit.Tip(self, "New dig", "Start a new minefield.")
     end)
     face:SetScript("OnLeave", function(self)
-        self.ring:SetVertexColor(0.085, 0.048, 0.046)
+        self.ring:SetVertexColor(BRASS[1] * 0.5, BRASS[2] * 0.5, BRASS[3] * 0.5)
         self.glow:Hide()
         if GameTooltip then GameTooltip:Hide() end
     end)
@@ -1010,8 +948,8 @@ end
 local function drawTile(t)
     if t.minesArt then return end
     local icon = t:CreateTexture(nil, "ARTWORK")
-    icon:SetTexture(MEDIA .. "mf-tinker", nil, nil, "TRILINEAR")
-    icon:SetSize(36, 36)
+    icon:SetTexture(TEX .. "ms-mine", nil, nil, "TRILINEAR")
+    icon:SetSize(30, 30)
     icon:SetPoint("CENTER")
     t.minesArt = true
 end

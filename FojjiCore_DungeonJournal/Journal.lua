@@ -33,13 +33,15 @@ local search = ""
 local function bossCount(n) return n == 1 and L.BOSS_ONE or L.BOSSES_N:format(n) end
 local homeMode = "dungeons"
 local tabOrder = {}
-local RAID_TABS = { overview = true, quests = true }
+local function raidTab(d, key)
+    return key == "overview" or key == "quests" or (key == "map" and #d.floors > 0)
+end
 local function layoutTabs(d)
     if not (tabs and d) then return end
     local prev
     for _, key in ipairs(tabOrder) do
         local b = tabs.buttons[key]
-        local show = (not d.raid or RAID_TABS[key] == true) and (key ~= "access" or FDJ.AccessList(d) ~= nil)
+        local show = (not d.raid or raidTab(d, key)) and (key ~= "access" or FDJ.AccessList(d) ~= nil)
         b:SetShown(show)
         if show then
             if prev then
@@ -300,7 +302,7 @@ local function buildBanner()
     local world = Kit.WaypointButton(banner, 26, entrance)
     world:SetPoint("RIGHT", worldPin, "LEFT", -6, 0)
     function world.Refresh()
-        local here = FDJ.CurrentDungeon()
+        local here = FDJ.CurrentMapInstance()
         local show = current ~= nil and not (here and here.key == current.key) and FDJ.EntranceSpot(current.key) ~= nil
         world:SetShown(show)
         worldPin:SetShown(show)
@@ -1261,7 +1263,7 @@ function Journal.ShowRoute(route, edit)
         FDJ:Emit("FDJ_SHOW_WORLD_ROUTE", route, edit)
         return
     end
-    local d = FDJ.ByKey[route.key]
+    local d = FDJ.ChartDungeon(route.key)
     if not d then return end
     Journal.Open(d, "map")
     local map = pages.map
@@ -2196,7 +2198,7 @@ accountWishlist = function(f)
                 for _, t in ipairs(c.head.tiles or {}) do t:Hide() end
                 Journal.PaintWideArt(c.head.art, d, width, c.head:GetHeight() > 1 and c.head:GetHeight() or 52)
                 c.head.art:SetAlpha(0.5)
-                local here = FDJ.CurrentDungeon()
+                local here = FDJ.CurrentMapInstance()
                 local spot = FDJ.EntranceSpot(d.key) and not (here and here.key == d.key)
                 c.way:SetShown(spot and true or false)
                 c.pin:SetShown(spot and true or false)
@@ -2427,7 +2429,7 @@ function Journal.RefreshHome()
     local cols = 4
     local cw = math.floor((width - CARD_GAP * (cols - 1)) / cols)
     local ch = math.floor(cw * 95 / 175)
-    local here = FDJ.CurrentDungeon()
+    local here = FDJ.CurrentMapInstance()
     local level = FDJ.Level()
     local i = 0
     local raids = homeMode == "raids"
@@ -2498,7 +2500,7 @@ local function remember(key)
 end
 
 local function arrive()
-    local here = FDJ.CurrentDungeon()
+    local here = FDJ.CurrentMapInstance()
     if here then
         Journal.Select(here, nil, true)
         return
@@ -2654,7 +2656,7 @@ function Journal.Select(d, tab, automatic)
     Journal.RefreshList()
     tab = tab or tabs.current or FDJ.db.window.tab
     if tab == "loot" or not pages[tab] then tab = "overview" end
-    if d.raid and not RAID_TABS[tab] then tab = "overview" end
+    if d.raid and not raidTab(d, tab) then tab = "overview" end
     if tab == "access" and not FDJ.AccessList(d) then tab = "overview" end
     tabs:Select(tab)
 end

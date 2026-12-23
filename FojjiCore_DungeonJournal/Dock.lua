@@ -57,9 +57,13 @@ end
 local function paint()
     if not panel or not dungeon then return end
     banner.name:SetText(FDJ.ShortTitle(dungeon))
-    local tag = FDJ.FactionTag(dungeon)
-    banner.meta:SetText(("%s   ·   %s%s %s"):format(dungeon.zone, tag and (tag .. "   ·   ") or "", L.LEVELS,
-        FDJ.Paint(FDJ.RangeColor(dungeon), dungeon.range[1] .. "-" .. dungeon.range[2])))
+    if dungeon.raid then
+        banner.meta:SetText(L.RAID_SIZE:format(dungeon.size))
+    else
+        local tag = FDJ.FactionTag(dungeon)
+        banner.meta:SetText(("%s   ·   %s%s %s"):format(dungeon.zone, tag and (tag .. "   ·   ") or "", L.LEVELS,
+            FDJ.Paint(FDJ.RangeColor(dungeon), dungeon.range[1] .. "-" .. dungeon.range[2])))
+    end
     banner:SetHeight(math.max(44, math.ceil(banner.name:GetStringHeight() + banner.meta:GetStringHeight()) + 16))
     banner.follow:SetActive(not pinned and FDJ:Option("dockFollow"))
 end
@@ -78,8 +82,13 @@ function Dock.SetDungeon(d, manual)
 end
 
 local function follow(mapID)
-    if pinned or not FDJ:Option("dockFollow") or not mapID then return end
-    local here = FDJ.CurrentDungeon()
+    if pinned or not FDJ:Option("dockFollow") then return end
+    local here = FDJ.CurrentMapInstance()
+    if here and here.raid then
+        if here ~= dungeon then Dock.SetDungeon(here) end
+        return
+    end
+    if not mapID then return end
     local list = FDJ.DungeonsInZone(mapID)
     local pick
     for _, d in ipairs(list) do
@@ -336,10 +345,10 @@ local function build()
     end)
     FDJ:On("FDJ_SHOW_WORLD_ROUTE", function(route, edit, mapID) Dock.ShowWorldRoute(route, edit, mapID) end)
     FDJ:On("FDJ_ENTERED", function(d)
-        if not pinned then Dock.SetDungeon(d) end
+        if not pinned then Dock.SetDungeon(d or FDJ.CurrentMapInstance()) end
     end)
 
-    Dock.SetDungeon(dungeon or FDJ.SuggestedDungeon())
+    Dock.SetDungeon(dungeon or FDJ.CurrentMapInstance() or FDJ.SuggestedDungeon())
     local saved = FDJ.db.window.dockTab
     tabs:Select(views[saved or ""] and saved or "quests")
 end
