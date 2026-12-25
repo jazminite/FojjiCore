@@ -397,6 +397,20 @@ local function shareText()
         s.won and tostring(#s.guesses) or "X", st.streak, st.played, st.won)
 end
 
+local function canPost()
+    if not (win and win.stats and win.stats:IsVisible() and IsInGuild and IsInGuild()) then return false end
+    local s = store()
+    return s.over and s.day == win.day and s.day == today() and s.postedDay ~= s.day
+end
+local function post()
+    if not canPost() then return end
+    if not FDJ.Say(shareText(), "GUILD") then FDJ.Print("Guild chat unavailable.") return end
+    store().postedDay = win.day
+    win.stats.share:SetLabel("Shared")
+    win.stats.share:SetEnabled(false)
+    Games.RefreshHeader(win)
+end
+
 local function setNext(p)
     local text = nextIn()
     if p.nextShown ~= text then
@@ -440,7 +454,10 @@ function showStats()
         b.fill:SetColorTexture(c[1], c[2], c[3], 1)
     end
     p.share:SetShown((s.over and IsInGuild and IsInGuild()) and true or false)
+    p.share:SetLabel(s.postedDay == s.day and "Shared" or "Share to guild")
+    p.share:SetEnabled(s.postedDay ~= s.day)
     p:Show()
+    Games.RefreshHeader(win)
     win.keyboard:Hide()
     setNext(p)
 end
@@ -651,7 +668,7 @@ local function build()
     win = f
     f.typed = ""
     sound.frame = f
-    local tools = Games.HeaderTools(f, { sound = "word", help = {
+    local tools = Games.HeaderTools(f, { sound = "word", share = { can = canPost, run = post }, help = {
         "Guess the five-letter word in six tries.",
         "Green is the right spot. Gold is the wrong spot.",
         "A bar marks a correct spot. A dot means move the letter.",
@@ -867,11 +884,13 @@ local function build()
         v:SetPoint("TOPRIGHT", -12, -68 - (i - 1) * 18)
         p.vals[i] = v
     end
-    p.share = Kit.Button(p, "Share to guild", 138, 24, function()
-        if IsInGuild and IsInGuild() then FDJ.Say(shareText(), "GUILD") end
-    end, "primary")
+    p.share = Kit.Button(p, "Share to guild", 138, 24, post, "primary")
+    p.share:RegisterForClicks("LeftButtonUp")
     p.share:SetPoint("BOTTOMRIGHT", -8, 8)
-    p:SetScript("OnHide", function() if p.flicker:IsPlaying() then p.flicker:Stop() end end)
+    p:SetScript("OnHide", function()
+        if p.flicker:IsPlaying() then p.flicker:Stop() end
+        Games.RefreshHeader(f)
+    end)
     p:Hide()
     f.stats = p
 

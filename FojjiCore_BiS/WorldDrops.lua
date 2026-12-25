@@ -8,6 +8,7 @@ local Gear = FDJ.Gear
 -- with the Questie Forever data). A name means it drops from that mob. Only offered when nothing
 -- else gives the item.
 Gear.WorldDrops = {
+    [3475]=true,
     [647]=true, [720]=true, [754]=true, [791]=true, [809]=true, [810]=true, [811]=true, [812]=true, [833]=true, [867]=true,
     [870] = { "Shore Crawler", 16591 },
     [868]=true, [869]=true, [871]=true, [873]=true, [890]=true, [934]=true, [935]=true, [936]=true, [937]=true, [940]=true,
@@ -41,7 +42,7 @@ Gear.WorldDrops = {
     [13131] = { "Thicket Lurker" },
     [13123]=true, [13124]=true, [13125]=true, [13126]=true, [13127]=true, [13128]=true, [13129]=true, [13130]=true, [13132]=true, [13133]=true,
     [13134]=true, [13135]=true, [13137]=true, [13138]=true, [13139]=true, [13144]=true, [13145]=true, [13146]=true, [13199]=true, [14549]=true,
-    [14551]=true, [14552]=true, [14553]=true, [14554]=true, [14555]=true, [14557]=true, [14558]=true, [16039]=true, [17007]=true, [18320]=true,
+    [14551]=true, [14552]=true, [14553]=true, [14554]=true, [14555]=true, [14557]=true, [14558]=true, [16039]=true, [17007]=true,
     [19109] = { "Lokholar the Ice Lord" },
     [18709]=true, [18710]=true, [18711]=true, [18712]=true, [18807]=true, [20133]=true, [20695]=true, [20706]=true, [20721]=true, [21587]=true,
     [23197]=true, [23199]=true, [23203]=true, [24222]=true, [211940]=true, [217497]=true, [221344]=true, [221518]=true, [227935]=true, [234819]=true,
@@ -217,9 +218,9 @@ Gear.DungeonExtras = {
     { "drop", "Lord Hel'nurath", "Dire Maul", { 18754, 18755, 18756, 18757 } },
     { "drop", "Isalien", "Dire Maul", { 22304, 22314, 22315, 22345, 22401, 22472 } },
     { "drop", "Sunken Temple trash", "The Temple of Atal'Hakkar", { 10623, 10624, 10625, 10626, 10627, 10628, 10629, 10630, 10631, 10632, 10633,
-        10634, 10780, 10781, 10782 } },
+        10634 } },
     { "drop", "Atal'alarion", "The Temple of Atal'Hakkar", { 17007 } },
-    { "drop", "Uldaman trash", "Uldaman", { 9381, 9383, 9384, 9386, 9391, 9392, 9393, 9396, 9397, 9406, 9420, 9422, 9423, 9424, 9425, 9426, 9427,
+    { "drop", "Uldaman trash", "Uldaman", { 9381, 9383, 9384, 9386, 9391, 9392, 9393, 9396, 9397, 9406, 9420, 9422, 9423, 9424, 9426, 9427,
         9428, 9429, 9430, 9431, 9432, 9465 } },
     { "drop", "Zul'Farrak trash", "Zul'Farrak", { 862, 2040, 5616, 6440, 9480, 9481, 9482, 9483, 9484, 9511, 9512 } },
     { "drop", "Scarlet Monastery trash", "Scarlet Monastery", { 1992, 2262, 5756, 5819, 7727, 7728, 7729, 7730, 7736, 7752, 7753, 7754, 7755, 7757,

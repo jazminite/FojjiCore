@@ -312,7 +312,7 @@ local function resultLine(s)
     if t.hints==0 then return "Solved without hints" end
     return t.hints==1 and "Solved with 1 hint" or ("Solved with %d hints"):format(t.hints)
 end
-local submitDaily, refreshRanks, toggleRanks, postResult = Games.DailyRanks("GLS","starglass",
+local submitDaily, refreshRanks, toggleRanks, postResult, share = Games.DailyRanks("GLS","starglass",
     function() return ui end, function() return session end, S.Result)
 local function panel(s)
     local p=ui.side
@@ -354,6 +354,7 @@ local function panel(s)
     p.next:SetEnabled((visible or done) and (not done or s.practice or (IsInGuild and IsInGuild())) or false)
     p.next.tip = done and not s.practice and "Share to guild" or nil
     p.next.tipBody = p.next.tip and ((IsInGuild and IsInGuild()) and S.Result() or "Requires a guild.") or nil
+    share.sync()
     p.switch:SetLabel(s.practice and "Back to daily" or "Practice")
     p.streak:SetText((s.practice or s.streak==0) and ("Stage "..s.stage.." of 3") or ("Streak   "..s.streak..(s.streak==1 and " day" or " days")))
 end
@@ -442,6 +443,7 @@ local function buildPanel()
             postResult()
         else act(S.Next) end
     end,"primary")
+    p.next:RegisterForClicks("LeftButtonUp")
     p.ranks=button(p,20,415,242,"Guild leaderboard",function()
         if S.Current()~=session then show(false) end
         clear()
@@ -457,7 +459,7 @@ local function build()
     ui=Kit.Window("FojjiCoreStarglass","Starglass",794,550)
     sound.frame=ui
     Games.Window(ui,"starglass")
-    Games.HeaderTools(ui,{sound=sound,help={
+    Games.HeaderTools(ui,{sound=sound,share=share,help={
         "Light every star with one beam from the sun to the moon.",
         "Click a mirror to turn it. Right-click a mirror to undo.",
         "Hover over a lit mirror to see which way the next turn will send the light.",

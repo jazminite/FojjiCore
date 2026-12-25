@@ -269,7 +269,10 @@ function SR:RefreshRoute(entering)
     end
     local key, name = RouteKeyForInstance()
     if key and (entering or key ~= self.lastInstanceKey) and not self.showOnly then self.preview = nil end
-    if entering then self.arrivalUntil = GetTime() + 10; self.manuallyHidden = nil end
+    if entering then
+        self.arrivalUntil = GetTime() + 10
+        self.manuallyHidden, self.dismissedKey = nil, nil
+    end
     self.lastInstanceKey = key
 
     if self.state ~= "idle" and self.run and self.run.resetOnExit and not key and not IsInInstance() and GetTime() > graceUntil then
@@ -386,6 +389,11 @@ end
 function SR:Start(source, offset, opts)
     if not self:IsEnabled() then return false end
     if self.state == "running" then return false end
+    -- Clearing the last few mobs after dismissing a result isn't a new run.
+    if source == "auto" and self.dismissedKey and self.route then
+        local key = self.route.key
+        if key == self.dismissedKey or (D.wings[key] and key == D.PhysicalKey(self.dismissedKey)) then return false end
+    end
     if self.state ~= "idle" then self:Reset(true, true) end
     offset = math.max(0, tonumber(offset) or 0)
     local demo = opts and opts.demo
@@ -418,7 +426,7 @@ function SR:Start(source, offset, opts)
     if not self.showOnly then self.preview = nil end
     self.run.ref = self:GetReference(self.route.key, demo)
     self.state = "running"
-    self.manuallyHidden = nil
+    self.manuallyHidden, self.dismissedKey = nil, nil
     Emit("FOJJI_CORE_SPEEDRUN_START", self.run.key, self.run.startEpoch)
     if source == "manual" then SendSync(string.format("S:%.1f", offset)) end
     Changed()
@@ -491,6 +499,7 @@ end
 
 function SR:Reset(silent, fromSync)
     if not self:IsEnabled() then return false end
+    if self.dismissedKey then self.manuallyHidden, self.dismissedKey = nil, nil end
     if self._dropParked then self._dropParked() end
     cancelLeave()
     self.run = nil
@@ -505,7 +514,10 @@ end
 
 function SR:EndRun()
     if self.state ~= "finished" and self.state ~= "stopped" then return false end
+    local completed = self.state == "finished" and self.run and not self.run.demo and self.run.key
+    self.showOnly, self.preview, self.arrivalUntil = nil, nil, nil
     self:Reset(true)
+    self.dismissedKey = completed or nil
     self.manuallyHidden = true
     Changed()
     return true
@@ -647,7 +659,8 @@ function SR:SelectDungeonWing(id, name)
         self.run.ref = self:GetReference(key)
     end
     -- a run was going in the old wing, so the new wing's run starts on this pull
-    if moved and self.state == "idle" then self:Start("auto", 0, { mode = "pull" }) end
+    local nextWing = self.dismissedKey and self.dismissedKey ~= key and Store().startMode == "combat"
+    if (moved or nextWing) and self.state == "idle" then self:Start("auto", 0, { mode = "pull" }) end
     Changed()
 end
 
@@ -1156,6 +1169,7 @@ function SR:SetDisabled(disabled, initializing)
         self.run, self.route, self.engaged, self.demoRef = nil, nil, nil, nil
         self.showOnly = nil
         self.preview, self.manuallyHidden, self.arrivalUntil, self.lastInstanceKey = nil, nil, nil, nil
+        self.dismissedKey = nil
         self.state = "idle"
         db.active = nil
         if Addon.OptionsMenu then Addon.OptionsMenu.Close() end
@@ -1195,13 +1209,13 @@ SlashCmdList["FOJJISPEEDRUN"] = function(msg)
         if #ids == 0 then Addon.Print("No encounters seen yet. Pull a boss first.") end
         for _, id in ipairs(ids) do Addon.Print(("%d = %s"):format(id, db.learned[id])) end
     elseif cmd == "" or cmd == "toggle" then
-        SR.manuallyHidden = nil
+        SR.manuallyHidden, SR.dismissedKey = nil, nil
         if db.visibility == "never" then db.visibility = db.lastVisibility or "instance"
         else db.lastVisibility = db.visibility; db.visibility = "never" end
         Changed(false)
     elseif cmd == "show" then
         if db.visibility == "never" then db.visibility = db.lastVisibility or "instance" end
-        SR.manuallyHidden = nil
+        SR.manuallyHidden, SR.dismissedKey = nil, nil
         SR.showOnly, SR.preview = true, true; Changed(false)
         Addon.Print("Showing the tracker. /fc speedrun preview turns the preview off.")
     elseif cmd == "hide" then

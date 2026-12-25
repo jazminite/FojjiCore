@@ -573,9 +573,15 @@ end
 local RESET_RIGHT, START_RIGHT = 68, 87
 local function LayoutTools(db, state, titleH, idleHint)
     local running = state == "running"
+    local finished = state == "finished"
     local active = not frame.isSample
-    frame.bStart.icon:SetTexture(TEX .. (running and "icon-stop" or "icon-play"))
-    local hint = running and "Stop run" or (state == "idle" and "Start run" or "Start a new run")
+    frame.bStart.actionState = state
+    frame.bStart.rest = finished and Palette(db).good or nil
+    local icon, hint = "icon-play", "Start run"
+    if finished then icon, hint = "icon-check", "Finish run"
+    elseif running then icon, hint = "icon-stop", "Stop run"
+    elseif state == "stopped" then hint = "Start a new run" end
+    frame.bStart.icon:SetTexture(TEX .. icon)
     if idleHint and db.startMode ~= "manual" then hint = hint .. "  ·  " .. idleHint end
     if frame.bStart.tipText ~= hint then
         frame.bStart.tipText = hint
@@ -584,7 +590,7 @@ local function LayoutTools(db, state, titleH, idleHint)
     frame.bReset.rest = confirmReset and Palette(db).bad or C.dim
     for _, b in ipairs(frame.tools) do PaintButton(b) end
     frame.bReset.tipText = confirmReset and "Click again to reset" or "Reset run"
-    local done = state == "finished" or state == "stopped"
+    local done = finished or state == "stopped"
     frame.bClose.tipText = frame.isSample and "Close preview" or (done and "End run and hide" or "Hide")
     frame.bGear.tipText = "Settings"
     frame.bList.icon:SetTexture(TEX .. (db.collapsed and "icon-chevron-down" or "icon-chevron-up"))
@@ -1003,6 +1009,10 @@ function UI.Update()
     end
 end
 
+local function FinishRun()
+    if SR.state == "finished" and SR:EndRun() then UI.Update() end
+end
+
 local function ContextEntries()
     if frame.isSample then
         return {
@@ -1013,7 +1023,7 @@ local function ContextEntries()
     end
     local db = SR:GetStore()
     local running = SR.state == "running"
-    return {
+    local entries = {
         { text = running and "Stop run" or "Start run", onClick = function() if running then SR:Stop() else SR:Start("manual") end end },
         { text = "Reset run", disabled = SR.state == "idle", onClick = function() SR:Reset() end },
         { text = db.collapsed and "Full route" or "Combat focus", onClick = function() db.collapsed = not db.collapsed; SR:Notify() end },
@@ -1026,6 +1036,10 @@ local function ContextEntries()
             Addon.Print("Tracker hidden. /fc speedrun brings it back, or use the Speedrun Timer settings.")
         end },
     }
+    if SR.state == "finished" then
+        table.insert(entries, 1, { text = "Finish run", onClick = FinishRun })
+    end
+    return entries
 end
 
 function UI.SetEnabled(enabled)
@@ -1161,9 +1175,12 @@ function UI.Create()
     frame.timer = frame.bar:CreateFontString(nil, "OVERLAY")
 
     frame.bStart = GlyphButton(frame.bar, "icon-play", 18, 14)
-    frame.bStart:SetScript("OnClick", function()
-        if frame.isSample then return end
-        if SR.state == "running" then SR:Stop() else SR:Start("manual") end
+    frame.bStart:SetScript("OnClick", function(self)
+        -- A group start or a boss kill can change the action before the next redraw.
+        if frame.isSample or self.actionState ~= SR.state then return end
+        if SR.state == "finished" then FinishRun()
+        elseif SR.state == "running" then SR:Stop()
+        else SR:Start("manual") end
     end)
     frame.bReset = GlyphButton(frame.bar, "icon-reset", 18, 14)
     frame.bReset:SetScript("OnClick", function()
@@ -1188,12 +1205,13 @@ function UI.Create()
     frame.bGear = GlyphButton(frame.bar, GEAR, 18, 13)
     frame.bGear:SetScript("OnClick", function() if FojjiCore.ToggleOptions then FojjiCore:ToggleOptions("speedrun") end end)
 
-    frame.bClose = GlyphButton(frame.bar, "close-cross", 18, 11)
+    frame.bClose = GlyphButton(frame.bar, "close-cross", 18, 13)
     frame.bClose:SetScript("OnClick", function()
         if frame.isSample then SR:TogglePreview(); return end
-        SR.showOnly, SR.preview = nil, false
-        if SR.state == "finished" or SR.state == "stopped" then SR:EndRun() end
-        SR.manuallyHidden = true
+        if not SR:EndRun() then
+            SR.showOnly, SR.preview = nil, false
+            SR.manuallyHidden = true
+        end
         UI.Update()
     end)
     frame.bList = GlyphButton(frame.bar, "icon-chevron-up", 22, 14)

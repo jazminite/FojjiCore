@@ -168,7 +168,7 @@ Gear.EnchantRows = {
 {2504,22749,"Enchant Weapon - Spell Power","weapon","SP=30","","drop:Trash:Hyjal Summit;drop:Trash:Barrow Deeps"},
 {2505,22750,"Enchant Weapon - Healing Power","weapon","SP=19 HEAL=36","","drop:All bosses:Molten Core",0,"p2"},
 {2523,22779,"Biznicks 247x128 Accurascope","ranged","HIT=3","","craft:Engineering",18283,"p2"},
-{2543,22840,"Arcanum of Rapidity","head legs","ATKSPEED=1","","quest:Libram of Rapidity",18329},
+{2543,22840,"Arcanum of Rapidity","head legs","HASTE=1","","quest:Libram of Rapidity",18329},
 {2544,22844,"Arcanum of Focus","head legs","SP=8","","quest:Libram of Focus",18330},
 {2545,22846,"Arcanum of Protection","head legs","DODGE=1","","quest:Libram of Protection",18331},
 {2563,1248640,"Enchant Gloves - Superior Strength","hands","STR=15","","vendor:Alynsia:Redridge Mountains:A;vendor:Beneris:The Barrens:H"},

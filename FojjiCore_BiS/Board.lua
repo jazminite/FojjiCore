@@ -1662,7 +1662,7 @@ local function buildPlanner(host, top, pad)
     end, nil, "fc:icon-search")
     drawer.search:SetPoint("TOPLEFT")
     local RAID, TIER, ALL = "Raid gear", "Tier 1", "All gear"
-    local REWARDS = { PvP = "pvp", Reputation = "rep" }
+    local REWARDS = { ["Dungeon gear"] = "dungeon", PvP = "pvp", Reputation = "rep" }
     local function raidLevel() return target() >= 60 or state.any end
     drawer.kind = Kit.Button(optsBox, ALL, 126, 20, function(self)
         local items = {}
@@ -1673,6 +1673,7 @@ local function buildPlanner(host, top, pad)
             end }
         end
         choice(ALL)
+        choice("Dungeon gear", "Dungeon gear")
         if raidLevel() then
             choice(RAID, RAID)
             if Plan.TierSlots[state.open.group.key] then choice(TIER, TIER) end
@@ -1861,6 +1862,38 @@ local function buildPlanner(host, top, pad)
     end
     drawer:Hide()
 
+    local searchNames = {}
+    local function matchesDungeon(d, query)
+        if not d then return false end
+        local names = searchNames[d]
+        if not names then
+            names = FDJ.DungeonTitle(d):lower()
+            if d.family then names = names .. "\n" .. d.family:lower() .. " " .. d.name:lower() end
+            if d.short then names = names .. "\n" .. d.short:lower() end
+            if d.key == "ubrs" then names = names .. "\nupper blackrock spire" end
+            if d.key == "lbrs" then names = names .. "\nlower blackrock spire" end
+            if d.key == "raid_hyjal" then names = names .. "\nhyjal summit\nmount hyjal" end
+            searchNames[d] = names
+        end
+        return names:find(query, 1, true) ~= nil
+    end
+
+    -- A shared item can come from several wings. Keep the matching one
+    -- selected in the results, directions and Journal shortcut.
+    local function sourceFor(id, query, requireMatch)
+        local sources = FDJ.LootSources[id]
+        if sources and query and query ~= "" then
+            for _, src in ipairs(sources) do
+                local boss = src.boss
+                if boss and (boss.n:lower():find(query, 1, true)
+                    or matchesDungeon(boss.dungeon, query)) then
+                    return boss, src.odds
+                end
+            end
+        end
+        if not requireMatch then return Plan.Source(id) end
+    end
+
     local function candidates(g)
         local query = (state.query or ""):lower()
         local cls = Plan.ClassOf(state.view)
@@ -1873,7 +1906,8 @@ local function buildPlanner(host, top, pad)
             if tierOnly and not Plan.TierByItem[wanted] then return {} end
             if raidOnly and not (Plan.RaidGear[wanted] or Plan.TierByItem[wanted]) then return {} end
             if rewardOnly and not Plan.RewardFits(wanted, rewardOnly) then return {} end
-            if Plan.Fits(wanted, g, cls, 60) then return { wanted } end
+            if Plan.OtherSideOnly(wanted) then return {} end
+            if Plan.Fits(wanted, g, cls, 60) and (not rewardOnly or Advisor.CanWear(wanted, cls, 60)) then return { wanted } end
             return {}
         end
         -- shirts are only for looks: offer the craftable ones (and any that drop), by name, no scores
@@ -1924,21 +1958,19 @@ local function buildPlanner(host, top, pad)
                 local name = C_Item.GetItemInfo(id) or Plan.ItemNames[id] or ""
                 local tier = Plan.TierByItem[id]
                 local token = tier and Plan.TierToken(id)
-                local boss = Plan.Source(token or id)
                 local src = Plan.ItemSource and Plan.ItemSource[id]
                 if not name:lower():find(query, 1, true)
                     and not (src and ((src[2] or ""):lower():find(query, 1, true) or (src[3] or ""):lower():find(query, 1, true)))
-                    and not (token and (token == wanted or Plan.ItemNames[token]:lower():find(query, 1, true)))
+                    and not (token and (token == wanted or (Plan.ItemNames[token] or ""):lower():find(query, 1, true)))
                     and not (tier and tier[1]:lower():find(query, 1, true))
-                    and not (boss and (boss.n:lower():find(query, 1, true)
-                        or FDJ.DungeonTitle(boss.dungeon):lower():find(query, 1, true))) then return end
+                    and not sourceFor(token or id, query, true) then return end
             end
             out[#out + 1] = id
         end
         for _, e in ipairs(list) do consider(e.id) end
         if not raidOnly and not tierOnly then
-            local items, loading = Advisor.RewardOptions(g, cls, target(), state.any, rewardOnly)
-            if rewardOnly then state.waiting = loading end
+            local items, loading = Advisor.RewardOptions(g, cls, target(), state.any, rewardOnly, seen)
+            state.waiting = math.max(state.waiting, loading)
             for _, id in ipairs(items) do consider(id) end
         end
         if raidLevel() and not rewardOnly then
@@ -1964,7 +1996,7 @@ local function buildPlanner(host, top, pad)
     local function routeFor(itemID)
         local special = Plan.SpecialRoute(itemID)
         if special then return special end
-        local boss, odds = Plan.Source(itemID)
+        local boss, odds = sourceFor(itemID, (state.query or ""):lower())
         if boss and boss.unverified then
             return { steps = { { "Source unverified", "Possible drop in " .. FDJ.DungeonTitle(boss.dungeon) } } }
         end
@@ -1975,18 +2007,34 @@ local function buildPlanner(host, top, pad)
             local lv = FDJ.Level()
             local range = d.range and L.PLAN_LEVELS:format(d.range[1], d.range[2]) or ""
             local inRange = d.range and lv >= d.range[1] - 2 and lv <= d.range[2]
-            return {
+            local route = {
                 steps = {
                     { L.PLAN_ROUTE_TRAVEL:format(door and door.zone or (d.zone ~= "" and d.zone) or title),
                       door and L.PLAN_ROUTE_DOOR:format(door.x * 100, door.y * 100) or "" },
                     { L.PLAN_ROUTE_ENTER:format(title), range .. (inRange and ("  ·  " .. FDJ.Paint("good", L.PLAN_IN_RANGE)) or "") },
                     { boss.trash and boss.n or L.PLAN_ROUTE_DEFEAT:format(boss.n),
-                      boss.reward and "Quest reward" or boss.uncertain and "Drop source unverified" or
+                      boss.reward and "Quest reward" or boss.uncertain and "Boss unconfirmed" or
+                      (boss.trash and boss.sourceLabel and not odds and (boss.tip or boss.sourceLabel)) or
                       (odds and L.PLAN_ROUTE_ODDS:format(FDJ.DropPercent(odds)) or L.PLAN_ROUTE_NO_ODDS), odds = odds },
                 },
                 pin = door and { m = door.m, x = door.x, y = door.y, label = title },
                 dungeon = d,
             }
+            local sources = FDJ.LootSources[itemID]
+            if sources and #sources > 1 then
+                local places, added = {}, {}
+                for _, src in ipairs(sources) do
+                    local other = src.boss
+                    if other ~= boss and not other.unverified and not other.uncertain then
+                        local place = FDJ.DungeonTitle(other.dungeon) .. "  ·  " .. other.n
+                        if not added[place] then places[#places + 1], added[place] = place, true end
+                    end
+                end
+                if #places > 0 then
+                    route.steps[4] = { "Also available from", table.concat(places, "\n", 1, math.min(3, #places)) }
+                end
+            end
+            return route
         end
         local q, qid = Plan.QuestFor(itemID)
         if q then
@@ -2399,7 +2447,7 @@ local function buildPlanner(host, top, pad)
                     if qcol then b.quality:SetVertexColor(qcol.r, qcol.g, qcol.b, 0.85) end
                     b.quality:SetShown(qcol and true or false)
                 end
-                local boss, odds = Plan.Source(id)
+                local boss, odds = sourceFor(id, (state.query or ""):lower())
                 local q = not boss and Plan.QuestFor(id)
                 if boss and (boss.reward or boss.unverified) then b.from:SetText(boss.n)
                 elseif boss then b.from:SetText(FDJ.DungeonTitle(boss.dungeon) .. (odds and ("  ·  " .. FDJ.DropPercent(odds) .. "%") or ""))

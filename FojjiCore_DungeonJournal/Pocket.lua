@@ -319,7 +319,7 @@ local function build()
     close:SetPoint("RIGHT", gear, "LEFT", -1, 0)
     if not Addon.Native then
         close:SetScript("OnSizeChanged", nil)
-        if not Kit.Crisp(close.glyph, "ui-close", 11) then close.glyph:SetSize(11, 11) end
+        if not Kit.Crisp(close.glyph, "ui-close", 13) then close.glyph:SetSize(13, 13) end
     end
     toggle = Kit.IconButton(head, "fc:icon-chevron-down", 22, L.POCKET_EXPAND, function() Pocket.Toggle() end)
     toggle:SetPoint("RIGHT", close, "LEFT", -1, 0)

@@ -28,9 +28,13 @@ local function addSources(tooltip, itemID)
         tooltip:AddDoubleLine(boss.n .. FDJ.Paint("dim", "  " .. FDJ.DungeonTitle(boss.dungeon)),
             src.odds and (src.odds .. "%") or "", C.text[1], C.text[2], C.text[3], C.muted[1], C.muted[2], C.muted[3])
     end
-    for i, qid in ipairs(needs or {}) do
-        if i > 2 then break end
-        tooltip:AddLine(L.NEEDED_FOR:format(FDJ.Q(FDJ.Quests.Title(qid))), C.muted[1], C.muted[2], C.muted[3])
+    local told, lines = {}, 0
+    for _, qid in ipairs(needs or {}) do
+        local title = FDJ.Quests.Title(qid)
+        if lines < 2 and not told[title] then
+            told[title], lines = true, lines + 1
+            tooltip:AddLine(L.NEEDED_FOR:format(FDJ.Q(title)), C.muted[1], C.muted[2], C.muted[3])
+        end
     end
     if g then
         local a = C.accent

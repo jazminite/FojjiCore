@@ -23,11 +23,13 @@ function FDJ.DropPercent(odds)
     return tostring(math.floor(n * 100 + 0.5) / 100)
 end
 
-local function indexLoot(boss)
+local function indexLoot(boss, shared)
     for i, item in ipairs(boss.loot) do
-        local list = FDJ.LootSources[item] or {}
-        FDJ.LootSources[item] = list
-        list[#list + 1] = { boss = boss, odds = boss.odds and boss.odds[i] or nil }
+        if not (shared and tContains(shared, item)) then
+            local list = FDJ.LootSources[item] or {}
+            FDJ.LootSources[item] = list
+            list[#list + 1] = { boss = boss, odds = boss.odds and boss.odds[i] or nil }
+        end
     end
 end
 
@@ -81,7 +83,8 @@ for _, d in ipairs(FDJ.Dungeons) do buildLootRows(d) end
 local raidMaps = {}
 for _, raid in ipairs(FDJ.Raids or {}) do
     if raid.mapInstance and #raid.floors > 0 then raidMaps[raid.mapInstance] = raid end
-    for _, boss in ipairs(raid.bosses) do indexLoot(boss) end
+    for _, boss in ipairs(raid.bosses) do indexLoot(boss, raid.every) end
+    if raid.every then indexLoot({ n = "All bosses", trash = true, dungeon = raid, f = 1, loot = raid.every }) end
     if raid.trashBoss then indexLoot(raid.trashBoss) end
     if raid.unknownBoss then indexLoot(raid.unknownBoss) end
     if raid.pendingLoot then indexLoot(raid.pendingLoot) end

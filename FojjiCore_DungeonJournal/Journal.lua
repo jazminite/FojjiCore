@@ -51,6 +51,7 @@ local function layoutTabs(d)
             prev = b
         end
     end
+    tabs:Icons((content:GetWidth() or 0) - 2 * PAD + 16)
 end
 
 local function matches(d)
@@ -311,7 +312,7 @@ local function buildBanner()
     FDJ:On("PLAYER_ENTERING_WORLD", world.Refresh)
     banner.world = world
     banner.worldPin = worldPin
-    banner:SetScript("OnSizeChanged", function() if current then Journal.PaintBannerArt() end end)
+    banner:SetScript("OnSizeChanged", function() if current then Journal.PaintBannerArt() layoutTabs(current) end end)
 end
 
 -- a wide strip of a dungeon's art without stretching it: the loading screen when there is one, else
@@ -426,146 +427,8 @@ end
 
 local function buildOverview()
     local f = pageFrame()
-    -- the run at a glance, in the same box as the quest page's XP summary
-    local sum = CreateFrame("Frame", nil, f)
-    sum:SetPoint("TOPLEFT")
-    sum:SetPoint("TOPRIGHT")
-    sum:SetHeight(58)
-    Kit.Fill(sum, C.panel, 0.55, "BACKGROUND", 0)
-    sum.strip = sum:CreateTexture(nil, "ARTWORK")
-    sum.strip:SetPoint("TOPLEFT")
-    sum.strip:SetPoint("BOTTOMLEFT")
-    sum.strip:SetWidth(2)
-    sum.strip:SetColorTexture(Kit.RGB(C.good, 0.9))
-    sum.total = Kit.Text(sum, "huge", C.white, "LEFT")
-    sum.total:SetPoint("TOPLEFT", 16, -10)
-    sum.count = Kit.Text(sum, "tiny", C.muted, "LEFT")
-    sum.count:SetPoint("TOPLEFT", sum.total, "BOTTOMLEFT", 0, -4)
-    sum.count:SetText(L.KILLED_THIS_RUN)
-    sum.div = sum:CreateTexture(nil, "ARTWORK")
-    sum.div:SetHeight(34)
-    Addon.UIKit.PixelLine(sum.div, true)
-    sum.div:SetPoint("LEFT", 170, 0)
-    sum.div:SetColorTexture(Kit.RGB(C.border, 0.9))
-    sum.head = Kit.Section(sum, L.RUN_HEAD)
-    sum.head:SetPoint("TOPLEFT", sum.div, "TOPRIGHT", 16, 1)
-    sum.state = Kit.Text(sum, "normal", C.good, "LEFT")
-    sum.state:SetPoint("LEFT", sum.head, "RIGHT", 10, 0)
-    sum.share = Kit.Text(sum, "small", C.text, "RIGHT")
-    sum.share:SetPoint("TOPRIGHT", -16, -10)
-    -- one segment of the bar for each boss, lit once it's dead
-    local track = CreateFrame("Frame", nil, sum)
-    track:SetHeight(14)
-    track:SetPoint("BOTTOMLEFT", sum.div, "BOTTOMRIGHT", 16, 0)
-    track:SetPoint("RIGHT", -16, 0)
-    Kit.Fill(track, C.field, 0.95)
-    Kit.Edge(track, C.borderDim)
-    local segs = {}
-    local function drawRun()
-        local d = f.run
-        if not d then return end
-        local n = #d.bosses
-        local w = math.max(1, (track:GetWidth() or 0) - 2)
-        for i = 1, math.max(n, #segs) do
-            local s = segs[i]
-            if i <= n then
-                if not s then
-                    s = track:CreateTexture(nil, "ARTWORK", nil, 1)
-                    s.shine = track:CreateTexture(nil, "ARTWORK", nil, 2)
-                    Addon.UIKit.PixelLine(s.shine)
-                    s.shine:SetPoint("TOPLEFT", s, "TOPLEFT")
-                    s.shine:SetPoint("TOPRIGHT", s, "TOPRIGHT")
-                    s.shine:SetColorTexture(1, 1, 1, 0.2)
-                    s.tick = track:CreateTexture(nil, "OVERLAY")
-                    Addon.UIKit.PixelLine(s.tick, true)
-                    s.tick:SetColorTexture(0, 0, 0, 0.4)
-                    segs[i] = s
-                end
-                local x0, x1 = math.floor(w * (i - 1) / n), math.floor(w * i / n)
-                local dead = Runs.Killed(d.bosses[i])
-                s:ClearAllPoints()
-                s:SetPoint("TOPLEFT", track, "TOPLEFT", 1 + x0, -1)
-                s:SetPoint("BOTTOMLEFT", track, "BOTTOMLEFT", 1 + x0, 1)
-                s:SetWidth(math.max(0.01, x1 - x0))
-                s:SetColorTexture(Kit.RGB(C.good, 1))
-                s:SetShown(dead)
-                s.shine:SetShown(dead)
-                s.tick:ClearAllPoints()
-                s.tick:SetPoint("TOPLEFT", track, "TOPLEFT", 1 + x1, -1)
-                s.tick:SetPoint("BOTTOMLEFT", track, "BOTTOMLEFT", 1 + x1, 1)
-                s.tick:SetShown(i < n)
-            elseif s then
-                s:Hide()
-                s.shine:Hide()
-                s.tick:Hide()
-            end
-        end
-    end
-    track:SetScript("OnSizeChanged", drawRun)
-    local bar = CreateFrame("Frame", nil, f)
-    bar:SetPoint("TOPLEFT", sum, "BOTTOMLEFT", 0, -6)
-    bar:SetPoint("TOPRIGHT", sum, "BOTTOMRIGHT", 0, -6)
-    bar:SetHeight(30)
-    local reset = Kit.Button(bar, L.RESET_RUN, nil, 24, function() Runs.Reset() end, nil, "fc:icon-reset")
-    reset:SetPoint("RIGHT", 0, 1)
-    reset.tip = L.RESET_RUN_TIP
-    local expand
-    expand = Kit.Button(bar, L.EXPAND_ALL, nil, 24, function()
-        f.list:ExpandAll(not f.list:AllOpen())
-        f:SyncExpand()
-    end, nil, "fc:icon-chevron-down")
-    expand:SetPoint("RIGHT", reset, "LEFT", -8, 0)
-    local search = Kit.Input(bar, 220, 24, L.SEARCH_LOOT, function(_, text) f.list:SetFilter(text) end, nil, "fc:icon-search")
-    search:SetPoint("LEFT", 0, 1)
-    Kit.Line(bar, "BOTTOM", C.borderDim, 0.8)
-    local holder = CreateFrame("Frame", nil, f)
-    holder:SetPoint("TOPLEFT", bar, "BOTTOMLEFT", 0, -8)
-    holder:SetPoint("BOTTOMRIGHT", 0, 0)
-    f.list = FDJ.BossList.New(holder, true)
-    f.list.frame:SetAllPoints()
-    function f:SyncExpand()
-        local all = self.list:AllOpen()
-        expand:SetLabel(all and L.COLLAPSE_ALL or L.EXPAND_ALL)
-        Kit.SetGlyph(expand.glyph, all and "fc:icon-chevron-up" or "fc:icon-chevron-down")
-    end
-    f.list.onToggle = function() f:SyncExpand() end
-    FDJ:On("FDJ_KILLS", function() if f:IsVisible() and current then f:Refresh() end end)
-    function f:Refresh()
-        local d = current
-        local raid = d.raid == true
-        local bare = raid
-        for _, boss in ipairs(d.bosses) do
-            if #boss.loot > 0 or boss.spells then bare = false break end
-        end
-        sum:SetShown(not raid)
-        reset:SetShown(not raid)
-        bar:SetShown(not bare)
-        bar:ClearAllPoints()
-        expand:ClearAllPoints()
-        holder:ClearAllPoints()
-        if raid then
-            bar:SetPoint("TOPLEFT")
-            bar:SetPoint("TOPRIGHT")
-            expand:SetPoint("RIGHT", 0, 1)
-        else
-            bar:SetPoint("TOPLEFT", sum, "BOTTOMLEFT", 0, -6)
-            bar:SetPoint("TOPRIGHT", sum, "BOTTOMRIGHT", 0, -6)
-            expand:SetPoint("RIGHT", reset, "LEFT", -8, 0)
-        end
-        if bare then holder:SetPoint("TOPLEFT") else holder:SetPoint("TOPLEFT", bar, "BOTTOMLEFT", 0, -8) end
-        holder:SetPoint("BOTTOMRIGHT", 0, 0)
-        local kills = Runs.Count(d)
-        local total = #d.bosses
-        local share = total > 0 and math.min(1, kills / total) or 0
-        sum.total:SetText(FDJ.Paint(kills > 0 and "good" or "white", kills) .. FDJ.Paint("dim", " / ") .. FDJ.Paint("white", total))
-        sum.state:SetText(total > 0 and kills >= total and L.RUN_CLEARED or "")
-        sum.share:SetText(math.floor(share * 100) .. "%")
-        self.run = d
-        drawRun()
-        self.list:SetDungeon(d)
-        self:SyncExpand()
-    end
-    FDJ:On("FDJ_KILLS", function() if f:IsVisible() then f:Refresh() end end)
+    f.book = FDJ.BossOverview.New(f)
+    function f:Refresh() self.book:SetDungeon(current) end
     pages.overview = f
 end
 
@@ -2274,7 +2137,7 @@ accountWishlist = function(f)
         end
         if #list == 0 then
             empty:SetText(st.query ~= "" and "Nothing matches that search."
-                or "Nothing on the wishlist yet.\n\nRight-click any item in a dungeon's Bosses tab to add it,\nor plan your gear in the BiS Manager.")
+                or "Nothing on the wishlist yet.\n\nRight-click any item in a dungeon's Overview to add it,\nor plan your gear in the BiS Manager.")
         end
         empty:SetShown(#list == 0)
         scroll:SetContentHeight(y)
@@ -2562,18 +2425,18 @@ local function build()
     buildAccess()
 
     local defs = {
-        { "overview", L.TAB_OVERVIEW },
-        { "map", L.TAB_MAP },
-        { "quests", L.TAB_QUESTS },
-        { "party", L.TAB_PARTY },
-        { "routes", L.TAB_ROUTES },
-        { "wishlist", L.WISHLIST },
-        { "access", L.TAB_ACCESS },
+        { "overview", L.TAB_OVERVIEW, "fc:icon-layout" },
+        { "map", L.TAB_MAP, FDJ.coreMedia .. "controls\\map" },
+        { "quests", L.TAB_QUESTS, "ui-questlog" },
+        { "party", L.TAB_PARTY, "ui-party" },
+        { "routes", L.TAB_ROUTES, "ui-route" },
+        { "wishlist", L.WISHLIST, "ui-stamp" },
+        { "access", L.TAB_ACCESS, "fc:icon-key" },
     }
     -- clear times come from the speedrun timer, so the board is only there with it
     if FDJ.Clears.Ready() then
         buildClears()
-        table.insert(defs, 6, { "clears", L.TAB_CLEARS })
+        table.insert(defs, 6, { "clears", L.TAB_CLEARS, "da-i-crown" })
     end
     for i, def in ipairs(defs) do tabOrder[i] = def[1] end
     tabs = Kit.Tabs(content, defs, function(key)
@@ -2672,9 +2535,8 @@ function Journal.Open(d, tab, boss)
     if tab == "loot" then tab = "overview" end
     Journal.Select(d or current or FDJ.ByKey[FDJ.db.window.dungeon or ""] or FDJ.SuggestedDungeon(), tab)
     if boss then
-        if tab == "overview" then
-            pages.overview.list:Expand(boss, true)
-            pages.overview:SyncExpand()
+        if tabs.current == "overview" then
+            pages.overview.book:Pick(boss)
         elseif tab == "map" then
             pages.map.chart:FocusBoss(boss)
         end

@@ -892,6 +892,7 @@ function Kit.Input(parent, width, height, placeholder, onChange, onEnter, glyph)
     hint:SetPoint("LEFT", glyph and 28 or 8, 0)
     hint:SetPoint("RIGHT", -9, 0)
     hint:SetText(placeholder or "")
+    e.hint = hint
     local function sync(self)
         hint:SetShown(self:GetText() == "" and not self:HasFocus())
     end
@@ -1054,13 +1055,13 @@ local function closeButton(parent, onClick)
     b.bg:SetPoint("TOPLEFT", 3, -3)
     b.bg:SetPoint("BOTTOMRIGHT", -3, 3)
     b.bg:SetColorTexture(rgb(C.bad, 0))
-    local idle = native() and C.tab or C.muted
-    local x = Kit.Glyph(b, "ui-close", 12, idle)
+    local idle = C.tab
+    local x = Kit.Glyph(b, "ui-close", 14, idle)
     x:SetPoint("CENTER")
     b.glyph = x
     local function fit(self)
-        -- the same weight and colour as the icon buttons beside it
-        local size = math.floor(math.min(self:GetWidth(), self:GetHeight()) * (native() and 0.56 or 0.46) + 0.5)
+        local room = math.min(self:GetWidth(), self:GetHeight())
+        local size = self.iconSize or room < 22 and math.floor(room * 0.6 + 0.5) or room <= 26 and Style.icon.small or Style.icon.normal
         if not Kit.Crisp(x, "ui-close", size) then x:SetSize(size, size) end
     end
     b:SetScript("OnSizeChanged", fit)
@@ -1158,6 +1159,8 @@ function Kit.Window(name, title, width, height, parent)
     f.title:SetText(title)
     f.close = closeButton(head, function() f:Hide() end)
     f.close:SetPoint("RIGHT", -6, 0)
+    f.close.iconSize = Style.icon.normal
+    f.close:GetScript("OnSizeChanged")(f.close)
     if native() and Skin.Window(f, title, function() f:Hide() end) then
         f.close:Hide()
         f.close:SetWidth(1)
@@ -1181,6 +1184,7 @@ function Kit.Minimizable(f, title)
         b:SetFrameLevel(f:GetFrameLevel() + 40)
     else
         b:SetPoint("RIGHT", f.close, "LEFT", -2, 0)
+        if not b.nativeArt then Kit.Crisp(b.glyph, "fc:icon-minus", Style.icon.normal) end
     end
     f.mini = b
     return b
@@ -1567,8 +1571,15 @@ function Kit.Tabs(parent, defs, onSelect)
             b:SetWidth(b.label:GetStringWidth() + 40)
             b.label:SetPoint("CENTER", 0, -1)
         end
+        b.plain = b:GetWidth()
+        if def[3] then
+            b.glyph = Kit.Glyph(b, def[3], 14, C.muted)
+            b.glyph:SetPoint("RIGHT", b.label, "LEFT", -7, 0)
+            b.glyph:Hide()
+        end
         function b:Paint()
             local on = bar.current == self.key
+            if self.glyph then self.glyph:SetVertexColor(rgb(on and C.accent or (self.hot and C.text or C.muted))) end
             if skinned then
                 self.active = on
                 self:NativeState(false)
@@ -1591,6 +1602,19 @@ function Kit.Tabs(parent, defs, onSelect)
         self.current = key
         for _, b in pairs(self.buttons) do b:Paint() end
         onSelect(key)
+    end
+    function bar:Icons(room)
+        local wide = 0
+        for _, b in pairs(self.buttons) do if b:IsShown() then wide = wide + b.plain + 2 + (b.glyph and 21 or 0) end end
+        local on = wide <= room
+        for _, b in pairs(self.buttons) do
+            if b.glyph then
+                b.glyph:SetShown(on)
+                b:SetWidth(b.plain + (on and 21 or 0))
+                local _, _, _, _, y = b.label:GetPoint(1)
+                b.label:SetPoint("CENTER", on and 10 or 0, y or 1)
+            end
+        end
     end
     Kit.OnRepaint(function() for _, b in pairs(bar.buttons) do b:Paint() end end)
     return bar

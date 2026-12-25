@@ -1,1249 +1,1187 @@
 local Addon = FojjiCoreNS
-if not (Addon and Addon.Games) then return end
-local Games = Addon.Games
+local Games = Addon and Addon.Games
+local DR = Games and Games.Deathroll
+if not (DR and DR.Parts and Games.Party) then return end
 local FDJ = Games.Base
-if not FDJ then return end
 local Kit, C = FDJ.Kit, FDJ.Colors
+local P = DR.Parts
+local short, me, commas, paint = P.short, P.me, P.commas, P.paint
+local Stage = Games.Stage
+local GOLD, LOSS, PALE, SOFT = P.GOLD, P.LOSS, P.PALE, P.SOFT
+local MAX_PLAYERS = 40
+local identity = Games.Key
 
--- Higher or Lower: guess whether the next Darkmoon card is higher or lower.
--- Solo you chase a streak; in a party everyone guesses at once, a wrong guess
--- knocks you out, and the last one standing wins. Aces are high.
-local HL = {}
-Games.HiLo = HL
+local lobby, current, panel
+local redraw, present, leave, act
+local rolls, chat = CreateFrame("Frame"), CreateFrame("Frame")
 
-local W, H = 440, 560
-local CW, CH = 112, 156
-local VOTE_SECS, REVEAL_PAUSE, MAX_ROUNDS = 10, 3.2, 15
-local TEX = "Interface\\AddOns\\FojjiCore\\textures\\UI\\"
-local MEDIA = Games.Media
-local BACK = 53
-local GOLD = { 1.00, 0.78, 0.36 }
-local GOOD, BAD = { 0.40, 0.90, 0.48 }, { 0.98, 0.45, 0.42 }
-local SOFT = { 0.74, 0.76, 0.80 }
-local COOL = { 0.56, 0.80, 1.00 }
-local RANKS = { "Ace", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Jack", "Queen", "King" }
-local SUITS = { "Hearts", "Diamonds", "Spades", "Clubs" }
-local TRAIL, PILLS = 9, 10
-local floor, max, min = math.floor, math.max, math.min
-
-local win, lobby
-local solo, game -- solo run, party game state
-local sound = Games.Sound("hilo")
-local timerLoop, sparkLoop, card
-
-local function me() return FDJ.PlayerName() end
-local function rankOf(i) return (i - 1) % 13 + 1 end
-local function valueOf(i) local r = rankOf(i) return r == 1 and 14 or r end
-local function cardName(i) return RANKS[rankOf(i)] .. " of " .. SUITS[floor((i - 1) / 13) + 1] end
-local function hexOf(c) return ("%02x%02x%02x"):format(c[1] * 255, c[2] * 255, c[3] * 255) end
-local function paint(c, text) return "|cff" .. hexOf(c) .. text .. "|r" end
-local function soft(text) return paint(SOFT, text) end
--- names are always shown in a class colour that reads on a dark plate
-local function who(n) return "|cff" .. Games.ClassHex(Games.Name(n), true) .. (Games.Name(n) or "?") .. "|r" end
-local function classRGB(n)
-    local hex = Games.ClassHex(Games.Name(n), true)
-    return (tonumber(hex:sub(1, 2), 16) or 255) / 255, (tonumber(hex:sub(3, 4), 16) or 255) / 255, (tonumber(hex:sub(5, 6), 16) or 255) / 255
+local function flat(name)
+    local k = identity(name)
+    return k and (k:gsub("%s", ""))
 end
-
-local function store()
-    FojjiCoreDB.hilo = FojjiCoreDB.hilo or {}
-    local s = FojjiCoreDB.hilo
-    s.best, s.wins, s.games = s.best or 0, s.wins or 0, s.games or 0
-    return s
-end
-
-local function snd(name) sound.Play(name) end
-
-local function shuffled()
-    local d = {}
-    for i = 1, 52 do d[i] = i end
-    for i = 52, 2, -1 do
-        local j = math.random(1, i)
-        d[i], d[j] = d[j], d[i]
+local function seat(s, name)
+    local k = flat(name)
+    if k then
+        for i, n in ipairs(s.players) do if flat(n) == k then return i end end
     end
-    return d
 end
-local function draw(st)
-    if not st.deck or #st.deck == 0 then st.deck = shuffled() end
-    return table.remove(st.deck)
-end
-
----------------------------------------------------------------- cards
-
-local function art(t, i)
-    local a = i <= 35 and 1 or 2
-    local k = (i - 1) % 35
-    local col, row = k % 7, floor(k / 7)
-    t:SetTexture(TEX .. "cards-" .. a)
-    t:SetTexCoord(col * 144 / 1024, (col + 1) * 144 / 1024, row * 200 / 1024, (row + 1) * 200 / 1024)
-end
-
-local function makeCard(parent)
-    local f = CreateFrame("Frame", nil, parent)
-    f:SetSize(CW, CH)
-    f.shadow = f:CreateTexture(nil, "BACKGROUND", nil, -6)
-    f.shadow:SetTexture(TEX .. "card-shadow")
-    f.shadow:SetPoint("TOPLEFT", -26, 16)
-    f.shadow:SetPoint("BOTTOMRIGHT", 30, -26)
-    f.shadow:SetAlpha(0.7)
-    f.halo = f:CreateTexture(nil, "BACKGROUND", nil, -7)
-    f.halo:SetTexture(TEX .. "glow-blob")
-    f.halo:SetBlendMode("ADD")
-    f.halo:SetPoint("TOPLEFT", -40, 40)
-    f.halo:SetPoint("BOTTOMRIGHT", 40, -40)
-    f.halo:SetAlpha(0)
-    f.art = f:CreateTexture(nil, "ARTWORK")
-    f.art:SetAllPoints()
-    -- flip: squash to a sliver, swap the face, open back up
-    local ag = f:CreateAnimationGroup()
-    local a1, a2 = ag:CreateAnimation("Scale"), ag:CreateAnimation("Scale")
-    if a1.SetScaleFrom then
-        a1:SetScaleFrom(1, 1) a1:SetScaleTo(0.04, 1)
-        a2:SetScaleFrom(0.04, 1) a2:SetScaleTo(1, 1)
-    else
-        a1:SetScale(0.04, 1) a2:SetScale(25, 1)
-    end
-    a1:SetDuration(0.12) a1:SetOrder(1)
-    a2:SetDuration(0.14) a2:SetOrder(2)
-    if a1.SetSmoothing then a1:SetSmoothing("IN") a2:SetSmoothing("OUT") end
-    a1:SetScript("OnFinished", function() art(f.art, f.face or BACK) end)
-    ag:SetScript("OnFinished", function() art(f.art, f.face or BACK) end)
-    f.flip = ag
-    -- a short shake for a wrong guess
-    local sh = f:CreateAnimationGroup()
-    for i, dx in ipairs({ -7, 12, -10, 7, -2 }) do
-        local m = sh:CreateAnimation("Translation")
-        m:SetOffset(dx, 0) m:SetDuration(0.05) m:SetOrder(i)
-    end
-    f.shake = sh
-    -- a new card slides in from a little above
-    local pop = f:CreateAnimationGroup()
-    local p1 = pop:CreateAnimation("Alpha") p1:SetFromAlpha(0) p1:SetToAlpha(1) p1:SetDuration(0.18)
-    local p2 = pop:CreateAnimation("Translation") p2:SetOffset(0, -10) p2:SetDuration(0.18)
-    if p2.SetSmoothing then p2:SetSmoothing("OUT") end
-    f.pop = pop
-    function f:SetCard(i, animate)
-        self.face = i
-        self.flip:Stop()
-        if animate and Games.Motion() and self:IsVisible() then
-            self.flip:Play()
-        else
-            art(self.art, i or BACK)
-        end
-    end
-    function f:Glow(c, strength)
-        self.halo:SetVertexColor(c[1], c[2], c[3])
-        self.halo:SetAlpha(strength or 0)
-    end
-    art(f.art, BACK)
-    return f
-end
-
----------------------------------------------------------------- sparkle
-
-local sparks, sparkLayer = {}, nil
-local function burst(x, y, c, n)
-    if not (sparkLayer and win and win:IsVisible()) then return end
-    for _ = 1, n or 14 do
-        local p
-        for i = 1, #sparks do if not sparks[i].on then p = sparks[i] break end end
-        if not p then
-            if #sparks >= 40 then break end
-            p = { t = sparkLayer:CreateTexture(nil, "OVERLAY") }
-            p.t:SetTexture(TEX .. "ui-star-32")
-            p.t:SetBlendMode("ADD")
-            sparks[#sparks + 1] = p
-        end
-        local a, s = math.random() * 6.28, 60 + math.random() * 120
-        p.on, p.x, p.y, p.vx, p.vy, p.life, p.age = true, x, y, math.cos(a) * s, math.sin(a) * s + 40, 0.7 + math.random() * 0.4, 0
-        p.size = 6 + math.random() * 10
-        p.t:SetVertexColor(c[1], c[2], c[3])
-        p.t:Show()
-    end
-    sparkLoop:Start()
-end
-local function sparkStep(dt, loop)
-    local any = false
-    for i = 1, #sparks do
-        local p = sparks[i]
-        if p.on then
-            p.age = p.age + dt
-            if p.age >= p.life then
-                p.on = false
-                p.t:Hide()
-            else
-                any = true
-                p.vy = p.vy - 220 * dt
-                p.x, p.y = p.x + p.vx * dt, p.y + p.vy * dt
-                local k = 1 - p.age / p.life
-                p.t:SetSize(p.size * (0.4 + k), p.size * (0.4 + k))
-                p.t:SetAlpha(k)
-                p.t:ClearAllPoints()
-                p.t:SetPoint("CENTER", sparkLayer, "BOTTOMLEFT", p.x, p.y)
+local function groupMember(name, guid)
+    local raid = IsInRaid()
+    local count = raid and GetNumGroupMembers() or GetNumSubgroupMembers()
+    local known = type(guid) == "string" and guid ~= "" and not FDJ.Secret(guid)
+    local k, squashed = identity(name), flat(name)
+    local only, several
+    for i = 0, count do
+        local unit = i == 0 and "player" or (raid and "raid" or "party") .. i
+        if UnitExists(unit) then
+            local full = P.nameOf(unit)
+            if full then
+                local id = known and UnitGUID(unit)
+                if id and not FDJ.Secret(id) and id == guid then return unit, full end
+                if squashed and flat(full) == squashed then return unit, full end
+                if k and not k:find(" ", 1, true) and Games.First(identity(full)) == k then
+                    if only and flat(only[2]) ~= flat(full) then several = true end
+                    only = { unit, full }
+                end
             end
         end
     end
-    if not any then loop:Stop() end -- asleep until the next burst
+    if only and not several then return only[1], only[2] end
 end
-local function clearSparks()
-    for i = 1, #sparks do
-        local p = sparks[i]
-        if p.on then p.on = false p.t:Hide() end
+
+local function valid(players)
+    if type(players) ~= "table" or #players < 2 or #players > MAX_PLAYERS then return false end
+    local seen = {}
+    for _, name in ipairs(players) do
+        local k = identity(name)
+        if not k or #name > 64 or name:find("[~|!,%c]") or seen[k] then return false end
+        seen[k] = true
     end
-end
-
----------------------------------------------------------------- screens
-
-local function setPanel(name)
-    for _, k in ipairs({ "home", "lobby", "play" }) do win[k]:SetShown(k == name) end
-    if card and card:IsOpen() then card:Close() end
-end
-
-local function statsLine()
-    local s = store()
-    return soft("Best streak ") .. s.best .. soft("    ·    Group wins ") .. s.wins .. soft((" of %d"):format(s.games))
-end
-
-local function paintHome()
-    setPanel("home")
-    local f = win.home
-    f.stats.text:SetText(statsLine())
-    local grouped = FDJ.GroupChannel() ~= nil
-    f.party:SetLabel(grouped and "Group game" or "Invite players")
-    f.party.tipBody = grouped and "Invites everyone in your group who has FojjiCore." or "Opens a lobby you can invite your guild to."
-end
-
-local function paintLobby()
-    if not lobby:Active() then paintHome() return end
-    setPanel("lobby")
-    local f = win.lobby
-    local players = lobby:Players()
-    for i = 1, 10 do
-        local r = f.rows[i]
-        local n = players[i]
-        if n then
-            r.name:SetText(who(n))
-            r.tag:SetText(Games.Same(n, lobby.host) and "host" or (Games.Same(n, me()) and "you" or ""))
-            r:Show()
-        else
-            r:Hide()
-        end
-    end
-    f.inviteRow:SetShown(lobby:IsHost() and #players < 10 or false)
-    if lobby:IsHost() then
-        f.status:SetText(#players < 2 and "Waiting for someone to join..." or (#players .. " players ready"))
-        f.go:Show()
-        f.go:SetEnabled(#players >= 2)
-        f.go:SetAlpha(#players >= 2 and 1 or 0.5)
-        f.cancel:SetLabel("Cancel")
-    else
-        f.status:SetText("Waiting for " .. who(lobby.host) .. " to deal...")
-        f.go:Hide()
-        f.cancel:SetLabel("Leave")
-    end
-end
-
--- play screen
-local function setChoice(choice)
-    local p = win.play
-    p.choice = choice
-    p.hi:SetActive(choice == "h")
-    p.lo:SetActive(choice == "l")
-    -- your pick shows between the cards as an arrow
-    if choice then
-        local c = choice == "h" and GOLD or COOL
-        p.pick:SetTexCoord(0, 1, choice == "h" and 0 or 1, choice == "h" and 1 or 0)
-        p.pick:SetVertexColor(c[1], c[2], c[3], 1)
-        p.pick:Show()
-        p.q:Hide()
-        Games.Pop(p.pick, 1.3, 0.2)
-    else
-        p.pick:Hide()
-        p.q:Show()
-    end
-end
-local function lockButtons(on)
-    local p = win.play
-    p.hi:SetEnabled(not on)
-    p.lo:SetEnabled(not on)
-    p.hi:SetAlpha(on and 0.55 or 1)
-    p.lo:SetAlpha(on and 0.55 or 1)
-end
-
--- the two chips above the cards: streak (with its flame) and best when alone, round and who's left in a party
-local function heat(p, streak)
-    local lvl = streak >= 6 and 3 or streak >= 3 and 2 or streak >= 1 and 1 or 0
-    if p.heat == lvl then return end
-    p.heat = lvl
-    local chip = p.streakChip
-    if lvl == 0 then
-        chip.flame:SetVertexColor(0.38, 0.39, 0.44, 1)
-        chip.core:SetVertexColor(0.52, 0.53, 0.58, 1)
-        chip:SetEdge(C.borderDim[1], C.borderDim[2], C.borderDim[3], 1)
-    elseif lvl == 1 then
-        chip.flame:SetVertexColor(1.00, 0.60, 0.18, 1)
-        chip.core:SetVertexColor(1.00, 0.88, 0.45, 1)
-        chip:SetEdge(GOLD[1], GOLD[2], GOLD[3], 0.6)
-    elseif lvl == 2 then
-        chip.flame:SetVertexColor(1.00, 0.46, 0.12, 1)
-        chip.core:SetVertexColor(1.00, 0.92, 0.55, 1)
-        chip:SetEdge(GOLD[1], GOLD[2], GOLD[3], 1)
-    else
-        chip.flame:SetVertexColor(1.00, 0.30, 0.16, 1)
-        chip.core:SetVertexColor(1.00, 0.97, 0.80, 1)
-        chip:SetEdge(1, 0.55, 0.25, 1)
-    end
-    chip.value:SetTextColor(lvl == 0 and 1 or GOLD[1], lvl == 0 and 1 or GOLD[2], lvl == 0 and 1 or GOLD[3])
-    if lvl >= 2 and Games.Motion() then
-        if not chip.flicker:IsPlaying() then chip.flicker:Play() end
-    elseif chip.flicker:IsPlaying() then
-        chip.flicker:Stop()
-    end
-end
-local function setChips(mode)
-    local p = win.play
-    local a, b = p.streakChip, p.sideChip
-    if mode == "solo" then
-        a.flame:Show() a.core:Show()
-        a.cap:SetPoint("TOPLEFT", 40, -5)
-        a.value:SetPoint("BOTTOMLEFT", 40, 4)
-        a.cap:SetText("STREAK")
-        a.value:SetText(tostring(solo and solo.streak or 0))
-        p.heat = nil
-        heat(p, solo and solo.streak or 0)
-        b.cap:SetText("BEST")
-        b.value:SetText(tostring(store().best))
-    else
-        a.flame:Hide() a.core:Hide()
-        if a.flicker:IsPlaying() then a.flicker:Stop() end
-        a.cap:SetPoint("TOPLEFT", 12, -5)
-        a.value:SetPoint("BOTTOMLEFT", 12, 4)
-        a.cap:SetText("ROUND")
-        a.value:SetText(game and game.round > 0 and (game.round .. " / " .. MAX_ROUNDS) or "-")
-        a.value:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
-        a:SetEdge(C.borderDim[1], C.borderDim[2], C.borderDim[3], 1)
-        p.heat = nil
-        local left = 0
-        if game then for _, n in ipairs(game.players) do if game.alive[Games.Key(n)] then left = left + 1 end end end
-        b.cap:SetText("STILL IN")
-        b.value:SetText(left .. " of " .. (game and #game.players or 0))
-    end
-end
-
--- the vote pills under the cards: a name in its class colour, and a mark for what that player did
-local function paintPeople()
-    local p = win.play
-    p.trail:SetShown(game == nil and solo ~= nil)
-    if not game then for i = 1, PILLS do p.pills[i]:Hide() end return end
-    local v = game.revealed and game.verdict
-    for i = 1, PILLS do
-        local c = p.pills[i]
-        local n = game.players[i]
-        if n then
-            local k = Games.Key(n)
-            local out = not game.alive[k] and not (game.revealed and game.lost and game.lost[k])
-            local vote = game.votes[k]
-            local r, g, b = classRGB(n)
-            c.name:SetText(who(n))
-            c.icon:Hide()
-            c.state:SetText("")
-            if out then
-                c.state:SetText("out")
-                c.state:SetTextColor(SOFT[1], SOFT[2], SOFT[3])
-            elseif game.revealed and vote then
-                local right = v == "same" or vote == v
-                local tint = v == "same" and GOLD or (right and GOOD or BAD)
-                c.icon:SetTexture(MEDIA .. "hl-arrow")
-                c.icon:SetTexCoord(0, 1, vote == "h" and 0 or 1, vote == "h" and 1 or 0)
-                c.icon:SetVertexColor(tint[1], tint[2], tint[3], 1)
-                c.icon:Show()
-                c.tipText = (vote == "h" and "Guessed higher" or "Guessed lower") .. (v == "same" and "" or (right and ": right" or ": wrong"))
-            elseif game.revealed then
-                c.state:SetText("no guess")
-                c.state:SetTextColor(SOFT[1], SOFT[2], SOFT[3])
-            elseif vote then
-                c.icon:SetTexture(TEX .. "icon-check")
-                c.icon:SetTexCoord(0, 1, 0, 1)
-                c.icon:SetVertexColor(GOLD[1], GOLD[2], GOLD[3], 1)
-                c.icon:Show()
-                c.tipText = "Locked in"
-            else
-                c.state:SetText("...")
-                c.state:SetTextColor(SOFT[1], SOFT[2], SOFT[3])
-                c.tipText = "Still thinking"
-            end
-            if out then c.tipText = "Out of the game" elseif game.revealed and not vote then c.tipText = "Didn't guess in time" end
-            c:SetEdge(r, g, b, out and 0.35 or 0.9)
-            c:SetAlpha(out and 0.5 or 1)
-            c:Show()
-        else
-            c:Hide()
-        end
-    end
-end
-
--- alone, the same space shows the cards this run has turned over, newest on the right
-local function paintTrail()
-    local p = win.play
-    local list = solo and solo.trail or nil
-    local n = list and #list or 0
-    local first = max(1, n - TRAIL + 1)
-    for i = 1, TRAIL do
-        local t = p.trail.cards[i]
-        local idx = first + i - 1
-        if list and idx <= n then
-            art(t, list[idx])
-            t:SetAlpha(0.45 + 0.55 * (i / max(1, min(n, TRAIL))))
-            t:Show()
-        else
-            t:Hide()
-        end
-    end
-    p.trail.cap:SetText(n > 0 and "THIS RUN" or "")
-end
-
-local function cardsCentre()
-    local p = win.play
-    local x, y = p.cur:GetCenter()
-    local x0, y0 = sparkLayer:GetLeft(), sparkLayer:GetBottom()
-    if not (x and x0) then return 0, 0 end
-    local s = p.cur:GetEffectiveScale() / sparkLayer:GetEffectiveScale()
-    return x * s - x0, y * s - y0
-end
-
-local function result(text, c)
-    local p = win.play
-    c = c or C.text
-    p.result.text:SetText(text)
-    p.result.text:SetTextColor(c[1], c[2], c[3])
-    if c == GOOD or c == BAD or c == GOLD then
-        p.result:SetEdge(c[1], c[2], c[3], 0.9)
-    else
-        p.result:SetEdge(C.borderDim[1], C.borderDim[2], C.borderDim[3], 1)
-    end
-end
-
--- `nxt` against `cur`: "h", "l" or "same"
-local function verdict(cur, nxt)
-    local a, b = valueOf(cur), valueOf(nxt)
-    if b > a then return "h" elseif b < a then return "l" end
-    return "same"
-end
-HL.Verdict = verdict
-
-local function reveal(nxt, good)
-    local p = win.play
-    local deal = p.deal
-    p.next:SetCard(nxt, true)
-    if good == true then
-        p.next:Glow(GOOD, 0.8)
-        C_Timer.After(0.28, function()
-            if p.deal ~= deal or not Games.Motion() or not p.next:IsVisible() then return end
-            local x, y = cardsCentre()
-            burst(x + CW + 28, y, GOOD, 16)
-        end)
-    elseif good == false then
-        p.next:Glow(BAD, 0.8)
-        C_Timer.After(0.28, function() if p.deal == deal and Games.Motion() and p.next:IsVisible() then p.next.shake:Play() end end)
-    else
-        p.next:Glow(GOLD, 0.6)
-    end
-end
-
--- A public-information count of unseen cards. Never reveal the order or the host's deck.
-local function deckStrip(p, cur)
-    if game or not solo then return end
-    local t, deck = p.trail, solo.deck
-    local total = #deck
-    for v = 2, 14 do t.ranks[v].left = total == 0 and 4 or 0 end
-    for _, id in ipairs(deck) do
-        local b = t.ranks[valueOf(id)]
-        b.left = b.left + 1
-    end
-    for v = 2, 14 do
-        local b = t.ranks[v]
-        local active = v == valueOf(cur)
-        local c = active and GOLD or SOFT
-        b.name:SetTextColor(c[1], c[2], c[3], b.left == 0 and .4 or 1)
-        for j = 1, 4 do b[j]:SetColorTexture(c[1], c[2], c[3], j <= b.left and 1 or .13) end
-    end
-    t.remaining:SetText(total > 0 and (total .. " left") or "Fresh deck")
-end
-local function dealRound(cur)
-    local p = win.play
-    p.deal = (p.deal or 0) + 1
-    deckStrip(p, cur)
-    p.cur:SetCard(cur, true)
-    p.cur:Glow(GOLD, 0.25)
-    p.next:SetCard(nil)
-    p.next:Glow(GOLD, 0)
-    if Games.Motion() and p.next:IsVisible() then p.next.pop:Play() end
-    setChoice(nil)
-    lockButtons(false)
-    snd("arc-paper")
-end
-
-local function goHome()
-    if game and not game.over then lobby:Leave() end
-    game, solo = nil, nil
-    if timerLoop then timerLoop:Stop() end
-    paintHome()
-end
-
----------------------------------------------------------------- solo
-
-local function soloStart()
-    solo = { deck = shuffled(), streak = 0, trail = {} }
-    game = nil
-    solo.cur = draw(solo)
-    solo.trail[1] = solo.cur
-    setPanel("play")
-    local p = win.play
-    p.timer:Hide()
-    setChips("solo")
-    result("Higher or lower than the " .. cardName(solo.cur) .. "?", C.text)
-    paintPeople()
-    paintTrail()
-    dealRound(solo.cur)
-end
-
-local function soloOver(run, nxt, best)
-    if solo ~= run or not (win and win:IsShown()) then return end
-    local s = store()
-    card:Open({
-        title = best and "A new best streak!" or "Streak over",
-        tone = best and "win" or "lose",
-        big = tostring(run.streak),
-        lines = { "It was the " .. cardName(nxt) .. ".", (not best) and ("Your best streak is " .. s.best .. ".") or nil },
-        best = best and "New best!" or nil,
-        buttons = { { "Home", goHome }, { "Play again", soloStart } },
-    })
-end
-
-local function soloGuess(choice)
-    if not solo or solo.busy or solo.over then return end
-    local run = solo
-    run.busy = true
-    setChoice(choice)
-    lockButtons(true)
-    local nxt = draw(run)
-    local v = verdict(run.cur, nxt)
-    local p = win.play
-    local best = false
-    run.trail[#run.trail + 1] = nxt
-    if #run.trail > 40 then table.remove(run.trail, 1) end
-    if v == "same" then
-        reveal(nxt, nil)
-        result("Same rank - a free pass!", GOLD)
-        snd("jewel-swap")
-    elseif v == choice then
-        run.streak = run.streak + 1
-        reveal(nxt, true)
-        result(("Correct!  Streak %d"):format(run.streak), GOOD)
-        snd("jewel-match" .. min(6, 1 + floor(run.streak / 2)))
-        p.streakChip.value:SetText(tostring(run.streak))
-        heat(p, run.streak)
-        Games.Pop(p.streakChip.value, 1.2, 0.2)
-        if run.streak % 3 == 0 then Games.Glint(p.streakChip.value, "gold", 36, true) end
-        local s = store()
-        if run.streak > s.best then
-            s.best = run.streak
-            p.sideChip.value:SetText(tostring(run.streak))
-            if not run.record then Games.Glint(p.sideChip.value, "gold", 28, false) end
-            run.record = true
-            Games.Notify("hilo")
-        end
-    else
-        run.over = true
-        reveal(nxt, false)
-        best = run.record
-        result(("It was the %s."):format(cardName(nxt)), BAD)
-        snd("jewel-bad")
-        Games.Notify("hilo")
-    end
-    C_Timer.After(run.over and 1.1 or .8, function()
-        -- a run that was left (or replaced by a new one) in the meantime is not touched
-        if solo ~= run or not (win and win:IsShown()) then return end
-        run.busy = nil
-        if run.over then
-            lockButtons(true)
-            soloOver(run, nxt, best)
-            return
-        end
-        run.cur = nxt
-        result("Higher or lower than the " .. cardName(nxt) .. "?", C.text)
-        dealRound(nxt)
-        paintTrail()
-    end)
-end
-
----------------------------------------------------------------- party
-
-local function aliveList()
-    local out = {}
-    for _, n in ipairs(game.players) do if game.alive[Games.Key(n)] then out[#out + 1] = n end end
-    return out
-end
-local function csv(list) return table.concat(list, ",") end
-local function setAlive(text)
-    game.alive = {}
-    for n in (text or ""):gmatch("[^,]+") do game.alive[Games.Key(n)] = true end
-end
-
--- someone who isn't the host hears nothing for half a minute: the host is gone
-local function watch(g)
-    g.heard = GetTime()
-    C_Timer.After(31, function()
-        if game ~= g or g.over or lobby:IsHost() then return end
-        if GetTime() - (g.heard or 0) < 30 then return end
-        g.over = true
-        lobby:Leave(true)
-        if timerLoop then timerLoop:Stop() end
-        if win then
-            result("Lost contact with the host.", SOFT)
-            lockButtons(true)
-        end
-        Games.Notify("hilo")
-    end)
-end
-
-local function finish(winners)
-    if not game or game.over then return end
-    game.over = true
-    if timerLoop then timerLoop:Stop() end
-    local s = store()
-    s.games = s.games + 1
-    local mine = false
-    local names, plain = {}, {}
-    for n in (winners or ""):gmatch("[^,]+") do
-        if Games.Same(n, me()) then mine = true end
-        names[#names + 1] = who(n)
-        plain[#plain + 1] = n
-    end
-    if mine then s.wins = s.wins + 1 end
-    lockButtons(true)
-    local title
-    if mine then
-        title = #names > 1 and "A shared win!" or "You win!"
-        result(#names > 1 and ("You made it! Shared win with " .. #names - 1 .. " other" .. (#names > 2 and "s" or "")) or "You win!", GOLD)
-        snd("arc-victory")
-        if win:IsVisible() then
-            local x, y = cardsCentre()
-            burst(x + CW / 2 + 14, y, GOLD, 30)
-        end
-    else
-        title = (#names > 0 and table.concat(names, ", ") or "Nobody") .. (#names == 1 and " wins!" or " win!")
-        result(title, C.text)
-    end
-    local wasHost = lobby:IsHost()
-    local rounds = game.round
-    lobby:Leave(true) -- the game is over: free the lobby so new invites come through
-    local buttons = { { "Home", goHome } }
-    if wasHost then
-        buttons[2] = { "New game", function()
-            game = nil
-            if lobby:Host(true) then paintLobby() else paintHome() end
-        end }
-    end
-    card:Open({
-        title = title, tone = mine and "win" or "lose",
-        lines = {
-            ("%d round%s played."):format(rounds, rounds == 1 and "" or "s"),
-            mine and #names > 1 and ("Shared with " .. (#names - 1) .. " other" .. (#names > 2 and "s." or ".")) or nil,
-            ("You've won %d of %d group games."):format(s.wins, s.games),
-        },
-        buttons = buttons,
-    })
-    Games.Notify("hilo")
-end
-
-local function hostNextRound()
-    if not (game and lobby:IsHost()) or game.over then return end
-    local alive = aliveList()
-    if #alive <= 1 or game.round >= MAX_ROUNDS then
-        lobby:Send("E", csv(alive))
-        finish(csv(alive))
-        return
-    end
-    game.round = game.round + 1
-    lobby:Send("R", game.round, game.cur, csv(alive))
-    HL._round(game.round, game.cur, csv(alive))
-end
-
-local function hostResolve()
-    if not (game and lobby:IsHost()) or game.revealed or game.over then return end
-    local g = game
-    local nxt = draw(g)
-    local v = verdict(g.cur, nxt)
-    local alive = aliveList()
-    local right = 0
-    for _, n in ipairs(alive) do if g.votes[Games.Key(n)] == v then right = right + 1 end end
-    local keep = {}
-    for _, n in ipairs(alive) do
-        -- same rank, or everybody wrong: nobody goes out this round
-        if v == "same" or right == 0 or g.votes[Games.Key(n)] == v then keep[#keep + 1] = n end
-    end
-    local votes = {}
-    for _, n in ipairs(alive) do votes[#votes + 1] = n .. ":" .. (g.votes[Games.Key(n)] or "-") end
-    lobby:Send("X", g.round, nxt, csv(votes), csv(keep))
-    HL._reveal(g.round, nxt, csv(votes), csv(keep))
-    C_Timer.After(REVEAL_PAUSE, function() if game == g then hostNextRound() end end)
-end
-
-local function allVoted()
-    for _, n in ipairs(aliveList()) do if not game.votes[Games.Key(n)] then return false end end
     return true
 end
 
-function HL._round(round, cur, alive)
-    if not game or game.over then return end
-    round, cur = tonumber(round), tonumber(cur)
-    if not round or not cur or cur < 1 or cur > 52 or round < 1 or round > MAX_ROUNDS then return end
-    local g = game
-    g.round, g.cur, g.revealed, g.votes, g.verdict, g.lost = round, cur, false, {}, nil, nil
-    setAlive(alive)
-    g.deadline = GetTime() + VOTE_SECS
-    if lobby:IsHost() then
-        -- the host waits a little past the clock for late votes, whether or not its window is open
-        C_Timer.After(VOTE_SECS + 1.2, function()
-            if game == g and g.round == round and not g.revealed then hostResolve() end
-        end)
+local function validLimit(limit) return type(limit) == "number" and limit >= 2 and limit <= 1000000 and limit % 1 == 0 end
+local function commasGold(n) return commas(n) .. "g" end
+local NAMES = { hilo = "High Low", group = "Group Deathroll" }
+local function nameOf(s) return NAMES[s and s.mode or "hilo"] end
+local function validTerms(t)
+    if not t or not validLimit(t.limit) or type(t.stake) ~= "number" or t.stake % 1 ~= 0 or t.stake < 0 then return false end
+    if t.mode == "hilo" then return t.stake == 0 or t.stake == t.limit end
+    return t.mode == "group" and t.stake <= 999999
+end
+local function termsOf(t)
+    if t.mode == "group" then return t.limit .. "r" .. t.stake end
+    return t.limit .. (t.stake > 0 and "g" or "")
+end
+local function readTerms(text)
+    text = tostring(text or "")
+    local n, stake = text:match("^(%d+)r(%d+)$")
+    local t
+    if n then t = { mode = "group", limit = tonumber(n), stake = tonumber(stake) }
     else
-        watch(g)
+        local g
+        n, g = text:match("^(%d+)(g?)$")
+        n = tonumber(n)
+        t = n and { mode = "hilo", limit = n, stake = g == "g" and n or 0 }
     end
-    setPanel("play")
-    local p = win.play
-    p.timer:Show()
-    p.barState = nil
-    setChips("party")
-    dealRound(cur)
-    if g.alive[Games.Key(me())] then
-        result("Higher or lower than the " .. cardName(cur) .. "?", C.text)
-    else
-        lockButtons(true)
-        result("You're out. Watch how it ends.", SOFT)
-    end
-    paintPeople()
-    if win:IsVisible() then timerLoop:Start() end
+    if validTerms(t) then return t end
 end
 
-function HL._reveal(round, nxt, votes, keep)
-    if not game or game.over or tonumber(round) ~= game.round or game.revealed then return end
-    nxt = tonumber(nxt)
-    if not nxt or nxt < 1 or nxt > 52 then return end
-    local g = game
-    g.revealed = true
-    if not lobby:IsHost() then watch(g) end
-    timerLoop:Stop()
-    for part in (votes or ""):gmatch("[^,]+") do
-        local n, v = part:match("^(.-):([hl%-])$")
-        if n and v ~= "-" then g.votes[Games.Key(n)] = v end
-    end
-    local before = g.alive
-    local wasIn = before[Games.Key(me())]
-    setAlive(keep)
-    -- who went out on this card (they keep their pill lit until the next round)
-    g.lost = {}
-    for k in pairs(before) do if not g.alive[k] then g.lost[k] = true end end
-    local stillIn = g.alive[Games.Key(me())]
-    local v = verdict(g.cur, nxt)
-    g.verdict = v
-    lockButtons(true)
-    if v == "same" then
-        reveal(nxt, nil)
-        result(cardName(nxt) .. " - same rank, everyone stays in!", GOLD)
-    elseif wasIn and stillIn and g.votes[Games.Key(me())] ~= v then
-        -- wrong, but so was everyone else, so nobody goes out
-        reveal(nxt, false)
-        result(cardName(nxt) .. " - everyone missed. Nobody's out", GOLD)
-    elseif wasIn and stillIn then
-        reveal(nxt, true)
-        result(cardName(nxt) .. " - correct, you're still in!", GOOD)
-        snd("jewel-match" .. min(6, 1 + floor(g.round / 2)))
-    elseif wasIn then
-        reveal(nxt, false)
-        result(cardName(nxt) .. " - you're out!", BAD)
-        snd("jewel-bad")
-    else
-        reveal(nxt, nil)
-        result(cardName(nxt), C.text)
-    end
-    g.cur = nxt
-    setChips("party")
-    paintPeople()
+local function newRound(players, t)
+    if not validTerms(t) or not valid(players) then return end
+    local s = {
+        mode = t.mode, players = {}, limit = t.limit, max = t.limit, stake = t.stake, gold = t.stake > 0, phase = "all",
+        count = 0, batch = 1, rolls = {}, scores = {}, from = {}, pool = {}, waiting = {}, out = {}, again = {},
+    }
+    for i, n in ipairs(players) do s.players[i], s.pool[i] = n, i end
+    if s.mode == "group" then s.turn = 1 s.waiting[1] = true
+    else for i in ipairs(s.players) do s.waiting[i] = true end end
+    return s
 end
 
-local function partyGuess(choice)
-    if not game or game.revealed or game.over or not game.alive[Games.Key(me())] then return end
-    local k = Games.Key(me())
-    if game.votes[k] then return end
-    game.votes[k] = choice
-    setChoice(choice)
-    lockButtons(true)
-    result("Locked in: " .. (choice == "h" and "Higher" or "Lower"), GOLD)
-    lobby:Send("V", game.round, choice)
-    if lobby:IsHost() and allVoted() then
-        local g, r = game, game.round
-        C_Timer.After(0.6, function() if game == g and g.round == r then hostResolve() end end)
+local function live(s) return s and not (s.lobby or s.done or s.cancelled) end
+local function eligible(s, i) return i ~= nil and live(s) and s.waiting[i] == true end
+
+local function resolve(s)
+    local hi, lo, highs, lows = 0, s.limit + 1, {}, {}
+    for _, i in ipairs(s.pool) do
+        local v = s.rolls[i]
+        if v > hi then hi, highs = v, {} end
+        if v < lo then lo, lows = v, {} end
+        if v == hi then highs[#highs + 1] = i end
+        if v == lo then lows[#lows + 1] = i end
     end
-    paintPeople()
+    s.tied = nil
+    if s.phase == "all" then
+        if #s.pool < 2 then s.cancelled = "Not enough players left." return end
+        if hi > lo then s.high, s.low, s.highs, s.lows = hi, lo, highs, lows else s.tied = hi end
+    elseif #s.pool == 0 then
+        s.cancelled = "Nobody left to roll."
+        return
+    elseif s.phase == "high" then s.highs = highs
+    else s.lows = lows end
+    if not s.highs then
+        s.scores = {}
+    elseif #s.highs > 1 then
+        s.pool, s.phase = s.highs, "high"
+    elseif #s.lows > 1 then
+        s.pool, s.phase = s.lows, "low"
+    else
+        s.winner, s.loser, s.done = s.highs[1], s.lows[1], true
+        return
+    end
+    s.batch = s.batch + 1
+    for _, i in ipairs(s.pool) do s.waiting[i], s.rolls[i] = true, nil end
 end
 
-local function startParty(L)
-    solo = nil
-    game = { players = {}, alive = {}, votes = {}, round = 0 }
-    local g = game
-    for _, n in ipairs(L:Players()) do
-        g.players[#g.players + 1] = n
-        g.alive[Games.Key(n)] = true
+local function beside(s, i, step)
+    local n, k = #s.players, i
+    for _ = 1, n do
+        k = (k - 1 + step) % n + 1
+        if not s.out[k] then return k end
     end
-    if not win then return end
-    win:Show()
-    setPanel("play")
-    win.play.timer:Hide()
-    setChips("party")
-    setChoice(nil)
-    lockButtons(true)
-    win.play.cur:SetCard(nil)
-    win.play.next:SetCard(nil)
-    paintPeople()
-    result("Shuffling the deck...", SOFT)
-    if L:IsHost() then
-        g.deck = shuffled()
-        g.cur = draw(g)
-        C_Timer.After(0.8, function() if game == g then hostNextRound() end end)
+end
+
+local function applyTurn(s, i, value)
+    s.count, s.waiting[i] = s.count + 1, nil
+    if value == 0 then
+        s.out[i], s.last = true, nil
+        if beside(s, i, 1) == beside(s, i, -1) then s.cancelled = "Not enough players left." return true end
     else
-        watch(g)
+        s.scores[i], s.from[i], s.last = value, s.max, i
+        if value == 1 then
+            s.loser, s.winner, s.done = i, beside(s, i, -1), true
+            return true
+        end
+        s.max = value
     end
+    s.turn, s.batch = beside(s, i, 1), s.batch + 1
+    s.waiting[s.turn] = true
+    return true
+end
+
+local function apply(s, i, value)
+    if not s or not eligible(s, i) or type(value) ~= "number" or value % 1 ~= 0 or value < 0 or value > s.max then return false end
+    if s.mode == "group" then return applyTurn(s, i, value) end
+    s.count = s.count + 1
+    s.waiting[i] = nil
+    if value == 0 then
+        s.out[i] = true
+        for k = #s.pool, 1, -1 do if s.pool[k] == i then table.remove(s.pool, k) end end
+        s.scores[i], s.rolls[i], s.last = nil, nil, nil
+    else
+        s.rolls[i], s.last = value, i
+        if s.phase == "all" then s.scores[i] = value else s.again[i] = value end
+    end
+    if not next(s.waiting) then resolve(s) end
+    return true
+end
+
+local function amount(s)
+    if s.mode == "group" then return s.stake end
+    return s.gold and s.high and s.high - s.low or 0
+end
+local money = commasGold
+
+function DR.NewAudience(players, mode, limit, stake)
+    local s = newRound(players, { mode = mode, limit = limit, stake = stake })
+    if s then s.audience = true end
+    return s
+end
+function DR.AudienceRoll(s, i, value) return s and s.audience and apply(s, i, value) or false end
+function DR.ShowAudience(s) if s and s.audience and not current and not Games.Fighting() then present(s) end end
+function DR.CloseAudience(s, reason)
+    if not s or not s.audience then return end
+    if not s.done then s.cancelled = reason or "The table closed." end
+    if panel and panel.session == s then redraw(s) end
+end
+
+local JOIN_EVENTS = {
+    PARTY = { "CHAT_MSG_PARTY", "CHAT_MSG_PARTY_LEADER" },
+    RAID = { "CHAT_MSG_RAID", "CHAT_MSG_RAID_LEADER" },
+    INSTANCE_CHAT = { "CHAT_MSG_INSTANCE_CHAT", "CHAT_MSG_INSTANCE_CHAT_LEADER" },
+}
+local function post(s, text)
+    if s and s.channel and lobby:IsHost() and FDJ.GroupChannel() == s.channel then FDJ.Say(nameOf(s) .. ": " .. text, s.channel) end
+end
+local function listen(channel)
+    chat:UnregisterAllEvents()
+    for _, e in ipairs(channel and JOIN_EVENTS[channel] or {}) do chat:RegisterEvent(e) end
+end
+local function names(s, list)
+    local out = {}
+    for _, i in ipairs(list) do out[#out + 1] = short(s.players[i]) end
+    if #out > 6 then
+        local more = #out - 5
+        for k = #out, 6, -1 do out[k] = nil end
+        return table.concat(out, ", ") .. " and " .. more .. " more"
+    end
+    if #out < 2 then return out[1] or "" end
+    return table.concat(out, ", ", 1, #out - 1) .. " and " .. out[#out]
+end
+local function waitingList(s)
+    local out = {}
+    for _, i in ipairs(s.pool) do if s.waiting[i] then out[#out + 1] = i end end
+    return out
+end
+
+local function notify(s)
+    if panel and panel.session == s and panel:IsShown() then redraw(s) end
     Games.Notify("hilo")
+    Games.Notify("deathroll")
+end
+local function silence()
+    rolls:UnregisterAllEvents()
+    listen(nil)
+end
+local function endBroadcast(s)
+    if s.broadcast then
+        s.broadcast = nil
+        DR.TableEnd()
+    end
+end
+function leave(reason, hide)
+    local s = current
+    if not s then return end
+    current = nil
+    silence()
+    endBroadcast(s)
+    if lobby:IsHost() and s.lobby and s.posted then post(s, "called off.") end
+    lobby:Leave()
+    if not s.done then s.cancelled = reason or "Table closed." end
+    if reason and not s.done then FDJ.Print(nameOf(s) .. ": " .. reason) end
+    if panel and panel.session == s and hide then panel:Hide() end
+    notify(s)
+end
+local function touch(s)
+    s.active = GetTime()
+    if s.timer then return end
+    s.timer = true
+    local function check()
+        if current ~= s then return end
+        local left = s.active + (s.lobby and 600 or 300) - GetTime()
+        if left > 0 then C_Timer.After(left, check) else leave("Table closed, nobody was playing.") end
+    end
+    C_Timer.After(300, check)
 end
 
-lobby = Games.Party.Make("HL", "Higher or Lower", {
-    onLobby = function() if win and win:IsShown() and not game then paintLobby() end end,
-    onJoined = function() HL.Show() paintLobby() end,
-    onStart = function(L) if not win then HL.Show() end startParty(L) end,
-    onLeft = function(L, from)
-        -- someone left mid-game: they are out, and the round doesn't wait for them
-        if not game or game.over then return end
-        local k = Games.Key(from)
-        if not (k and game.alive[k]) then return end
-        game.alive[k] = nil
-        if win then setChips("party") paintPeople() end
-        if L:IsHost() and not game.revealed and game.round > 0 and allVoted() then
-            local g, r = game, game.round
-            C_Timer.After(0.6, function() if game == g and g.round == r then hostResolve() end end)
+function DR.GroupBusy() return current ~= nil end
+function DR.GroupShown() return panel and panel:IsShown() or false end
+function DR.LeaveGroup() if current then leave(nil, true) end end
+function DR.ResumeGroup()
+    if not current then return false end
+    if Games.Fighting() then Games.AfterCombat(DR.ResumeGroup) else present(current) end
+    return true
+end
+
+local function openTable(t)
+    if DR.DismissOffers then DR.DismissOffers() end
+    current = { sid = lobby.sid, lobby = true, players = lobby.players, mode = t.mode, limit = t.limit, max = t.limit, stake = t.stake, gold = t.stake > 0, host = lobby.host }
+    touch(current)
+    DR.ResumeGroup()
+    notify(current)
+end
+
+local settle
+local function dropGone(s)
+    if not lobby:IsHost() then return end
+    for i in pairs(s.gone or {}) do
+        if live(s) and s.waiting[i] then settle(s, i, 0) return end
+    end
+end
+local function callNext(s)
+    if s.mode ~= "group" or not lobby:IsHost() or not live(s) then return end
+    local name = s.players[s.turn]
+    if s.guests[identity(name)] then post(s, ("%s, /roll %d"):format(short(name), s.max)) end
+end
+local function beginRound(s)
+    local r = newRound(lobby.players, s)
+    if not r or not seat(r, me()) then return leave("The table changed.") end
+    r.sid, r.host, r.channel, r.gone = lobby.sid, lobby.host, s.channel, {}
+    r.guests, r.remote = lobby.guest or {}, lobby.remote or {}
+    current = r
+    touch(r)
+    listen(nil)
+    rolls:RegisterEvent("CHAT_MSG_SYSTEM")
+    rolls:RegisterEvent("GROUP_ROSTER_UPDATE")
+    if lobby:IsHost() then
+        if r.mode == "group" then post(r, ("order is %s. %s starts, /roll %d"):format(names(r, r.pool), short(r.players[1]), r.limit))
+        else post(r, ("%d players in. Everyone /roll %d now."):format(#r.players, r.limit)) end
+        if #r.players <= 10 then
+            r.broadcast = true
+            DR.TableStart(r.players, r.mode, r.limit, r.stake)
         end
-    end,
-    onClosed = function(_, why)
-        if game and not game.over then
-            game.over = true
-            if timerLoop then timerLoop:Stop() end
-            if win and win:IsShown() then result(why, SOFT) lockButtons(true) end
-        end
-        game = nil
-        if win and win:IsShown() and win.lobby:IsShown() then paintHome() end
-        Games.Notify("hilo")
-    end,
-    onMessage = function(L, sub, rest, from)
-        if not game then return end
-        if sub == "R" and Games.Same(from, L.host) then
-            local round, cur, alive = rest:match("^(%d+)~(%d+)~(.*)$")
-            HL._round(round, cur, alive)
-        elseif sub == "X" and Games.Same(from, L.host) then
-            local round, nxt, votes, keep = rest:match("^(%d+)~(%d+)~(.-)~(.*)$")
-            HL._reveal(round, nxt, votes, keep)
-        elseif sub == "E" and Games.Same(from, L.host) then
-            finish(rest)
-        elseif sub == "V" then
-            local round, choice = rest:match("^(%d+)~([hl])$")
-            if tonumber(round) ~= game.round or game.revealed or game.over then return end
-            local k = Games.Key(from)
-            if not k or not game.alive[k] or game.votes[k] then return end
-            game.votes[k] = choice
-            paintPeople()
-            if L:IsHost() and allVoted() then
-                local g, r = game, game.round
-                C_Timer.After(0.6, function() if game == g and g.round == r then hostResolve() end end)
+    end
+    DR.ResumeGroup()
+    notify(r)
+end
+
+local function finish(s)
+    silence()
+    endBroadcast(s)
+    if s.done then
+        local winner, loser = s.players[s.winner], s.players[s.loser]
+        if s.gold then DR.RecordGold(winner, loser, amount(s)) end
+        if s.mode == "group" then
+            post(s, short(loser) .. " rolled a 1. " .. (s.gold and ("%s owes %s %s."):format(short(loser), short(winner), money(amount(s))) or short(winner) .. " wins."))
+        else post(s, ("%s %s, %s %s. "):format(short(winner), commas(s.high), short(loser), commas(s.low))
+            .. (s.gold and ("%s owes %s %s."):format(short(loser), short(winner), money(amount(s))) or short(winner) .. " wins.")) end
+    else
+        post(s, s.cancelled)
+    end
+    if current == s then
+        current = nil
+        lobby:Leave(true)
+    end
+end
+
+function settle(s, i, value)
+    local batch = s.batch
+    if not apply(s, i, value) then return false end
+    if seat(s, me()) == i then s.rolling = nil end
+    if lobby:IsHost() then
+        lobby:Send("D", s.count, i, value)
+        if s.broadcast then DR.TableRoll(i, value) end
+    end
+    if s.done or s.cancelled then finish(s)
+    else
+        if s.mode == "group" then callNext(s)
+        elseif s.batch ~= batch then
+            if s.tied then post(s, ("everyone rolled %s. /roll %d again."):format(commas(s.tied), s.limit))
+            else
+                post(s, ("%s tied for %s. /roll %d again."):format(names(s, s.pool), s.phase == "high" and "highest" or "lowest", s.limit))
             end
         end
+        touch(s)
+        dropGone(s)
+    end
+    notify(s)
+    return true
+end
+
+local function remove(i)
+    local s = current
+    if not s or not lobby:IsHost() or i == 1 then return end
+    if live(s) then
+        settle(s, i, 0)
+        return
+    end
+    local name = s.players[i]
+    if not name or not s.lobby then return end
+    local k = identity(name)
+    if not (lobby.guest and lobby.guest[k]) then FDJ.Comm.Send("DRPG", "X~" .. s.sid, "WHISPER", name) end
+    for j, member in ipairs(lobby.players) do
+        if identity(member) == k then table.remove(lobby.players, j) break end
+    end
+    lobby.remote[k], lobby.hello[k], lobby.guest[k] = nil, nil, nil
+    lobby:RefreshRoster()
+    notify(s)
+end
+
+local function onMessage(L, op, text, from, private)
+    local s = current
+    if not s or s.sid ~= L.sid or #text > 60 then return end
+    if L:IsHost() then
+        local i = seat(s, from)
+        if op == "W" and private and eligible(s, i) and L.remote[identity(s.players[i])] and not groupMember(from) then
+            local batch, v = text:match("^(%d+)~(%d+)$")
+            v = tonumber(v)
+            if tonumber(batch) == s.batch and v and v >= 1 then settle(s, i, v) end
+        end
+        return
+    end
+    if identity(from) ~= identity(L.host) then return end
+    if op == "X" and s.lobby then
+        leave("the host took you off the table.")
+    elseif op == "D" and live(s) then
+        local count, index, value = text:match("^(%d+)~(%d+)~(%d+)$")
+        count, index, value = tonumber(count), tonumber(index), tonumber(value)
+        if not count or count <= s.count or count > s.count + 12 or not s.players[index] or value > s.limit then return end
+        s.pending = s.pending or {}
+        s.pending[count] = { index, value }
+        while live(s) and s.pending[s.count + 1] do
+            local p = s.pending[s.count + 1]
+            s.pending[s.count + 1] = nil
+            if not settle(s, p[1], p[2]) then break end
+        end
+    end
+end
+
+local function offerFrom(o)
+    return o and not o.asked and FDJ.GroupChannel() or nil
+end
+lobby = Games.Party.Make("DRP", "High Low", {
+    hello = 1, fastRelay = true, max = MAX_PLAYERS,
+    offerLabel = function(terms)
+        local t = readTerms(terms)
+        if not t then return end
+        if t.stake == 0 then return NAMES[t.mode] .. ", for fun" end
+        return t.mode == "group" and "Group Deathroll for " .. money(t.stake) or "High Low, up to " .. money(t.limit - 1)
     end,
-})
-
----------------------------------------------------------------- window
-
--- the vote clock: only runs while a party round is open for guesses
-local function timerStep(_, loop)
-    local g = game
-    if not g or g.over or g.revealed or not g.deadline then loop:Stop() return end
-    local p = win.play
-    local left = g.deadline - GetTime()
-    local frac = max(0, min(1, left / VOTE_SECS))
-    p.bar:SetWidth(max(1, p.barW * frac))
-    local state = left <= 3 and 2 or 1
-    if p.barState ~= state then
-        p.barState = state
-        local c = state == 2 and BAD or GOLD
-        p.bar:SetColorTexture(c[1], c[2], c[3], 1)
-    end
-    if left <= 0 then loop:Stop() end
-end
-
-local function bigButton(parent, text, up, onClick)
-    local b = Kit.Button(parent, text, 150, 40, onClick, "primary")
-    Kit.SetFont(b.label, "large")
-    b.label:ClearAllPoints()
-    b.label:SetPoint("CENTER", 12, 0)
-    b.arrow = b:CreateTexture(nil, "OVERLAY")
-    b.arrow:SetTexture(MEDIA .. "hl-arrow")
-    b.arrow:SetSize(20, 20)
-    b.arrow:SetPoint("RIGHT", b.label, "LEFT", -7, 0)
-    b.arrow:SetTexCoord(0, 1, up and 0 or 1, up and 1 or 0)
-    local c = up and GOLD or COOL
-    b.arrow:SetVertexColor(c[1], c[2], c[3], 1)
-    Kit.Showy(b)
-    return b
-end
-
-local function capChip(parent, w)
-    local chip = Games.Chip(parent, w, 36)
-    chip.cap = Kit.Text(chip, 11, SOFT, "LEFT")
-    chip.cap:SetPoint("TOPLEFT", 12, -5)
-    chip.value = Kit.Text(chip, "large", C.white, "LEFT")
-    chip.value:SetPoint("BOTTOMLEFT", 12, 4)
-    return chip
-end
-
-local function build()
-    local f = Kit.Window("FojjiCoreHiLo", "Higher or Lower", W, H)
-    f:SetFrameStrata("DIALOG")
-    win = f
-    Games.Dress(f, "hilo")
-    sound.frame = f
-    -- Ending goes home, the same as the Home button: a solo best is already banked,
-    -- and a group game is left the usual way (the others are told; the host leaving ends it for all).
-    local tools = Games.HeaderTools(f, { sound = "hilo", endGame = {
-        active = function() return (game ~= nil and not game.over) or (solo ~= nil and not solo.over) end,
-        finish = goHome,
-        ask = function()
-            if game then return lobby:IsHost() and "End this game for everyone?" or "Leave this game?" end
-            return solo and solo.streak > 0 and "End this run?" or nil
-        end,
-        tip = function() return game and "Leave this game." or "Stop this run." end,
-    }, help = {
-        "Guess if the next card is higher or lower.",
-        "Solo: use Up or Down. Each mark below a rank is one card left.",
-        "Aces are high. A matching card is a free pass.",
-        "In a group, a wrong guess knocks you out.",
-    } })
-    f.sub = Kit.Text(f.head, "small", SOFT, "RIGHT")
-    f.sub:SetPoint("RIGHT", tools.list[#tools.list], "LEFT", -8, 0)
-    f.sub:SetText("A Darkmoon card game")
-
-    local function panel()
-        local p = CreateFrame("Frame", nil, f)
-        p:SetPoint("TOPLEFT", 0, -40)
-        p:SetPoint("BOTTOMRIGHT")
-        p:SetFrameLevel(f:GetFrameLevel() + 3)
-        p:Hide()
-        return p
-    end
-
-    -- home: two fanned cards, the rules, and the two ways to play
-    local home = panel()
-    f.home = home
-    local fan = CreateFrame("Frame", nil, home)
-    fan:SetSize(CW * 2, CH)
-    fan:SetPoint("TOP", 0, -24)
-    local c1, c2 = makeCard(fan), makeCard(fan)
-    c1:SetPoint("CENTER", -34, 0)
-    c2:SetPoint("CENTER", 34, -6)
-    c1:SetCard(1) c2:SetCard(52)
-    if c1.art.SetRotation then c1.art:SetRotation(0.16) c2.art:SetRotation(-0.12) end
-    c1:Glow(GOLD, 0.35) c2:Glow(GOLD, 0.2)
-    local info = CreateFrame("Frame", nil, home)
-    info:SetPoint("TOP", fan, "BOTTOM", 0, -18)
-    info:SetSize(W - 48, 128)
-    Games.Panel(info, "dark")
-    local t = Kit.Text(info, 22, GOLD, "CENTER")
-    t:SetPoint("TOP", 0, -12)
-    t:SetText("Higher or Lower?")
-    local rules = Kit.Text(info, "normal", C.text, "CENTER")
-    rules:SetPoint("TOP", t, "BOTTOM", 0, -8)
-    rules:SetWidth(W - 80)
-    rules:SetWordWrap(true)
-    rules:SetText("Will the next card be higher or lower? Build a streak on your own, or see who lasts longest in your group.")
-    home.soloBtn = Kit.Button(home, "Play solo", 170, 34, function() soloStart() end, "primary")
-    home.soloBtn:SetPoint("TOP", info, "BOTTOM", 0, -14)
-    Kit.Showy(home.soloBtn)
-    home.party = Kit.Button(home, "Group game", 170, 30, function()
-        if lobby:Host(true) then
-            Games.Notify("hilo")
-            paintLobby()
-        end
-    end)
-    home.party:SetPoint("TOP", home.soloBtn, "BOTTOM", 0, -10)
-    home.party.tip = "Group game"
-    Kit.Showy(home.party)
-    home.stats = Games.Chip(home, W - 48, 26)
-    home.stats:SetPoint("BOTTOM", 0, 16)
-    home.stats.text:SetTextColor(1, 1, 1)
-    Kit.SetFont(home.stats.text, "small")
-
-    -- lobby
-    local lob = panel()
-    f.lobby = lob
-    local box = CreateFrame("Frame", nil, lob)
-    box:SetPoint("TOPLEFT", 50, -22)
-    box:SetPoint("TOPRIGHT", -50, -22)
-    box:SetHeight(72 + 10 * 26 + 8)
-    Games.Panel(box, "dark")
-    local lt = Kit.Text(box, 20, GOLD, "CENTER")
-    lt:SetPoint("TOP", 0, -14)
-    lt:SetText("Group lobby")
-    lob.status = Kit.Text(box, "small", SOFT, "CENTER")
-    lob.status:SetPoint("TOP", lt, "BOTTOM", 0, -8)
-    lob.rows = {}
-    for i = 1, 10 do
-        local r = CreateFrame("Frame", nil, box)
-        r:SetHeight(26)
-        r:SetPoint("TOPLEFT", 4, -72 - (i - 1) * 26)
-        r:SetPoint("TOPRIGHT", -4, -72 - (i - 1) * 26)
-        local bg = r:CreateTexture(nil, "BACKGROUND")
-        bg:SetAllPoints()
-        bg:SetColorTexture(1, 1, 1, i % 2 == 0 and 0.04 or 0)
-        r.name = Kit.Text(r, "normal", C.white, "LEFT")
-        r.name:SetPoint("LEFT", 12, 0)
-        r.tag = Kit.Text(r, 11, SOFT, "RIGHT")
-        r.tag:SetPoint("RIGHT", -12, 0)
-        lob.rows[i] = r
-    end
-    lob.inviteRow = Games.InviteRow(lob, lobby, W - 100)
-    lob.inviteRow:SetPoint("TOPLEFT", box, "BOTTOMLEFT", 0, -10)
-    lob.go = Kit.Button(lob, "Deal the cards", 160, 32, function() lobby:Start() end, "primary")
-    lob.go:SetPoint("BOTTOM", 50, 24)
-    Kit.Showy(lob.go)
-    lob.cancel = Kit.Button(lob, "Cancel", 90, 32, function()
-        lobby:Leave()
-        game = nil
-        Games.Notify("hilo")
-        paintHome()
-    end)
-    lob.cancel:SetPoint("RIGHT", lob.go, "LEFT", -8, 0)
-
-    -- play
-    local play = panel()
-    f.play = play
-    local sc = capChip(play, 124)
-    sc:SetPoint("TOPLEFT", 22, -10)
-    sc.flame = sc:CreateTexture(nil, "ARTWORK")
-    sc.flame:SetTexture(MEDIA .. "hl-flame")
-    sc.flame:SetSize(30, 30)
-    sc.flame:SetPoint("LEFT", 6, 0)
-    sc.core = sc:CreateTexture(nil, "ARTWORK", nil, 1)
-    sc.core:SetTexture(MEDIA .. "hl-flame")
-    sc.core:SetSize(16, 16)
-    sc.core:SetPoint("BOTTOM", sc.flame, "BOTTOM", 0, 3)
-    sc.flicker = sc.core:CreateAnimationGroup()
-    sc.flicker:SetLooping("BOUNCE")
-    local fl = sc.flicker:CreateAnimation("Alpha")
-    fl:SetFromAlpha(1)
-    fl:SetToAlpha(0.5)
-    fl:SetDuration(0.4)
-    if fl.SetSmoothing then fl:SetSmoothing("IN_OUT") end
-    play.streakChip = sc
-    local side = capChip(play, 104)
-    side:SetPoint("LEFT", sc, "RIGHT", 8, 0)
-    play.sideChip = side
-    play.back = Kit.Button(play, "Back", 64, 24, goHome)
-    play.back:SetPoint("TOPRIGHT", -22, -16)
-    play.back.tip = "Back"
-    play.back.tipBody = "Back to the start."
-
-    local table_ = CreateFrame("Frame", nil, play)
-    table_:SetSize(CW * 2 + 56, CH)
-    table_:SetPoint("TOP", 0, -62)
-    play.cur = makeCard(table_)
-    play.cur:SetPoint("LEFT", 0, 0)
-    play.next = makeCard(table_)
-    play.next:SetPoint("RIGHT", 0, 0)
-    local disc = table_:CreateTexture(nil, "BACKGROUND")
-    disc:SetTexture(TEX .. "ui-disc")
-    disc:SetVertexColor(Games.Plate[1], Games.Plate[2], Games.Plate[3], 0.85)
-    disc:SetSize(40, 40)
-    disc:SetPoint("CENTER")
-    play.q = Kit.Text(table_, 18, GOLD, "CENTER")
-    play.q:SetPoint("CENTER", 0, 0)
-    play.q:SetText("?")
-    play.pick = table_:CreateTexture(nil, "ARTWORK")
-    play.pick:SetTexture(MEDIA .. "hl-arrow")
-    play.pick:SetSize(24, 24)
-    play.pick:SetPoint("CENTER")
-    play.pick:Hide()
-
-    play.barW = CW * 2 + 56
-    play.timer = CreateFrame("Frame", nil, play)
-    play.timer:SetPoint("TOPLEFT", table_, "BOTTOMLEFT", 0, -12)
-    play.timer:SetPoint("TOPRIGHT", table_, "BOTTOMRIGHT", 0, -12)
-    play.timer:SetHeight(6)
-    local track = play.timer:CreateTexture(nil, "BACKGROUND")
-    track:SetAllPoints()
-    track:SetColorTexture(Games.Plate[1], Games.Plate[2], Games.Plate[3], 0.85)
-    play.bar = play.timer:CreateTexture(nil, "ARTWORK")
-    play.bar:SetPoint("TOPLEFT")
-    play.bar:SetPoint("BOTTOMLEFT")
-    play.bar:SetWidth(play.barW)
-    play.result = Games.Chip(play, W - 44, 32)
-    play.result:SetPoint("TOP", table_, "BOTTOM", 0, -26)
-    Kit.SetFont(play.result.text, "normal")
-    play.result.text:SetWidth(W - 60)
-
-    -- party: one pill per player, three to a row
-    play.pills = {}
-    local pw = (W - 44 - 12) / 3
-    for i = 1, PILLS do
-        local c = Games.Chip(play, pw, 24)
-        local col, row = (i - 1) % 3, floor((i - 1) / 3)
-        c:SetPoint("TOPLEFT", play.result, "BOTTOMLEFT", col * (pw + 6), -10 - row * 28)
-        c.text:Hide()
-        c.name = Kit.Text(c, 11, C.white, "LEFT")
-        c.name:SetPoint("LEFT", 8, 0)
-        c.name:SetPoint("RIGHT", -30, 0)
-        c.name:SetWordWrap(false)
-        c.state = Kit.Text(c, 11, SOFT, "RIGHT")
-        c.state:SetPoint("RIGHT", -7, 0)
-        c.icon = c:CreateTexture(nil, "ARTWORK")
-        c.icon:SetSize(13, 13)
-        c.icon:SetPoint("RIGHT", -8, 0)
-        c:EnableMouse(true)
-        c:SetScript("OnEnter", function(self) if self.tipText then Kit.Tip(self, self.tipText) end end)
-        c:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
-        c:Hide()
-        play.pills[i] = c
-    end
-    -- solo: the cards turned over so far
-    local trail = CreateFrame("Frame", nil, play)
-    trail:SetPoint("TOP", play.result, "BOTTOM", 0, -12)
-    trail:SetSize(W - 44, 86)
-    Games.Panel(trail, "dark")
-    trail.cap = Kit.Text(trail, 11, SOFT, "LEFT")
-    trail.cap:SetPoint("TOPLEFT", 10, -7)
-    trail.cards = {}
-    for i = 1, TRAIL do
-        local tx = trail:CreateTexture(nil, "ARTWORK")
-        tx:SetSize(36, 50)
-        tx:SetPoint("BOTTOMLEFT", 10 + (i - 1) * 42, 8)
-        tx:Hide()
-        trail.cards[i] = tx
-    end
-    trail:Hide()
-    play.trail = trail
-    trail.ranks = {}
-    trail.remaining = Kit.Text(trail, 11, SOFT, "RIGHT")
-    trail.remaining:SetPoint("TOPRIGHT", -10, -8)
-    for v = 2, 14 do
-        local col = {}
-        trail.ranks[v] = col
-        local x = (v - 8) * 29
-        col.name = Kit.Text(trail, 13, SOFT, "CENTER")
-        col.name:SetPoint("TOP", trail, "BOTTOM", x, -16)
-        col.name:SetText(v == 14 and "A" or v == 13 and "K" or v == 12 and "Q" or v == 11 and "J" or tostring(v))
-        for j = 1, 4 do
-            local dash = trail:CreateTexture(nil, "ARTWORK")
-            dash:SetSize(4, 6)
-            dash:SetPoint("TOP", trail, "BOTTOM", x + (j - 2.5) * 6, -36)
-            col[j] = dash
-        end
-    end
-    Games.Keys(f, function(key) soloGuess(key == "UP" and "h" or "l") end, nil, function(key)
-        return (key == "UP" or key == "DOWN") and solo and not game and play:IsVisible() and not solo.over and not solo.busy
-    end)
-
-    play.hi = bigButton(play, "Higher", true, function() if game then partyGuess("h") else soloGuess("h") end end)
-    play.hi:SetPoint("BOTTOM", -80, 26)
-    play.lo = bigButton(play, "Lower", false, function() if game then partyGuess("l") else soloGuess("l") end end)
-    play.lo:SetPoint("BOTTOM", 80, 26)
-
-    card = Games.ResultCard(play)
-    timerLoop = Games.Loop(f, timerStep)
-
-    sparkLayer = CreateFrame("Frame", nil, f)
-    sparkLayer:SetPoint("TOPLEFT", 0, -40)
-    sparkLayer:SetPoint("BOTTOMRIGHT")
-    sparkLayer:SetFrameLevel(f:GetFrameLevel() + 20)
-    sparkLoop = Games.Loop(f, sparkStep)
-
-    f:HookScript("OnShow", function()
-        if game and not game.over then
-            -- a party game carried on while the window was shut: pick the clock back up
-            setPanel("play")
-            if not game.revealed and game.deadline then timerLoop:Start() end
+    hush = function(o)
+        if panel and panel:IsShown() and panel.session and not current and identity(panel.session.host) == identity(o.host) then return true end
+        return not DR.PopupsOn() or Games.Fighting() or IsInRaid() or (Games.OtherGameBusy("hilo") and Games.OtherGameBusy("deathroll")) or false
+    end,
+    onOffer = function(_, o)
+        if not current then listen(offerFrom(o)) end
+        if o then C_Timer.After(120, function() if not current and not Games.Party.Offer("DRP") then listen(nil) end end) end
+        if panel and panel:IsShown() and panel.session then redraw(panel.session) end
+    end,
+    onJoined = function(L)
+        local t = readTerms(L.terms)
+        if P.Busy() or Games.Fighting() or not t then
+            L:Leave()
+            FDJ.Print(t and NAMES[t.mode] .. ": finish your duel or fight first." or "That table can't be joined.")
             return
         end
-        -- a party game that ended while the window was shut still shows how it went
-        if game and card:IsOpen() then return end
-        if lobby:Active() and not lobby.started then paintLobby() else paintHome() end
+        L.label = NAMES[t.mode]
+        listen(nil)
+        openTable(t)
+    end,
+    canStart = function(L) return current ~= nil and current.lobby and valid(L.players) end,
+    onStart = function(L) if current and current.sid == L.sid and current.lobby then beginRound(current) end end,
+    onLobby = function(L)
+        local s = current
+        if not s or s.sid ~= L.sid or not s.lobby then return end
+        if #L.players > MAX_PLAYERS or (#L.players >= 2 and not valid(L.players)) then return leave("The player list didn't come through.") end
+        s.players = L.players
+        touch(s)
+        notify(s)
+    end,
+    onClosed = function(_, why) leave(why) end,
+    onLeft = function(L, who)
+        local s = current
+        if not live(s) or not L:IsHost() then return end
+        local i = seat(s, who)
+        if not i then return end
+        s.gone[i] = true
+        dropGone(s)
+    end,
+    onMessage = onMessage,
+})
+
+function DR.OpenTable(t, invited)
+    if current then return DR.ResumeGroup() end
+    if not validTerms(t) then return false end
+    if P.Busy() or Games.Fighting() then
+        FDJ.Print(NAMES[t.mode] .. ": finish your duel or fight first.")
+        return false
+    end
+    lobby.label = NAMES[t.mode]
+    if not lobby:Host(true, termsOf(t)) then return false end
+    openTable(t)
+    local s = current
+    s.channel = FDJ.GroupChannel()
+    if s.channel then
+        listen(s.channel)
+        s.posted = true
+        if t.mode == "group" then
+            post(s, (s.gold and "for " .. money(t.stake) or "for fun") .. (". Take turns rolling lower from %d. Roll a 1 and %s. Type 1 to join."):format(t.limit,
+                s.gold and "you pay the player before you" or "you lose"))
+        else
+            post(s, s.gold and ("everyone rolls 1-%d, the lowest pays the highest the difference. Type 1 to join."):format(t.limit)
+                or ("for fun. Everyone rolls 1-%d, highest wins. Type 1 to join."):format(t.limit))
+        end
+    end
+    for _, n in ipairs(invited or {}) do lobby:Invite(n) end
+    return true
+end
+
+chat:SetScript("OnEvent", function(_, _, text, sender, ...)
+    if FDJ.Secret(text) or FDJ.Secret(sender) or type(text) ~= "string" or type(sender) ~= "string" then return end
+    text = text:match("^%s*(%-?1)%s*$")
+    if not text then return end
+    local unit, who = groupMember(FDJ.Short(sender), (select(10, ...)))
+    if not unit then return end
+    local mine = flat(who) == flat(me())
+    local s = current
+    if not s then
+        if text == "1" and mine and Games.Party.Offer("DRP") then Games.Party.JoinLatest() end
+        return
+    end
+    if not s.lobby or not lobby:IsHost() or mine then return end
+    local i = seat(s, who)
+    if text == "1" and not i and #lobby.players < MAX_PLAYERS then
+        local name = Games.Wire(who)
+        local k = identity(name)
+        if not k or #name > 64 or name:find("[~|!,%c]") then return end
+        lobby.players[#lobby.players + 1] = name
+        lobby.guest[k] = true
+        lobby:RefreshRoster()
+        touch(s)
+        notify(s)
+    elseif text == "-1" and i and lobby.guest[identity(s.players[i])] then
+        remove(i)
+    end
+end)
+
+local function checkRoster(s)
+    if current ~= s or not live(s) then return end
+    if Games.InTransit and Games.InTransit() then
+        C_Timer.After(3, function() checkRoster(s) end)
+        return
+    end
+    s.checking = nil
+    for i, name in ipairs(s.players) do
+        local k = identity(name)
+        if k ~= identity(me()) and not s.remote[k] and not s.out[i] then
+            local unit = groupMember(name)
+            local online = unit and (not UnitIsConnected or UnitIsConnected(unit))
+            if not FDJ.Secret(online) and not online then s.gone[i] = true end
+        end
+    end
+    dropGone(s)
+end
+rolls:SetScript("OnEvent", function(_, event, text, ...)
+    local s = current
+    if not live(s) then return end
+    if event == "GROUP_ROSTER_UPDATE" then
+        if lobby:IsHost() and not s.checking then
+            s.checking = true
+            C_Timer.After(4, function() checkRoster(s) end)
+        end
+        return
+    end
+    if FDJ.Secret(text) or type(text) ~= "string" then return end
+    local who, value, lo, hi = P.parseRoll(text)
+    if not who or lo ~= 1 or hi ~= s.max or not value or value < 1 or value > hi then return end
+    local unit, full = groupMember(who)
+    if unit then who = full end
+    local i = seat(s, who)
+    if not eligible(s, i) then return end
+    local id = select(10, ...)
+    if not FDJ.Secret(id) and type(id) == "number" and id > 0 then
+        s.lines = s.lines or {}
+        if s.lines[i] == id then return end
+        s.lines[i] = id
+    elseif s.lastText == text and GetTime() - s.lastAt < .25 then
+        return
+    end
+    s.lastText, s.lastAt = text, GetTime()
+    if lobby:IsHost() then
+        if unit or not lobby.remote[identity(s.players[i])] then settle(s, i, value) end
+    elseif lobby.viaRelay and flat(who) == flat(me()) and s.sent ~= s.batch then
+        s.sent = s.batch
+        lobby:Whisper(lobby.host, "W", s.batch, value)
+    end
+end)
+
+function act()
+    local s = panel.session
+    if not s or Games.Fighting() then return end
+    if s ~= current then
+        if s.audience or current then return end
+        if identity(s.host) == identity(me()) then
+            local far = {}
+            for i, n in ipairs(s.players) do
+                if not s.out[i] and s.remote and s.remote[identity(n)] then far[#far + 1] = n end
+            end
+            DR.OpenTable(s, far)
+        elseif Games.Party.Offer("DRP") then
+            Games.Party.JoinLatest()
+        end
+        return
+    end
+    if s.lobby then
+        if lobby:IsHost() then lobby:Start() end
+        return
+    end
+    if not eligible(s, seat(s, me())) or not RandomRoll or s.rolling then return end
+    local token = {}
+    s.rolling = token
+    notify(s)
+    RandomRoll(1, s.max)
+    C_Timer.After(4, function()
+        if current == s and token == s.rolling then
+            s.rolling, s.sent = nil, nil
+            notify(s)
+        end
     end)
-    f:HookScript("OnHide", function()
-        solo = nil
-        timerLoop:Stop()
-        sparkLoop:Stop()
-        clearSparks()
-        if sc.flicker:IsPlaying() then sc.flicker:Stop() end
-        if card:IsOpen() and not game then card:Close() end
-    end)
+end
+
+local COL_W, ROW_H, SHOWN = 212, 22, 5
+local WHITE = { 1, 1, 1 }
+
+local function shareable(s)
+    return s and s.done and not s.audience and not s.shared and seat(s, me()) and IsInGuild and IsInGuild() or false
+end
+local function shareTable()
+    local s = panel.session
+    if not (panel:IsShown() and shareable(s)) then return end
+    local line = ("%s: %s beat %s%s, %s with %d players."):format(nameOf(s), short(s.players[s.winner]), short(s.players[s.loser]),
+        s.gold and " for " .. money(amount(s)) or "", s.mode == "group" and s.count .. (s.count == 1 and " roll" or " rolls") or commas(s.high) .. " to " .. commas(s.low), #s.players)
+    if #line > 255 or line:find("[|%c]") or not FDJ.Say(line, "GUILD") then
+        FDJ.Print(nameOf(s) .. ": couldn't post to guild chat.")
+        return
+    end
+    s.shared = true
+    redraw(s)
+end
+
+local function buildRow(f)
+    local row = CreateFrame("Frame", nil, f.list.content)
+    row:SetHeight(ROW_H - 2)
+    row.base = row:CreateTexture(nil, "BACKGROUND")
+    row.base:SetAllPoints()
+    row.base:SetColorTexture(1, 1, 1, .045)
+    row.lit = Kit.Gradient(row, "HORIZONTAL", GOLD, .42, .04)
+    row.lit:SetAllPoints()
+    row.medal = row:CreateTexture(nil, "ARTWORK")
+    row.medal:SetSize(15, 15)
+    row.medal:SetPoint("LEFT", 6, 0)
+    row.name = Kit.Text(row, 14, WHITE, "LEFT")
+    row.value = Kit.Text(row, 16, WHITE, "RIGHT")
+    row.drop = Kit.IconButton(row, "fc:x", 18, "Remove", function() if row.seat then remove(row.seat) end end)
+    row.drop:SetPoint("RIGHT", -2, 0)
+    return row
+end
+
+local function buildTable()
+    local f = Kit.Window("FojjiCoreDeathrollTable", "High Low", Stage.W, Stage.H)
+    f:SetFrameStrata("DIALOG")
+    f:HookScript("OnShow", function(self) Stage.Mount(self, self.spread) Stage.Cast(true) end)
     Games.Window(f, "hilo")
+    P.shell(f)
+    P.dress(f)
+    Games.HeaderTools(f, {
+        help = {
+            "High Low: everyone rolls once. The lowest roll pays the highest roll the difference. Ties for first or last roll again, and the amount stays the same.",
+            "Group Deathroll: take turns. If someone rolls 54, the next player rolls 1–54. Roll a 1 and you pay the player before you.",
+            "Players without FojjiCore type 1 in chat to join, then /roll.",
+        },
+        closeTip = function()
+            if f.session and f.session.audience then return "Stop watching." end
+            if f.session and current == f.session then return "Your game continues. Type /fc gamble to return." end
+        end,
+        sound = P.SOUND,
+    })
+    local ui = Stage.Surface(f)
+    f.hud = Stage.Hud(ui)
+    local hud = f.hud
+    local vs = CreateFrame("Frame", nil, hud.frame)
+    vs:SetAllPoints()
+    f.vs = vs
+    vs.art = vs:CreateTexture(nil, "ARTWORK")
+    vs.art:SetTexture(Games.Media .. "st-vs", nil, nil, "TRILINEAR")
+    vs.art:SetSize(290, 145)
+    vs.art:SetPoint("CENTER", vs, "TOPLEFT", 449, -96)
+    vs.stake = Stage.Text(vs, 449, 198, 38, GOLD, "CENTER", 3)
+    vs.terms = Stage.Text(vs, 449, 234, 16, WHITE)
+    vs.names = { Stage.Text(vs, 129, 516, 24, WHITE, "CENTER", 3), Stage.Text(vs, 769, 516, 24, WHITE, "CENTER", 3) }
+    f.top = Stage.Text(hud.frame, 449, 134, 18, WHITE)
+    f.box = CreateFrame("Frame", nil, hud.frame)
+    f.box:SetSize(420, 80)
+    f.box:SetPoint("CENTER", hud.frame, "TOPLEFT", 449, -190)
+    f.big = Kit.Text(f.box, 62, GOLD, "CENTER")
+    f.big:SetPoint("CENTER")
+    f.big:SetShadowColor(0, 0, 0, .9)
+    f.big:SetShadowOffset(3, -3)
+    f.low = Stage.Text(hud.frame, 449, 240, 16, WHITE)
+    f.arrows = {}
+    for i = 1, 3 do
+        local t = hud.frame:CreateTexture(nil, "ARTWORK")
+        t:SetSize(26, 26)
+        f.arrows[i] = t
+    end
+    local box = CreateFrame("Frame", nil, hud.frame)
+    f.card = box
+    local back = box:CreateTexture(nil, "BACKGROUND")
+    back:SetAllPoints()
+    back:SetColorTexture(.030, .025, .036, .90)
+    Kit.Edge(box, GOLD, .34)
+    f.list = Kit.Scroller(box)
+    f.list:SetPoint("TOPLEFT", 4, -4)
+    f.list:SetPoint("BOTTOMRIGHT", -4, 4)
+    f.rows = {}
+    f.wait = Stage.Text(hud.frame, 449, 507, 18, WHITE)
+    f.action = Kit.Button(ui, "Start", 270, 48, act, "primary")
+    Stage.Solid(f.action)
+    Kit.SetFont(f.action.label, 21)
+    f.action:SetPoint("CENTER", ui, "TOPLEFT", 449, -509)
+    f.leave = Kit.Button(ui, "Leave", 140, 34, function()
+        local s = panel.session
+        if s == current then
+            if live(s) then
+                Kit.Confirm(lobby:IsHost() and "Close the table? Nobody wins." or "Leave the table?", function() if current == s then leave(nil, true) DR.Setup(true) end end)
+                return
+            end
+            leave(nil, true)
+        end
+        if s and s.audience then panel:Hide() return end
+        DR.Menu(s and s.mode or "hilo")
+    end)
+    f.leave:SetPoint("BOTTOMLEFT", 22, 11)
+    f.more = Kit.Button(ui, "Add players", 130, 34, function(self)
+        local s = current
+        if not s or not s.lobby or not lobby:IsHost() then return end
+        Games.PeopleMenu(self, function(n)
+            if current ~= s or not s.lobby then return end
+            lobby:Invite(n)
+        end, function(n) return seat(s, n) ~= nil or (lobby.invited and lobby.invited[identity(n)] ~= nil) end)
+    end)
+    f.more:SetPoint("BOTTOMRIGHT", -22, 11)
+    f.share = Kit.Button(ui, "Share to guild", 150, 34, shareTable, nil, "fc:icon-export")
+    f.share:SetPoint("BOTTOMRIGHT", -22, 11)
+    f.trade = Kit.Button(ui, "Trade", 80, 34, function()
+        local s = panel.session
+        if s and s.done then DR.Trade(s.players[s.winner]) end
+    end)
+    for _, b in ipairs({ f.leave, f.more, f.share, f.trade }) do Kit.SetFont(b.label, 14) end
+    f.crowd = Stage.Tiles(ui, 9, 9, 36, 5)
+    f.crowd:SetPoint("CENTER", ui, "BOTTOMLEFT", 449, 28)
+    f.eye = Kit.Glyph(f.crowd, "fc:icon-eye", 18, SOFT)
+    f.eye:SetPoint("RIGHT", f.crowd, "LEFT", -12, 0)
+    f:HookScript("OnShow", function() if f.session then redraw(f.session) end end)
+    f:HookScript("OnHide", function()
+        f.throw, f.held = nil, nil
+        f.hud.fall = nil
+        DR.Hush()
+        if f.session and f.session.audience and DR.LeaveWatch then DR.LeaveWatch() end
+    end)
     return f
 end
 
-function HL.Show()
-    if not win then build() end
-    win:Show()
-end
-function HL.Toggle()
-    if not win then build() win:Show() return end
-    win:SetShown(not win:IsShown())
+local function order(s)
+    local list = {}
+    for i in ipairs(s.players) do list[i] = i end
+    if s.lobby or s.mode == "group" then return list end
+    local long = #list > 2 * SHOWN
+    local chase = long and s == current and lobby:IsHost()
+    local function rank(i)
+        if s.winner == i then return 3e9 end
+        if s.loser == i then return long and 2e9 or -1 end
+        if s.out[i] then return -2 end
+        if chase and s.waiting[i] then return 2e9 end
+        local v = s.scores[i]
+        if not v then return 0 end
+        return v * 1000 + (s.high and s.again[i] and math.min(999, math.floor(s.again[i] / s.limit * 999)) or 0)
+    end
+    table.sort(list, function(a, b)
+        local x, y = rank(a), rank(b)
+        if x ~= y then return x > y end
+        return a < b
+    end)
+    return list
 end
 
-local function drawTile(t)
-    if t.hiloArt then return end
-    local a = t:CreateTexture(nil, "ARTWORK")
-    a:SetSize(18, 26)
-    a:SetPoint("CENTER", -5, 1)
-    art(a, 1)
-    local b = t:CreateTexture(nil, "ARTWORK", nil, 1)
-    b:SetSize(18, 26)
-    b:SetPoint("CENTER", 6, -2)
-    art(b, 52)
-    t.hiloArt = true
+local function has(list, i)
+    for _, k in ipairs(list or {}) do if k == i then return true end end
+    return false
+end
+local function paintRows(s, mine)
+    local f = panel
+    local n = #s.players
+    local on = n >= 3 or s.lobby and n >= 2
+    f.card:SetShown(on)
+    if not on then return end
+    local list = order(s)
+    local host = s == current and lobby:IsHost()
+    local cols = n > SHOWN and 2 or 1
+    local lines = math.ceil(n / cols)
+    local w = cols == 2 and COL_W or 270
+    local shown = math.min(lines, SHOWN)
+    f.card:ClearAllPoints()
+    f.card:SetPoint("TOP", f.hud.frame, "TOPLEFT", 449, -(358 + math.floor((SHOWN - shown) * ROW_H / 2)))
+    f.card:SetSize(cols * w + (cols - 1) * 6 + 8 + (lines > SHOWN and 10 or 0), shown * ROW_H + 8)
+    local target
+    for k, i in ipairs(list) do
+        local row = f.rows[k]
+        if not row then
+            row = buildRow(f)
+            f.rows[k] = row
+        end
+        local col, line = (k - 1) % cols, math.floor((k - 1) / cols)
+        row:ClearAllPoints()
+        row:SetPoint("TOPLEFT", col * (w + 6), -line * ROW_H)
+        row:SetWidth(w)
+        row:Show()
+        row.seat = i
+        local name = s.players[i]
+        local out = s.out and s.out[i]
+        local top = s.winner == i or not s.done and has(s.highs, i)
+        local bottom = s.loser == i or not s.done and has(s.lows, i)
+        row.medal:SetShown(not out and (top or bottom) and s.mode ~= "group" or s.done and (top or bottom) or false)
+        row.medal:SetTexture(top and Games.Media .. "sk-crown" or P.SKULL)
+        local x = row.medal:IsShown() and 26 or 8
+        local can = host and i ~= 1 and (s.lobby or s.waiting[i])
+        row.drop:SetShown(can and true or false)
+        local score = s.scores and s.scores[i]
+        local again = score and s.mode ~= "group" and s.again and s.again[i]
+        local value, tone = "", WHITE
+        if s.lobby then value, tone = i == 1 and "Host" or "", GOLD
+        elseif out then value, tone = "Out", SOFT
+        elseif s.mode == "group" and live(s) and s.turn == i then value, tone = "Rolling", GOLD
+        elseif live(s) and s.waiting[i] then value, tone = score and commas(score) .. "  again" or "To roll", PALE
+        elseif score then
+            value = commas(score) .. (again and "  then " .. commas(again) or "")
+            tone = top and GOLD or bottom and LOSS or WHITE
+        end
+        row.value:ClearAllPoints()
+        row.value:SetPoint("RIGHT", can and -22 or -8, 0)
+        local size = s.lobby and 13 or (score and not again and not s.waiting[i]) and 16 or 13
+        Stage.Fit(row.value, value, size, 110)
+        row.value:SetTone(tone)
+        row.name:ClearAllPoints()
+        row.name:SetPoint("LEFT", x, 0)
+        Stage.Fit(row.name, paint(name) .. (i == mine and "  |cffb8b2acyou|r" or ""), 14, w - x - (can and 26 or 14) - (value == "" and 0 or math.ceil(row.value:GetUnboundedStringWidth()) + 6), 9)
+        local lit = live(s) and (s.mode == "group" and s.turn == i) or false
+        row.lit:SetShown(lit)
+        if lit or s.done and s.loser == i then target = line end
+        row:SetAlpha(out and .5 or 1)
+    end
+    for k = n + 1, #f.rows do f.rows[k]:Hide() f.rows[k].seat = nil end
+    f.list:SetContentHeight(lines * ROW_H)
+    if target and s.mode == "group" and lines > SHOWN then f.list:To((target - 2) * ROW_H) end
+end
+
+local function seats(s, mine)
+    local f, n = panel, #s.players
+    if f.cast ~= s then f.cast, f.L, f.R = s, nil, nil end
+    local function other(i)
+        if mine and mine ~= i and not (s.out and s.out[mine]) then return mine end
+        for k = 1, n do if k ~= i and not (s.out and s.out[k]) then return k end end
+    end
+    if s.lobby then return mine or 1, n > 1 and (n ~= (mine or 1) and n or n - 1) or nil end
+    if s.mode == "group" then
+        local t, p = s.done and s.loser or s.turn, s.done and s.winner or beside(s, s.turn or 1, -1)
+        if not f.L then
+            if t == mine then f.L, f.R = t, p else f.L, f.R = p, t end
+        elseif f.L == p then f.R = t
+        elseif f.R == p then f.L = t
+        elseif f.L == t then f.R = p
+        elseif f.R == t then f.L = p
+        else f.L, f.R = p, t end
+        return f.L, f.R
+    end
+    if n == 2 then
+        local a = mine or 1
+        return a, 3 - a
+    end
+    local hi, lo
+    for i = 1, n do
+        local v = s.scores[i]
+        if v and not s.out[i] then
+            if not hi or v > s.scores[hi] then hi = i end
+            if not lo or v < s.scores[lo] then lo = i end
+        end
+    end
+    hi, lo = s.winner or s.highs and s.highs[1] or hi, s.loser or s.lows and s.lows[1] or lo
+    if not hi then hi = mine or 1 end
+    if not lo or lo == hi then lo = s.lows and s.lows[2] or other(hi) end
+    return hi, lo
+end
+
+local function headline(s, mine)
+    if s.cancelled then return "", "Game over", s.cancelled, SOFT end
+    if s.done then
+        local winner, loser = s.players[s.winner], s.players[s.loser]
+        local won, lost = mine == s.winner, mine == s.loser
+        local tone = won and GOLD or lost and LOSS or GOLD
+        local one = s.mode == "group" and (lost and "You" or paint(loser)) .. " rolled a 1" or ""
+        if s.gold then
+            local who = lost and "You pay " .. paint(winner) or paint(loser) .. " pays " .. (won and "you" or paint(winner))
+            return who, money(amount(s)), one, tone
+        end
+        return one, won and "You win" or lost and "You lost" or short(winner) .. " wins", "", tone
+    end
+    local left = waitingList(s)
+    local open = #left
+    for k = #left, 1, -1 do if left[k] == mine then table.remove(left, k) end end
+    local mineToRoll = eligible(s, mine)
+    local who = #left == 0 and "" or #left <= 2 and "Waiting for " .. names(s, left) or ("%d of %d rolled"):format(#s.pool - open, #s.pool)
+    if s.phase ~= "all" then
+        return "Tied for " .. (s.phase == "high" and "highest" or "lowest"), mineToRoll and "Roll again" or "Rolling again", mineToRoll and "" or who, mineToRoll and GOLD or WHITE
+    end
+    if s.batch > 1 and open == #s.pool then return "Everyone tied", "Roll again", "", GOLD end
+    if mineToRoll then return "", "Your roll", "", GOLD end
+    return "", #left == 1 and short(s.players[left[1]]) .. "'s roll" or "Rolling", #left == 1 and "" or who, WHITE
+end
+
+local function paint_(s)
+    local f = panel
+    local hud = f.hud
+    local host = s == current and lobby:IsHost()
+    local mine = not s.audience and seat(s, me()) or nil
+    local over = s.done or s.cancelled
+    local open = s.lobby and not s.cancelled
+    local group = s.mode == "group"
+    local title = nameOf(s) .. (s.audience and "  ·  Spectating" or "")
+    if f.title:GetText() ~= title then f.title:SetText(title) end
+    f.spread = (#s.players >= 3 or s.lobby) and 320 or 260
+    Stage.Mount(f, f.spread)
+    local L, R = seats(s, mine)
+    local pair = { L, R }
+    local hexes = {}
+    for i = 1, 2 do hexes[i] = pair[i] and P.hexOf(s.players[pair[i]]) or "bfa58a" end
+    if P.apart(hexes[1], hexes[2]) < .45 then
+        local best, most = hexes[2], -1
+        for _, c in ipairs(P.SPARE) do
+            local d = P.apart(c, hexes[1])
+            if d > most then best, most = c, d end
+        end
+        hexes[2] = best
+    end
+    f.vs:SetShown(open and true or false)
+    hud:Bars(not open)
+    for i, fighter in ipairs({ Stage.left, Stage.right }) do
+        local k = pair[i]
+        local r, g, b = P.rgbOf(hexes[i])
+        fighter:Set(k and s.players[k], r, g, b)
+        local lit = k ~= nil and (open or live(s) and s.waiting[k] or s.done and s.winner == k)
+        fighter:Light(lit and true or false)
+        fighter.idle = open and P.MOODS.ready or live(s) and (group and s.max <= 20 and (s.turn == k and P.MOODS.scared or P.MOODS.smug) or P.MOODS.wait) or nil
+        if open then Stage.Fit(f.vs.names[i], k and "|cff" .. hexes[i] .. short(s.players[k]) .. "|r" or "", 24, 244)
+        elseif k then
+            local v = s.scores and s.scores[k]
+            local again = v and not group and s.again and s.again[k]
+            local share = v and (group and math.log(v) / math.log(math.max(2, s.limit)) or v / s.limit) or group and 1 or 0
+            local note = not group and (again and "Then rolled " .. commas(again) or s.high and (has(s.highs, k) and "Highest" or has(s.lows, k) and "Lowest")) or ""
+            hud:Side(i, short(s.players[k]), hexes[i], v and commas(v) or "", share, note)
+            hud.bars[i].note:SetTone(has(s.lows, k) and LOSS or GOLD)
+            hud.bars[i].value:SetTone(s.done and (s.loser == k and LOSS or s.winner == k and GOLD) or group and v and P.heat(v) or WHITE)
+        else hud:Side(i, "", hexes[i], "", 0) end
+    end
+    if open then
+        hud:Stake(nil)
+        Stage.Fit(f.vs.stake, s.gold and money(group and s.stake or s.limit) or "For fun", 38, 330)
+        f.vs.stake:SetTone(s.gold and GOLD or PALE)
+        f.vs.terms:SetText(group and "Starts at " .. commas(s.limit) or "Everyone rolls 1–" .. commas(s.limit))
+    else
+        local text = not s.gold and "For fun" or (group or s.high) and money(amount(s)) or money(s.limit - 1)
+        hud:Stake(text, s.gold and not group and not s.high and not s.cancelled and "at most" or nil)
+        hud.stake:SetTone(s.gold and GOLD or PALE)
+    end
+    local playing = group and live(s)
+    hud.halo:SetShown(not open)
+    if playing then
+        local yours = eligible(s, mine)
+        hud:Line(yours and "Your turn" or short(s.players[s.turn]) .. "'s turn", yours and GOLD or WHITE)
+        hud:Number(commas(s.max), P.heat(s.max))
+        hud:Note("Chance of a 1   |cff" .. (s.max <= 5 and "ff6a50" or s.max <= 20 and "ffa040" or "ffcf64") .. DR.RiskText(s.max) .. "|r")
+    else
+        hud:Line("")
+        hud:Number(nil)
+        hud:Note("")
+    end
+    local a, b, c, tone = "", "", "", WHITE
+    if not open and not playing then a, b, c, tone = headline(s, mine) end
+    Stage.Fit(f.top, a, 18, 430)
+    Stage.Fit(f.big, b, s.done and 62 or 44, 330, 20)
+    f.big:SetTone(tone)
+    Stage.Fit(f.low, c, 16, 430)
+    local flow = s.done and s.gold and (s.winner == L and -1 or s.winner == R and 1)
+    for i, t in ipairs(f.arrows) do
+        t:SetShown(flow and true or false)
+        if flow then
+            t:SetTexture(P.UI .. (flow == 1 and "icon-chevron-right" or "icon-chevron-left"))
+            t:SetVertexColor(tone[1], tone[2], tone[3], 1.15 - i * .28)
+            t:ClearAllPoints()
+            t:SetPoint("CENTER", f.hud.frame, "TOPLEFT", 449 + flow * (math.ceil(f.big:GetUnboundedStringWidth()) / 2 + 10 + (4 - i) * 17), -190)
+        end
+    end
+    paintRows(s, mine)
+    Stage.Danger(playing and (s.max <= 5 and .62 or s.max <= 20 and .40 or s.max <= 50 and .18 or 0) or 0)
+    if not s.paid then Stage.Pot(s.gold and (group and s.stake or s.limit) or nil) end
+    local label, enabled, wait
+    if s == current and s.lobby then
+        if host then label, enabled = "Start rolling", #s.players >= 2
+        else wait = "Waiting for " .. short(s.host) .. " to start" end
+    elseif live(s) then
+        if eligible(s, mine) then label, enabled = s.rolling and "Rolling..." or "Roll 1–" .. commas(s.max), not s.rolling end
+    elseif over and not s.audience and not current then
+        local o = Games.Party.Offer("DRP")
+        if identity(s.host) == identity(me()) then label, enabled = "New round", true
+        elseif o and identity(o.host) == identity(s.host) then label, enabled = "Join next round", true end
+    end
+    f.action:SetShown(label ~= nil)
+    if label then
+        f.action:SetLabel(label)
+        f.action:SetWidth(270)
+        f.action:SetEnabled(enabled and true or false)
+    end
+    Stage.Fit(f.wait, wait or "", 18, 380)
+    f.leave:SetLabel(s.audience and "Stop watching" or over and "Back to menu" or host and "Close table" or "Leave table")
+    f.leave:SetWidth(140)
+    f.more:SetShown(host and s.lobby and true or false)
+    f.share:SetShown(s.done and not s.audience and mine and IsInGuild and IsInGuild() and true or false)
+    f.share:SetEnabled(not s.shared)
+    f.share:SetLabel(s.shared and "Shared" or "Share to guild")
+    f.trade:SetShown(s.done and s.gold and mine == s.loser and DR.UnitOf(s.players[s.winner]) and true or false)
+    f.trade:ClearAllPoints()
+    if f.share:IsShown() then f.trade:SetPoint("RIGHT", f.share, "LEFT", -8, 0) else f.trade:SetPoint("BOTTOMRIGHT", -22, 11) end
+    local list = P.crowdOf({ id = s.id or DR.FeedOf(s.host) })
+    f.crowd:Fill(list, nil, true)
+    f.crowd:SetShown(#list > 0)
+    f.eye:SetShown(#list > 0)
+end
+
+local function seatOf(s, i)
+    local name = i and s.players[i]
+    if not name then return end
+    if P.same(Stage.left.who, name) then return Stage.left end
+    if P.same(Stage.right.who, name) then return Stage.right end
+end
+local function visible(s) return panel and panel.session == s and panel:IsVisible() and Stage.Mounted(panel) end
+
+local function celebrate(s)
+    local f = panel
+    local win, lose = seatOf(s, s.winner), seatOf(s, s.loser)
+    Games.Pop(f.box, 1.3, .3)
+    if s.mode ~= "group" then
+        DR.Verdict(f, s.players[s.winner], s.players[s.loser], s.gold)
+        if lose then lose:Act("cry") end
+        if win then win:Act("cheer") end
+    end
+    if win then
+        if s.gold and not s.paid then
+            s.paid = true
+            Stage.Coins(win.dir, s.mode ~= "group" and lose and lose.dir or nil)
+        end
+        for i = 0, 2 do C_Timer.After(i * .28, function() if visible(s) then Stage.Burst(450 - win.dir * f.spread + math.random(-60, 60), 190 + math.random(-30, 40), 12, 1, .82, .25, 170) end end) end
+        C_Timer.After(2.4, function() if visible(s) and s.done then win:Act("dance") end end)
+    end
+    if lose and s.mode ~= "group" then C_Timer.After(2.8, function() if visible(s) and s.done then lose:Act("beg") end end) end
+end
+
+local function landed(s, i, value)
+    local f = panel
+    f.throw, f.held = nil, nil
+    if not visible(s) then return end
+    local group = s.mode == "group"
+    if group and s.done then
+        f.throw = true
+        local hud = f.hud
+        hud:Line("")
+        hud:Note("")
+        hud:Number("1", P.RED, 96)
+        Games.Pop(hud.box, 1.7, .32)
+        Stage.Flash(1, .12, .05)
+        Stage.Shake()
+        Stage.Danger(.62)
+        Stage.Burst(449, 196, 34, 1, .28, .10, 260)
+        local win, lose = seatOf(s, s.winner), seatOf(s, s.loser)
+        if lose then lose:Act("die") end
+        if win then win:Act("cheer") end
+        DR.Verdict(f, s.players[s.winner], s.players[s.loser], s.gold)
+        C_Timer.After(1.25, function()
+            f.throw, f.held = nil, nil
+            if not visible(s) then return end
+            paint_(s)
+            celebrate(s)
+        end)
+        return
+    end
+    paint_(s)
+    if s.done then celebrate(s) return end
+    local who = seatOf(s, i)
+    if group then
+        Games.Pop(f.hud.box, value <= 20 and 1.42 or 1.24, .24)
+        Games.Glint(f.hud.number, value <= 5 and "fire" or "ivory", 92)
+        if value <= 5 then Stage.Flash(1, .22, .06) Stage.Shake() end
+        local foe = seatOf(s, s.turn)
+        if value <= 20 and foe then foe:Act("beg") end
+        if value <= 20 and who then who:Act("laugh") end
+    elseif who then
+        for _, b in ipairs(f.hud.bars) do if b.name:GetText() and b.name:GetText():find(short(s.players[i]), 1, true) then Games.Pop(b.value, 1.5, .24) end end
+        local share = value / s.limit
+        who:Act(share > .7 and "cheer" or share < .3 and "cry" or "talk")
+    end
+end
+
+function redraw(s)
+    local f = panel
+    if f.throw and f.session == s and not s.cancelled and s.count == f.painted then f.held = true return end
+    if not visible(s) then return end
+    if s.cancelled and f.throw then f.throw, f.hud.fall = nil, nil Stage.Clear() end
+    if not s.lobby and f.painted ~= s.count then
+        local first = f.painted == nil
+        f.painted = s.count
+        local i = s.last
+        local value = i and (s.mode ~= "group" and s.again and s.again[i] or s.scores[i])
+        if i and value and not first then
+            local group = s.mode == "group"
+            local who = seatOf(s, i)
+            local one = group and value == 1
+            if f.throw then f.throw, f.hud.fall = nil, nil Stage.Clear() end
+            DR.Dice("roll", f)
+            if who then who:Act("point") end
+            if Games.Motion() and (group or #s.players == 2) then
+                f.throw = true
+                f.action:Hide()
+                f.hud:Line(group and paint(s.players[i]) .. " rolls" or "")
+                f.hud:Note("")
+                if group then
+                    f.hud:Tone(WHITE)
+                    f.hud:Fall(s.from[i], value)
+                end
+                Stage.Throw(who and who.dir or 1, one, function() landed(s, i, value) end)
+                return
+            end
+            Stage.Throw(who and who.dir or (i % 2 == 0 and 1 or -1), one)
+            paint_(s)
+            if s.done then
+                if group then DR.Verdict(f, s.players[s.winner], s.players[s.loser], s.gold) end
+                local lose = group and seatOf(s, s.loser)
+                if lose then lose:Act("die") end
+                celebrate(s)
+            else landed(s, i, value) end
+            return
+        end
+    end
+    paint_(s)
+end
+
+function DR.CrowdChanged(id)
+    local s = panel and panel.session
+    if s and visible(s) and not panel.throw and (s.id or DR.FeedOf(s.host)) == id then paint_(s) end
+end
+
+function present(s)
+    if not panel then panel = buildTable() end
+    if panel.session ~= s then
+        panel.painted = not s.lobby and s.count == 0 and 0 or nil
+        panel.throw, panel.held = nil, nil
+        panel.hud:Fresh()
+        if Stage.root then Stage.Clear() end
+    end
+    local new = panel.session ~= s
+    panel.session = s
+    panel.gameKey = not s.audience and (s.mode == "group" and "deathroll" or "hilo") or nil
+    if panel:IsShown() then
+        if new then Stage.left:Stand() Stage.right:Stand() end
+        redraw(s)
+    else
+        panel:Show()
+        if new then Stage.left:Stand() Stage.right:Stand() end
+    end
+    if new and not s.lobby and live(s) and s.count == 0 then DR.Fight(panel) end
+end
+function DR._group() return current, panel, lobby end
+function DR._present(s) present(s) end
+
+function DR.TableOpen(mode)
+    local s = current or (DR.GroupShown() and panel.session)
+    return s and s.mode == mode or false
+end
+function DR.TableStatus(mode, st)
+    local s = current
+    if s and s.mode == mode then
+        local mine = eligible(s, seat(s, me()))
+        st.badge = mine and "turn" or "live"
+        st.badgeText = mine and "Your roll" or s.lobby and "Open table" or "Game on"
+    elseif not s and DR.TableOpen(mode) and panel.session.audience then
+        st.badge, st.badgeText = "live", "Spectating"
+    end
+    return st
 end
 
 Games.Register({
-    key = "hilo", name = "Higher or Lower", category = "party", order = 20, players = "1-6",
-    desc = "Is the next card higher or lower?",
-    slash = { "hilo", "higher", "hl" },
-    draw = drawTile, cover = "cover-hilo", theme = "hilo",
-    open = function() HL.Toggle() end,
-    isOpen = function() return win ~= nil and win:IsShown() end,
-    status = function()
-        if not FojjiCoreDB then return nil end
-        local best = FojjiCoreDB.hilo and FojjiCoreDB.hilo.best or 0
-        local live = (game and not game.over) or lobby:Active()
-        return { stat = best > 0 and ("Best streak " .. best) or nil, badge = live and "live" or nil,
-            badgeText = live and (game and "Playing" or "In a lobby") or nil }
-    end,
+    key = "hilo", name = "High Low", category = "party", order = 11, players = "2-40",
+    desc = "Everyone rolls. Lowest pays highest the difference.",
+    slash = { "highlow", "hilo", "higher", "hl" },
+    theme = "hilo", cover = "cover-deathroll",
+    icon = "Interface\\Icons\\INV_Misc_Dice_01",
+    open = function() DR.Menu("hilo") end,
+    isOpen = function() return (DR.GroupShown() and DR.TableOpen("hilo")) or DR.MenuShown() == "hilo" end,
+    status = function() return DR.TableStatus("hilo", {}) end,
 })
-
--- test hooks
-function HL._solo() return solo end
-function HL._game() return game end
-function HL._guess(c) if game then partyGuess(c) else soloGuess(c) end end
-function HL._start() soloStart() end
-function HL._lobby() return lobby end
-function HL._state()
-    return { solo = solo, game = game, win = win, card = card,
-        timer = timerLoop and timerLoop:On() or false, sparks = sparkLoop and sparkLoop:On() or false }
-end
-function HL._step(dt)
-    if timerLoop and timerLoop:On() then timerLoop:Tick(dt or 0.016) end
-    if sparkLoop and sparkLoop:On() then sparkLoop:Tick(dt or 0.016) end
-end

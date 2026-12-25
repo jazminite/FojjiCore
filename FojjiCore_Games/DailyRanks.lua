@@ -126,19 +126,41 @@ function Games.DailyRanks(kind,key,window,current,result,number,sub)
         ui.side.ranks:SetLabel(on and "Back to puzzle" or "Guild leaderboard")
         if on then refreshRanks() ui.guild.list:To(0) end
     end
-    local function postResult()
-        local ui,session = window(),current()
-        local p=ui.side
-        if session.practice or session.day ~= Games.Today() or session.completed ~= 3 then return end
-        if not (IsInGuild and IsInGuild()) then p.note:SetText("You aren't in a guild.") return end
-        if p.sentDay==session.day and GetTime()-(p.sentAt or 0)<5 then return end
+    -- Each daily has one public post. Keep it separate from automatic score sync.
+    local share = {}
+    local function daily()
+        local session = current()
+        local record = FojjiCoreDB and FojjiCoreDB[key] and FojjiCoreDB[key].daily
+        if session and not session.practice and session.completed == 3 and session.day == Games.Today()
+            and record and record.day == session.day then return record end
+    end
+    function share.can()
+        local ui = window()
+        if not (ui and ui:IsVisible() and ui.side and ui.side.next and ui.side.next:IsVisible()) then return false end
+        local record = daily()
+        return record and not record.posted and IsInGuild and IsInGuild() or false
+    end
+    function share.sync()
+        local ui, record = window(), daily()
+        if record then
+            local b = ui.side.next
+            b:SetLabel(record.posted and "Shared" or "Share to guild")
+            b:SetEnabled(not record.posted and IsInGuild and IsInGuild() or false)
+            if record.posted then b.tip, b.tipBody = nil, nil end
+        end
+        Games.RefreshHeader(ui)
+    end
+    function share.run()
+        if not share.can() then return end
+        local ui, session, record = window(), current(), daily()
         if Games.Base.Say(result().."  ·  "..session.perfect.."/3 perfect","GUILD") then
-            p.sentDay,p.sentAt=session.day,GetTime()
-            p.note:SetText("Shared to guild")
+            record.posted = true
+            ui.side.note:SetText("Shared to guild")
+            share.sync()
         else
-            p.note:SetText("Guild chat unavailable")
+            ui.side.note:SetText("Guild chat unavailable")
         end
     end
 
-    return submitDaily, refreshRanks, toggleRanks, postResult
+    return submitDaily, refreshRanks, toggleRanks, share.run, share
 end

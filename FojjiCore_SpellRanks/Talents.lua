@@ -123,6 +123,11 @@ local function steps(values)
     return map, step
 end
 
+local function nodeRank(node)
+    if secret(node.ranksPurchased) or secret(node.activeRank) or secret(node.currentRank) then return nil end
+    return math.max(tonumber(node.ranksPurchased) or 0, tonumber(node.activeRank) or 0, tonumber(node.currentRank) or 0)
+end
+
 local function readTrees(class)
     local cfg = configID()
     if not cfg or not Talents.Available() then return nil end
@@ -137,14 +142,15 @@ local function readTrees(class)
         if not tree then return nil end
         treeIDs = { tree }
     end
-    local nodes = {}
+    local nodes, ranksKnown = {}, true
     for _, treeID in ipairs(treeIDs) do
         local okT, ids = pcall(C_Traits.GetTreeNodes, treeID)
         for _, nodeID in ipairs(okT and type(ids) == "table" and ids or {}) do
             local okN, node = pcall(C_Traits.GetNodeInfo, cfg, nodeID)
             if okN and type(node) == "table" and node.ID and node.ID ~= 0 and type(node.posX) == "number" and not secret(node.posX) then
-                local rank = math.max(tonumber(node.ranksPurchased) or 0, tonumber(node.activeRank) or 0, tonumber(node.currentRank) or 0)
-                if secret(rank) or not mine then rank = 0 end
+                local rank = nodeRank(node)
+                if not rank then ranksKnown = false end
+                if not mine or not rank then rank = 0 end
                 local name, icon, spellID, entryID = nodeName(cfg, node)
                 local need
                 if C_Traits.GetConditionInfo and type(node.conditionIDs) == "table" then
@@ -205,7 +211,7 @@ local function readTrees(class)
         end
     end
     class = mine and classKey() or class
-    local out = { cfg = cfg, class = class, mine = mine, trees = {}, byID = {} }
+    local out = { cfg = cfg, class = class, mine = mine, trees = {}, byID = {}, ranksKnown = ranksKnown }
     for t = 1, 3 do out.trees[t] = { name = tabName(t, class), points = 0, list = {} } end
     local ys, xsOf = {}, { {}, {}, {} }
     for _, n in ipairs(nodes) do
@@ -300,6 +306,17 @@ local function unspent(data)
             if c and type(c.quantity) == "number" and not secret(c.quantity) then return c.quantity end
         end
     end
+    -- The class API can have the point count before the tree is populated.
+    -- A yes/no answer alone is insufficient to authorise a purchase.
+    if C_ClassTalents and C_ClassTalents.HasUnspentTalentPoints then
+        local ok, has, class, spec = pcall(C_ClassTalents.HasUnspentTalentPoints)
+        if ok and not secret(has) and not secret(class) and not secret(spec) then
+            if has == false then return 0 end
+            if has == true and type(class) == "number" and type(spec) == "number" and class + spec > 0 then
+                return class + spec
+            end
+        end
+    end
     if UnitCharacterPoints then
         local n = UnitCharacterPoints("player")
         if type(n) == "number" and not secret(n) then return n end
@@ -376,10 +393,43 @@ function Talents.Delete(tpl)
 end
 
 local busy = false
-local function staged(cfg, automatic)
-    if not C_Traits.ConfigHasStagedChanges then return automatic end
-    local ok, edited = pcall(C_Traits.ConfigHasStagedChanges, cfg)
-    return not ok or secret(edited) or edited ~= false
+-- nil means the client cannot answer yet. Never treat it as a clean build.
+local function staged(cfg)
+    if C_Traits.ConfigHasStagedChanges then
+        local ok, edited = pcall(C_Traits.ConfigHasStagedChanges, cfg)
+        if ok and not secret(edited) and type(edited) == "boolean" then return edited end
+    elseif C_Traits.GetStagedChanges then
+        -- No return values means no purchases, refunds or selections pending.
+        local ok, buys, refunds, swaps = pcall(C_Traits.GetStagedChanges, cfg)
+        if ok and not secret(buys) and not secret(refunds) and not secret(swaps) then
+            return buys ~= nil or refunds ~= nil or swaps ~= nil
+        end
+    end
+end
+
+-- Layout hides non-grid nodes. Spending must compare actual invested ranks
+-- and must not skip the next pick because a coordinate hasn't loaded.
+local function levelNodes(cfg)
+    local ok, info = pcall(C_Traits.GetConfigInfo, cfg)
+    if not ok or type(info) ~= "table" or type(info.treeIDs) ~= "table" then return end
+    local byID = {}
+    for _, tree in ipairs(info.treeIDs) do
+        local got, ids = pcall(C_Traits.GetTreeNodes, tree)
+        if not got or type(ids) ~= "table" or not ids[1] then return end
+        for _, id in ipairs(ids) do
+            local valid, node = pcall(C_Traits.GetNodeInfo, cfg, id)
+            if not valid then return end
+            -- GetTreeNodes also lists nodes outside the active spec. Their
+            -- details can be nil. Every invested and planned ID is checked below.
+            if type(node) == "table" and node.ID and node.ID ~= 0 then
+                local rank = nodeRank(node)
+                if not rank then return end
+                byID[id] = { id = id, rank = rank, max = node.maxRanks or 1,
+                    can = not secret(node.canPurchaseRank) and node.canPurchaseRank, raw = node }
+            end
+        end
+    end
+    if next(byID) then return { cfg = cfg, byID = byID } end
 end
 
 local function spend(tpl, limit, job)
@@ -387,21 +437,34 @@ local function spend(tpl, limit, job)
     if busy or (tpl.class and tpl.class ~= classKey()) then return end
     if InCombatLockdown() then if not quiet then say(L.TAL_COMBAT) end return end
     if not Talents.Available() then say(L.TAL_NO_API) return end
-    local data = readTrees()
-    if not data then say(L.TAL_NO_API) return end
+    local data
+    if job then
+        if C_Traits.CanEditConfig then
+            local ok, can = pcall(C_Traits.CanEditConfig, job.cfg)
+            if not ok or secret(can) or can ~= true then return "waiting" end
+        end
+        data = levelNodes(job.cfg)
+        if not data then return "waiting" end
+    else
+        data = readTrees()
+        if not data then say(L.TAL_NO_API) return end
+    end
     local left = unspent(data)
     if tpl.cfg and tpl.cfg ~= data.cfg then return end
-    if staged(data.cfg, quiet) then
+    if (quiet or C_Traits.ConfigHasStagedChanges or C_Traits.GetStagedChanges) and staged(data.cfg) ~= false then
         if not quiet then say("Apply or undo your talent changes first.") end
         return
     end
     if job then
-        if data.cfg ~= job.cfg or left ~= 1 then return end
-        -- Forever grants one point per level from level 10. Check the previous
-        -- ranks are still spent, even when a refund sent no confirmation event.
-        local ranks = 0
-        for _, tal in pairs(data.byID) do ranks = ranks + tal.rank end
-        if ranks ~= job.level - 10 then return end
+        if configID() ~= job.cfg or left ~= job.owed then return end
+        -- Every previously invested point must still be in the same talent.
+        for id, rank in pairs(job.ranks) do
+            if not data.byID[id] then return "waiting" end
+            if data.byID[id].rank ~= rank then return end
+        end
+        for id, tal in pairs(data.byID) do
+            if tal.rank > 0 and not job.ranks[id] then return end
+        end
     end
     if left and left <= 0 then if not quiet then say(L.TAL_NO_POINTS) end return end
     local bought, names = 0, {}
@@ -410,7 +473,15 @@ local function spend(tpl, limit, job)
         local pick
         for _, p in ipairs(tpl.picks) do
             local tal = data.byID[p.id]
+            if job and not tal then return "waiting" end
             if tal and tal.rank < p.rank then
+                if job and not tal.can and C_Traits.CanPurchaseRank then
+                    local ids = tal.raw.entryIDs
+                    if ids and #ids == 1 then
+                        local ok, can = pcall(C_Traits.CanPurchaseRank, data.cfg, tal.id, ids[1])
+                        tal.can = ok and not secret(can) and can == true
+                    end
+                end
                 if tal.can then pick = tal break end
                 -- Currency can arrive before the next node becomes purchasable.
                 -- Preserve the plan's order. Never retry a purchase attempt.
@@ -418,17 +489,21 @@ local function spend(tpl, limit, job)
             end
         end
         if not pick then break end
+        if job then pick.name = nodeName(data.cfg, pick.raw) or ("#" .. pick.id) end
         local ok, done = pcall(C_Traits.PurchaseRank, data.cfg, pick.id)
-        if not ok or secret(done) or done ~= true then break end
+        if not ok or secret(done) or done ~= true then
+            if job then say(L.TAL_STUCK:format(pick.name)) end
+            break
+        end
         bought = bought + 1
+        if job then job.bought = pick.id end
         names[#names + 1] = ("%s %d/%d"):format(pick.name, pick.rank + 1, pick.max)
         if job or bought == limit then break end
         for _, p in ipairs(tpl.picks) do
             local tal = data.byID[p.id]
             local okN, node = pcall(C_Traits.GetNodeInfo, data.cfg, p.id)
             if tal and okN and type(node) == "table" then
-                local rank = math.max(tonumber(node.ranksPurchased) or 0, tonumber(node.activeRank) or 0, tonumber(node.currentRank) or 0)
-                if not secret(rank) then tal.rank = rank end
+                tal.rank = nodeRank(node) or tal.rank
                 tal.can = node.canPurchaseRank and true or false
             end
         end
@@ -459,6 +534,10 @@ local function spend(tpl, limit, job)
     end
     say(L.TAL_APPLIED:format(bought, tpl.name) .. "  " .. FDJ.Paint("dim", table.concat(names, ", ")) .. (job and "  ·  Auto-spend on level-up  /fc talents" or ""))
     FDJ:Emit("FDJ_TALENTS")
+    if job then
+        job.ranks[job.bought] = (job.ranks[job.bought] or 0) + 1
+        return "spent"
+    end
 end
 
 -- A manual purchase cannot exceed the number shown on the Learn button.
@@ -492,9 +571,7 @@ function Talents.LiveRank(nodeID)
     if not cfg then return nil end
     local ok, node = pcall(C_Traits.GetNodeInfo, cfg, nodeID)
     if not ok or type(node) ~= "table" then return nil end
-    local r = math.max(tonumber(node.ranksPurchased) or 0, tonumber(node.activeRank) or 0, tonumber(node.currentRank) or 0)
-    if secret(r) then return nil end
-    return r
+    return nodeRank(node)
 end
 
 function Talents.Following()
@@ -535,10 +612,59 @@ function Talents._followLeft()
     for id, r in pairs(want) do left = left + math.max(0, r - (data.byID[id].rank or 0)) end
     return left
 end
-local lastLevel
+local lastLevel, previous
 local function playerLevel()
     local n = UnitLevel and UnitLevel("player")
     if type(n) == "number" and not secret(n) and n > 0 then return n end
+end
+
+-- Legacy characters can have extra talent points. Remember the committed
+-- build with no spare points, before a level-up can grant a new one.
+local function rememberBuild()
+    if pendingLevel or FDJ.off or not FDJ.char or not FDJ.char.talentFollow then return end
+    local level, cfg = playerLevel(), configID()
+    if not level or not cfg or not Talents.Available() then return "waiting" end
+    if lastLevel and level ~= lastLevel then return "waiting" end
+    local tpl = Talents.Following()
+    if not tpl then return end
+    if staged(cfg) ~= false then return "waiting" end
+    local saved = { char = FDJ.char, cfg = cfg, level = level, ranks = {}, tpl = tpl, picks = tpl.picks }
+    local left = unspent(saved)
+    if not left then return "waiting" end
+    if left ~= 0 then
+        -- Currency can arrive just before PLAYER_LEVEL_UP. Don't carry
+        -- a single banked point forward to a later level.
+        if left ~= 1 then previous = nil
+        elseif previous and not previous.creditAt then previous.creditAt = GetTime() end
+        return
+    end
+    local data = levelNodes(cfg)
+    if not data then return "waiting" end
+    for id, tal in pairs(data.byID) do
+        if tal.rank > 0 then saved.ranks[id] = tal.rank end
+    end
+    lastLevel, previous = level, saved
+end
+
+-- Character data can arrive after the initial world event, or after the last
+-- update from a manual commit. Retry only incomplete reads, for a short time.
+local queueBuild, retries = nil, 0
+local function retryBuild()
+    if retries > 0 and not pendingLevel then queueBuild() end
+end
+queueBuild = FDJ.BackgroundScan("talentFollowRanks", 0.25, 0.25, function()
+    if rememberBuild() == "waiting" and retries < 4 then
+        retries = retries + 1
+        C_Timer.After(0.5 * retries, retryBuild)
+    else
+        retries = 0
+    end
+end)
+local function refreshBuild()
+    if not pendingLevel and FDJ.char and FDJ.char.talentFollow then
+        retries = 0
+        queueBuild()
+    end
 end
 
 function Talents.Follow(tpl)
@@ -560,20 +686,36 @@ function Talents.Follow(tpl)
     end
     char.talentFollow = tpl and tpl.name or nil
     char.talentFollowConfig = cfg
+    previous = nil
     FDJ:Emit("FDJ_TALENTS")
-    if tpl then say("Auto-spend on level-up enabled for " .. tpl.name .. ".") end
+    if tpl then
+        local left = unspent({ cfg = cfg }) or 0
+        say("Auto-spend on level-up enabled for " .. tpl.name .. "." .. (left > 0 and "  Spend your " .. (left == 1 and "spare point" or left .. " spare points") .. " first." or ""))
+    end
 end
 
-local function cancelLevel() pendingLevel = nil end
+local function cancelLevel()
+    pendingLevel = nil
+    refreshBuild()
+end
 FDJ:On("FDJ_TALENTS", cancelLevel)
 FDJ:On("TRAINER_SHOW", cancelLevel)
-FDJ:On("ACTIVE_TALENT_GROUP_CHANGED", cancelLevel)
-FDJ:On("PLAYER_LEAVING_WORLD", function() pendingLevel, lastLevel = nil, nil end)
+local function specChanged()
+    pendingLevel, previous = nil, nil
+    refreshBuild()
+end
+FDJ:On("ACTIVE_TALENT_GROUP_CHANGED", specChanged)
+FDJ:On("ACTIVE_COMBAT_CONFIG_CHANGED", function(cfg)
+    local saved = pendingLevel or previous
+    if not saved or secret(cfg) or (cfg or configID()) ~= saved.cfg then specChanged() end
+end)
+FDJ:On("PLAYER_LEAVING_WORLD", function() pendingLevel, lastLevel, previous = nil, nil, nil end)
 FDJ:On("PLAYER_ENTERING_WORLD", function()
-    pendingLevel, lastLevel = nil, playerLevel()
+    pendingLevel, lastLevel, previous = nil, playerLevel(), nil
     -- A name saved without a spec cannot authorise purchases in the current tree.
     local char = FDJ.char
     if char and char.talentFollow and not char.talentFollowConfig then Talents.Follow(nil) end
+    refreshBuild()
 end)
 FDJ:On("CONFIRM_TALENT_WIPE", function()
     pendingLevel = nil
@@ -584,36 +726,76 @@ FDJ:On("CONFIRM_TALENT_WIPE", function()
 end)
 local function checkRefund()
     local job = pendingLevel
-    if not job then return end
-    if GetTime() > job.expires or configID() ~= job.cfg or staged(job.cfg, true) then cancelLevel() return end
+    if not job then refreshBuild() return end
+    if busy then return end
+    local cfg = configID()
+    if GetTime() > job.expires or (cfg and cfg ~= job.cfg) or staged(job.cfg) == true then cancelLevel() return end
     local left = unspent(job)
-    if left and left > 1 then cancelLevel() end
+    if left and left > job.owed then cancelLevel() end
 end
 FDJ:On("TRAIT_CONFIG_UPDATED", checkRefund)
 FDJ:On("CHARACTER_POINTS_CHANGED", checkRefund)
 FDJ:On("TRAIT_TREE_CURRENCY_INFO_UPDATED", checkRefund)
+FDJ:On("PLAYER_TALENT_UPDATE", checkRefund)
+FDJ:On("TRAIT_NODE_CHANGED", function() if pendingLevel then checkRefund() end end)
 
 -- Only PLAYER_LEVEL_UP creates a request. The server can update the level and
 -- the point separately, and a killing blow often leaves us in combat.
+local LEVEL_WAIT, FIGHT_WAIT = 15, 1800
+local function skipped(tpl)
+    local name = tpl.name
+    C_Timer.After(3, function()
+        local now = Talents.Following()
+        if FDJ.off or pendingLevel or busy or not now or now.name ~= name then return end
+        local cfg = configID()
+        local left = cfg and unspent({ cfg = cfg }) or 0
+        if left > 0 then
+            say(("Auto-spend skipped: %d unspent %s. Spend %s to resume.  /fc talents"):format(left, left == 1 and "point" or "points", left == 1 and "it" or "them"))
+        end
+    end)
+end
 local function checkLevel(job)
     if pendingLevel ~= job then return end
+    if busy then C_Timer.After(0.5, function() checkLevel(job) end) return end
     pendingLevel = nil
-    if FDJ.off or FDJ.char ~= job.char or GetTime() > job.expires or busy then return end
-    if configID() ~= job.cfg or Talents.Following() ~= job.tpl then return end
-    if job.tpl.picks ~= job.picks or not Talents.Available() or staged(job.cfg, true) then return end
+    if FDJ.off or FDJ.char ~= job.char or GetTime() > job.expires then return end
+    if job.tpl.picks ~= job.picks or FDJ.char.talentFollow ~= job.tpl.name or FDJ.char.talentFollowConfig ~= job.cfg then return end
     if InCombatLockdown() then
         job.inCombat, job.expires = true, job.combatLimit
         pendingLevel = job
         return
     end
-    local level, left = playerLevel(), unspent(job)
-    if left and left > 1 then return end
-    if level == job.level and left == 1 then
-        if spend(job.tpl, 1, job) ~= "waiting" then return end
+    local cfg, level = configID(), playerLevel()
+    if cfg and cfg ~= job.cfg then return end
+    local left, edits
+    if cfg and Talents.Available() then
+        if Talents.Following() ~= job.tpl then return end
+        edits = staged(cfg)
+        if edits == true then return end
+        left = unspent(job)
     end
-    if (not level or level == job.level - 1 or level == job.level) and GetTime() + 0.5 <= job.expires then
+    if left and left > job.owed then skipped(job.tpl) return end
+    if level == job.level and left == job.owed and edits == false then
+        local result = spend(job.tpl, 1, job)
+        if result == "spent" then
+            if job.owed > 1 then
+                job.owed, job.expires = job.owed - 1, GetTime() + LEVEL_WAIT
+                pendingLevel = job
+                C_Timer.After(0.5, function() checkLevel(job) end)
+            else
+                previous = { char = job.char, cfg = job.cfg, level = job.level, ranks = job.ranks, tpl = job.tpl, picks = job.picks }
+            end
+        end
+        if result ~= "waiting" then return end
+    end
+    if (not level or level <= job.level) and GetTime() + 0.5 <= job.expires then
         pendingLevel = job
         C_Timer.After(0.5, function() checkLevel(job) end)
+    elseif left == 0 then
+        -- The player may have spent the point while we waited.
+        refreshBuild()
+    elseif left and left > 0 and level == job.level then
+        say("Couldn’t learn the next talent in " .. job.tpl.name .. ". Check the plan with /fc talents.")
     end
 end
 
@@ -621,25 +803,46 @@ FDJ:On("PLAYER_REGEN_ENABLED", function()
     local job = pendingLevel
     if not (job and job.inCombat) then return end
     job.inCombat = nil
-    job.expires = math.min(job.combatLimit, GetTime() + 3)
+    job.expires = math.min(job.combatLimit, GetTime() + LEVEL_WAIT)
     C_Timer.After(0.5, function() checkLevel(job) end)
 end)
 
 FDJ:On("PLAYER_LEVEL_UP", function(level)
-    if type(level) ~= "number" or secret(level) or level % 1 ~= 0 then return end
+    if secret(level) then return end
+    level = tonumber(level)
+    if not level or level % 1 ~= 0 then return end
     local before = lastLevel
     if before and level <= before then return end
-    pendingLevel = nil
-    if not before or level ~= before + 1 then lastLevel = playerLevel() return end
+    local now, open = GetTime(), pendingLevel
+    if open and before and level == before + 1 and open.level == before and open.char == FDJ.char then
+        lastLevel, open.level, open.owed = level, level, open.owed + 1
+        open.combatLimit = now + FIGHT_WAIT
+        open.expires = open.inCombat and open.combatLimit or now + LEVEL_WAIT
+        return
+    end
+    -- If the player enabled following just before levelling, the deferred
+    -- scan might still be queued. Only the old level and zero points qualify.
+    if not previous and before and level == before + 1 and not InCombatLockdown() then rememberBuild() end
+    local saved = previous
+    pendingLevel, previous = nil, nil
+    if not before or level ~= before + 1 then lastLevel = playerLevel(); refreshBuild() return end
     lastLevel = level
-    if level < 10 or busy or FDJ.off then return end
-    local tpl = Talents.Following()
-    if not tpl or not Talents.Available() then return end
-    local cfg = configID()
-    if not cfg or staged(cfg, true) then return end
-    local now = GetTime()
-    local job = { char = FDJ.char, cfg = cfg, tpl = tpl, picks = tpl.picks, level = level,
-        expires = now + 5, combatLimit = now + 90 }
+    if FDJ.off then return end
+    if not saved or saved.char ~= FDJ.char or saved.level ~= before then
+        local follow = Talents.Following()
+        if follow then skipped(follow) end
+        refreshBuild()
+        return
+    end
+    if saved.creditAt and now - saved.creditAt > 1 then skipped(saved.tpl) return end
+    if level < 10 and not next(saved.ranks) then refreshBuild() return end
+    local tpl, cfg = saved.tpl, saved.cfg
+    if FDJ.char.talentFollow ~= tpl.name or FDJ.char.talentFollowConfig ~= cfg or tpl.picks ~= saved.picks then return end
+    if FDJ.opt and FDJ.opt.talentTemplates == false then return end
+    local active = configID()
+    if (active and active ~= cfg) or (not busy and staged(cfg) == true) then return end
+    local job = { char = FDJ.char, cfg = cfg, tpl = tpl, picks = tpl.picks, level = level, ranks = saved.ranks, owed = 1,
+        expires = now + LEVEL_WAIT, combatLimit = now + FIGHT_WAIT }
     pendingLevel = job
     C_Timer.After(1, function() checkLevel(job) end)
 end)

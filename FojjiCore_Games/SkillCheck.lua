@@ -256,6 +256,7 @@ end
 SK.CardSizes = { max = CARD_MAX, min = CARD_MIN, base = CARD_BASE }
 local function showCards(on)
     ui.res:SetShown(on)
+    if ui.share and ui.share:IsShown() then Games.RefreshHeader(win) end
     for i, c in ipairs(ui.cards) do c.label:SetShown(on and i <= ui.anim.n) end
 end
 local function hideCards()
@@ -1679,13 +1680,22 @@ local function build()
     end)
     ui.quit:SetPoint("RIGHT", ui.next, "LEFT", -8, 0)
     ui.quit:Hide()
-    ui.share = Kit.Button(res, "Share to guild", nil, 38, function()
-        if ui.shareText and IsInGuild and IsInGuild() and FDJ.Say(ui.shareText, "GUILD") then
-            if game then game.shared = true end
-            ui.share:SetLabel("Shared")
-            ui.share:Disable()
-        end
-    end)
+    local function canPost()
+        return game and game.over and game.phase == "final" and not game.why and not game.shared
+            and ui.shareText and ui.share and ui.share:IsVisible() and IsInGuild and IsInGuild() or false
+    end
+    local function post()
+        if not canPost() then return end
+        if not FDJ.Say(ui.shareText, "GUILD") then FDJ.Print("Guild chat unavailable.") return end
+        game.shared = true
+        ui.share:SetLabel("Shared")
+        ui.share:SetEnabled(false)
+        Games.RefreshHeader(f)
+    end
+    ui.share = Kit.Button(res, "Share to guild", nil, 38, post)
+    ui.share:RegisterForClicks("LeftButtonUp")
+    ui.share:HookScript("OnShow", function() Games.RefreshHeader(f) end)
+    ui.share:HookScript("OnHide", function() Games.RefreshHeader(f) end)
     ui.share:Hide()
     ui.count = Kit.Text(res, 13, SOFT, "RIGHT")
     ui.count:SetPoint("TOPRIGHT", -14, -54)
@@ -1987,7 +1997,7 @@ local function build()
     end
     Games.HeaderTools(f, {
         help = { "A run of quick rounds, one skill each.", "The closer you get, the more points.", "80% or better in a row adds a little extra." },
-        sound = "skill", pause = true,
+        sound = "skill", pause = true, share = { can = canPost, run = post },
         -- Ending goes back to the menu. A run on your own is dropped unscored, the same as its Menu
         -- button; a group game is left the same way as closing the window.
         endGame = {

@@ -406,7 +406,9 @@ end
 --              tip = "A line for the tooltip." (or a function giving one) }
 --            adds the End game button. It is only there while active() says so. Games.EndGame(f)
 --            does the same as a click; Games.EndGame(f, true) skips the question.
--- Buttons sit at the right of the header in the order ?, speaker, end game, pause, close, in both looks.
+--   share { can = fn(), run = fn(), tip = "Share result to guild" }. Manual only, never on sync.
+-- Keep sound next to close. Show match actions only where they make sense.
+-- From the left: help, share, stop, pause, sound, close. Extra controls go before help.
 -- tools:Add(texture, tip, onClick) puts one more icon button to the left of them and returns it.
 -- tools.help / tools.sound / tools.pause are the buttons; tools:Sync() repaints them.
 local function toolButton(parent, glyph, tip, onClick)
@@ -426,9 +428,9 @@ local function toolButton(parent, glyph, tip, onClick)
         end
     end
     function b:Paint()
-        local c = self.hot and C.white or (self.lit and C.accent or self.idle)
+        local c = self.hot and (self.hover or C.white) or (self.lit and C.accent or self.idle)
         self.icon:SetVertexColor(c[1], c[2], c[3])
-        self.bg:SetColorTexture(1, 1, 1, self.hot and 0.08 or 0)
+        self.bg:SetColorTexture(c[1], c[2], c[3], self.hot and .14 or self.lit and .09 or 0)
     end
     b.tip = tip
     b:SetScript("OnEnter", function(self)
@@ -446,13 +448,91 @@ local function toolButton(parent, glyph, tip, onClick)
     b:SetScript("OnClick", function(self)
         if onClick then onClick(self) end
         if self.icon and self:IsVisible() then Games.Pop(self.icon, 1.11, .15) end
-        if self.hot and self:GetScript("OnEnter") then self:GetScript("OnEnter")(self) end
+        if self.hot and self:IsVisible() and self:GetScript("OnEnter") then self:GetScript("OnEnter")(self) end
+    end)
+    b:HookScript("OnHide", function(self)
+        if self.hot then
+            self.hot = nil
+            if GameTooltip and GameTooltip.IsOwned and GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+            self:Paint()
+        end
     end)
     b:SetGlyph(glyph)
     b:Paint()
     return b
 end
 Games.ToolButton = toolButton
+
+-- One quiet invitation at the screen edge. Reuse its buttons and release all
+-- callbacks when it closes, even if a guild plays back-to-back rounds.
+local sideNotice
+function Games.SpectatorNotice(text, actions, lifetime, opts)
+    local f = sideNotice
+    if not f then
+        f = FDJ.NewFrame("Frame", nil, UIParent)
+        sideNotice = f
+        f:Hide()
+        f:SetFrameStrata("HIGH")
+        f:SetSize(380, 100)
+        f:SetPoint("RIGHT", UIParent, "RIGHT", -24, 0)
+        Kit.Fill(f, C.panel, .98)
+        Kit.Edge(f, C.border)
+        Kit.Line(f, "TOP", C.accent, .85)
+        local icon = f:CreateTexture(nil, "ARTWORK")
+        icon:SetSize(36, 36)
+        icon:SetPoint("TOPLEFT", 12, -12)
+        f.icon = icon
+        local title = Kit.Text(f, "tiny", C.accent, "LEFT")
+        title:SetPoint("TOPLEFT", 60, -11)
+        f.title = title
+        local body = Kit.Text(f, "small", C.text, "LEFT")
+        body:SetPoint("TOPLEFT", 60, -29)
+        body:SetWidth(290)
+        body:SetWordWrap(true)
+        f.body = body
+        f.Dismiss = function() f:Hide() end
+        local x = Games.ToolButton(f, "Interface\\AddOns\\FojjiCore\\textures\\UI\\close-cross", "Dismiss", f.Dismiss)
+        x.hover = SOFT_RED
+        x:SetPoint("TOPRIGHT", -3, -3)
+        f.buttons = {}
+        f:SetScript("OnHide", function(self)
+            self.actions = nil
+        end)
+    end
+    f.actions = actions
+    f.title:SetText(opts.title)
+    f.icon:SetTexture(opts.icon)
+    f.body:SetText(text)
+    f:SetHeight(math.max(94, math.ceil(f.body:GetStringHeight() or 0) + 77))
+    for i, action in ipairs(actions) do
+        local b = f.buttons[i]
+        if not b then
+            b = Kit.Button(f, action[1], 114, 26, function()
+                local fn = f.actions and f.actions[i] and f.actions[i][2]
+                f:Hide()
+                if fn then fn() end
+            end, i == #actions and "primary" or nil)
+            b:SetPoint("BOTTOMLEFT", 12 + (i - 1) * 121, 10)
+            f.buttons[i] = b
+        end
+        b:SetLabel(action[1])
+        b:SetWidth(114)
+        b:Show()
+    end
+    for i = #actions + 1, #f.buttons do f.buttons[i]:Hide() end
+    f:Show()
+    C_Timer.After(lifetime or 20, function()
+        if f.actions == actions then f:Hide() end
+    end)
+    return f
+end
+
+function Games.RefreshHeader(f)
+    local tools = f and f.tools
+    if not tools then return end
+    if tools.endGame then tools.endGame:Sync() end
+    if tools.share then tools.share:Sync() end
+end
 
 function Games.HeaderTools(f, opts)
     opts = opts or {}
@@ -461,6 +541,22 @@ function Games.HeaderTools(f, opts)
     tools = { list = {}, close = f.close }
     f.tools = tools
     local head = f.head or f
+    local compact = f:GetWidth() < 450
+    local unit = compact and 22 or 26
+    if f.close and not f.nativeChrome then
+        local close = f.close
+        close:SetSize(unit, unit)
+        close:HookScript("OnEnter", function(self)
+            local note
+            if opts.closeTip then note = opts.closeTip()
+            elseif f.leavesGroupOnClose then note = "Closing during a group game leaves the table."
+            elseif f.endGame and f.endGame.active() then note = "Use Stop to end the game." end
+            Kit.Tip(self, "Close", note, "ANCHOR_BOTTOMRIGHT")
+        end)
+        close:HookScript("OnLeave", function(self)
+            if GameTooltip and GameTooltip.IsOwned and GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+        end)
+    end
     -- hidden buttons leave no gap: each one hangs off the nearest shown one to its right
     local function layout()
         local last
@@ -479,13 +575,40 @@ function Games.HeaderTools(f, opts)
         end
     end
     local function place(b)
+        b:SetSize(unit, unit)
+        b.icon:SetSize(16, 16)
+        if b.icon.SetSnapToPixelGrid then b.icon:SetSnapToPixelGrid(true) end
+        if b.icon.SetTexelSnappingBias then b.icon:SetTexelSnappingBias(0) end
+        b.idle = C.tab
+        b:Paint()
         tools.list[#tools.list + 1] = b
         layout()
         return b
     end
+    if opts.sound then
+        local snd = opts.sound
+        if type(snd) == "string" then
+            snd = Games.Sound(snd)
+            if not snd.frame then snd.frame = f end
+        end
+        local b = place(toolButton(head, MEDIA .. "gui-sound", function()
+            return "Sound: " .. (snd.On() and "on" or "off"), (snd.On() and "Click to mute." or "Click to unmute.")
+        end, function(self)
+            snd.Set(not snd.On())
+            self:Sync()
+        end))
+        function b:Sync()
+            local on = snd.On()
+            self.idle = on and C.tab or C.dim
+            self:SetGlyph(MEDIA .. (on and "gui-sound" or "gui-mute"))
+            self:Paint()
+        end
+        tools.sound = b
+        tools.snd = snd
+    end
     if opts.pause then
         local b = place(toolButton(head, MEDIA .. "gui-pause", function()
-            if f.paused then return "Carry on", f.pauseKey and "Or press P." or nil end
+            if f.paused then return "Resume", f.pauseKey and "Or press P." or nil end
             return "Pause", f.pauseKey and "Or press P." or nil
         end, function() if f.TogglePause then f:TogglePause() end end))
         function b:Sync()
@@ -513,27 +636,32 @@ function Games.HeaderTools(f, opts)
                 layout()
             end
         end
+        b.hover = SOFT_RED
         tools.endGame = b
         layout()
     end
-    if opts.sound then
-        local snd = opts.sound
-        if type(snd) == "string" then
-            snd = Games.Sound(snd)
-            if not snd.frame then snd.frame = f end
+    if opts.share then
+        local share = opts.share
+        local function available()
+            return f:IsShown() and IsInGuild and IsInGuild() and share.can() and true or false
         end
-        local b = place(toolButton(head, MEDIA .. "gui-sound", function()
-            return "Sound: " .. (snd.On() and "on" or "off"), (snd.On() and "Click to mute." or "Click to unmute.")
+        local b = place(toolButton(head, "Interface\\AddOns\\FojjiCore\\textures\\UI\\icon-export", function()
+            return share.tip or "Share result to guild", "Post this result in guild chat."
         end, function(self)
-            snd.Set(not snd.On())
+            if available() then share.run() end
             self:Sync()
         end))
+        b.idle = GOLD
+        b:Paint()
         function b:Sync()
-            self:SetGlyph(MEDIA .. (snd.On() and "gui-sound" or "gui-mute"))
-            self:Paint()
+            local away = not available()
+            if self.away == away then return end
+            self.away = away
+            self:SetShown(not away)
+            layout()
         end
-        tools.sound = b
-        tools.snd = snd
+        tools.share = b
+        if FDJ.On then FDJ:On("PLAYER_GUILD_UPDATE", function() if f:IsShown() then b:Sync() end end) end
     end
     if opts.help then
         local help = opts.help

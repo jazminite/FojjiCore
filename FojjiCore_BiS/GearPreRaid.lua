@@ -497,7 +497,20 @@ function Gear.PreRaidFor(class, spec)
 end
 
 -- where the listed items come from
+Gear.AdditionalDrops = { [18671] = true, [18678] = true, [19287] = true, [19290] = true, [282027] = true, [282085] = true, [284042] = true, [284231] = true, [286590] = true }
 Gear.ItemSource = {
+    [18671] = { "drop", "Baron Charr", "Un'Goro Crater" },
+    [18678] = { "drop", "Princess Tempestria", "Winterspring" },
+    [19287] = { "event", "Darkmoon Warlords Deck", "Darkmoon Faire" },
+    [19290] = { "event", "Darkmoon Portals Deck", "Darkmoon Faire" },
+    [282027] = { "drop", "Teremus the Devourer", "Blasted Lands" },
+    [282085] = { "drop", "Hematos", "Burning Steppes" },
+    [284042] = { "drop", "Altairus", "Zephras Isle" },
+    [284231] = { "drop", "Lady Hederine", "Winterspring" },
+    [286590] = { "drop", "Zora", "Silithus" },
+    [272591] = { "pvp", "Rank 14", "Orgrimmar" },
+    [272838] = { "pvp", "Rank 14", "Stormwind" },
+    [275981] = { "rep", "The Watchers, Exalted", "" },
     [10256] = { "world", "World drop (BoE)", "" },
     [10659] = { "quest", "Heroes of Old", "Blasted Lands" },
     [12545] = { "quest", "The Princess Saved?", "Blackrock Depths" },
@@ -831,10 +844,10 @@ Gear.ItemSource = {
     [19107] = { "pvp", "Alterac Valley quest", "" },
     [19108] = { "quest", "Hero of the Stormpike / Hero of the Frostwolf", "Alterac Valley" },
     [19121] = { "quest", "WANTED: Vile Priestess Hexx and Her Minions", "" },
-    [19288] = { "event", "Darkmoon Beast Deck", "Darkmoon Faire (not available yet)" },
+    [19288] = { "event", "Darkmoon Beast Deck", "Darkmoon Faire" },
     [19289] = { "event", "Darkmoon Elementals Deck", "Darkmoon Faire" },
     [20134] = { "quest", "The Darkreaver Menace", "" },
-    [20184] = { "rep", "The Defilers / The League of Arathor, Exalted", "Arathi Basin" },
+    [20184] = { "rep", "The Defilers, Exalted", "Arathi Basin" },
     [20682] = { "drop", "Prince Skaldrenox", "Silithus" },
     [21318] = { "quest", "Winterfall Activity", "" },
     [22314] = { "drop", "Isalien", "Dire Maul East (summoned)" },
@@ -888,10 +901,10 @@ Gear.ItemSource = {
     [226974] = { "quest", "Tier 0.5 questline", "Deliana (Alliance) or Mokvar (Horde)" },
     [226975] = { "quest", "Tier 0.5 questline", "Deliana (Alliance) or Mokvar (Horde)" },
     [226976] = { "quest", "Tier 0.5 questline", "Deliana (Alliance) or Mokvar (Horde)" },
-    [260205] = { "quest", "Your Final Reward", "Azshara" },
-    [270225] = { "quest", "Job Opening: Guard Captain of Revantusk Village", "" },
-    [270275] = { "quest", "Saving Sharpbeak", "" },
-    [270276] = { "quest", "Saving Sharpbeak", "" },
+    [260205] = { "quest", "Your Final Reward", "Saria Fairmoon, Azshara (Alliance)" },
+    [270225] = { "quest", "Job Opening: Guard Captain of Revantusk Village", "The Hinterlands (Horde)" },
+    [270275] = { "quest", "Saving Sharpbeak", "The Hinterlands (Alliance)" },
+    [270276] = { "quest", "Saving Sharpbeak", "The Hinterlands (Alliance)" },
     [271928] = { "rep", "Theramore Expeditionary Force, Revered", "Bryanna Embreeze, The Barrens" },
     [271940] = { "rep", "Theramore Expeditionary Force, Exalted", "Bryanna Embreeze, The Barrens" },
     [271948] = { "rep", "Theramore Expeditionary Force, Exalted", "Bryanna Embreeze, The Barrens" },
@@ -1393,7 +1406,15 @@ Gear.PreRaidBiS = {
 }
 
 -- items only one side can get, and the same piece for the other side
-Gear.ItemSide = { [19120] = "Horde", [22753] = "Alliance" }
+Gear.ItemSide = {
+    [22753] = "Alliance", [260205] = "Alliance",
+    [19121] = "Horde", [20134] = "Horde",
+}
+for side, upgrades in pairs(FDJ.PremierUpgrades) do
+    for _, row in ipairs(upgrades) do
+        Gear.ItemSide[row[1]], Gear.ItemSide[row[2]] = side, side
+    end
+end
 Gear.FactionTwin = {}
 local function pair(alliance, horde)
     Gear.ItemSide[alliance], Gear.ItemSide[horde] = "Alliance", "Horde"
@@ -1406,6 +1427,8 @@ pair(20069, 20220)
 pair(20071, 20072)
 pair(22672, 22651)
 pair(22752, 22747)
+pair(270275, 19120)
+pair(270276, 270225)
 pair(271928, 272083)
 pair(271940, 272095)
 pair(271948, 272099)
@@ -1416,6 +1439,7 @@ pair(272713, 272496)
 pair(272736, 272640)
 pair(272745, 274233)
 pair(272806, 272555)
+pair(272838, 272591)
 pair(272841, 272594)
 pair(272843, 272596)
 pair(272850, 272603)
@@ -1430,6 +1454,72 @@ pair(274222, 273360)
 pair(278158, 272685)
 
 Gear.ItemNames = {
+    [1076] = "Defias Renegade Ring",
+    [1318] = "Night Reaver",
+    [1454] = "Axe of the Enforcer",
+    [1486] = "Tree Bark Jacket",
+    [1929] = "Silk-threaded Trousers",
+    [1934] = "Stonemason Trousers",
+    [1936] = "Goblin Screwdriver",
+    [1951] = "Blackwater Cutlass",
+    [1975] = "Pysan's Old Greatsword",
+    [1978] = "Wolfclaw Gloves",
+    [2034] = "Scholarly Robes",
+    [2039] = "Plains Ring",
+    [2271] = "Staff of the Blessed Seer",
+    [2567] = "Evocator's Blade",
+    [3194] = "Black Malice",
+    [3413] = "Doomspike",
+    [3415] = "Staff of the Friar",
+    [3475] = "Cloak of Flames",
+    [4438] = "Pugilist Bracers",
+    [9386] = "Excavator's Brand",
+    [9397] = "Energy Cloak",
+    [9425] = "Pendulum of Doom",
+    [9488] = "Oscillating Power Hammer",
+    [9489] = "Gyromatic Icemaker",
+    [10401] = "Blackened Defias Gloves",
+    [10413] = "Gloves of the Fang",
+    [10572] = "Freezing Shard",
+    [10582] = "Briar Tredders",
+    [10584] = "Stormgale Fists",
+    [10780] = "Mark of Hakkar",
+    [10781] = "Hakkari Breastplate",
+    [10782] = "Hakkari Shroud",
+    [13371] = "Father Flame",
+    [14536] = "Bonebrace Hauberk",
+    [16671] = "Bindings of Elements",
+    [16697] = "Devout Bracers",
+    [18289] = "Barbed Thorn Necklace",
+    [18303] = "Nimble Buckler",
+    [18304] = "Greenroot Mail",
+    [18320] = "Demondash Spaulders",
+    [18671] = "Baron Charr's Sceptre",
+    [18678] = "Tempestria's Frozen Necklace",
+    [19287] = "Darkmoon Card: Heroism",
+    [19290] = "Darkmoon Card: Twisting Nether",
+    [270276] = "Cleansed Vilebranch Icon",
+    [272591] = "Premier High Warlord's Shield Wall",
+    [272838] = "Premier Grand Marshal's Aegis",
+    [275229] = "Premier Emboldened Shoulder Seal",
+    [275238] = "Premier Emboldened Chest Seal",
+    [275239] = "Premier Emboldened Hands Seal",
+    [275240] = "Premier Emboldened Wrist Seal",
+    [275241] = "Premier Emboldened Head Seal",
+    [275242] = "Premier Emboldened Legs Seal",
+    [275243] = "Premier Emboldened Feet Seal",
+    [275244] = "Premier Emboldened Belt Seal",
+    [275981] = "Warden's Signet of Ferocity",
+    [278685] = "Armplates of Dominion",
+    [278948] = "Destructive Bindings",
+    [278987] = "Doomwarden Spaulders",
+    [278989] = "Worldbreaker Belt",
+    [282027] = "Scales of the Devourer",
+    [282085] = "Dragonblood Greatsword",
+    [284042] = "Eluvi'tor",
+    [284231] = "Sayaad Charm",
+    [284587] = "Ankle Slicers",
+    [286590] = "Silithid Queen's Husk",
     [10400] = "Blackened Defias Leggings",
     [10402] = "Blackened Defias Boots",
     [12628] = "Demon Forged Breastplate",
