@@ -245,6 +245,10 @@ local function sectionsOf(list)
         end
     end
     if list.odds then return { { items = items, info = info, live = live, odds = list.odds } } end
+    if list.key == "pvp_a" or list.key == "pvp_h" then
+        local honour = Codex.HonourSections(items, info, live)
+        if honour then return honour end
+    end
     -- group by what each item needs, lowest first, like the vendor's own tiers
     local groups, order = {}, {}
     for _, id in ipairs(items) do
@@ -621,11 +625,14 @@ Codex.ReadSet = readSet
 local Loot = {}
 Codex.classFit = {}
 function Codex.ClassFits(id)
+    local _, me = UnitClass("player")
+    if not me then return true end
+    local allowed = FDJ.EquipmentClassFits(id, me)
+    if allowed ~= nil then return allowed end
     local token = Loot.tokens and Loot.tokens[id]
     if token then
-        local _, me = UnitClass("player")
         for _, class in ipairs(token.classes) do if class == me then return true end end
-        return not me
+        return false
     end
     local hit = Codex.classFit[id]
     if hit ~= nil then return hit end
@@ -636,7 +643,6 @@ function Codex.ClassFits(id)
         CLASSES_PAT = "^" .. ITEM_CLASSES_ALLOWED:gsub("([%(%)%.%%%+%-%*%?%[%]%^%$])", "%%%1"):gsub("%%%%s", "(.+)") .. "$"
     end
     local fits = true
-    local _, me = UnitClass("player")
     for i = 2, #data.lines do
         local t = data.lines[i].leftText
         if type(t) == "string" and not secret(t) then
@@ -1330,9 +1336,15 @@ local function buildSources()
         for _, list in ipairs(visibleLists(cat)) do
             if not list.sets then
                 local where = list.vendors and nil or (list.world and "World boss") or list.name
+                local shared, seen = list.encounter and list.encounter.every, {}
                 for si, sec in ipairs(sectionsOf(list)) do
                     for _, id in ipairs(sec.items or {}) do
-                        if list.vendors then
+                        if shared and tContains(shared, id) then
+                            if not seen[id] then
+                                seen[id] = true
+                                add(id, { what = "All bosses", where = where, list = list, cat = cat.key, si = si, sec = sec, rank = 1, kind = "Raid sets" })
+                            end
+                        elseif list.vendors then
                             add(id, { what = list.name, where = sec.title, list = list, cat = cat.key, si = si, sec = sec, rank = 3, kind = "Vendors" })
                         else
                             add(id, { what = sec.trash and "Trash" or sec.title or list.name, where = where, chance = sec.odds and sec.odds[id],

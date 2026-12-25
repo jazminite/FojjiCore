@@ -128,7 +128,10 @@ function BG.Header(f, o)
         last = b
         return b
     end
-    if o.close then f.close = button("close-cross", o.closeTip or "Close", o.close) end
+    if o.close then
+        f.close = button("close-cross", o.closeTip or "Close", o.close)
+        f.close.glyph:SetSize(13, 13)
+    end
     if o.fold then f.fold = button("icon-chevron-down", o.foldTip, o.fold) end
     if o.cog then f.cog = button("icon-gear", o.cogTip or "Settings", o.cog) end
     head.last = last

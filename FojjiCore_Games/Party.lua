@@ -22,6 +22,12 @@ local function me() return FDJ.PlayerName() end
 local function newSid() return ("%x%x"):format(math.random(0, 0xfff), GetTime() * 1000 % 0xfff) end
 
 local lobbies, relayed = {}, {}
+function Party.Active()
+    for _, lobby in pairs(lobbies) do
+        if lobby.sid then return true end
+    end
+    return false
+end
 local invitation = 0
 function FDJ.IsLobbyPacket(text)
     if #text > 96 then return false end
@@ -31,7 +37,7 @@ end
 
 local function reset(L)
     L.sid, L.host, L.players, L.started, L.invited, L.hostNear = nil, nil, nil, nil, nil, nil
-    L.remote, L.viaRelay, L.hello, L.pendingRoll, L.fast = nil, nil, nil, nil, nil
+    L.remote, L.viaRelay, L.hello, L.pendingRoll, L.fast, L.guest, L.terms = nil, nil, nil, nil, nil, nil, nil
 end
 
 function Party.Make(kind, label, cb)
@@ -103,7 +109,7 @@ function Party.Make(kind, label, cb)
             FDJ.Print(("Couldn't send the %s invite to %s."):format(label, name))
         end
         -- Old clients ignore the extra field and can still join normally.
-        if not FDJ.Comm.Send(kind .. "G", "O~" .. sid .. "~" .. ticket.id, "WHISPER", name, false, ticket) then
+        if not FDJ.Comm.Send(kind .. "G", "O~" .. sid .. "~" .. ticket.id .. (self.offerMode and "~" .. self.offerMode or ""), "WHISPER", name, false, ticket) then
             ticket.failed()
         end
         if self.invited[k] ~= ticket then return false end
@@ -145,12 +151,15 @@ function Party.Make(kind, label, cb)
     end
 
     -- alone is fine too when the game invites by name
-    function L:Host(alone)
+    function L:Host(alone, mode)
+        self.offerMode = mode
         if not FDJ.GroupChannel() and not alone then return false end
         self.sid, self.host, self.players, self.started, self.invited = newSid(), Games.Wire(me()), { Games.Wire(me()) }, false, nil
-        self.remote, self.viaRelay, self.hostNear = {}, nil, nil
+        self.remote, self.viaRelay, self.hostNear, self.guest, self.terms = {}, nil, nil, {}, mode
         self.hello, self.fast, self.pendingRoll = {}, nil, nil
-        if FDJ.GroupChannel() then self:Send("O") end
+        if FDJ.GroupChannel() then
+            if self.offerMode then self:Send("O", self.offerMode) else self:Send("O") end
+        end
         changed()
         return true
     end
@@ -192,9 +201,10 @@ end
 local OFFER_TIME = 120
 local offer
 
-local function join(L, sid, host, viaRelay)
+local function join(L, sid, host, viaRelay, terms)
     if L.sid then L:Leave() end
     L:Join(sid, host, viaRelay)
+    L.terms = terms
     if L.cb.onJoined then pcall(L.cb.onJoined, L) end
 end
 
@@ -205,22 +215,29 @@ local function fresh(o) return o and o == offer and GetTime() - o.t < OFFER_TIME
 local function showToast()
     local o = offer
     if not fresh(o) or o.toast then return end
+    if o.L.cb.hush and o.L.cb.hush(o) then return end
     if Games.Fighting() then Games.AfterCombat(showToast) return end
     local L = o.L
-    o.toast = Kit.Toast(o.who .. (o.asked and " invited you to |cffffd100" or " started a game of |cffffd100") .. L.label .. "|r. Join in?", {
-        { "Join", function() if fresh(o) then offer = nil join(L, o.sid, o.host, o.asked) end end },
+    o.toast = Kit.Toast(o.who .. (o.asked and " invited you to |cffffd100" or " started a game of |cffffd100") .. o.label .. "|r. Join in?", {
+        { "Join", function() if fresh(o) then offer = nil join(L, o.sid, o.host, o.asked, o.terms) end end },
     }, 25)
 end
 
-local function announce(L, sid, host, asked)
+local function announce(L, sid, host, asked, mode)
+    local label = L.label
+    if L.cb.offerLabel then
+        label = L.cb.offerLabel(mode)
+        if not label then return end
+    end
     local name = "|cff" .. Games.ClassHex(Games.Name(host)) .. (Games.Name(host) or "?") .. "|r"
     if offer and offer.toast and offer.toast.Dismiss then offer.toast.Dismiss() end
-    offer = { L = L, sid = sid, host = host, who = name, t = GetTime(), asked = asked }
+    offer = { L = L, sid = sid, host = host, who = name, t = GetTime(), asked = asked, label = label, terms = mode }
+    if L.cb.onOffer then L.cb.onOffer(L, offer) end
     -- the chat line always goes out, so nobody misses an invite (a toast can be hidden or come during a fight)
     if asked then
-        FDJ.Print(("%s invited you to %s. Type |cffffd100/fc join|r to play."):format(name, "|cffffd100" .. L.label .. "|r"))
-    else
-        FDJ.Print(("%s opened a %s lobby. Type |cffffd100/fc join|r to play."):format(name, "|cffffd100" .. L.label .. "|r"))
+        FDJ.Print(("%s invited you to %s. Type |cffffd100/fc join|r to play."):format(name, "|cffffd100" .. label .. "|r"))
+    elseif not L.cb.offerLabel then
+        FDJ.Print(("%s opened a %s lobby. Type |cffffd100/fc join|r to play."):format(name, "|cffffd100" .. label .. "|r"))
     end
     showToast()
 end
@@ -229,6 +246,7 @@ local function dropOffer(L, sid)
     if offer and offer.L == L and offer.sid == sid then
         if offer.toast and offer.toast.Dismiss then offer.toast.Dismiss() end
         offer = nil
+        if L.cb.onOffer then L.cb.onOffer(L) end
     end
 end
 
@@ -241,8 +259,11 @@ function Party.JoinLatest()
     local o = offer
     offer = nil
     if o.toast and o.toast.Dismiss then o.toast.Dismiss() end
-    join(o.L, o.sid, o.host, o.asked)
+    join(o.L, o.sid, o.host, o.asked, o.terms)
     return true
+end
+function Party.Offer(kind)
+    if fresh(offer) and offer.L.kind == kind then return offer end
 end
 
 FDJ:On("FDJ_COMM", function(kind, payload, who, channel, bulk)
@@ -256,6 +277,11 @@ FDJ:On("FDJ_COMM", function(kind, payload, who, channel, bulk)
     -- an invite by name, or a message from a game you're in
     if relay then
         if sub == "O" then
+            local mode
+            if L.cb.offerLabel then
+                local id, terms = rest:match("^(%d+)~(%w+)$")
+                if id then rest, mode = id, terms end
+            end
             local request = rest:match("^%d+$")
             if request and #request > 5 then return end
             local host = Games.Wire(who)
@@ -264,7 +290,7 @@ FDJ:On("FDJ_COMM", function(kind, payload, who, channel, bulk)
             local same = fresh(offer) and offer.L == L and offer.sid == sid and key(offer.host) == key(host)
             if not busy and not (L.sid == sid and key(L.host) == key(host)) then
                 -- Keep the group route if this player already has the group invitation.
-                if not same or GetTime() - offer.t >= 10 then announce(L, sid, host, true) end
+                if not same or GetTime() - offer.t >= 10 then announce(L, sid, host, true, mode) end
             end
             if request then
                 FDJ.Comm.Send(kind, "K~" .. sid .. "~" .. request .. (busy and "~busy" or "~ok"), "WHISPER", host)
@@ -295,7 +321,7 @@ FDJ:On("FDJ_COMM", function(kind, payload, who, channel, bulk)
     if not relay and not GROUP[channel] then return end
     if sub == "O" then
         if L.sid and L.started then return end -- busy in a game already
-        announce(L, sid, Games.Wire(who))
+        announce(L, sid, Games.Wire(who), false, rest)
         return
     end
     -- a lobby we were offered closed or started without us
@@ -307,8 +333,20 @@ FDJ:On("FDJ_COMM", function(kind, payload, who, channel, bulk)
         if L.cb.onLobby then pcall(L.cb.onLobby, L) end
     elseif sub == "J" and L:IsHost() then
         local k = key(who)
-        if not k or L:Has(who) then return end
-        if L.started or #L.players >= 10 then
+        if not k then return end
+        local plain = k:gsub("%s", "")
+        for g in pairs(not L.started and L.guest or {}) do
+            if g:gsub("%s", "") == plain then
+                for i, p in ipairs(L.players) do if key(p) == g then L.players[i] = Games.Wire(who) end end
+                L.guest[g] = nil
+                if relay then L.remote[k] = true end
+                L:RefreshRoster()
+                if L.cb.onLobby then pcall(L.cb.onLobby, L) end
+                return
+            end
+        end
+        if L:Has(who) then return end
+        if L.started or #L.players >= (L.cb.max or 10) then
             if L.cb.hello and rest == tostring(L.cb.hello) then
                 FDJ.Comm.Send(L.kind .. "G", "F~" .. sid .. (L.started and "~busy" or "~full"), "WHISPER", who, true)
             end

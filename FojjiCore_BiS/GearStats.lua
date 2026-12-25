@@ -60,6 +60,10 @@ local STAT_FIELDS = {
     { "BLOCK_VALUE", "BLOCKVAL" }, { "RANGED_ATTACK_POWER", "RAP" }, { "FERAL_ATTACK_POWER", "FAP" }, { "ATTACK_POWER", "AP" },
     { "STRENGTH", "STR" }, { "AGILITY", "AGI" }, { "STAMINA", "STA" }, { "INTELLECT", "INT" }, { "SPIRIT", "SPI" },
     { "HEALTH", false }, { "SPELL_HEALING", "HEAL" }, { "HEAL", "HEAL" }, { "SPELL_DAMAGE", "SP" }, { "SPELL_POWER", "SP" },
+    -- Level 60 rating fallback when a tooltip has no readable percentage. A tooltip overrides it below.
+    { "CRIT_RATING", "CRIT", 14 }, { "HIT_RATING", "HIT", 10 }, { "HASTE_RATING", "HASTE", 10 },
+    { "DODGE_RATING", "DODGE", 12 }, { "PARRY_RATING", "PARRY", 15 }, { "BLOCK_RATING", "BLOCK", 5 },
+    { "SPELL_PENETRATION", "SPELLPEN" }, { "SPELL_PIERCING", "SPELLPEN" },
     { "CRIT", false }, { "HIT", false }, { "HASTE", false }, { "DEFENSE", "DEF" }, { "DODGE", false },
     { "PARRY", false }, { "BLOCK", false }, { "MANA_REGENERATION", "MP5" }, { "POWER_REGEN0", "MP5" },
     { "ARMOR_PENETRATION", "ARP" }, { "EXPERTISE_RATING", "EXPERTISE", 10 },
@@ -77,7 +81,7 @@ local EQUIP = {
     { "ignore (%d+) of your opponent's armor", "ARP" },
     { "armor penetration by (%d+)$", "ARP" },
     { "armor penetration by (%d+)%.$", "ARP" },
-    { "attack speed by ([%d%.]+)%%", "HASTE" },
+    { "attack speed by ([%d%.]+)%%", "ATKSPEED" },
     { "damage and healing done by magical spells and effects by up to (%d+)", "SP" },
     { "healing done by spells and effects by up to (%d+)", "HEAL" },
     { "attack power by (%d+) in cat", "FAP" },
@@ -87,6 +91,8 @@ local EQUIP = {
     { "attack power by (%d+)", "AP" },
     { "(%d+) mana per 5 sec", "MP5" },
     { "magical resistances of your spell targets by (%d+)", "SPELLPEN" },
+    { "spell piercing by (%d+)", "SPELLPEN" },
+    { "spell penetration by (%d+)", "SPELLPEN" },
     { "defense %+(%d+)", "DEF" },
     { "defense skill by (%d+)", "DEF" },
     { "dodge an attack by ([%d%.]+)%%", "DODGE" },
@@ -129,6 +135,7 @@ function Measure.Item(itemID)
     for key, value in pairs(ok and type(raw) == "table" and raw or {}) do
         -- spell damage for one school is its own stat, not general spell damage
         local school
+        if FDJ.Secret(value) then value, ok = nil, false end
         if type(value) == "number" and key:find("SPELL", 1, true) and not key:find("RESIST", 1, true) then
             for word, id in pairs(SCHOOLS) do if key:find(word:upper(), 1, true) then school = id break end end
         end
@@ -146,7 +153,7 @@ function Measure.Item(itemID)
     local fromGame = {}
     for k in pairs(stats) do fromGame[k] = true end
     local lines = equipLines(itemID)
-    local schoolLine, generalLine, vsLine, generalSP, vsAP = false, false, false, 0, 0
+    local schoolLine, vsSpell, generalSP, vsAP = false, false, 0, 0
     for _, text in ipairs(lines) do
         local lower, matched = text:lower(), false
         local word, n = lower:match("damage done by (%a+) spells and effects by up to (%d+)")
@@ -169,19 +176,22 @@ function Measure.Item(itemID)
                 if kind ~= "undead" and kind ~= "dragonkin" then kind = kind:gsub("s$", "") end
                 local id = stat .. kind:upper()
                 stats[id] = (stats[id] or 0) + (tonumber(num) or 0)
-                matched, vsLine = true, true
-                if stat == "AP_VS_" then vsAP = vsAP + (tonumber(num) or 0) end
+                matched = true
+                if stat == "AP_VS_" then vsAP = vsAP + (tonumber(num) or 0) else vsSpell = true end
             end
         end
         if not matched and lower:find("damage and healing done by magical spells", 1, true) then
-            generalLine = true
             generalSP = generalSP + (tonumber(lower:match("up to (%d+)")) or 0)
         end
-        for _, rule in ipairs(matched and {} or EQUIP) do
+        for _, rule in ipairs(EQUIP) do
+            if matched then break end
             local n = lower:match(rule[1])
             if n then
                 matched = true
                 local id, v = rule[2], tonumber(n) or 0
+                if id == "ATKSPEED" and fromGame.HASTE then
+                    stats.HASTE, fromGame.HASTE = nil, nil
+                end
                 if Measure.BY_ID[id].pct then
                     if fromGame[id] then
                         stats[id] = 0
@@ -200,7 +210,7 @@ function Measure.Item(itemID)
     -- on the item, that number isn't general spell damage
     -- the game also adds one school's spell damage, or a bonus against one kind of enemy, into its
     -- spell damage number: then the general "damage and healing" lines are the real figure
-    if (schoolLine or vsLine) and fromGame.SP then stats.SP = generalSP > 0 and generalSP or nil end
+    if (schoolLine or vsSpell) and fromGame.SP then stats.SP = generalSP > 0 and generalSP or nil end
     if vsAP > 0 and fromGame.AP and (stats.AP or 0) >= vsAP then
         stats.AP = stats.AP - vsAP
         if stats.AP <= 0 then stats.AP = nil end
@@ -210,7 +220,7 @@ function Measure.Item(itemID)
     -- only keep it once the game has the whole item (its "Equip:" lines can arrive a moment later,
     -- and an item read too early would miss its spell damage and the like for good)
     local whole = #lines > 0 or not (C_Item.IsItemDataCachedByID) or C_Item.IsItemDataCachedByID(itemID)
-    if whole then cache[itemID] = hit end
+    if whole and ok then cache[itemID] = hit end
     return hit
 end
 
@@ -241,19 +251,19 @@ function Measure.Role(class, spec)
         or ((class == "WARRIOR" or class == "PALADIN") and "melee") or "caster"
 end
 
--- WoWSims Forever 1.0.69. Rating weights here are per percentage point.
+-- WoWSims Forever 1.0.129. Rating weights are per percentage point.
 -- Specs without an EP preset retain the class or role defaults.
 local SPEC = {
     WARRIOR = {
-        -- "Pre-BiS - Fury" (dual wield, the sim's default)
-        fury = { STR = 2.2, AGI = 1.7, AP = 1, HIT = 16.9, CRIT = 31.64, HASTE = 17.6, DPS = 12.59, DPS_OFF = 2.66, ARP = 0.39,
-            EXPERTISE = 23.5 },
-        -- "Pre-BiS - Arms"; hit is its value below the 8% cap
-        arms = { STR = 2.2, AGI = 1.76, AP = 1, HIT = 50.3, CRIT = 32.48, HASTE = 12.9, DPS = 16.71, DPS_OFF = 0, ARP = 0.46,
-            EXPERTISE = 15.7 },
-        -- "Pre-BiS - Balanced" (the sim's default); block chance measures as nothing
-        protection = { STA = 1.15, STR = 0.63, AGI = 0.58, AP = 0.27, HIT = 0.4, CRIT = 6.02, HASTE = 2.6, DEF = 0.41,
-            BLOCKVAL = 0.8, DODGE = 1.32, PARRY = 1.95, ARMOR = 0.07, DPS = 1.38, EXPERTISE = 20.6, ARP = 0.11 },
+        -- BiS, dual wield.
+        fury = { STR = 2.2, AGI = 1.69, AP = 1, HIT = 21.4, CRIT = 30.94, HASTE = 20.1, DPS = 10.42, DPS_OFF = 4.13, ARP = 0.45,
+            EXPERTISE = 22.9 },
+        -- BiS Arms is over the cap. Use its pre-raid hit value below the cap and apply the cap once.
+        arms = { STR = 2.2, AGI = 1.85, AP = 1, HIT = 50.3, CRIT = 33.32, HASTE = 13.6, DPS = 17.27, DPS_OFF = 0, ARP = 0.5,
+            EXPERTISE = 16.4 },
+        -- BiS, balanced.
+        protection = { STA = 1.15, STR = 0.63, AGI = 0.66, AP = 0.27, HIT = 6.8, CRIT = 6.86, HASTE = 2.8, DEF = 0.5,
+            BLOCKVAL = 0.95, DODGE = 2.4, PARRY = 3.3, ARMOR = 0.08, DPS = 1.32, EXPERTISE = 7.9, ARP = 0.12 },
     },
     ROGUE = {
         -- "Assassination", "Combat Sinister" (the sim's default) and "Subtlety"
@@ -266,14 +276,15 @@ local SPEC = {
     },
     HUNTER = {
         -- attack power on gear is ranged attack power too, so its value here is the sim's two added up
-        -- "Turret" (the sim's Beast Mastery and Marksmanship builds shoot from range)
+        -- Fold average hit into DPS at each measured preset's weapon speed, as in the sim's export.
+        -- Turret uses Bloodseeker (3.3). Weave uses Deep Jungle Rifle (3.1) and Arcanite Reaper (3.8).
         beastmastery = { AGI = 1, INT = 0.81, AP = 0.34, RAP = 0.34, HIT = 13.2, CRIT = 12.18, HASTE = 7.1, MP5 = 0.66,
-            DPS = 3.29, SPI = 0.21, ARP = 0.12 },
+            DPS = 3.323, SPI = 0.21, ARP = 0.12 },
         marksmanship = { AGI = 1, INT = 0.81, AP = 0.34, RAP = 0.34, HIT = 13.2, CRIT = 12.18, HASTE = 7.1, MP5 = 0.66,
-            DPS = 3.29, SPI = 0.21, ARP = 0.12 },
+            DPS = 3.323, SPI = 0.21, ARP = 0.12 },
         -- "Weave" (the sim's default, and its first Survival build): DPS is the ranged weapon
         survival = { AGI = 1, STR = 0.22, INT = 0.44, AP = 0.39, RAP = 0.19, HIT = 14.3, CRIT = 11.62, HASTE = 5.2, MP5 = 0.1,
-            DPS = 1.63, DPS_MELEE = 2.93, SPI = 0.03, ARP = 0.14, EXPERTISE = 6.4 },
+            DPS = 1.86, DPS_MELEE = 2.318, SPI = 0.03, ARP = 0.14, EXPERTISE = 6.4 },
     },
     SHAMAN = {
         -- "Pre-BiS"; hit is its value below the 8% cap
@@ -426,7 +437,7 @@ end
 -- "Hit cap first": below the cap, 1% hit is worth twice the best other rating stat (crit, haste,
 -- dodge...), so hit wins over everything until you reach it. WoWSims Forever has no raid buffs or
 -- debuffs that give hit, so only gear and talents count toward it.
-local RATING_STATS = { "HIT", "CRIT", "HASTE", "DODGE", "PARRY", "EXPERTISE" }
+local RATING_STATS = { "CRIT", "HASTE", "DODGE", "PARRY", "EXPERTISE" }
 local function withHitCap(w, class)
     if class ~= myClass() then return w end
     local caster = (w.SP or w.HEAL) and not w.AP
@@ -439,7 +450,7 @@ local function withHitCap(w, class)
         if first then
             local best = 0
             for _, k in ipairs(RATING_STATS) do best = math.max(best, copy[k] or 0) end
-            copy.HIT = best * 2
+            copy.HIT = math.max(copy.HIT, best * 2)
         end
         if room < 2 then copy.HIT = copy.HIT * math.max(0, room) / 2 end
     end
@@ -486,7 +497,9 @@ function Measure.SetStatValue(id, value, class, spec)
         w = Measure.Defaults(class, spec)
         saved()[key] = w
     end
-    w[id] = (value and value ~= 0) and value or nil
+    -- Zero can override a derived weight, e.g. Fire damage inherited from Spell Damage.
+    local derived = id == "ATKSPEED" or id == "DPS_OFF" or id:find("^SP_")
+    w[id] = (value and (value ~= 0 or derived)) and value or nil
     FDJ:Emit("FDJ_GEAR_WEIGHTS")
 end
 
@@ -509,6 +522,9 @@ local WEIGHT_KEYS = {
     fireresist = "FIRE", natureresist = "NATURE", frostresist = "FROST", shadowresist = "SHADOW", arcaneresist = "ARCANE",
 }
 WEIGHT_KEYS.offhanddps = "DPS_OFF"
+WEIGHT_KEYS.expertiserating = "EXPERTISE"
+WEIGHT_KEYS.armorpenetration = "ARP"
+WEIGHT_KEYS.feralap = "FAP"
 WEIGHT_KEYS.spellpenetration = "SPELLPEN"
 WEIGHT_KEYS.spellpiercing = "SPELLPEN"
 for _, s in ipairs(Measure.LIST) do
@@ -520,20 +536,33 @@ end
 
 local WEIGHT_OUT = {
     STR = "Strength", AGI = "Agility", STA = "Stamina", INT = "Intellect", SPI = "Spirit", AP = "Ap", RAP = "Rap",
-    SP = "SpellDamage", HEAL = "Healing", DPS = "Dps", HIT = "Hit", CRIT = "Crit", HASTE = "Haste", MP5 = "Mp5",
+    SP = "SpellDamage", HEAL = "Healing", DPS = "MeleeDps", HIT = "HitRating", CRIT = "CritRating", HASTE = "HasteRating", MP5 = "Mp5",
     SPELLHIT = "SpellHit", SPELLCRIT = "SpellCrit", FAP = "FeralAp", DPS_OFF = "OffHandDps", SPELLPEN = "SpellPenetration",
-    ARMOR = "Armor", DEF = "Defense", DODGE = "Dodge", PARRY = "Parry", BLOCK = "Block", BLOCKVAL = "BlockValue",
+    SP_ARCANE = "ArcaneSpellDamage", SP_FIRE = "FireSpellDamage", SP_FROST = "FrostSpellDamage",
+    SP_HOLY = "HolySpellDamage", SP_NATURE = "NatureSpellDamage", SP_SHADOW = "ShadowSpellDamage",
+    ARP = "ArmorPenetration", EXPERTISE = "ExpertiseRating",
+    ARMOR = "Armor", DEF = "DefenseRating", DODGE = "DodgeRating", PARRY = "ParryRating", BLOCK = "BlockRating", BLOCKVAL = "BlockValue",
     FIRE = "FireResist", NATURE = "NatureResist", FROST = "FrostResist", SHADOW = "ShadowResist", ARCANE = "ArcaneResist",
 }
 
 function Measure.FromText(text, class, spec)
     text = text or ""
-    local body = text:match("%((.-)%)") or text
-    local got, n = {}, 0
+    class = class or myClass()
+    local body = text:match("%b()")
+    body = body and body:sub(2, -2) or text
+    local pawn = body:lower():find("^%s*pawn%s*:")
+    local got, n, melee = {}, 0, nil
     for key, value in body:gmatch("([%a][%w%s_]-)%s*[=:]%s*\"?(%-?[%d%.]+)\"?") do
-        local id = WEIGHT_KEYS[key:lower():gsub("[^%a]", "")]
+        local k = key:lower():gsub("[^%a]", "")
+        local id = WEIGHT_KEYS[k]
         local v = tonumber(value)
-        if id and v then
+        if k == "meleedps" then
+            melee = v and math.abs(v) < math.huge and v or nil
+            if class == "HUNTER" then id = "DPS_MELEE" end
+        elseif k == "rangeddps" and class ~= "HUNTER" then
+            id = nil
+        end
+        if id and v and math.abs(v) < math.huge then
             got[id] = v
             n = n + 1
         end
@@ -542,7 +571,12 @@ function Measure.FromText(text, class, spec)
         FDJ.Print(L.BIS_WEIGHTS_BAD)
         return false
     end
-    saved()[(class or myClass()) .. ":" .. tostring(spec or Gear.SpecOf())] = got
+    -- Pawn adds OffHandDps to MeleeDps. Older FojjiCore strings use Dps and an absolute off-hand value.
+    if pawn and melee then
+        if got.DPS_OFF then got.DPS_OFF = got.DPS_OFF + melee
+        elseif body:find("WoWSims", 1, true) then got.DPS_OFF = 0 end
+    end
+    saved()[class .. ":" .. tostring(spec or Gear.SpecOf())] = got
     FDJ:Emit("FDJ_GEAR_WEIGHTS")
     FDJ.Print(L.BIS_WEIGHTS_IMPORTED:format(n))
     return true
@@ -554,7 +588,15 @@ function Measure.ToText(class, spec)
     local w = Measure.RawStatValues(class, spec)
     local parts = {}
     for _, s in ipairs(Measure.LIST) do
-        if w[s.id] then parts[#parts + 1] = ("%s=%s"):format(WEIGHT_OUT[s.id] or s.id, tostring(w[s.id])) end
+        local key, value = WEIGHT_OUT[s.id] or s.id, w[s.id]
+        if value then
+            if class == "HUNTER" and s.id == "DPS" then key = "RangedDps"
+            elseif class == "HUNTER" and s.id == "DPS_MELEE" then key = "MeleeDps"
+            elseif s.id == "DPS_OFF" then
+                value = value - (w[class == "HUNTER" and "DPS_MELEE" or "DPS"] or 0)
+            end
+            parts[#parts + 1] = ("%s=%s"):format(key, tostring(value))
+        end
     end
     local c = class:sub(1, 1) .. class:sub(2):lower()
     local specName = spec
@@ -572,7 +614,7 @@ local MELEE_LOC = { INVTYPE_WEAPON = true, INVTYPE_2HWEAPON = true, INVTYPE_WEAP
 local RANGED_LOC = { INVTYPE_RANGED = true, INVTYPE_RANGEDRIGHT = true, INVTYPE_THROWN = true }
 function Measure.DpsStat(slot, class)
     if class == "HUNTER" then
-        return slot == 18 and "DPS" or (slot == 16 and "DPS_MELEE") or nil
+        return slot == 18 and "DPS" or (slot == 16 and "DPS_MELEE") or (slot == 17 and "DPS_OFF") or nil
     end
     return slot == 16 and "DPS" or (slot == 17 and "DPS_OFF") or nil
 end

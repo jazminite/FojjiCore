@@ -1135,11 +1135,14 @@ local function getOpener()
     b:Hide()
     function b:Detach()
         if InCombatLockdown() or not (self.visual or self:IsShown()) then return end
+        local v = self.visual
         self.dragging = nil
         self.visual = nil
         self:Hide()
         self:ClearAllPoints()
         self:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", -200, -200)
+        local leave = v and v.openerScripts and v.openerScripts.OnLeave
+        if leave then leave(v) end
     end
     local function call(v, script, ...)
         local fn = v and v.openerScripts and v.openerScripts[script]
@@ -1148,9 +1151,8 @@ local function getOpener()
     b:SetScript("OnEnter", function(self) call(self.visual, "OnEnter") end)
     b:SetScript("OnLeave", function(self)
         if self.dragging then return end
-        local v = self.visual
         self:Detach()
-        call(v, "OnLeave")
+        call(self.visual, "OnLeave")
     end)
     b:HookScript("OnClick", function(self, button, down)
         if down then return end
@@ -2868,7 +2870,8 @@ local function buildCard(spec)
         GameTooltip:AddLine(spec.hint, C.muted[1], C.muted[2], C.muted[3], true)
         GameTooltip:Show()
     end)
-    f:SetScript("OnLeave", Kit.HideTip)
+    f:SetScript("OnLeave", Addon.UIKit.DropTip)
+    f:HookScript("OnHide", Addon.UIKit.DropTip)
     if spec.secure then SpellRanks.SecureOpen(f, spec.secure) end
     f.pop = b:CreateAnimationGroup()
     local fade = f.pop:CreateAnimation("Alpha")

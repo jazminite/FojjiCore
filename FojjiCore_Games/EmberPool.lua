@@ -20,6 +20,49 @@ local function record()
     return ("%d won     %d lost"):format(t.won or 0,t.lost or 0)
 end
 local function shown() return ui and ui:IsVisible() end
+-- The sim decides the winner before the last shot plays. Reveal sharing only
+-- when the actual result is on screen. A disconnect isn't a completed rack.
+local function shareable()
+    return game and game.winner and game.counted and not playing and shown()
+        and ui.results:IsShown() and IsInGuild and IsInGuild()
+end
+local function canShare()
+    return shareable() and not game.posted or false
+end
+local function syncShare()
+    local show=shareable() or false
+    ui.results:SetHeight(show and 253 or 215)
+    ui.share:SetShown(show)
+    if show then
+        ui.share:SetLabel(game.posted and "Shared" or "Share to guild")
+        ui.share:SetEnabled(not game.posted)
+    end
+    ui.tools:Sync()
+end
+local function shareResult()
+    if not canShare() then return false end
+    local g=game
+    local name=Base.PlayerName()
+    if Base.Secret(name) or type(name)~="string" or name=="" or Base.Secret(rival) or type(rival)~="string" or rival=="" then
+        Base.Print("Ember Pool couldn't read the player names.")
+        return false
+    end
+    local self=Base.Short(name)
+    local foe=versus and Base.Short(rival) or (rival.." (CPU)")
+    local winner,loser=self,foe
+    if g.winner~=mine then winner,loser=foe,self end
+    local reason=g.reason
+    if reason=="You conceded" or reason=="Opponent conceded" then reason="Concession" end
+    local line=("Ember Pool · %s beat %s · Balls cleared %d–%d · %s · %d %s"):format(
+        winner,loser,4-P.Left(g,g.winner),4-P.Left(g,3-g.winner),reason,g.shots,g.shots==1 and "shot" or "shots")
+    if #line>255 or line:find("[|%c]") or not Base.Say(line,"GUILD") then
+        Base.Print("Ember Pool couldn't post to guild chat.")
+        return false
+    end
+    g.posted=true
+    syncShare()
+    return true
+end
 local function ready() return game and not playing and not game.winner and game.turn==mine end
 local function active()
     return playing or (game and not game.winner and game.turn~=mine and not versus) or (ready() and (overTable or charging))
@@ -178,6 +221,7 @@ local function animate(replay)
     ui.sunk=0
     resetAim()
     ui.results:Hide()
+    ui.tools:Sync()
     title(replay and "Replay" or "In play")
     ui.context:SetText(("Shot %d"):format(game.shots))
     ui.hint:SetTextColor(unpack(Dim))
@@ -367,7 +411,7 @@ refresh=function()
     ui.results:SetShown(game and game.winner~=nil or false)
     ui.board:EnableMouse(ready() and true or false)
     if not ready() then overTable=nil end
-    ui.tools:Sync()
+    syncShare()
     local g=game or ui.rack
     still(g);roster(g)
     ui.hint:SetTextColor(unpack(Dim))
@@ -582,7 +626,8 @@ build=function()
         "The faint white arrow shows the cue ball after contact.",
         "Hit your colour first. Pot one and you shoot again. A scratch ends your turn.",
         "Sink the crown early or scratch on it and you lose."
-    },endGame={manualSync=true,active=function()return game~=nil and not game.winner end,finish=lobby,
+    },share={can=canShare,run=shareResult,tip="Share result to guild"},
+    endGame={manualSync=true,active=function()return game~=nil and not game.winner end,finish=lobby,
         ask=function()return versus and "Concede this rack?" or "Leave this rack?" end}})
     f.rack=P.Rack()
     f.sides={}
@@ -674,6 +719,8 @@ build=function()
     f.people=Games.PeopleRow(m,function(n)f.opponent:SetText(n or "")end,function()return duel:Recent()end,77)
     f.people:SetPoint("TOPLEFT",21,-221)
     local r=panel(b,370,215)
+    r:ClearAllPoints()
+    r:SetPoint("CENTER",b,"CENTER")
     f.results=r
     local crown=orb(r,3,44)
     crown:SetPoint("TOP",0,-14)
@@ -687,6 +734,10 @@ build=function()
         elseif duel.invite then duel:Cancel()
         else duel:Rematch() end
     end,"primary")
+    f.share=Kit.Button(r,"Share to guild",334,30,shareResult,nil,"fc:icon-export")
+    f.share:RegisterForClicks("LeftButtonUp")
+    f.share:SetPoint("TOPLEFT",18,-201)
+    Base:On("PLAYER_GUILD_UPDATE",function() if shown() and game and game.winner then syncShare() end end)
     loop=Games.Loop(f,tick)
     f:HookScript("OnShow",refresh)
     f:HookScript("OnHide",function()

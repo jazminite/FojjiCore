@@ -3,7 +3,7 @@
 ## Title: |cff66b3ffFojji|r|cffff4444Core|r: Professions
 ## Notes: Profession guide, levelling routes, trainers, auction prices and crafting profit.
 ## Author: Fojji
-## Version: 4.1.30
+## Version: 4.1.33
 ## X-Curse-Project-ID: 899951
 ## Dependencies: FojjiCore
 ## Group: FojjiCore

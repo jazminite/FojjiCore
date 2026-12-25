@@ -185,17 +185,20 @@ local function refreshRoster()
     end
     if not (not opt("levPartyOnly") and IsInGuild()) then
         xp.roster = {}
+        xp.onlineSum, xp.onlineCount = 0, 0
         return
     end
     if not xp.snapGuild then return end
     xp.snapGuild = nil
     local cap = GetMaxPlayerLevel and GetMaxPlayerLevel() or 60
     local roster, hidden, online60, total = {}, false, 0, GetNumGuildMembers() or 0
+    local sum, count = 0, 0
     for i = 1, total do
         local name, _, _, level, _, _, _, _, online, _, class = GetGuildRosterInfo(i)
         if not (readable(online) and readable(level) and readable(name)) then
             hidden = true
         elseif online and type(level) == "number" then
+            sum, count = sum + level, count + 1
             if level >= cap then
                 online60 = online60 + 1
             else
@@ -210,6 +213,7 @@ local function refreshRoster()
     end
     -- in a dungeon the game can hide the roster: keep the list from before rather than emptying it
     if hidden and not next(roster) and next(xp.roster or {}) then return end
+    if count > 0 or not hidden then xp.onlineSum, xp.onlineCount = sum, count end
     -- guildmates heard from over addon messages stay listed too
     for k, m in pairs(xp.roster or {}) do
         if m.heard and not roster[k] then roster[k] = m end
@@ -887,9 +891,13 @@ local function paintXP(body, x, y, W)
         local color = spec[2]
         local list, total = sectionEntries(section)
         local sum, n = 0, 0
-        for _, m in ipairs(list) do
-            local d = xp.members[m.key]
-            if d and d.level then sum, n = sum + d.level, n + 1 end
+        if section == "guild" then
+            sum, n = xp.onlineSum or 0, xp.onlineCount or 0
+        else
+            for _, m in ipairs(list) do
+                local d = xp.members[m.key]
+                if d and d.level then sum, n = sum + d.level, n + 1 end
+            end
         end
         local isOpen = open[section] ~= false
         local box = boxes:Get()
@@ -2038,7 +2046,7 @@ local function campGroupEvents(on)
 end
 local guildListening
 function Lev.GuildEvents()
-    local want = not capped() and showing("XP") and not opt("levPartyOnly") and IsInGuild() and win().levOpen.guild ~= false and true or false
+    local want = not capped() and showing("XP") and not opt("levPartyOnly") and IsInGuild() and true or false
     if want == guildListening then return end
     guildListening = want
     if want then
@@ -2127,7 +2135,12 @@ events:SetScript("OnEvent", function(_, event, ...)
             Lev.Refresh()
         end)
     elseif event == "GUILD_ROSTER_UPDATE" then
-        FDJ.Debounce("lev-guild", 5, function()
+        if (...) == true then xp.askRoster = true end
+        FDJ.Debounce("lev-guild", win().levOpen.guild ~= false and 5 or 20, function()
+            if xp.askRoster and not InCombatLockdown() and not IsInInstance() and GetTime() - (xp.askedRoster or -60) >= 30 then
+                xp.askRoster, xp.askedRoster = nil, GetTime()
+                if C_GuildInfo and C_GuildInfo.GuildRoster then C_GuildInfo.GuildRoster() elseif GuildRoster then GuildRoster() end
+            end
             xp.dirty, xp.snapGuild = true, true
             -- the roster rescan waits out combat; Refresh slows itself down while fighting
             if showing("XP") and not InCombatLockdown() then Lev.Refresh() end

@@ -21,7 +21,7 @@ end
 local function result()
     return ("Icebound #%d  ·  %d moves (Perfect %d)  ·  %d hints"):format(Games.IceNumber(s.day),s.totals.moves,s.totals.par,s.totals.hints)
 end
-local submit, refresh, ranks, post = Games.DailyRanks("ICE","icebound",function() return ui end,function() return s end,result,Games.IceNumber,BANK)
+local submit, refresh, ranks, post, share = Games.DailyRanks("ICE","icebound",function() return ui end,function() return s end,result,Games.IceNumber,BANK)
 local function fresh(day,practice)
     return {day=day,bank=BANK,practice=practice,stage=1,completed=0,perfect=0,totals={moves=0,hints=0,par=0}}
 end
@@ -843,6 +843,7 @@ paint=function()
     p.next:SetShown(won)
     p.next:SetEnabled((visible or done) and (not done or s.practice or (IsInGuild and IsInGuild())) or false)
     p.next:SetLabel(done and (s.practice and "New practice set" or "Share to guild") or "Next stage")
+    share.sync()
     p.switch:SetLabel(s.practice and "Back to daily" or "Practice")
     local d=store()
     p.streak:SetText("Streak   "..((d.last or -2)>=Games.Today()-1 and d.streak or 0))
@@ -872,7 +873,7 @@ local function build()
     ui=Kit.Window("FojjiCoreIcebound","Icebound",832,550)
     Games.Window(ui,"icebound")
     sound.frame=ui
-    Games.HeaderTools(ui,{sound=sound,help={
+    Games.HeaderTools(ui,{sound=sound,share=share,help={
         "Use the arrow keys or click a square in the same row or column.",
         "Catch three fish, then stop at the lighthouse.",
         "In Lantern Sound, stop on each lantern to light it.",
@@ -992,6 +993,7 @@ local function build()
     p.undo.tip,p.undo.tipBody="Go back one slide","Right-click the ice or press Backspace. Your move count stays the same."
     p.hint.tip,p.hint.tipBody="Show the next move","A hint rules out a perfect score for this stage."
     p.next=button(25,340,260,"Next stage",function() action("next") end,"primary")
+    p.next:RegisterForClicks("LeftButtonUp")
     p.ranks=button(25,381,260,"Guild leaderboard",function()
         if not motion and current() then
             local on=not (ui.guild and ui.guild:IsShown())

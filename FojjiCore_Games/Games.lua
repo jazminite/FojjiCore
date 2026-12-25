@@ -93,7 +93,7 @@ function Games.Fuller(a, b)
 end
 local keyCache, keyCount = {}, 0
 function Games.Key(n)
-    if type(n) ~= "string" then return nil end
+    if type(n) ~= "string" or FDJ.Secret(n) then return nil end
     local k = keyCache[n]
     if k then return k end
     if FDJ.CrossRealm then
@@ -206,7 +206,7 @@ local function known()
 end
 function Games.LearnClass(name, class)
     local k = keyOf(name)
-    if k and type(class) == "string" and class ~= "" then known()[k] = class end
+    if k and type(class) == "string" and not FDJ.Secret(class) and class ~= "" then known()[k] = class end
 end
 local function scanRoster()
     if GetTime() - rosterAt < 30 or not (IsInGuild and IsInGuild() and GetGuildRosterInfo) then return end
@@ -239,7 +239,8 @@ function Games.ClassHex(name, readable)
     if not class then
         local k = keyOf(name)
         for _, unit in ipairs(UNITS) do
-            if UnitExists(unit) and UnitIsPlayer and UnitIsPlayer(unit) and Games.Same(GetUnitName(unit, true), k) then
+            local player = UnitExists(unit) and UnitIsPlayer and UnitIsPlayer(unit)
+            if not FDJ.Secret(player) and player and Games.Same(GetUnitName(unit, true), k) then
                 local _, c = UnitClass(unit)
                 Games.LearnClass(name, c)
                 class = Games.Find(known(), name)
@@ -323,6 +324,26 @@ function Games.CombatPauseOn() return not (FojjiCoreDB and FojjiCoreDB.gamesComb
 -- listened for while at least one watched window is on screen.
 local watch, watched = CreateFrame("Frame"), {}
 Games.onRewatch = {}
+function Games.OtherGameBusy(except)
+    for f in pairs(watched) do
+        if f.gameKey and f.gameKey ~= except and (f:IsShown() or (f.gamesFought and Games.Fighting())) then return true end
+    end
+    if Games.Party and Games.Party.Active and Games.Party.Active() then return true end
+    for id, entry in pairs(Games.registry) do
+        if id ~= except then
+            if entry.isOpen then
+                local ok, open = pcall(entry.isOpen)
+                if ok and open then return true end
+            end
+            if (entry.category == "party" or id == "chess") and entry.status then
+                local ok, status = pcall(entry.status)
+                if ok and status and (status.badge == "turn" or status.badge == "live") then return true end
+            end
+        end
+    end
+    return false
+end
+
 function Games.Rewatch()
     local any = false
     for f in pairs(watched) do if f:IsShown() then any = true break end end
@@ -391,6 +412,7 @@ function Games.InTransit() return transitAt ~= nil end
 -- for a window whose closing leaves a group game: waits a moment, so a loading screen
 -- (which shuts it first and says so after) isn't taken for leaving
 function Games.LeaveOnHide(f, leave)
+    f.leavesGroupOnClose = true
     f:HookScript("OnHide", function()
         C_Timer.After(0.3, function()
             if f:IsShown() or Games.InTransit() then return end
@@ -427,7 +449,7 @@ Games.list = Games.list or {}
 local LEGACY = {
     ["Chess"] = { key = "chess", category = "classic", order = 10, players = "1-2", slash = { "chess" },
         desc = "Play a friend, your guild, or the computer." },
-    ["Deathroll"] = { key = "deathroll", category = "party", order = 10, players = "2", slash = { "deathroll", "dr" },
+    ["Deathroll"] = { key = "deathroll", category = "party", order = 10, players = "2-40", slash = { "deathroll", "dr", "gamble" },
         desc = "Take turns rolling lower. Whoever rolls a 1 loses." },
     ["Daily Word"] = { key = "word", category = "daily", order = 10, players = "1", slash = { "word", "wordle", "daily" },
         desc = "A new five-letter word every day." },
@@ -435,8 +457,8 @@ local LEGACY = {
         desc = "Classic patience on the Faire's felt table." },
     ["Krillion"] = { key = "krillion", category = "daily", order = 20, players = "1", slash = { "krillion", "dive", "trivia" },
         desc = "Seven Warcraft questions a day. Rare answers dive deeper." },
-    ["Higher or Lower"] = { key = "hilo", category = "party", order = 20, players = "1-6", slash = { "hilo", "higher", "hl" },
-        desc = "Is the next card higher or lower?" },
+    ["High Low"] = { key = "hilo", category = "party", order = 11, players = "2-40", slash = { "hilo", "higher", "hl", "highlow" },
+        desc = "Everyone rolls. Lowest pays highest the difference." },
     ["Goblin Minefield"] = { key = "mines", category = "classic", order = 30, players = "1", slash = { "mines", "minesweeper", "ms" },
         desc = "Clear the field without hitting a mine." },
     ["Starfall"] = { key = "starfall", category = "arcade", order = 20, players = "1", slash = { "starfall", "pegs", "peg" },
@@ -758,6 +780,9 @@ function Games.Slash(cmd, rest)
         Games.Chess.PlayComputer(P.botMins or 0, P.colour or "r", P.botInc or 0, P.boss)
         return true
     end
+    if (cmd == "deathroll" or cmd == "dr" or cmd == "gamble") and Games.Deathroll and Games.Deathroll.Command and Games.Deathroll.Command(arg) then
+        return true
+    end
     if (cmd == "deathroll" or cmd == "dr") and Games.Deathroll and arg == "debug" then
         Games.Deathroll.debug = not Games.Deathroll.debug
         FDJ.Print("Deathroll debug " .. (Games.Deathroll.debug and "on: rolls are echoed in chat." or "off."))
@@ -824,7 +849,7 @@ local function fromUnit(list, seen, unit)
     if not k or seen[k] then return end
     seen[k] = true
     local _, classFile = UnitClass(unit)
-    list[#list + 1] = { name = full, hex = classHexOf(classFile), off = UnitIsConnected and not UnitIsConnected(unit) }
+    list[#list + 1] = { name = full, hex = classHexOf(classFile), class = classFile, off = UnitIsConnected and not UnitIsConnected(unit) }
 end
 local SOURCES = {}
 SOURCES.party = function()
@@ -862,10 +887,61 @@ SOURCES.guild = function()
         if type(name) == "string" and online and not (FDJ.Secret and FDJ.Secret(name)) then
             local full = FDJ.CrossRealm and FDJ.RealmName(name) or Games.Name(name)
             local sortKey = Games.Key(full)
-            if sortKey and sortKey ~= mine then list[#list + 1] = { name = full, hex = classHexOf(classFile), sortKey = sortKey } end
+            if sortKey and sortKey ~= mine then list[#list + 1] = { name = full, hex = classHexOf(classFile), class = classFile, sortKey = sortKey } end
         end
     end
     table.sort(list, function(a, b) return a.sortKey < b.sortKey end)
+    return list
+end
+
+local function targetEntry()
+    if not (UnitExists("target") and UnitIsPlayer("target")) then return end
+    local list = {}
+    fromUnit(list, {}, "target")
+    return list[1]
+end
+function Games.PeopleMenu(anchor, onPick, picked)
+    local Kit = FDJ.Kit
+    local items, seen = {}, {}
+    local function add(p)
+        if p.title or seen[p.name] then return end
+        seen[p.name] = true
+        local n = p.name
+        local it = { text = shown(n, p.hex) .. (p.off and "  |cff6b6f76offline|r" or "") }
+        if picked then
+            it.keep, it.checked = true, picked(n) and true or false
+            it.onClick = function() onPick(n) it.checked = picked(n) and true or false end
+        else
+            it.onClick = function() onPick(n) end
+        end
+        items[#items + 1] = it
+    end
+    local function group(title, people)
+        local at = #items + 1
+        for _, p in ipairs(people) do add(p) end
+        if #items >= at then table.insert(items, at, { text = title, title = true }) end
+    end
+    local target = targetEntry()
+    if target then group("Target", { target }) end
+    if IsInRaid and IsInRaid() then group("Raid", SOURCES.raid()) else group("Party", SOURCES.party()) end
+    group("Guild", SOURCES.guild())
+    if #items == 0 then items[1] = { text = "Nobody in your party or guild is online", disabled = true } end
+    Kit.Menu(anchor, items, math.max(200, math.floor((anchor:GetWidth() or 0) + 0.5)))
+end
+
+function Games.People()
+    local list, seen = {}, {}
+    local mine = Games.Key(FDJ.PlayerName and FDJ.PlayerName() or UnitName("player"))
+    local function add(p)
+        local k = not p.title and not p.off and Games.Key(p.name)
+        if not k or k == mine or seen[k] then return end
+        seen[k] = true
+        list[#list + 1] = p
+    end
+    local target = targetEntry()
+    if target then add(target) end
+    for _, p in ipairs(IsInRaid and IsInRaid() and SOURCES.raid() or SOURCES.party()) do add(p) end
+    for _, p in ipairs(SOURCES.guild()) do add(p) end
     return list
 end
 

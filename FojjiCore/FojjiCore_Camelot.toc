@@ -2,7 +2,7 @@
 ## AllowLoadGameType: camelot
 ## Title: |cff66b3ffFojji|r|cffff4444Core|r
 ## OptionalDeps: ForeverAuras
-## Version: 4.1.30
+## Version: 4.1.33
 ## X-Curse-Project-ID: 899951
 ## X-Wago-ID: XKq9B5Ky
 ## IconTexture: Interface\AddOns\FojjiCore\textures\FojjiIcons\F_icon_lightblue.png

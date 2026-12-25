@@ -791,6 +791,9 @@ function showSummary(celebrate)
     local canShare = not r.practice and IsInGuild and IsInGuild()
     f.line.text:SetText(r.practice and (perfect and "Top answers on every question" or "Practice   ·   Unranked") or shareLine(r, store().day))
     f.share:SetShown(canShare)
+    f.share:SetLabel(r.postedDay == r.day and "Shared" or "Share to guild")
+    f.share:SetEnabled(r.postedDay ~= r.day)
+    Games.RefreshHeader(win)
 end
 
 function showHome()
@@ -1017,7 +1020,8 @@ function KR.Awards()
     return awards
 end
 function KR._pShare()
-    if not (party and party.over and not party.why and IsInGuild and IsInGuild()) then return end
+    if not (party and party.over and not party.spectator and not party.why and not party.posted
+        and win and win.party.share:IsVisible() and IsInGuild and IsInGuild()) then return end
     local line, list = "Krillion party dive:", KR.Standings()
     for i, e in ipairs(list) do
         local bit = (" %d. %s %s m"):format(e.rank, Games.Name(e.n) or "?", commas(e.m))
@@ -1027,7 +1031,11 @@ function KR._pShare()
         end
         line = line .. bit
     end
-    FDJ.Say(line, "GUILD")
+    if not FDJ.Say(line, "GUILD") then FDJ.Print("Guild chat unavailable.") return end
+    party.posted = true
+    win.party.share:SetLabel("Shared")
+    win.party.share:SetEnabled(false)
+    Games.RefreshHeader(win)
 end
 
 -- Two printable characters per slot keep even the complete ten-question,
@@ -1983,7 +1991,27 @@ local function build()
     -- A practice dive can be ended (it never counts anyway) and a party dive can be left, the same
     -- way as its Leave button. Today's dive can't: it is one go a day against the clock.
     local function onTab(k) return f.tabs ~= nil and f.tabs.current == k end
-    local tools = Games.HeaderTools(f, { sound = "krillion", endGame = {
+    local function canPost()
+        if not (IsInGuild and IsInGuild()) then return false end
+        if onTab("party") then
+            return party and party.over and not party.why and not party.spectator and not party.posted
+                and f.party.share:IsVisible() or false
+        end
+        if not (onTab("dive") and f.summary and f.summary:IsVisible() and not f.summary.practice) then return false end
+        local daily = store()
+        return daily.done and daily.day == f.day and daily.postedDay ~= daily.day
+    end
+    local function post()
+        if not canPost() then return end
+        if onTab("party") then return KR._pShare() end
+        local daily = store()
+        if not FDJ.Say(shareLine(daily, daily.day), "GUILD") then FDJ.Print("Guild chat unavailable.") return end
+        daily.postedDay = daily.day
+        f.summary.share:SetLabel("Shared")
+        f.summary.share:SetEnabled(false)
+        Games.RefreshHeader(f)
+    end
+    local tools = Games.HeaderTools(f, { sound = "krillion", share = { can = canPost, run = post }, endGame = {
         active = function()
             if onTab("party") then return party ~= nil and not party.over end
             return onTab("dive") and run ~= nil and run.practice == true and not run.done
@@ -2187,10 +2215,9 @@ local function build()
     end
     -- the line that goes to guild chat
     sum.line = strip(sum, -(H-74)+76, 26, "CENTER")
-    sum.share = Kit.Button(sum, "Share to guild", 130, 26, function()
-        local s = store()
-        if s.done and not sum.practice and IsInGuild and IsInGuild() then FDJ.Say(shareLine(s, s.day), "GUILD") end
-    end, "primary")
+    sum.share = Kit.Button(sum, "Share to guild", 130, 26, post, "primary")
+    sum.share:RegisterForClicks("LeftButtonUp")
+    sum:HookScript("OnHide", function() Games.RefreshHeader(f) end)
     sum.share:SetPoint("BOTTOMRIGHT", -16, 14)
     sum.share.tip = "Share to guild"
     sum.share.tipBody = "Posts the line above in guild chat."
@@ -2358,7 +2385,9 @@ local function build()
     pp.cancel=Kit.Button(pb,"Leave",114,32,KR.LeaveParty)
     pp.cancel:SetPoint("BOTTOMLEFT",16,20)
     f.leaveParty=KR.LeaveParty
-    pp.share=Kit.Button(pb,"Share to guild",142,32,function() KR._pShare() end)
+    pp.share=Kit.Button(pb,"Share to guild",142,32,post)
+    pp.share:RegisterForClicks("LeftButtonUp")
+    pp.share:HookScript("OnHide", function() Games.RefreshHeader(f) end)
     pp.share:SetPoint("BOTTOMRIGHT",-16,20)
 
     f.tabs = Kit.Tabs(f, { { "dive", "Today's dive" }, { "party", "Party dive" }, { "board", "Guild leaderboard" } }, function(k)
@@ -2742,6 +2771,9 @@ function paintParty()
     only(f, "head", "cancel", "finish")
     f.head.text:SetText(party.why or ("FINAL DEPTHS    ·    "..party.rounds.." questions"))
     f.share:SetShown(not party.why and not party.spectator and IsInGuild and IsInGuild() or false)
+    f.share:SetLabel(party.posted and "Shared" or "Share to guild")
+    f.share:SetEnabled(not party.posted)
+    Games.RefreshHeader(win)
     f.cancel:SetLabel("Done")
     f.go:ClearAllPoints()
     f.go:SetPoint("BOTTOM",0,18)

@@ -33,12 +33,11 @@ for _, raid in ipairs(FDJ.Raids) do
     end
 end
 
-local staffClasses = { PRIEST = true, SHAMAN = true, DRUID = true }
 local function staff(id) return id == 266151 or id == 266152 or id == 266153 end
 function Gear.AllowedForClass(id, c)
+    if FDJ.EquipmentClassFits(id, c) == false then return false end
     local tier = tierByItem[id]
-    if tier then return tier.class == c end
-    return not staff(id) or staffClasses[c] == true
+    return not tier or tier.class == c
 end
 
 -- Each token family is listed in Warden, Sentinel, Harbinger order.
@@ -107,9 +106,13 @@ function Gear.SpecialRoute(id)
     if id == 266152 or id == 266153 then
         local steps = {
             { "Twisted Bough of the World Tree", "Nythus the Dreambound  ·  Mount Hyjal" },
-            { "Elune's Light", "Bough of the World Tree" },
+            { "Saturated Power", "Equip the staff and visit Noruu by the inn in Mount Hyjal." },
+            { "Moonglade", "Bring the seed to Elaren Stargrove. Speak to Zavirax south of the dens." },
+            { "Undying Leaves", "Collect 25 Undying Leaves from Mount Hyjal bosses." },
+            { "Necessary Preparations", "Bring six crafted ritual vessels to Elaren Stargrove." },
+            { "Bough of the World Tree", "Later quest steps unconfirmed." },
         }
-        if id == 266153 then steps[3] = { "The Wild King", "Taldramir, the Whispering Wood" } end
+        if id == 266153 then steps[#steps + 1] = { "Final upgrade (unconfirmed)", "Taldramir, the Whispering Wood" } end
         return { dungeon = FDJ.RaidByKey.raid_hyjal, steps = steps }
     end
 end
@@ -161,7 +164,8 @@ end
 function Advisor.CanWear(itemID, c, level)
     c = c or class()
     level = level or FDJ.Level()
-    if tierByItem[itemID] or staff(itemID) then return Gear.AllowedForClass(itemID, c) end
+    if not Gear.AllowedForClass(itemID, c) then return false end
+    if tierByItem[itemID] or staff(itemID) then return true end
     local _, _, _, loc, _, classID, subID = C_Item.GetItemInfoInstant(itemID)
     if not loc or loc == "" then return false end
     if classID == 2 then
@@ -248,7 +252,8 @@ local function dpsWorth(groupKey, c, weights)
     local stat = Gear.Measure.DpsStat(slot, c)
     if not stat then return 0 end
     if stat == "DPS_OFF" and weights.DPS_OFF == nil then
-        return (weights.DPS or 0) >= 5 and (weights.DPS * 0.5) or 0
+        local main = c == "HUNTER" and (weights.DPS_MELEE or 0) or (weights.DPS or 0)
+        return main >= 5 and (main * 0.5) or 0
     end
     return weights[stat] or 0
 end
@@ -430,6 +435,7 @@ end
 -- gear sold by quartermasters, PvP officers, reputation vendors and Pix Xizzix: offered when one of
 -- its vendors serves your faction, with who sells it and where
 local vendored
+local upgrades = {}
 local PVP_TITLES = { "Supply Officer", "Armor Quartermaster", "Weapons Quartermaster", "Accessories Quartermaster" }
 local rewards = { pvp = {}, rep = {} }
 local bgRep = { stormpike = true, frostwolf = true, silverwing = true, warsong = true, arathor = true,
@@ -493,6 +499,16 @@ local function indexRewards(side)
             end
         end
     end
+    -- An epic Premier piece costs the matching blue item and a seal. The rank
+    -- unlocks the seal. Keep these out of automatic levelling suggestions.
+    for _, row in ipairs(FDJ.PremierUpgrades[side] or {}) do
+        local id, base, seal, rank = row[1], row[2], row[3], row[4]
+        upgrades[id], vendored[id], rewards.pvp[id] = true, true, true
+        vendored[base], rewards.pvp[base] = true, true
+        Gear.ItemSource[base] = Gear.ItemSource[base] or { "pvp", "Honour rewards", side == "Alliance" and "Stormwind" or "Orgrimmar" }
+        Gear.ItemSource[id] = { "pvp", "Rank " .. rank .. " upgrade", Gear.ItemNames[seal] }
+        Gear.VendorCost[id] = Gear.VendorCost[id] or { 0, nil, { base, 1, seal, 1 } }
+    end
     -- The Codex module is optional. Keep the signet progression in standalone plans.
     if not (codex and codex.Data) then
         local ranks = { "Friendly", "Honoured", "Revered", "Exalted" }
@@ -547,6 +563,12 @@ function Gear.Vendored()
 end
 
 function Gear.RewardFits(id, kind)
+    if kind == "dungeon" then
+        for _, src in ipairs(FDJ.LootSources[id] or {}) do
+            if src.boss and src.boss.dungeon and not src.boss.dungeon.raid then return true end
+        end
+        return false
+    end
     Gear.Vendored()
     if kind then return rewards[kind][id] end
     return rewards.rep[id] or rewards.pvp[id]
@@ -620,8 +642,9 @@ function Advisor.Pool(group, c, level)
         if g.key == "offhand" then offhand = g end
     end
     local seen = {}
+    local side = UnitFactionGroup("player")
     local function consider(itemID, trusted)
-        if seen[itemID] then return end
+        if seen[itemID] or (Gear.ItemSide[itemID] and Gear.ItemSide[itemID] ~= side) then return end
         -- Season of Discovery items (numbered 200000-249999) that aren't on Forever
         if not trusted and itemID >= 200000 and itemID < 250000 and not (Gear.SodRangeOnForever and Gear.SodRangeOnForever[itemID]) then return end
         seen[itemID] = true
@@ -649,6 +672,28 @@ function Advisor.Pool(group, c, level)
     for itemID in pairs(Gear.Vendored()) do consider(itemID) end
     for itemID in pairs(Gear.Extras()) do consider(itemID) end
     for itemID in pairs(Gear.WorldDropped()) do consider(itemID) end
+    -- Quest, event and world rewards outside the dungeon quest book. Include
+    -- every curated slot for this class, even before a template is applied.
+    if level >= 60 then
+        local function include(list)
+            for _, ids in pairs(list or {}) do
+                for _, id in ipairs(ids) do
+                    if Gear.ItemSide[id] and Gear.ItemSide[id] ~= side then id = Gear.FactionTwin[id] end
+                    if id then consider(id) end
+                end
+            end
+        end
+        for spec, key in pairs(Gear.PreRaidRole[c] or {}) do
+            if spec ~= "any" then
+                local sim = c .. ":" .. spec
+                include(Gear.PreRaidBiS[key])
+                include(Gear.RaidBiS[key])
+                include(Gear.SimsSets[sim] and Gear.SimsSets[sim].items)
+                include(Gear.SimsRaidSets[sim] and Gear.SimsRaidSets[sim].items)
+            end
+        end
+        for id in pairs(Gear.AdditionalDrops) do consider(id) end
+    end
     if #recent >= 12 then pools[table.remove(recent, 1)] = nil end
     recent[#recent + 1] = cacheKey
     pools[cacheKey] = bySlot
@@ -657,15 +702,27 @@ end
 
 -- Planning for a rank or reputation is useful before the character has it.
 -- The manual picker includes unearned rewards, without relaxing auto-pick rules.
-function Advisor.RewardOptions(group, c, level, any, kind)
+function Advisor.RewardOptions(group, c, level, any, kind, seen)
+    -- Only the manual picker should include usable gear with no stat score
+    -- (on-use trinkets, random suffixes and items with a proc).
+    local showUnranked = seen and not kind
+    local questItems = showUnranked and Gear.QuestRewards()
+    local function include(id)
+        if seen and seen[id] then return false end
+        if Gear.RewardFits(id, kind) then return true end
+        return showUnranked and not raidGear[id] and not tierByItem[id]
+            and (FDJ.LootSources[id] or Gear.ItemSource[id] or questItems[id])
+    end
     local out, waiting = {}, 0
     local fit = c == class() and Addon.Codex and Addon.Codex.ClassFits
     for _, id in ipairs(Advisor.Pool(group, c, level)) do
-        if Gear.RewardFits(id, kind) then
+        if include(id) then
             local ready = want(id)
             if ready then
                 local req = select(5, C_Item.GetItemInfo(id))
-                if (any or (req or 0) <= level) and (not fit or fit(id)) then out[#out + 1] = id end
+                if (any or reachable(id, req) <= level) and (not fit or fit(id)) then
+                    out[#out + 1] = id
+                end
             elseif ready == false then
                 waiting = waiting + 1
             end
@@ -904,7 +961,7 @@ function Advisor.Assemble(replace, done, opts)
         for k, v in pairs(w) do parts[#parts + 1] = k .. "=" .. v end
         table.sort(parts)
         cacheKey = table.concat({ c, spec, level, UnitFactionGroup("player") or "", FojjiCore_Version or "",
-            opts.raid and "raid" or "", "tier1.1", table.concat(parts, ",") }, "|")
+            opts.raid and "raid" or "", "tier1.2", table.concat(parts, ",") }, "|")
     end
     local function cacheStore()
         if not FDJ.db then return end
@@ -1070,7 +1127,7 @@ function Advisor.Assemble(replace, done, opts)
             -- Crafted tier has a per-character equip limit. Leave those choices to the picker.
             local available = {}
             for _, e in ipairs(list) do
-                if not unverified[e.id] and not craftedTier[e.id] and (opts.raid or not raidGear[e.id]) then available[#available + 1] = e end
+                if not unverified[e.id] and not upgrades[e.id] and not craftedTier[e.id] and (opts.raid or not raidGear[e.id]) then available[#available + 1] = e end
             end
             list = available
             if level >= 60 and not opts.raid then

@@ -134,7 +134,7 @@ end
 function Comm.Send(kind, payload, channel, target, asBulk, invite)
     channel = channel or FDJ.GroupChannel()
     if not channel then return false end
-    if channel == "GUILD" and FDJ.Quiet() then return false end
+    if channel == "GUILD" and FDJ.Quiet() and not (kind == "DR" and type(payload) == "string" and payload:match("^[WVTZ]~")) then return false end
     if target and FDJ.WhisperTarget then target = FDJ.WhisperTarget(target) end
     if channel == "WHISPER" and (type(target) ~= "string" or target == "") then return false end
     payload = payload or ""
@@ -200,7 +200,9 @@ local function askRoster()
     elseif GuildRoster then GuildRoster() end
 end
 local guildDirty = true
-local function trusted(sender, who)
+function Comm.GuildMember(who, cachedOnly)
+    if not who or FDJ.Secret(who) then return end
+    if cachedOnly and guildDirty then return end
     -- the guild list is only read when a whisper actually needs checking, not on every roster update
     if guildDirty then
         guildDirty = false
@@ -208,7 +210,11 @@ local function trusted(sender, who)
     end
     local member = guild[who:lower()]
     if not member and Addon.ForeverClient and not who:find("%s") then member = compact[who:lower()] end
-    if member then return true, type(member) == "string" and member or who end
+    return member and (type(member) == "string" and member or who) or nil
+end
+local function trusted(sender, who)
+    local member = Comm.GuildMember(who)
+    if member then return true, member end
     if UnitInParty and (UnitInParty(sender) or UnitInParty(who)) then return true end
     if UnitInRaid and (UnitInRaid(sender) or UnitInRaid(who)) then return true end
     -- friends, and people you've played games with before
@@ -227,7 +233,8 @@ local function recheck(batch, final)
     for _, m in ipairs(batch) do receive(m[1], m[2], "WHISPER", m[3], true) end
 end
 local function waitForGuild(prefix, text, sender)
-    if not (IsInGuild and IsInGuild() and FDJ.IsLobbyPacket and FDJ.IsLobbyPacket(text)) then return end
+    if not (IsInGuild and IsInGuild()) then return end
+    if not ((FDJ.IsLobbyPacket and FDJ.IsLobbyPacket(text)) or (#text <= 96 and text:match("^DR~%x+~1~1~C~%d+~%d+~"))) then return end
     if not waiting then
         waiting = {}
         local batch = waiting

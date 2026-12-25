@@ -2,6 +2,25 @@ local _, Addon = ...
 
 -- shown once, a short while after logging in on a new version
 Addon.WhatsNew = {
+    ["4.1.33"] = {
+        "Spectators can place side bets on a Deathroll",
+        "Switch between items and abilities in the Dungeon Journal Overview",
+        "Boss loot no longer lists random low-chance recipes",
+    },
+    ["4.1.32"] = {
+        "Deathroll has a new arena with both characters face to face",
+        "Play Group Deathroll or High Low with 2–40 players",
+        "Dungeon Journal has a new Overview of each boss and their loot",
+        "Fixed auto-spend missing talent points on level-up",
+        "Share your game results to guild chat from the title bar",
+    },
+    ["4.1.31"] = {
+        "Updated dungeon and raid loot and raid drop rates",
+        "Filter dungeon gear by boss or wing in BiS Manager",
+        "Six new Phase 1 sets and updated Hunter and Warrior weights",
+        "Auto-spend on level-up now works with extra talent points",
+        "Use the tick to dismiss a completed speedrun",
+    },
     ["4.1.30"] = {
         "Explore Mount Hyjal and Barrow Deeps on seven new maps",
         "Draw and share raid routes across floors",

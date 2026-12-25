@@ -1,5 +1,69 @@
 # Changelog
 ## Versions
+## 4.1.33
+**Deathroll side bets**
+- Spectators can now bet against each other on a 1v1 Deathroll
+- Pick a player and an amount. Another spectator can take the bet, or you can withdraw it
+- Bets close when the roll drops to 100 or lower, and are off if the match has no result
+- See who backed who during the match, and who owes who at the end. Gold is paid by trade
+- The challenger and anyone betting need 4.1.33
+
+**Dungeon Journal**
+- Switch between Items and Abilities for each boss in the Overview, with full descriptions and tactics
+- The Bosses tab has been removed, as the Overview now covers it
+- Trash drops are now at the top of the boss list
+- Removed 73 random or low-chance recipes from boss loot. Recipes from a specific boss are still listed
+
+**Interface**
+- Larger, clearer close buttons across all windows
+
+## 4.1.32
+**Deathroll**
+- Rebuilt in a tavern arena with both characters face to face
+- New lobby screen shows both players, the stake and who's watching
+- Click your character to do an emote your opponent can see
+- New dice, coin and voice sounds, and a "FIGHT!" when the match starts
+- Group Deathroll – take turns around the group. Roll a 1 and you pay the player before you
+- High Low – everyone rolls once and the lowest roll pays the highest the difference. This replaces Higher or Lower
+- Group Deathroll and High Low take 2–40 players. Anyone without FojjiCore can type 1 in chat to join, then /roll
+
+**Dungeon Journal & Codex**
+- New Overview tab with bosses on the left and their loot on the right, including item type and drop chance
+- Added icons to the journal tabs
+- Undying Leaf is now listed on every Mount Hyjal boss
+- Fixed the same quest showing twice on item tooltips
+
+**Talents**
+- Fixed auto-spend on level-up missing points after long fights or quick levels
+- Auto-spend now tells you when it skips a point
+- Fixed a tooltip getting stuck after learning new spells
+
+**Games & Experience**
+- Share daily results and match scores to guild chat from the title bar, now including Ember Pool
+- The guild's average level now counts everyone online
+
+## 4.1.31
+**Dungeon Journal & Codex**
+- Added 134 dungeon loot sources and 27 raid loot entries
+- Updated 239 raid drop rates and corrected several boss drops
+- Added more steps for Taldramir, the legendary staff
+
+**BiS Manager**
+- Added a Dungeon gear filter and improved searches by boss and dungeon wing
+- Added Phase 1 sets for Balance Druid, Shadow Priest, Protection Warrior and all three Warlock specs
+- Updated WoWSims gear sets, enchants and Hunter and Warrior stat weights
+- Fixed weapon scoring and caster haste from Arcanum of Rapidity
+- Added 240 Premier PvP upgrades with the required gear, seal and rank
+- Fixed missing items and incorrect class and faction restrictions
+
+**Talent Planner**
+- Fixed auto-spend on level-up for characters with extra talent points
+- Only the new point is spent. Resetting talents still turns auto-spend off
+
+**Speedrun Timer**
+- Click the tick after a run to hide the timer and keep your saved time
+- Fighting leftover mobs no longer restarts a dismissed run
+
 ## 4.1.30
 **Dungeon Journal**
 - Added four maps for Mount Hyjal and three for Barrow Deeps
