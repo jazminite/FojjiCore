@@ -127,12 +127,9 @@ local function store()
 end
 
 -- ---------------------------------------------------------------- sounds
--- All of them quiet, on the sound-effects channel, and never in a hurry: a run of coins is a
--- soft patter of two alternating ticks, not a tune.
 local MEDIA = Games.Media
 local function soft(name)
-    if not (snd and snd.On() and PlaySoundFile and win and win:IsVisible()) then return end
-    pcall(PlaySoundFile, MEDIA .. name .. ".ogg", "SFX")
+    if snd then snd.Play(name) end
 end
 local function coinSound(now)
     if now - V.coinAt < 0.11 then return end
@@ -341,8 +338,9 @@ local function onEvent(what, a, b, c)
         dust(x, y + 2, 3)
         V.squash = -0.9
     elseif what == "land" then
-        soft("sk-step")
-        dust(x, y + 2, 4)
+        soft(a and "da-pick" or "sk-step")
+        dust(x, y + 2, a and 7 or 4)
+        if a then emit(5, x, y + 10, 0, 0, 0.19, 20, 84, 1, .84, .48, .6, 0) end
         V.squash = 1
     elseif what == "roll" then
         soft("da-pick")
@@ -1324,6 +1322,11 @@ local function drawRoute(g, play)
     end
     local width = max(1, floor(184 * (g.dist % R.STAGE_LEN) / R.STAGE_LEN))
     if route.px ~= width then route.px = width route.line:SetWidth(width) end
+    if g.target and not g.beaten and g.metres > g.target then
+        g.beaten = true
+        route.mark:SetColorTexture(.55, 1, .60, 1)
+        Games.Glint(route.mark, "gold", 34)
+    end
     if guard.charge ~= g.charge or guard.has ~= g.shield then
         guard.charge, guard.has = g.charge, g.shield
         guard.text:SetText(g.shield and "Shield" or "Gems")
@@ -1623,10 +1626,15 @@ end
 local function journey(g)
     local name = Art.Stages[g.stageN % R.NSTAGE + 1].name
     local lap = floor(g.stageN / R.NSTAGE)
-    if lap > 0 then return ("%s, lap %d."):format(name, lap + 1) end
-    return name .. "   " .. (g.stageN + 1) .. "/" .. R.NSTAGE
+    if lap > 0 then return Addon.Tr("%s, lap %d."):format(Addon.Tr(name), lap + 1) end
+    return Addon.Tr(name) .. "   " .. (g.stageN + 1) .. "/" .. R.NSTAGE
 end
 RN.Journey = journey
+
+local function retryRun(g)
+    reset(g.practice and g.seed or nil, g.practice, g.practice and max(g.target or 0, g.metres) or nil)
+    begin()
+end
 
 local function showCard()
     local g = game
@@ -1638,7 +1646,7 @@ local function showCard()
     g.cardDue = false
     if g.practice then
         local n = g.practice
-        local function retry() reset(nil, n) begin() end
+        local function retry() retryRun(g) end
         local function nextStage() reset(nil, n % R.NSTAGE + 1) begin() end
         card:Open({
             title = g.cleared and "Stage clear" or CAUSE[g.cause] or "Caught",
@@ -1647,6 +1655,7 @@ local function showCard()
             lines = {
                 Art.Stages[n].name .. "   ·   Practice",
                 g.cleared and ("Sapphires   " .. g.gems .. "/3") or LESSON[g.cause] or "Change lanes earlier.",
+                g.target and (Addon.Tr("Your best: %d"):format(max(g.metres, g.target)) .. " m") or nil,
             },
             buttons = {
                 { "Menu", function() reset() end },
@@ -1658,7 +1667,7 @@ local function showCard()
     end
     local lines = {}
     lines[1] = journey(g)
-    lines[2] = ("%s m  ·  %s coins  ·  %s gems"):format(Games.Commas(g.metres), Games.Commas(g.coins), Games.Commas(g.gems))
+    lines[2] = Addon.Tr("%s m  ·  %s coins  ·  %s gems"):format(Games.Commas(g.metres), Games.Commas(g.coins), Games.Commas(g.gems))
     if (g.misDone or 0) > 0 then
         lines[3] = (g.misDone == 1 and "Mission done: +%s coins" or "%d missions done: +%s coins"):format(g.misDone == 1 and Games.Commas(g.misPaid) or g.misDone, Games.Commas(g.misPaid))
     elseif LESSON[g.cause] then
@@ -1706,7 +1715,7 @@ finish = function()
     if not g.practice then Games.Notify("runner") end
 end
 
-reset = function(seed, practice)
+reset = function(seed, practice, target)
     seed = tonumber(seed) or (time() % 100000) * 7 + floor(frand() * 1000)
     game = Sim.New(seed, practice and { practice = practice } or Meta.Options(store()))
     acc = 0
@@ -1715,6 +1724,13 @@ reset = function(seed, practice)
     loop:Stop()
     card:Close()
     clearEffects()
+    game.target = target
+    local mark = V.route.mark
+    mark:SetShown(target ~= nil)
+    if target then
+        mark:SetPoint("BOTTOM", V.route, "BOTTOMLEFT", min(183, 2 + floor(182 * target * R.UNIT_M / R.STAGE_LEN)), 1)
+        mark:SetColorTexture(1, .79, .29, 1)
+    end
     V.squash, V.lean, V.tumble, V.fallY, V.fallV, V.freeze, V.reel = 0, 0, 0, 0, 0, 0, 0
     V.chaseK, V.chaseX, V.fade, V.hudT, V.coinAt = 0, 0, 0, 0, -9
     V.nearAt, V.popAt, V.streakShown, V.bestSaid, V.coinsShown = -9, -9, 0, false, 0
@@ -2083,6 +2099,9 @@ local function buildOverlay(field, level)
     route.line = solid(route, "ARTWORK", 1, .45, .78, 1, 1)
     route.line:SetPoint("BOTTOMLEFT", 1, 1)
     route.line:SetHeight(2)
+    route.mark = solid(route, "OVERLAY", 1, 1, .79, .29, 1)
+    route.mark:SetSize(3, 6)
+    route.mark:Hide()
     V.route = route
     local guard = Games.Chip(over, 114, 28)
     guard:SetPoint("TOPRIGHT", -66, -10)
@@ -2439,8 +2458,7 @@ local function build()
         if not a then return end
         if game and game.state == "over" then
             if key == "SPACE" then
-                reset(nil, game.practice)
-                begin()
+                retryRun(game)
             end
         else
             act(a)
@@ -2469,7 +2487,7 @@ local function build()
         tip = "Stop this run. It won't be scored.",
     } })
 
-    f.tabs = Kit.Tabs(f, { { "play", "Run" }, { "board", "Guild leaderboard" } }, function(k)
+    f.tabs = Kit.Tabs(f, { { "play", Addon.TrAs("Run", "runner") }, { "board", "Guild leaderboard" } }, function(k)
         if k == "board" and (f.paused or (game and game.state == "play")) then f:Pause("manual") end
         tab = k
         local veil = f.pausable and f.pausable.veil
@@ -2487,7 +2505,7 @@ local function build()
             if game.cardDue then showCard() end
         end
     end)
-    f.tabs.first:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -38)
+    f.tabs.first:SetPoint("TOPLEFT", f, "TOPLEFT", Kit.TabX(), -38)
     local rule = f:CreateTexture(nil, "ARTWORK")
     rule:SetPoint("TOPLEFT", 12, -70) rule:SetPoint("TOPRIGHT", -12, -70)
     Addon.UIKit.PixelLine(rule)

@@ -128,7 +128,7 @@ end)
 
 ---------------------------------------------------------------- the tab
 
-local K
+local K = Addon.UIKit
 local DIM = "|cffa3a8b1"
 local GOOD = "|cff66dd77"
 local GOLD = "|cffffd27a"
@@ -235,8 +235,6 @@ local function cardRow(c)
         r.sub:SetJustifyV("TOP")
         r.right = K.T(r, 10, "dim", "RIGHT", true)
         r.right:SetWordWrap(false)
-        r.pin = K.Button(r, "", 18, 18, nil, "icon-pin")
-        r.pin:SetPoint("TOPRIGHT", 0, 0)
         r:SetScript("OnEnter", function(self)
             if not self.item or not GameTooltip then return end
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -262,9 +260,15 @@ local function place(c, r, y, opts)
     r.icon:SetShown(opts.icon ~= nil)
     if opts.icon then r.icon:SetTexture(opts.icon) end
     local x = opts.icon and 22 or 0
-    r.pin:SetShown(opts.spot ~= nil)
-    r.pin:SetScript("OnClick", opts.spot and function() local PG = Addon.ProfGuide if PG then PG.Pin(opts.spot) end end or nil)
-    local pinW = opts.spot and 24 or 0
+    r.spot = opts.spot
+    if r.spot and not r.pin then
+        r.pin, r.way = Addon.ProfGuide.SpotButtons(r, 20, function() return r.spot end)
+        r.pin:SetPoint("TOPRIGHT", 0, 0)
+        if r.way then r.way:SetPoint("RIGHT", r.pin, "LEFT", -3, 0) end
+    end
+    if r.pin then r.pin:SetShown(r.spot ~= nil) end
+    if r.way then r.way:SetShown(r.spot ~= nil) end
+    local pinW = r.spot and (r.way and 48 or 25) or 0
     r.right:SetText(opts.right or "")
     local rightW = (opts.right and opts.right ~= "") and (K.TextWidth(opts.right, 11) + 2) or 0
     r.right:ClearAllPoints()
@@ -275,6 +279,7 @@ local function place(c, r, y, opts)
     r.left:ClearAllPoints()
     r.left:SetPoint("TOPLEFT", x, -3)
     r.left:SetWidth(textW)
+    r.left:SetColorName(opts.heading and "accent" or "text")
     r.left:SetText(opts.text or "")
     local h = math.max(14, math.ceil(r.left:GetStringHeight() or 14))
     if opts.sub then
@@ -295,7 +300,7 @@ end
 
 local function head(c, y, text)
     local r = cardRow(c)
-    return place(c, r, y + 6, { text = "|cffff9d3a" .. text .. "|r", size = 11 })
+    return place(c, r, y + 6, { text = text, size = 11, heading = true })
 end
 
 local function paintCard(c, prof, p, side, width)
@@ -314,10 +319,10 @@ local function paintCard(c, prof, p, side, width)
     local low = (UnitLevel("player") or 0) < (p.level or 0)
     local text, r, g, b
     if state == "known" then text, r, g, b = "Yours", 0.4, 0.87, 0.47
-    elseif state == "closed" then text, r, g, b = (taken or "") .. " taken", 0.6, 0.62, 0.66
-    elseif state == "needs" then text, r, g, b = "Needs " .. (needName or "?"), 0.6, 0.62, 0.66
+    elseif state == "closed" then text, r, g, b = Addon.Tr("%s taken"):format(taken or ""), 0.6, 0.62, 0.66
+    elseif state == "needs" then text, r, g, b = Addon.Tr("Needs %s"):format(needName or "?"), 0.6, 0.62, 0.66
     elseif low then text, r, g, b = "Level " .. p.level, 1, 0.45, 0.4
-    else text, r, g, b = "Available", 1, 0.62, 0.23 end
+    else text, r, g, b = Addon.TrAs("Available", "path"), 1, 0.62, 0.23 end
     -- the chip's text a lighter shade of its colour, on a quiet tint of it, so it reads crisply
     c.badge:SetText(text)
     c.badge:SetTextColor(r + (1 - r) * 0.3, g + (1 - g) * 0.3, b + (1 - b) * 0.3)
@@ -330,7 +335,7 @@ local function paintCard(c, prof, p, side, width)
     if #others > 0 then
         local bits = {}
         for i, o in ipairs(others) do bits[i] = R.ClassText and R.ClassText(o.who, o.class) or o.who end
-        c.also:SetText("Also: " .. table.concat(bits, ", "))
+        c.also:SetText(Addon.Tr("Also: %s"):format(table.concat(bits, ", ")))
         c.also:Show()
     else
         c.also:Hide()
@@ -361,7 +366,7 @@ local function paintCard(c, prof, p, side, width)
                 local done = SP.Done(st.q)
                 local npc = st.npc
                 local spot = npc and npc[3] and { map = npc[3], x = npc[4], y = npc[5], name = npc[2], zone = npc[6] } or nil
-                local lead = done and "|TInterface\\RaidFrame\\ReadyCheck-Ready:12:12|t " or (DIM .. i .. ".|r ")
+                local lead = done and Addon.UIKit.InlineTick(12) .. " " or (DIM .. i .. ".|r ")
                 y = place(c, cardRow(c), y, { text = lead .. (done and DIM or "|cffffffff") .. SP.QuestName(st) .. "|r",
                     sub = npc and (npc[2] .. " · " .. (npc[6] or "")) or nil, spot = not done and spot or nil })
             end
@@ -397,7 +402,6 @@ local function paintCard(c, prof, p, side, width)
 end
 
 function Addon.CreateSpecsPage(page, kit)
-    K = K or Addon.UIKit
     local PG = Addon.ProfGuide
     local labels = {}
     for i, prof in ipairs(D.specs) do
@@ -453,7 +457,7 @@ function Addon.CreateSpecsPage(page, kit)
                 h:ClearAllPoints()
                 h:SetPoint("TOPLEFT", 2, -(y + 6))
                 local first = list[1]
-                h:SetText(first.needs and prof.byspell[first.needs] and (SP.Name(prof.byspell[first.needs]) .. " masteries") or "")
+                h:SetText(first.needs and prof.byspell[first.needs] and Addon.Tr("%s masteries"):format(SP.Name(prof.byspell[first.needs])) or "")
                 h:Show()
                 y = y + 28
             end

@@ -226,8 +226,12 @@ local function descend()
     deeper()
     return true
 end
+local function queueTap(action)
+    local q = g.taps
+    if #q < 5 then q[#q + 1] = action end
+end
 local function rotate(dir)
-    if g.state == "clear" then g.bufRot = dir return false end
+    if g.state == "clear" then queueTap(dir == 1 and "cw" or "ccw") return false end
     if g.state ~= "play" or not g.active then return false end
     local p = g.piece
     if p.id == O then return false end
@@ -296,12 +300,15 @@ function spawn()
         g.bufHold = false
         hold()
     end
-    if g.bufRot ~= 0 and g.state == "play" then
-        local d = g.bufRot
-        g.bufRot = 0
-        rotate(d)
+    local q = g.taps
+    for i = 1, #q do
+        local action = q[i]
+        q[i] = nil
+        if action == "left" then shift(-1)
+        elseif action == "right" then shift(1)
+        elseif action == "cw" then rotate(1)
+        else rotate(-1) end
     end
-    g.bufRot, g.bufHold = 0, false
 end
 
 -- take the finished rows out and let everything above them down
@@ -343,6 +350,12 @@ function finish(why)
     if Games.Notify then Games.Notify("runestack") end
 end
 
+local function clearPoints(n)
+    local bonus = n == 4 and g.b2b
+    local base = LINE_POINTS[n] * (bonus and 1.5 or 1)
+    return (base + 50 * max(0, g.combo + 1)) * g.level, bonus
+end
+
 local function lock(hard)
     local p = g.piece
     local s, b = SHAPES[p.id][p.rot], g.board
@@ -373,17 +386,14 @@ local function lock(hard)
         if unseen then return finish("top") end
         return spawn()
     end
-    local level = g.level
-    local pts, again = LINE_POINTS[n] * level, false
+    local pts, again = clearPoints(n)
     if n == 4 then
-        if g.b2b then pts, again = pts * 1.5, true end
         g.b2b = true
         g.fours = g.fours + 1
     else
         g.b2b = false
     end
     g.combo = g.combo + 1
-    if g.combo > 0 then pts = pts + 50 * g.combo * level end
     if g.combo > g.bestCombo then g.bestCombo = g.combo end
     g.score = g.score + pts
     g.lines = g.lines + n
@@ -496,7 +506,7 @@ local function newGame(mode, level, rand, retrySeed)
         active = false, hold = nil, holdUsed = false, rand = rand or Games.Rng(seed),
         score = 0, lines = 0, level = level, startLevel = level, combo = -1, bestCombo = 0, b2b = false, fours = 0, pieces = 0,
         time = 0, fall = 0, lockT = 0, resets = 0, lowest = 0, ghost = 0, gravity = gravityAt(level), lockDelay = lockAt(level),
-        dir = 0, dasT = 0, soft = false, bufRot = 0, bufHold = false, mouseCol = nil,
+        dir = 0, dasT = 0, soft = false, taps = {}, bufHold = false, mouseCol = nil,
         clearRows = {}, clearN = 0, clearT = 0, dirty = true, pdirty = true, qdirty = true,
     }
     for r = 1, ROWS do
@@ -526,7 +536,7 @@ local function held(a, b) return keys ~= nil and (keys:Held(a) or keys:Held(b)) 
 local function go(dir)
     g.dir, g.dasT = dir, 0
     g.mouseCol = nil
-    shift(dir)
+    if g.state == "clear" then queueTap(dir == 1 and "right" or "left") else shift(dir) end
 end
 local function press(action)
     if not g then return end
@@ -598,6 +608,7 @@ local function previewRows()
     hint.y = y
     if y then hint.rot, hint.id, hint.x, hint.pieces = p.rot, p.id, p.x, g.pieces end
     local s = y and SHAPES[p.id][p.rot]
+    local n = 0
     for dy=0,3 do
         local row = y and y + dy
         local v = hint[dy+1]
@@ -612,8 +623,25 @@ local function previewRows()
             ready = added == 0
         end
         v:SetShown(ready)
-        if ready then v:SetPoint("TOPLEFT", world, "TOPLEFT", 0, -(row-HIDDEN)*CELL+3) end
+        if ready then
+            n = n + 1
+            v:SetPoint("TOPLEFT", world, "TOPLEFT", 0, -(row-HIDDEN)*CELL+3)
+        end
     end
+    if n > 0 then
+        local gold = n == 4 or g.combo >= 0
+        local col = gold and Games.Gold or STONE[1]
+        for i = 1, 4 do
+            if gold then hint[i]:SetColorTexture(1, .78, .24, .98)
+            else hint[i]:SetColorTexture(.56, 1, .82, .85) end
+        end
+        win.score.label:SetText(Addon.Tr("SCORE") .. "  +" .. Games.Commas(clearPoints(n)))
+        win.score.label:SetTextColor(col[1], col[2], col[3])
+    elseif hint.n and hint.n > 0 then
+        win.score.label:SetText("SCORE")
+        win.score.label:SetTextColor(SOFT_TEXT[1], SOFT_TEXT[2], SOFT_TEXT[3])
+    end
+    hint.n = n
 end
 local function drawPiece()
     view.updateMeter = true
@@ -748,7 +776,7 @@ local function drawGoal()
         if view.bar ~= into then
             view.bar = into
             setBar(into / 10)
-            goal.sub:SetText((10 - into) .. (into == 9 and " line" or " lines"))
+            goal.sub:SetText(into == 9 and "1 line" or Addon.Tr("%d lines"):format(10 - into))
         end
     elseif mode == "sprint" then
         local left = max(0, SPRINT_LINES - g.lines)
@@ -766,7 +794,7 @@ local function drawGoal()
                 setNote("Race your best.")
             else
                 local d = floor((g.time - best * min(g.lines, SPRINT_LINES) / SPRINT_LINES) * 10 + 0.5) / 10
-                if d <= 0 then setNote(("Pace  %+.1fs"):format(d), GREEN) else setNote(("Pace  %+.1fs"):format(d), Games.SoftRed) end
+                if d <= 0 then setNote(Addon.Tr("Pace  %+.1fs"):format(d), GREEN) else setNote(Addon.Tr("Pace  %+.1fs"):format(d), Games.SoftRed) end
             end
         end
         local t = floor(g.time * 10)
@@ -1212,15 +1240,15 @@ function showResult()
     if mode == "sprint" then
         if why == "win" then
             card:Open({ title = "40 lines cleared!", tone = "win", big = clock(g.time, 2), best = g.newBest and "New best!" or nil,
-                lines = { ("%d stones placed"):format(g.pieces), g.fours > 0 and ("Runestorms: " .. g.fours) or nil, note }, buttons = choices })
+                lines = { Addon.Tr("%d stones placed"):format(g.pieces), g.fours > 0 and ("Runestorms: " .. g.fours) or nil, note }, buttons = choices })
         else
             card:Open({ title = "The well filled up", tone = "lose",
-                lines = { ("You cleared %d of %d lines."):format(g.lines, SPRINT_LINES), "Finish all 40 to set a time.", note }, buttons = choices })
+                lines = { Addon.Tr("You cleared %d of %d lines."):format(g.lines, SPRINT_LINES), "Finish all 40 to set a time.", note }, buttons = choices })
         end
     else
         card:Open({ title = why == "time" and "Time's up!" or "The well filled up", tone = (why == "time" or g.newBest) and "win" or "lose",
             big = Games.Commas(g.score), best = g.newBest and "New best!" or nil,
-            lines = { ("Level %d, %d lines"):format(g.level, g.lines), g.fours > 0 and ("Runestorms: " .. g.fours) or ("Best combo: " .. g.bestCombo), note },
+            lines = { Addon.Tr("Level %d, %d lines"):format(g.level, g.lines), g.fours > 0 and ("Runestorms: " .. g.fours) or ("Best combo: " .. g.bestCombo), note },
             buttons = choices })
     end
 end
@@ -1579,7 +1607,7 @@ local function build()
     local kl = Kit.Text(keyBox, 11, SOFT_TEXT, "CENTER")
     kl:SetPoint("TOP", 0, -7)
     kl:SetText("KEYS")
-    local rows = { { "Move", "A D" }, { "Turn", "W or Z" }, { "Faster", "S" }, { "Drop", "Space" }, { "Hold", "C" } }
+    local rows = { { "Move", "A D" }, { "Turn", "W or Z" }, { "Faster", "S" }, { Addon.TrAs("Drop", "stone"), "Space" }, { "Hold", "C" } }
     for i, r in ipairs(rows) do
         local a = Kit.Text(keyBox, 11, SOFT_TEXT, "LEFT")
         a:SetPoint("TOPLEFT", 8, -8 - i * 16)
@@ -1700,7 +1728,7 @@ local function build()
     } })
 
     f.tabs = Kit.Tabs(f, { { "marathon", "Marathon" }, { "sprint", "Sprint" }, { "ultra", "Ultra" }, { "board", "Guild leaderboard" } }, selectTab)
-    f.tabs.first:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -38)
+    f.tabs.first:SetPoint("TOPLEFT", f, "TOPLEFT", Kit.TabX(), -38)
     local rule = f:CreateTexture(nil, "ARTWORK")
     rule:SetPoint("TOPLEFT", 12, -70)
     rule:SetPoint("TOPRIGHT", -12, -70)

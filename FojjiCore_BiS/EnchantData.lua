@@ -6,22 +6,13 @@ if not Gear then return end
 
 -- Enchants, armour kits, scopes and head and leg enchants on Forever.
 -- Source: WoWSims Forever item database (github.com/wowsims/forever, assets/database/db.json and
--- assets/enchants/descriptions.json, release 1.0.23, 2 December 2026). Enchanting formulas are only
+-- assets/enchants/descriptions.json, release 1.0.154). Enchanting formulas are only
 -- listed when the Forever recipe list in FojjiCore_Professions (build 1.60.1.70532) has them too.
 -- Each row: enchantment ID, the spell that applies it, name, slots, stats, effect text when it has
 -- no stats to count, where it comes from, the item that carries it, notes ("p2" = not in phase 1,
 -- a class name = that class only).
 -- Stats use the planner's own units: hit, crit, haste, dodge and block are per 1%. WDMG is flat
 -- weapon damage. ATKSPEED is haste for melee and ranged attacks only (not spells).
--- Three amounts differ between the sim's stats and its own description text; Wowhead Forever's
--- spell tooltips (3 December 2026) agree with the description, so those are used: Enchant
--- Necklace - Deflection and Enchant Bracer - Lesser Deflection give 5 Defense, Enchant 2H Weapon -
--- Lesser Agility gives 15 Agility.
--- Enchant Cloak - Subtlety: the sim's database dates it to phase 2 (Twin Emperors), but its own
--- pre-raid sets and the Wowhead Forever Elemental and Restoration Shaman guides use it now, so it is
--- listed for phase 1 with no source given.
--- Enchant Gloves - Healing Power is marked "p2": the Wowhead Forever Restoration Druid guide
--- (1 December 2026) says it is an Ahn'Qiraj raid drop and not available yet.
 Gear.EnchantRows = {
 {15,2831,"Light Armor Kit","chest hands legs feet","STA=1 ARMOR=8","","craft:Leatherworking;drop:Olaf:Uldaman",2304},
 {24,7443,"Enchant Chest - Minor Intellect","chest","INT=2","","vendor:Jessara Cordell:Stormwind City:A;vendor:Nata Dawnstrider:Thunder Bluff:H"},
@@ -103,7 +94,7 @@ Gear.EnchantRows = {
 {907,13905,"Enchant Shield - Greater Spirit","shield","SPI=7"},
 {908,13858,"Enchant Chest - Superior Stamina","chest","STA=8"},
 {909,13868,"Enchant Gloves - Advanced Herbalism","hands","","Herbalism +5","drop:Swampwalker:Swamp of Sorrows;drop:Swampwalker Elder:Swamp of Sorrows"},
-{910,25083,"Enchant Cloak - Stealth","back","","Increased Stealth"},
+{910,25083,"Enchant Cloak - Stealth","back","","Increased Stealth","drop:All bosses:Ruins of Ahn'Qiraj / Ahn'Qiraj",0,"p2"},
 {911,13890,"Enchant Boots - Minor Speed","feet","","Minor Speed Increase"},
 {912,13915,"Enchant Weapon - Demonslaying","weapon","","Demonslaying","world"},
 {913,13917,"Enchant Chest - Superior Intellect","chest","INT=8"},
@@ -123,7 +114,7 @@ Gear.EnchantRows = {
 {943,13693,"Enchant Weapon - Striking","weapon","WDMG=3"},
 {963,13937,"Enchant 2H Weapon - Greater Impact","twohand","WDMG=7"},
 {1483,15340,"Lesser Arcanum of Rumination","head legs","MANA=150","","quest:Libram of Rumination",11622},
-{1503,15389,"Lesser Arcanum of Constitution","head legs","HEALTH=100","","quest:Libram of Constitution",11642},
+{1503,15389,"Lesser Arcanum of Constitution","head legs","HEALTH=150","","quest:Libram of Constitution",11642},
 {1504,15391,"Lesser Arcanum of Tenacity","head legs","ARMOR=125","","quest:Libram of Tenacity",11643},
 {1505,15394,"Lesser Arcanum of Resilience","head legs","FIRE=20","","quest:Libram of Resilience",11644},
 {1506,15397,"Lesser Arcanum of Voracity","head legs","STR=8","","quest:Libram of Voracity",11645},
@@ -166,7 +157,7 @@ Gear.EnchantRows = {
 {2488,22599,"Chromatic Mantle of the Dawn","shoulder","FIRE=5 NATURE=5 FROST=5 SHADOW=5 ARCANE=5","","quest:Chromatic Mantle of the Dawn;vendor:Argent Quartermaster Hasana:Tirisfal Glades",18182},
 {2503,22725,"Core Armor Kit","chest hands legs feet","DEF=3","","craft:Leatherworking",18251,"p2"},
 {2504,22749,"Enchant Weapon - Spell Power","weapon","SP=30","","drop:Trash:Hyjal Summit;drop:Trash:Barrow Deeps"},
-{2505,22750,"Enchant Weapon - Healing Power","weapon","SP=19 HEAL=36","","drop:All bosses:Molten Core",0,"p2"},
+{2505,22750,"Enchant Weapon - Healing Power","weapon","SP=19 HEAL=36","","drop:Multiple NPCs:Hyjal Summit / Barrow Deeps"},
 {2523,22779,"Biznicks 247x128 Accurascope","ranged","HIT=3","","craft:Engineering",18283,"p2"},
 {2543,22840,"Arcanum of Rapidity","head legs","HASTE=1","","quest:Libram of Rapidity",18329},
 {2544,22844,"Arcanum of Focus","head legs","SP=8","","quest:Libram of Focus",18330},
@@ -174,7 +165,7 @@ Gear.EnchantRows = {
 {2563,1248640,"Enchant Gloves - Superior Strength","hands","STR=15","","vendor:Alynsia:Redridge Mountains:A;vendor:Beneris:The Barrens:H"},
 {2563,23799,"Enchant Weapon - Strength","weapon","STR=15","","rep:Thorium Brotherhood:Friendly;vendor:Lokhtos Darkbargainer:Blackrock Depths"},
 {2563,1248511,"Enchant 2H Weapon - Lesser Strength","twohand","STR=15","","drop:Hatecrest Sorceress:Feralas"},
-{2564,25080,"Enchant Gloves - Superior Agility","hands","AGI=15"},
+{2564,25080,"Enchant Gloves - Superior Agility","hands","AGI=15","","drop:All bosses:Ruins of Ahn'Qiraj / Ahn'Qiraj",0,"p2"},
 {2564,23800,"Enchant Weapon - Agility","weapon","AGI=15","","rep:Timbermaw Hold:Honored;vendor:Meilosh:Felwood"},
 {2565,23801,"Enchant Bracer - Mana Regeneration","wrist","MP5=4","","rep:Argent Dawn:Honored;vendor:Argent Quartermaster Hasana:Tirisfal Glades"},
 {2566,23802,"Enchant Bracer - Healing Power","wrist","SP=8 HEAL=16","","rep:Argent Dawn:Revered;vendor:Argent Quartermaster Hasana:Tirisfal Glades"},
@@ -193,15 +184,15 @@ Gear.EnchantRows = {
 {2605,24421,"Zandalar Signet of Mojo","shoulder","SP=18","","quest:Signets of the Zandalar;drop:Enchants:Zul'Gurub",20076,"p2"},
 {2606,24422,"Zandalar Signet of Might","shoulder","AP=30 RAP=30","","quest:Signets of the Zandalar;drop:Enchants:Zul'Gurub",20077,"p2"},
 {2613,25072,"Enchant Gloves - Threat","hands","","Threat +2%","drop:Twin Emperors:Ahn'Qiraj",0,"p2"},
-{2614,25073,"Enchant Gloves - Shadow Power","hands","SP_SHADOW=20"},
-{2615,25074,"Enchant Gloves - Frost Power","hands","SP_FROST=20"},
-{2616,25078,"Enchant Gloves - Fire Power","hands","SP_FIRE=20"},
-{2617,25079,"Enchant Gloves - Healing Power","hands","SP=12 HEAL=23","","",0,"p2"},
+{2614,25073,"Enchant Gloves - Shadow Power","hands","SP_SHADOW=20","","drop:All bosses:Ruins of Ahn'Qiraj / Ahn'Qiraj",0,"p2"},
+{2615,25074,"Enchant Gloves - Frost Power","hands","SP_FROST=20","","drop:All bosses:Ruins of Ahn'Qiraj / Ahn'Qiraj",0,"p2"},
+{2616,25078,"Enchant Gloves - Fire Power","hands","SP_FIRE=20","","drop:All bosses:Ruins of Ahn'Qiraj / Ahn'Qiraj",0,"p2"},
+{2617,25079,"Enchant Gloves - Healing Power","hands","SP=12 HEAL=23","","drop:All bosses:Ruins of Ahn'Qiraj / Ahn'Qiraj",0,"p2"},
 {2618,1248510,"Enchant 2H Weapon - Lesser Agility","twohand","AGI=15","","drop:Firemane Scout:Dustwallow Marsh"},
 {2619,25081,"Enchant Cloak - Greater Fire Resistance","back","FIRE=15","","rep:Cenarion Circle:Friendly;vendor:Kania:Silithus"},
 {2620,25082,"Enchant Cloak - Greater Nature Resistance","back","NATURE=15","","rep:Cenarion Circle:Honored;vendor:Kania:Silithus"},
-{2621,25084,"Enchant Cloak - Subtlety","back","","Subtlety"},
-{2622,25086,"Enchant Cloak - Dodge","back","DODGE=1"},
+{2621,25084,"Enchant Cloak - Subtlety","back","","Subtlety","drop:Twin Emperors:Ahn'Qiraj",0,"p2"},
+{2622,25086,"Enchant Cloak - Dodge","back","DODGE=1","","drop:All bosses:Ruins of Ahn'Qiraj / Ahn'Qiraj",0,"p2"},
 {2646,27837,"Enchant 2H Weapon - Agility","twohand","AGI=25","","rep:Timbermaw Hold:Friendly;vendor:Meilosh:Felwood"},
 {2681,28161,"Savage Guard","head legs","NATURE=10","","quest:The Savage Guard - Arcanum of Protection;quest:The Savage Guard - Arcanum of Rapidity;quest:The Savage Guard - Arcanum of Focus",22635,"p2"},
 {2682,28163,"Ice Guard","head legs","FROST=10","","quest:The Ice Guard",22636,"p2"},
@@ -263,31 +254,43 @@ Gear.EnchantRows = {
 
 Gear.EnchantGuide = {
     ["MAGE:fire"] = { mainhand = { 1219580, 1248805 }, offhand = 1219579, head = 22844, legs = { 22844, 1254770 }, neck = 1249057, chest = 1254770, wrist = 1220624, hands = { 1254770, 13948 }, feet = { 1254770, 1328948 } },
-    ["MAGE:frost"] = { mainhand = { 1219580, 1248805 }, offhand = 1219579, head = 22844, legs = 22844, neck = 1249057, chest = 20028, wrist = 1220624, feet = 1328948, hands = 25074 },
-    ["MAGE:arcane"] = { mainhand = { 1219580, 1248805 }, offhand = 1219579, head = 22844, legs = { 22844, 1254770 }, neck = 1249057, chest = { 1254770, 20028 }, wrist = { 1220624, 1248661 }, hands = { 1254770, 1213626, 13948 }, feet = { 1254770, 1328948 } },
-    ["WARRIOR:fury"] = { mainhand = 20034, head = 22840, neck = 1249019, shoulder = 22599, back = 1219587, chest = 20025, legs = 22840, hands = 20013, wrist = 20010, feet = 1328948 },
+    ["MAGE:frost"] = { mainhand = { 1219580, 1248805 }, offhand = 1219579, head = 22844, legs = 22844, neck = 1249057, chest = 20028, wrist = 1220624, feet = { 1254770, 1328948 }, hands = { 25074, 13948 } },
+    ["MAGE:arcane"] = { mainhand = { 1248805, 1219580 }, offhand = 1219579, head = 22844, legs = { 22844, 1254770 }, neck = 1249057, chest = { 1254770, 20028 }, wrist = { 1220624, 1248661 }, hands = { 1254770, 1213626, 13948 }, feet = { 1254770, 1328948 } },
+    ["WARRIOR:fury"] = { mainhand = 20034, head = 22840, neck = 1249019, shoulder = 22599, back = 1219587, chest = 20025, legs = 22840, hands = 20013, wrist = 20010, feet = 1328948, offhand = 20034 },
     ["WARRIOR:arms"] = { head = 22840, neck = 1249019, shoulder = 22599, back = 1219587, chest = 20025, wrist = 20010, hands = 1248640, legs = 22840, feet = 1328948, mainhand = 20034 },
-    ["WARRIOR:protection"] = { head = 15400, shoulder = 22599, neck = 1249060, chest = 20026, wrist = 20011, hands = 19057, legs = 15400, feet = 20020, mainhand = 23800, offhand = 20017, back = 1219587 },
+    ["WARRIOR:protection"] = { head = 15400, shoulder = 22599, neck = 1249060, chest = { 1306907, 20026 }, wrist = 20011, hands = { 1306907, 19057 }, legs = { 1306907, 15400 }, feet = { 1306907, 20020 }, mainhand = 23800, offhand = 20017, back = 1219587 },
     ["DRUID:balance"] = { mainhand = { 1219580, 1248805 }, head = 22844, legs = 22844, neck = 1249057, chest = 1254770, wrist = 1220624, hands = { 1213626, 1248645 }, feet = 1254770 },
-    ["DRUID:feralcat"] = { mainhand = 20030, head = 15402, neck = 1249059, shoulder = 22599, back = 1219587, chest = 20025, wrist = 1248599, hands = 20012, legs = 15402, feet = 20023 },
-    ["DRUID:restoration"] = { mainhand = 1248757, offhand = { 1219578, 1219579 }, head = 15406, legs = 15406, neck = 1249058, back = 20014, chest = 20025, wrist = 23802, hands = 1254770, feet = 1328948 },
-    ["HUNTER:beastmastery"] = { mainhand = 27837, ranged = 12460, head = 22840, legs = 22840, neck = 1249059, back = 1219587, chest = 20025, wrist = 1248599, hands = 20012, feet = 20023 },
-    ["HUNTER:marksmanship"] = { mainhand = 27837, ranged = 12460, head = 15402, legs = 15402, neck = 1249059, back = 1219587, chest = 20025, wrist = 1248599, hands = 20012, feet = 20023 },
-    ["HUNTER:survival"] = { mainhand = 27837, ranged = 12460, head = 22840, legs = 22840, neck = 1249059, back = 1219587, chest = 20025, wrist = 1248599, hands = 13948, feet = 20023 },
+    ["DRUID:feralcat"] = { mainhand = 20030, head = 15402, neck = 1249059, shoulder = 22599, back = 1219587, chest = 20025, wrist = 1248599, hands = { 1248640, 20012 }, legs = 15402, feet = 20023 },
+    ["DRUID:restoration"] = { mainhand = 1248757, offhand = { 1219579, 1219578 }, head = 15406, legs = 15406, neck = 1249058, back = 20014, chest = 20025, wrist = 23802, hands = 1254770, feet = 1328948 },
+    ["HUNTER:beastmastery"] = { mainhand = 27837, ranged = { 1307050, 12460 }, head = 22840, legs = 22840, neck = 1249059, back = 1219587, chest = 20025, wrist = 1248599, hands = 20012, feet = 20023 },
+    ["HUNTER:marksmanship"] = { mainhand = 27837, ranged = { 1307050, 12460 }, head = 15402, legs = 15402, neck = 1249059, back = 1219587, chest = 20025, wrist = 1248599, hands = 20012, feet = 20023 },
+    ["HUNTER:survival"] = { mainhand = { 27837, 13898 }, ranged = { 1307050, 12460 }, head = 22840, legs = 22840, neck = 1249059, back = 1219587, chest = 20025, wrist = 1248599, hands = 13948, feet = 20023, offhand = 23800 },
     ["PALADIN:holy"] = { mainhand = { 1248636, 1248805 }, head = 22844, neck = 1249058, back = 20014, chest = 20028, wrist = 23802, hands = 1254770, legs = 22844, feet = 1254770 },
     ["PALADIN:protection"] = { head = 15400, shoulder = 22599, neck = 1249060, chest = 20026, wrist = 1248665, hands = 19057, legs = 15400, feet = 20020, mainhand = 23800, offhand = 20017, back = 1219587 },
     ["PALADIN:retribution"] = { mainhand = { 20034, 1219580, 7218 }, head = 22840, legs = { 22840, 15397 }, neck = 1249057, back = 1219587, chest = 20025, wrist = 1220624, hands = 1213622, feet = 20023 },
     ["PRIEST:discipline"] = { mainhand = { 1248757, 1248636 }, offhand = 1219579, head = 15406, neck = 1249058, back = 20014, chest = 20025, wrist = 23802, hands = 13948, legs = 15406, feet = 1328948 },
     ["PRIEST:holy"] = { mainhand = 1248757, offhand = 1219579, head = 15406, neck = 1249058, back = 20014, chest = 20025, wrist = 23802, hands = 13948, legs = 15406, feet = 1328948 },
     ["PRIEST:shadow"] = { mainhand = { 1219580, 22749, 1248757 }, offhand = 1219579, head = 22844, legs = { 22844, 1254770 }, neck = 1249057, shoulder = 22596, back = { 20014, 13522 }, chest = 1254770, wrist = 1220624, hands = 1254770, feet = { 1254770, 1328948 } },
-    ["ROGUE:assassination"] = { mainhand = 20034, head = 15402, neck = 1249059, back = 1219587, chest = 20025, wrist = 1248599, hands = 20012, legs = 15402, feet = 1328948 },
-    ["ROGUE:combat"] = { mainhand = 20034, head = 15402, neck = 1249059, back = 1219587, chest = 20025, wrist = 1248599, hands = 20012, legs = 15402, feet = 1328948 },
-    ["ROGUE:subtlety"] = { mainhand = 20034, head = 15402, neck = 1249059, back = 1219587, chest = 20025, wrist = 1248599, hands = 20012, legs = 15402, feet = 1328948 },
-    ["SHAMAN:elemental"] = { mainhand = { 1248805, 1219580 }, offhand = { 1219579, 1220623 }, head = 22844, legs = 22844, neck = 1249057, back = 25084, chest = 1254770, wrist = 1220624, hands = 1248645, feet = 1254770 },
+    ["ROGUE:assassination"] = { mainhand = 20034, head = 15402, neck = 1249059, back = 1219587, chest = 20025, wrist = 1248599, hands = 20012, legs = 15402, feet = 1328948, offhand = 20034 },
+    ["ROGUE:combat"] = { mainhand = 20034, head = 15402, neck = 1249059, back = 1219587, chest = 20025, wrist = 1248599, hands = 20012, legs = 15402, feet = 1328948, offhand = 20034 },
+    ["ROGUE:subtlety"] = { mainhand = 20034, head = 15402, neck = 1249059, back = 1219587, chest = 20025, wrist = 1248599, hands = 20012, legs = 15402, feet = 1328948, offhand = 20034 },
+    ["SHAMAN:elemental"] = { mainhand = { 1248805, 1219580 }, offhand = { 1219579, 1220623 }, head = { 22840, 22844 }, legs = { 22840, 22844 }, neck = 1249057, chest = 1254770, wrist = 1220624, hands = 1248645, feet = 1254770 },
     ["SHAMAN:enhancement"] = { mainhand = 20034, head = 22840, legs = 22840, neck = 1249019, back = 1219587, chest = 20025, wrist = 20010, hands = 1248640, feet = 20023 },
-    ["SHAMAN:restoration"] = { mainhand = { 1248636, 1248757, 22750 }, offhand = 1219579, head = 22844, legs = 22844, neck = 1249058, back = { 20014, 25084 }, chest = { 20025, 1254770 }, wrist = 23802, hands = 1254770, feet = { 1328948, 1254770 } },
-    ["WARLOCK:affliction"] = { head = 22844, neck = 1249057, back = 20014, chest = 1254770, wrist = 1220624, hands = 1254770, legs = 22844, feet = 1328948, mainhand = { 1219580, 1248805 }, offhand = 1219577 },
-    ["WARLOCK:demonology"] = { head = 22844, neck = 1249057, back = 20014, chest = 1254770, wrist = 1220624, hands = 13948, legs = 22844, feet = 1328948, mainhand = { 1219580, 1248805 }, offhand = 1219577 },
-    ["WARLOCK:destruction"] = { head = 22844, neck = 1249057, back = 20014, chest = 1254770, wrist = 1220624, hands = 13948, legs = 22844, feet = 1328948, mainhand = { 1219580, 1248805 }, offhand = 1219577 },
+    ["SHAMAN:restoration"] = { mainhand = { 1248757, 1248636, 22750 }, offhand = 1219579, head = 22844, legs = 22844, neck = 1249058, back = { 20014, 25084 }, chest = { 20028, 20025, 1254770 }, wrist = 23802, hands = 1254770, feet = { 1254770, 1328948 } },
+    ["WARLOCK:affliction"] = { head = 22844, neck = 1249057, back = { 20015, 20014 }, chest = 1254770, wrist = 1220624, hands = 1254770, legs = 22844, feet = 1328948, mainhand = { 1219580, 22749, 1248805 }, offhand = 1219577 },
+    ["WARLOCK:demonology"] = { head = 22844, neck = 1249057, back = { 20015, 20014 }, chest = 1254770, wrist = 1220624, hands = 13948, legs = 22844, feet = 1328948, mainhand = { 1219580, 22749, 1248805 }, offhand = 1219577 },
+    ["WARLOCK:destruction"] = { head = 22844, neck = 1249057, back = { 20015, 20014 }, chest = 1254770, wrist = 1220624, hands = 13948, legs = 22844, feet = 1328948, mainhand = { 1219580, 22749, 1248805 }, offhand = 1219577 },
     ["DRUID:feralbear"] = { head = 15400, shoulder = 22599, neck = 1249060, back = 20015, chest = 19057, wrist = 1248665, hands = 19057, legs = 19057, feet = 19057, mainhand = 1248760 },
+}
+
+Gear.RaidEnchantGuide = {
+    ["MAGE:arcane"] = { chest = { 20028, 1254770 }, hands = { 1213626, 1254770, 13948 }, mainhand = { 1219580, 1248805 } },
+    ["MAGE:frost"] = { chest = { 1254770, 20028 }, hands = { 13948, 25074 } },
+    ["DRUID:restoration"] = { shoulder = 22599 },
+    ["PALADIN:holy"] = { shoulder = 22599, mainhand = { 1248805, 1248636 }, offhand = 1220623 },
+    ["PRIEST:holy"] = { offhand = { 1219578, 1219579 } },
+    ["ROGUE:assassination"] = { offhand = { 23800, 20034 } },
+    ["ROGUE:subtlety"] = { offhand = { 23800, 20034 } },
+    ["SHAMAN:restoration"] = { shoulder = 22599, mainhand = { 1248636, 1248757, 22750 } },
+    ["DRUID:feralcat"] = { hands = { 20012, 1248640 } },
 }

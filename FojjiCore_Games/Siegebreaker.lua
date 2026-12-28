@@ -50,12 +50,13 @@ local POWER_ORDER = { "wide", "tiny", "multi", "fire", "laser", "slow", "fast", 
 -- 1-6 bricks, H hardened (2 hits), S steel (3 hits), G gold (unbreakable), X powder keg, ? supply crate
 local LEVELS = {
     { name = "Sentinel Hill", map = {
-        "............",
-        "111111111111",
-        "222222222222",
-        "333333333333",
-        "444444444444",
-        "555555555555",
+        ".5...55...5.",
+        "1X1..22..1X1",
+        "111..33..111",
+        "131..22..131",
+        "1112.22.2111",
+        "1112?33?2111",
+        "1112XXXX2111",
     } },
     { name = "Stormwind Gate", map = {
         "..HH....HH..",
@@ -189,9 +190,7 @@ local function setIcon(tex, i)
     tex:SetTexCoord(c / 8 + 0.004, (c + 1) / 8 - 0.004, r / 2 + 0.016, (r + 1) / 2 - 0.016)
 end
 local function outline(fs, size)
-    Kit.SetFont(fs, size)
-    local path, px = fs:GetFont()
-    if path and px then fs:SetFont(path, px, "OUTLINE") end
+    Addon.UIKit.Type(fs, size, nil, nil, "OUTLINE")
 end
 
 local function store()
@@ -415,6 +414,7 @@ end
 
 -- ---------------------------------------------------------------- level setup
 local function attachBall(g)
+    g.laserCD, g.queuedShot = 0, nil
     g.balls = { { x = g.px, y = PADDLE_Y - PADDLE_H / 2 - BALL_R - 1, vx = 0, vy = 0, stuck = true, off = 0 } }
 end
 local function loadLevel(g, lv)
@@ -450,7 +450,7 @@ local function loadLevel(g, lv)
     g.introT = 0 -- the wall builds itself row by row
     attachBall(g)
     g.state = "serve"
-    showBanner(("LEVEL %d OF %d"):format(lv, #LEVELS), g.def.name, nil, 2.2)
+    showBanner(Addon.Tr("LEVEL %d OF %d"):format(lv, #LEVELS), g.def.name, nil, 2.2)
     paintHud()
     syncPlate()
     wake()
@@ -635,6 +635,13 @@ local function applyPower(g, kind)
 end
 
 -- ---------------------------------------------------------------- serving, lasers
+local function shootPair(g)
+    g.laserCD, g.queuedShot = 0.28, nil
+    local w = paddleW(g)
+    g.bolts[#g.bolts + 1] = { x = g.px - w / 2 + 8, y = PADDLE_Y - 10 }
+    g.bolts[#g.bolts + 1] = { x = g.px + w / 2 - 8, y = PADDLE_Y - 10 }
+    snd("sb-laser")
+end
 function serve()
     local g = game
     if not g or g.over or (g.state ~= "serve" and g.state ~= "play") then return end
@@ -657,12 +664,9 @@ function serve()
         snd("sb-paddle")
         win.paddleBump = 0
         syncPlate()
-    elseif g.laser > 0 and (g.laserCD or 0) <= 0 then
-        g.laserCD = 0.28
-        local w = paddleW(g)
-        g.bolts[#g.bolts + 1] = { x = g.px - w / 2 + 8, y = PADDLE_Y - 10 }
-        g.bolts[#g.bolts + 1] = { x = g.px + w / 2 - 8, y = PADDLE_Y - 10 }
-        snd("sb-laser")
+    elseif g.laser > 0 then
+        if g.laserCD <= 0 then shootPair(g)
+        elseif g.laserCD <= .10 then g.queuedShot = true end
     end
     wake()
 end
@@ -699,6 +703,10 @@ local function keepAngle(g, b)
     b.vx, b.vy = b.vx / sp * want, b.vy / sp * want
 end
 
+local function returnAngle(g, x)
+    return max(-1, min(1, (x - g.px) / (paddleW(g) / 2))) * 1.05
+end
+
 local function stepBall(g, b, dt)
     b.x = b.x + b.vx * dt
     b.y = b.y + b.vy * dt
@@ -708,8 +716,7 @@ local function stepBall(g, b, dt)
     -- paddle
     local pw = paddleW(g)
     if b.vy > 0 and b.y + BALL_R >= PADDLE_Y - PADDLE_H / 2 and b.y - BALL_R <= PADDLE_Y + PADDLE_H / 2 and abs(b.x - g.px) <= pw / 2 + BALL_R then
-        local off = max(-1, min(1, (b.x - g.px) / (pw / 2)))
-        local a = off * 1.05
+        local a = returnAngle(g, b.x)
         g.speed = min(SPEEDMAX, g.speed + 4)
         for _, o in ipairs(g.balls) do if o ~= b and not o.stuck then keepAngle(g, o) end end
         b.vx, b.vy = sin(a) * g.speed, -cos(a) * g.speed
@@ -783,9 +790,9 @@ local function finish()
         title = g.won and "Blackrock has fallen!" or "Game over",
         tone = g.won and "win" or "lose",
         big = commas(g.score),
-        lines = { g.won and ("All %d levels cleared"):format(#LEVELS) or ("Reached level %d, %s"):format(g.level, g.def.name), line },
+        lines = { g.won and Addon.Tr("All %d levels cleared"):format(#LEVELS) or Addon.Tr("Reached level %d, %s"):format(g.level, g.def.name), line },
         best = isBest,
-        buttons = { { "Levels", function() openLevels() end }, { "Play again", function() newRun(1) end } },
+        buttons = { { Addon.TrAs("Levels", "stage"), function() openLevels() end }, { "Play again", function() newRun(1) end } },
     })
     if not g.won then snd("sb-lose") end
     paintHud()
@@ -808,7 +815,7 @@ local function lostBall()
         g.balls = {}
         return finish()
     end
-    popup(W / 2, H * 0.55, g.lives == 1 and "Last life!" or (g.lives .. " lives left"), C.bad, true)
+    popup(W / 2, H * 0.55, g.lives == 1 and "Last life!" or Addon.Tr("%d lives left"):format(g.lives), C.bad, true)
     attachBall(g)
     g.state = "serve"
     paintHud()
@@ -821,7 +828,7 @@ local function clearedLevel()
     local bonus = 1000 * g.level
     g.score = g.score + bonus
     local stars = g.lostHere == 0 and 3 or (g.lostHere == 1 and 2 or 1)
-    if stars > (s.stars[g.level] or 0) then s.stars[g.level] = stars end
+    if not g.practice and stars > (s.stars[g.level] or 0) then s.stars[g.level] = stars end
     showBanner("LEVEL CLEARED", "+" .. commas(bonus) .. " bonus", stars, 2.0)
     snd("sb-clear")
     spark(W / 2, H * 0.5, GOLD_SPARK, 24, 260)
@@ -960,6 +967,37 @@ local function ballArt(i)
     return art
 end
 
+local function bankGuide(g, at)
+    local guide = win.bankGuide
+    if at and (g.left > 5 or g.grab > 0 or #g.balls > 1 or abs(at - g.px) > paddleW(g) / 2 + BALL_R) then at = nil end
+    if not at and not guide.at then return end
+    if at and guide.at and abs(at - guide.at) < .1 and guide.px == g.px and guide.size == g.size and guide.left == g.left then return end
+    guide.at, guide.px, guide.size, guide.left = at, g.px, g.size, g.left
+    local used = 0
+    if at then
+        local angle = returnAngle(g, at)
+        local vx, vy = sin(angle), cos(angle)
+        local w, top = W - 2 * BALL_R, PADDLE_Y - PADDLE_H / 2 - BALL_R
+        for i = 1, 180 do
+            local y = top - i * 5 * vy
+            if y < TOPROW - BALL_R then break end
+            local rx = (at + i * 5 * vx - BALL_R) % (2 * w)
+            local x = BALL_R + min(rx, 2 * w - rx)
+            local line = g.grid[floor((y - TOPROW) / (BH + GAP)) + 1]
+            local brick = line and line[floor(x / (BW + GAP)) + 1]
+            if brick and not brick.dead then break end
+            if i % 4 == 0 then
+                used = used + 1
+                local t = guide[used]
+                place(t, x, y)
+                if used > guide.count then t:Show() end
+            end
+        end
+    end
+    for i = used + 1, guide.count do guide[i]:Hide() end
+    guide.count = used
+end
+
 -- moves everything drawn on the field; returns true while something is still animating
 -- Show only the next return, after the ball is completely clear of
 -- the last brick row. Fold the side-wall reflection into its landing x.
@@ -978,6 +1016,7 @@ local function returnMark(g)
             end
         end
     end
+    bankGuide(g, at)
     if at then
         local covered = abs(at-g.px) <= paddleW(g)/2 + BALL_R
         if t.covered ~= covered then
@@ -990,8 +1029,8 @@ local function returnMark(g)
     elseif t:IsShown() then t:Hide() end
     if g.left ~= win.bricksLeft or g.total ~= win.bricksTotal or g.combo ~= win.chain then
         win.bricksLeft, win.bricksTotal, win.chain = g.left, g.total, g.combo
-        win.chipHint:SetText((g.left==1 and "1 brick left" or g.left.." bricks left") ..
-            (g.combo > 1 and ("    ·    Chain %d    ·    x%.1f"):format(g.combo,1+min(g.combo,20)*.1) or ""))
+        win.chipHint:SetText((g.left==1 and Addon.Tr("1 brick left") or Addon.Tr("%d bricks left"):format(g.left)) ..
+            (g.combo > 1 and Addon.Tr("    ·    Chain %d    ·    x%.1f"):format(g.combo,1+min(g.combo,20)*.1) or ""))
         win.progress:SetWidth(max(1,W * (1-g.left/max(1,g.total))))
         win.progress:SetShown(g.left<g.total)
     end
@@ -1147,7 +1186,12 @@ local function animate(g, dt)
     local guns = g.laser > 0
     if guns ~= win.gunsOn then win.gunsOn = guns for _, gun in ipairs(win.guns) do gun:SetShown(guns) end end
     if guns then
-        for i, gun in ipairs(win.guns) do place(gun, g.px + (i == 1 and -1 or 1) * (wNow / 2 - 8), PADDLE_Y - 10) end
+        local alpha = g.queuedShot and .75 or (g.laserCD > 0 and .38 or 1)
+        for i, gun in ipairs(win.guns) do
+            if alpha ~= win.gunAlpha then gun:SetAlpha(alpha) end
+            place(gun, g.px + (i == 1 and -1 or 1) * (wNow / 2 - 8), PADDLE_Y - 10)
+        end
+        win.gunAlpha = alpha
     end
     -- the barrier
     local wall = g.wall and true or false
@@ -1263,6 +1307,20 @@ local function animate(g, dt)
     return busy
 end
 
+local function follow(g, x)
+    local pw = paddleW(g)
+    if x and not g.over then g.px = max(pw / 2, min(W - pw / 2, x)) end
+    if g.state == "serve" or g.state == "play" then
+        for _, b in ipairs(g.balls) do
+            if b.stuck then
+                b.x = max(BALL_R, min(W - BALL_R, g.px + (b.off or 0)))
+                b.y = PADDLE_Y - PADDLE_H / 2 - BALL_R - 1
+            end
+        end
+    end
+    return pw
+end
+
 local function step(dt)
     local g = game
     if not g then
@@ -1276,13 +1334,7 @@ local function step(dt)
         for _, b in ipairs(g.balls) do if not low or b.y > low.y then low = b end end
         x = low and (low.x + (SB._autoOff or 0)) or x
     end
-    local pw = paddleW(g)
-    if x and not g.over then g.px = max(pw / 2, min(W - pw / 2, x)) end
-    if g.state == "serve" or g.state == "play" then
-        for _, b in ipairs(g.balls) do
-            if b.stuck then b.x = g.px + (b.off or 0) b.y = PADDLE_Y - PADDLE_H / 2 - BALL_R - 1 end
-        end
-    end
+    local pw = follow(g, x)
     if g.state == "play" or g.state == "serve" then
         g.fire = max(0, g.fire - dt)
         g.laser = max(0, g.laser - dt)
@@ -1291,7 +1343,9 @@ local function step(dt)
             -- a ball still held when grab runs out is served for you
             for _, b in ipairs(g.balls) do if b.stuck and g.state == "play" then serve() break end end
         end
-        g.laserCD = (g.laserCD or 0) - dt
+        g.laserCD = max(0, g.laserCD - dt)
+        if g.laser <= 0 then g.queuedShot = nil
+        elseif g.queuedShot and g.laserCD <= 0 then shootPair(g) end
         local steps = max(1, floor(dt / STEP + 0.5))
         local sdt = dt / steps
         for _ = 1, steps do
@@ -1410,14 +1464,14 @@ function paintHud()
     local lv = (g.level or 1) + (g.practice and 100 or 0)
     if win.levelShown ~= lv then
         win.levelShown = lv
-        win.hud.blocks.level.label:SetText(("LEVEL %d OF %d"):format(g.level or 1, #LEVELS) .. (g.practice and "  ·  PRACTICE" or ""))
+        win.hud.blocks.level.label:SetText(Addon.Tr("LEVEL %d OF %d"):format(g.level or 1, #LEVELS) .. (g.practice and "  ·  PRACTICE" or ""))
         win.hud:Set("level", g.def and g.def.name or "")
     end
     local s = store()
     local best = s.best or 0
     if win.bestShown ~= best then
         win.bestShown = best
-        win.bestText:SetText(best > 0 and ("Your best: %s  ·  reached level %d"):format(commas(best), s.bestLevel or 1) or "No best score yet")
+        win.bestText:SetText(best > 0 and Addon.Tr("Your best: %s  ·  reached level %d"):format(commas(best), s.bestLevel or 1) or "No best score yet")
     end
     paintChips(g)
 end
@@ -1482,7 +1536,7 @@ function refreshBoard()
     if not (p and p:IsVisible()) then return end
     local s = store()
     p.big:SetText(commas(s.best or 0))
-    p.mine:SetText(("Best reached level %d  ·  %d games played"):format(s.bestLevel or 1, s.played or 0))
+    p.mine:SetText(Addon.Tr("Best reached level %d  ·  %d games played"):format(s.bestLevel or 1, s.played or 0))
     local guildName = IsInGuild and IsInGuild() and GetGuildInfo and GetGuildInfo("player")
     local roster = guildName and Games.Roster() or { full = {}, firsts = {} }
     local myName = plain(me()) or "?"
@@ -1638,7 +1692,7 @@ local function paintLevels()
         b.tag:SetShown(not locked)
         b:Paint()
     end
-    ov.count:SetText(("%d of %d stars"):format(total, #LEVELS * 3))
+    ov.count:SetText(Addon.Tr("%d of %d stars"):format(total, #LEVELS * 3))
 end
 function openLevels()
     if not win then return end
@@ -1760,6 +1814,15 @@ local function build()
     f.returnMark:SetTexture(MEDIA.."sb-catch",nil,nil,"TRILINEAR")
     f.returnMark:SetSize(29,14.5)
     f.returnMark:Hide()
+    f.bankGuide = { count = 0 }
+    for i = 1, 45 do
+        local t = world:CreateTexture(nil, "OVERLAY", nil, 1)
+        t:SetTexture(MEDIA .. "sb-ball")
+        t:SetSize(5, 5)
+        t:SetVertexColor(.55, 1, .84, .83)
+        t:Hide()
+        f.bankGuide[i] = t
+    end
     f.ballArt, f.boltArt = {}, {}
     f.paddleShade = world:CreateTexture(nil, "ARTWORK", nil, 4)
     f.paddleShade:SetTexture(MEDIA .. "sb-glow")
@@ -1867,6 +1930,7 @@ local function build()
     field:EnableMouse(true)
     field:SetScript("OnMouseDown", function(_, button)
         if button == "LeftButton" then
+            if game and not f.paused and not menuOpen() then follow(game, cursorX()) end
             serve()
         elseif button == "RightButton" then
             f:Pause("manual")
@@ -1910,7 +1974,7 @@ local function build()
     f.bestText:SetWidth(282)
     local restart = Kit.Button(play, "New game", 90, 24, function() newRun(1) end, "primary")
     restart:SetPoint("TOPRIGHT", field, "BOTTOMRIGHT", 0, -6)
-    local pick = Kit.Button(play, "Levels", 74, 24, function()
+    local pick = Kit.Button(play, Addon.TrAs("Levels", "stage"), 74, 24, function()
         if ov:IsShown() then closeLevels() else openLevels() end
     end)
     pick:SetPoint("RIGHT", restart, "LEFT", -6, 0)
@@ -1928,6 +1992,7 @@ local function build()
         mouseAway = 1.5,
         awayWhen = function() return game ~= nil and game.state == "play" end,
         loop = loop,
+        onPause = function() if game then game.queuedShot = nil end end,
         onResume = function() win.idle = 0 end,
     })
     -- the "Paused" cover belongs to the play tab, so it never shows over the leaderboard
@@ -1978,7 +2043,7 @@ local function build()
             wake()
         end
     end)
-    f.tabs.first:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -38)
+    f.tabs.first:SetPoint("TOPLEFT", f, "TOPLEFT", Kit.TabX(), -38)
     local rule = f:CreateTexture(nil, "ARTWORK")
     rule:SetPoint("TOPLEFT", 12, -70) rule:SetPoint("TOPRIGHT", -12, -70)
     Addon.UIKit.PixelLine(rule)

@@ -4,7 +4,7 @@ local ForeverAurasSaved = Addon.AuraSaved
 local SharedMedia = LibStub("LibSharedMedia-3.0")
 
 FojjiCore = FojjiCore or {}
-FojjiCore_Version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata("FojjiCore", "Version")) or (GetAddOnMetadata and GetAddOnMetadata("FojjiCore", "Version")) or "4.1.33"
+FojjiCore_Version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata("FojjiCore", "Version")) or (GetAddOnMetadata and GetAddOnMetadata("FojjiCore", "Version")) or "4.1.39"
 
 FojjiCore.fontPatchGroups = {
 
@@ -337,7 +337,7 @@ local function noteMuted()
     elseif (tonumber(GetCVar("Sound_DialogVolume")) or 1) <= 0 then why = "Dialogue volume is at zero" end
     if not why or (lastMuteNote and GetTime() - lastMuteNote < 60) then return end
     lastMuteNote = GetTime()
-    print("|cff66b3ffFojjiCore|r: " .. why .. ", so text-to-speech is silent.")
+    print("|cff66b3ffFojjiCore|r: " .. Addon.Tr("%s, so text-to-speech is silent."):format(Addon.Tr(why)))
 end
 
 FojjiCore.SpokenWords = {

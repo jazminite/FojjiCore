@@ -484,9 +484,6 @@ function QuestList:MakeCard(row)
         b:Hide()
         row.loot[i] = b
     end
-    row.lootLabel = Kit.Text(head, "tiny", C.dim, "RIGHT")
-    row.lootLabel:SetText(L.REWARDS_LABEL)
-    row.lootLabel:Hide()
 end
 
 function QuestList:RowTip(row)
@@ -646,10 +643,8 @@ function QuestList:Details(row, q)
                 f.num = Kit.Text(f, "small", C.dim, "RIGHT")
                 f.num:SetPoint("TOPLEFT", 0, 0)
                 f.num:SetWidth(16)
-                f.mark = f:CreateTexture(nil, "ARTWORK")
-                f.mark:SetSize(12, 12)
+                f.mark = Kit.Glyph(f, "fc:icon-check", 12, C.good)
                 f.mark:SetPoint("TOPLEFT", 4, 0)
-                f.mark:SetTexture("Interface\\RaidFrame\\ReadyCheck-Ready")
                 f.text = Kit.Text(f, "small", C.text, "LEFT")
                 f.text:SetPoint("TOPLEFT", 26, 0)
                 f.text:SetPoint("RIGHT", 0, 0)
@@ -931,7 +926,7 @@ end
 
 function QuestList:PaintCompact(row, qid, q, code, roster, grouped, active)
     local style = Quests.Style[code] or Quests.Style.unknown
-    row.icon:SetTexture(style.icon)
+    Quests.PaintIcon(row.icon, style, 14)
     row.icon:SetDesaturated(style.grey or false)
     row.accent:SetColorTexture(RGB(FDJ.Colors[style.color] or C.dim, (code == "ready" or code == "active") and 1 or 0))
     local faded = code == "done" or code == "faction"
@@ -1131,10 +1126,10 @@ function QuestList:PaintCard(row, qid, q, code, roster, grouped, active)
     local field, mix = C.field, badge and 0.14 or 0
     row.disc.ring:SetVertexColor(tone[1], tone[2], tone[3], badge and badge[2] or 1)
     row.disc.inner:SetVertexColor(field[1] + (tone[1] - field[1]) * mix, field[2] + (tone[2] - field[2]) * mix, field[3] + (tone[3] - field[3]) * mix)
-    row.disc.icon:SetTexture(style.icon)
+    Quests.PaintIcon(row.disc.icon, style, 14)
     -- the game's quest marks sit a pixel right of centre in their texture; nudge them back into the middle
     row.disc.icon:ClearAllPoints()
-    if style.icon:find("GossipFrame", 1, true) then
+    if style.icon then
         row.disc.icon:SetPoint("CENTER", -1, style.icon:find("IncompleteQuestIcon", 1, true) and -0.5 or 0)
     else
         row.disc.icon:SetPoint("CENTER")
@@ -1143,7 +1138,7 @@ function QuestList:PaintCard(row, qid, q, code, roster, grouped, active)
     row.disc.icon:SetDesaturated(style.grey or code == "active" or false)
     if code == "active" then row.disc.icon:SetVertexColor(RGB(C.info))
     elseif style.grey then row.disc.icon:SetVertexColor(0.78, 0.78, 0.8)
-    else row.disc.icon:SetVertexColor(1, 1, 1) end
+    elseif style.icon then row.disc.icon:SetVertexColor(1, 1, 1) end
     row.title:SetText(FDJ.Paint(faded and C.dim or levelColor(q), q.lv) .. "  " .. FDJ.Paint(faded and "muted" or "white", Quests.Title(qid)) .. (q.part and FDJ.Paint("dim", "  (" .. q.part .. ")") or "") .. (q.rep and FDJ.Paint("dim", "  " .. L.REPEATABLE) or ""))
     local meta
     local step = (code == "chain" or code == "low") and Quests.Step(qid)
@@ -1165,13 +1160,13 @@ function QuestList:PaintCard(row, qid, q, code, roster, grouped, active)
         tags[#tags + 1] = FDJ.Paint((have or 0) >= q.prof[2] and "muted" or "bad", L.TAG_PROF:format(Quests.ProfName(q.prof[1]), q.prof[2]))
     end
     if q.cls and code ~= "done" then tags[#tags + 1] = FDJ.Paint(classTone(q.cls), Quests.ClassName(q)) end
+    local prequest = step and not step.opt and Quests.StepTitle(step) ~= Quests.Title(qid)
     if step then
-        local part = Quests.StepTitle(step) == Quests.Title(qid)
         tags[#tags + 1] = step.opt and FDJ.Paint("muted", L.TAG_OPTIONAL)
-            or FDJ.Paint(TAG_CHAIN, (part and L.TAG_PART or L.TAG_PREQUEST):format(step.index, part and step.count or step.count - 1))
+            or FDJ.Paint(TAG_CHAIN, (prequest and L.TAG_PREQUEST or L.TAG_PART):format(step.index, prequest and step.count - 1 or step.count))
     end
     local ups = Quests.Follow and Quests.Follow[qid]
-    if ups then
+    if ups and not prequest then
         local names = {}
         for i, f in ipairs(ups) do names[i] = Quests.Title(f) end
         tags[#tags + 1] = FDJ.Paint(TAG_CHAIN, L.TAG_THEN:format(table.concat(names, ", ")))
@@ -1192,7 +1187,7 @@ function QuestList:PaintCard(row, qid, q, code, roster, grouped, active)
     Kit.ShowCancel(row.pin, pinned)
     row.sharePin:SetShown(pinned)
     row.way:SetShown(known)
-    local base = known and row.way or row.pin
+    local base = row.way
     row.sharePin:ClearAllPoints()
     row.sharePin:SetPoint("RIGHT", base, "LEFT", -1, 0)
     local last = pinned and row.sharePin or base
@@ -1236,12 +1231,6 @@ function QuestList:PaintCard(row, qid, q, code, roster, grouped, active)
         if i <= n then b:SetItem(gives[n - i + 1]) b:Show() else b:Hide() end
     end
     local leftmost = n > 0 and row.loot[n] or ((row.xp:GetText() or "") ~= "" and row.xp or row.div)
-    if row.lootLabel then
-        row.lootLabel:ClearAllPoints()
-        row.lootLabel:SetPoint("RIGHT", row.loot[math.max(1, n)], "LEFT", -8, 0)
-        row.lootLabel:SetShown(n > 0)
-        if n > 0 then leftmost = row.lootLabel end
-    end
     row.title:SetPoint("RIGHT", leftmost, "LEFT", -10, 0)
     row.sub:SetPoint("RIGHT", leftmost, "LEFT", -10, 0)
 end
@@ -1324,7 +1313,11 @@ function QuestList:Refresh()
         row:SetHeight(height)
         y = y + height + (self.compact and 0 or 3)
     end
-    if not self.compact then y = self:Footer(y) end
+    if not self.compact and #list > 0 then
+        y = self:Footer(y)
+    elseif self.footer then
+        self.footer:Hide()
+    end
     self.scroll:SetContentHeight(y)
 end
 

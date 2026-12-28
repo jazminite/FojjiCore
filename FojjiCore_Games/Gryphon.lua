@@ -40,10 +40,10 @@ local POOL = 7
 local TOP = H - R + 3            -- you can brush the top of the sky without harm
 
 local MEDALS = {
-    { at = 10, name = "Bronze", color = { 0.93, 0.64, 0.40 } },
-    { at = 25, name = "Silver", color = { 0.86, 0.89, 0.94 } },
-    { at = 50, name = "Gold", color = { 1.00, 0.82, 0.20 } },
-    { at = 100, name = "Platinum", color = { 0.66, 0.93, 0.98 } },
+    { at = 10, name = Addon.TrAs("Bronze", "medal"), color = { 0.93, 0.64, 0.40 } },
+    { at = 25, name = Addon.TrAs("Silver", "medal"), color = { 0.86, 0.89, 0.94 } },
+    { at = 50, name = Addon.TrAs("Gold", "medal"), color = { 1.00, 0.82, 0.20 } },
+    { at = 100, name = Addon.TrAs("Platinum", "medal"), color = { 0.66, 0.93, 0.98 } },
 }
 GD.Medals = MEDALS
 local function tierOf(score)
@@ -157,8 +157,15 @@ local function fxFlap(g)
         emit(1, x, y, -70 - frand() * 50, 10 - frand() * 50, 0.6 + frand() * 0.3, 10, 0, 0.96, 0.92, 0.84, 0.95, -200)
     end
 end
-local function fxPass(g)
+local function fxPass(g, q)
     if not win then return end
+    if q.closeY then
+        local x = BIRD_X - HALF - R
+        floatText("+1", x - 22, q.cy, Games.Gold)
+        for i = 1, 4 do
+            emit(3, x, q.closeY, -g.speed + i * 18, (i - 2.5) * 44, .32, 12, -9, 1, .83, .4, .94, 0)
+        end
+    end
     snd.Play("sf-note" .. min(20, 1 + floor((g.passed - 1) / 3)))
     for i = 1, 3 do
         emit(3, BIRD_X + 6, g.y + (i - 2) * 9, -90 - frand() * 60, (i - 2) * 30, 0.35, 9, 0, 1, 0.95, 0.75, 0.8, 0)
@@ -173,7 +180,7 @@ local function fxPick(g, x, y)
         emit(3, x, y, cos(a) * 120, sin(a) * 120, 0.45, 12, 0, 1, 0.86, 0.35, 1, -120)
     end
     emit(3, x, y, 0, 0, 0.3, 26, 60, 1, 0.9, 0.5, 0.7, 0)
-    floatText("+" .. FEATHER_POINTS, x, y + 22, Games.Gold)
+    floatText("+" .. FEATHER_POINTS, x, min(H - 12, y + 22), Games.Gold)
 end
 local function fxCrash(g)
     if not win then return end
@@ -201,7 +208,7 @@ local function fxMedal(t)
     local m = MEDALS[t]
     snd.Play("sf-power")
     banner.life = 2.2
-    banner.chip.text:SetText(m.name .. " medal!")
+    banner.chip.text:SetText(Addon.Tr("%s medal!"):format(m.name))
     banner.chip.text:SetTextColor(m.color[1], m.color[2], m.color[3])
     banner.chip:SetEdge(m.color[1], m.color[2], m.color[3], 1)
     banner.icon:SetTexCoord((t - 1) * 0.25, t * 0.25, 0, 1)
@@ -219,7 +226,7 @@ local function paintHud()
     local label = hud.blocks.next.label
     if m then
         if hud.nextLabel ~= 1 then hud.nextLabel = 1 label:SetText("NEXT MEDAL") end
-        hud:Set("next", m.name .. " at " .. m.at, m.color)
+        hud:Set("next", Addon.Tr("%s at %d"):format(m.name, m.at), m.color)
     else
         if hud.nextLabel ~= 2 then hud.nextLabel = 2 label:SetText("MEDAL") end
         hud:Set("next", MEDALS[#MEDALS].name, MEDALS[#MEDALS].color)
@@ -229,7 +236,7 @@ local function paintHud()
     hud.track:SetWidth(m and max(1, 148 * (g.score - base) / (goal.at - base)) or 148)
     hud.track:SetVertexColor(unpack(goal.color))
     win.flightStats:SetText(("%d %s   ·   %d %s"):format(g.passed, g.passed == 1 and "spire" or "spires", g.feathers, g.feathers == 1 and "feather" or "feathers"))
-    local best = board:Best()
+    local best = g.practice or board:Best()
     if g.state == "play" and best and g.score > best then best = g.score end
     hud:Set("best", best and Games.Commas(best) or "–")
 end
@@ -274,6 +281,7 @@ local function spawnGate(g)
     end
     slot.on, slot.i, slot.wx, slot.cy, slot.gap, slot.passed = true, i, wx, cy, gap, false
     slot.zone, slot.zx = zone, zone > 0 and (g.lastWx + HALF + 34 + ZONE_W / 2) or 0 -- a wind starts just past the last spire
+    slot.closeY = nil
     slot.feather, slot.fx, slot.fy = false, 0, 0
     if i > 1 then
         local midX, midY = (g.lastWx + wx) / 2, (g.lastCy + cy) / 2
@@ -310,6 +318,7 @@ local function addScore(g, n)
 end
 
 local function crash(g, cause)
+    g.lastX, g.lastY = g.dist, g.y
     g.state, g.cause, g.deadT = "dying", cause, 0
     g.queued = false
     if cause == "ground" then
@@ -373,11 +382,15 @@ local function sim(g, dt)
                     if ex * ex + ey * ey < R * R then return crash(g, "spire") end
                     ey = y < upBottom and (upBottom - y) or 0
                     if ex * ex + ey * ey < R * R then return crash(g, "spire") end
+                    local margin = min(y - lowTop, upBottom - y)
+                    if ex * ex + margin * margin < (R + 6) ^ 2 then
+                        q.closeY = y < q.cy and lowTop + INSET or upBottom - INSET
+                    end
                 elseif dx >= HALF + R and not q.passed then
                     q.passed = true
                     g.passed = g.passed + 1
                     addScore(g, 1)
-                    fxPass(g)
+                    fxPass(g, q)
                 end
                 if q.feather then
                     local fx, fy = dist - q.fx, y - q.fy
@@ -441,19 +454,25 @@ local function showCard()
     local lines = {}
     -- the card holds three lines: where you got to, the tally, then your best (or the next medal on a new best)
     lines[1] = GD.Journey(g.tier)
-    lines[2] = ("%d %s  ·  %d golden %s"):format(g.passed, g.passed == 1 and "spire" or "spires", g.feathers, g.feathers == 1 and "feather" or "feathers")
-    if not g.newBest and g.best then
+    lines[2] = Addon.Tr(g.passed == 1 and "%d spire" or "%d spires"):format(g.passed) .. "  ·  " .. Addon.Tr(g.feathers == 1 and "%d golden feather" or "%d golden feathers"):format(g.feathers)
+    if g.practice then
+        lines[3] = "Practice. Scores are not saved."
+    elseif not g.newBest and g.best then
         lines[3] = "Your best: " .. Games.Commas(g.best)
     else
-        lines[3] = nextM and ("%s medal at %d"):format(nextM.name, nextM.at) or "Every medal earned!"
+        lines[3] = nextM and Addon.Tr("%s medal at %d"):format(nextM.name, nextM.at) or "Every medal earned!"
     end
     card:Open({
-        title = m and (m.name .. " medal") or (g.cause == "ground" and "Grounded" or "Flight over"),
+        title = m and Addon.Tr("%s medal"):format(m.name) or (g.cause == "ground" and "Grounded" or "Flight over"),
         tone = m and "win" or nil,
         big = Games.Commas(g.score),
         lines = lines,
         best = g.newBest and true or nil,
-        buttons = { { "Leaderboard", function() win.tabs:Select("board") end }, { "Fly again", function() reset() end } },
+        buttons = {
+            { "Guild", function() win.tabs:Select("board") end },
+            { "Practice", function() reset(g.seed, g) flap() end },
+            { "Fly again", function() reset() flap() end },
+        },
     })
     local box = card.box
     if box then
@@ -477,8 +496,9 @@ finish = function()
     g.state = "over"
     g.queued = false
     g.newBest = false
-    if g.score > 0 then g.newBest = board:Submit(g.score) and true or false end
-    g.best = board:Best()
+    if not g.practice and g.score > 0 then g.newBest = board:Submit(g.score) and true or false end
+    if g.practice then g.practice = max(g.practice, g.score) end
+    g.best = g.practice or board:Best()
     paintHud()
     if win then
         snd.Play(g.newBest and "sf-win" or "sf-lose")
@@ -487,9 +507,13 @@ finish = function()
     Games.Notify("gryphon")
 end
 
-reset = function(seed)
+reset = function(seed, previous)
     seed = tonumber(seed) or (time() % 100000) * 7 + floor(frand() * 1000)
     game = newGame(seed)
+    if previous then
+        game.practice = max(previous.practice or 0, previous.score)
+        game.markX, game.markY = previous.lastX, previous.lastY
+    end
     acc = 0
     if not win then return game end
     if win.paused then win:Resume(true) end
@@ -497,6 +521,7 @@ reset = function(seed)
     card:Close()
     clearEffects()
     win.hint:Show()
+    hud.blocks.score.label:SetText(game.practice and "Practice" or "SCORE")
     for i = 1, 2 do
         win.sky[i]:SetVertexColor(1, 1, 1)
         win.mountains[i]:SetVertexColor(1, 1, 1)
@@ -640,7 +665,7 @@ render = function(dt)
                 end
             end
             if q.feather then
-                local fx, fy = q.fx - dist + BIRD_X, q.fy + sin(now * 4 + i) * 4
+                local fx, fy = q.fx - dist + BIRD_X, q.fy
                 a.pick:SetPoint("CENTER", world, "BOTTOMLEFT", fx, fy)
                 a.glow:SetPoint("CENTER", world, "BOTTOMLEFT", fx, fy)
                 a.glow:SetAlpha(0.55 + 0.25 * sin(now * 6 + i))
@@ -655,6 +680,13 @@ render = function(dt)
         end
         a.shown = q.on
     end
+
+    local mark = win.retryMark
+    local target = g.markX and g.markX - dist + BIRD_X
+    if target and target > -20 and target < W + 20 then
+        mark:SetPoint("CENTER", world, "BOTTOMLEFT", target, g.markY)
+        if not mark:IsShown() then mark:Show() end
+    elseif mark:IsShown() then mark:Hide() end
 
     -- the gryphon
     local frame
@@ -718,7 +750,7 @@ render = function(dt)
                 fl.chip:Hide()
             else
                 busy = true
-                if Games.Motion() then fl.y = fl.y + 46 * dt end
+                if Games.Motion() then fl.y = min(H - 12, fl.y + 46 * dt) end
                 fl.chip:SetPoint("CENTER", world, "BOTTOMLEFT", fl.x, fl.y)
                 fl.chip:SetAlpha(min(1, fl.life * 3))
             end
@@ -804,7 +836,7 @@ end
 local function horde() return UnitFactionGroup ~= nil and UnitFactionGroup("player") == "Horde" end
 local function helpLines()
     return {
-        "Fly your " .. (horde() and "wind rider" or "gryphon") .. " through the gaps in the spires.",
+        horde() and "Fly your wind rider through the gaps in the spires." or "Fly your gryphon through the gaps in the spires.",
         "Click or press Space to flap.",
         "Warm winds lift you. Cold gusts push you down.",
         "Grab golden feathers for bonus points.",
@@ -903,6 +935,12 @@ local function build()
         t:Hide()
         parts[i] = { t = t, on = false, kind = 0 }
     end
+    f.retryMark = world:CreateTexture(nil, "OVERLAY", nil, 2)
+    f.retryMark:SetTexture(MEDIA .. (horde() and "gd-rider" or "gd-falcon"), nil, nil, "TRILINEAR")
+    f.retryMark:SetSize(48, 48)
+    f.retryMark:SetVertexColor(.65, .88, 1, .52)
+    drawBird(f.retryMark, 1, 0)
+    f.retryMark:Hide()
     f.bird = world:CreateTexture(nil, "OVERLAY", nil, 3)
     f.bird:SetTexture(MEDIA .. (horde() and "gd-rider" or "gd-falcon"), nil, nil, "TRILINEAR")
     f.bird:SetSize(64, 64)
@@ -985,7 +1023,8 @@ local function build()
     end
     Games.Keys(f, function(key)
         if key ~= "SPACE" then return end
-        if game and game.state == "over" then reset() else flap() end
+        if game and game.state == "over" then reset() end
+        flap()
     end, nil, function(key)
         if key ~= "SPACE" or tab ~= "play" or not game then return false end
         -- mid-flight Space is always ours; otherwise only while the mouse is on the window, so you can still jump
@@ -1017,7 +1056,7 @@ local function build()
             if game.cardDue then showCard() end
         end
     end)
-    f.tabs.first:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -38)
+    f.tabs.first:SetPoint("TOPLEFT", f, "TOPLEFT", Kit.TabX(), -38)
     local rule = f:CreateTexture(nil, "ARTWORK")
     rule:SetPoint("TOPLEFT", 12, -70) rule:SetPoint("TOPRIGHT", -12, -70)
     Addon.UIKit.PixelLine(rule)
@@ -1070,7 +1109,7 @@ Games.Register({
         local best = board:Best()
         if not best then return { stat = "No flights yet" } end
         local m = MEDALS[tierOf(best)]
-        return { stat = "Best " .. Games.Commas(best) .. (m and ("  " .. m.name) or "") }
+        return { stat = Addon.Tr("Best %s"):format(Games.Commas(best)) .. (m and ("  " .. m.name) or "") }
     end,
 })
 

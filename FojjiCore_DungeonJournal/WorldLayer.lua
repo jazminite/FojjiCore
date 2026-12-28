@@ -177,22 +177,22 @@ local function makeEntrance()
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         local first = list[1]
         if first.raid then
-            GameTooltip:SetText(first.name, 1, 1, 1)
-            GameTooltip:AddLine(first.size and L.RAID_SIZE:format(first.size) or L.RAID, Kit.RGB(C.muted))
+            GameTooltip:SetText(Addon.TrText(first.name), 1, 1, 1)
+            GameTooltip:AddLine(Addon.TrText(first.size and L.RAID_SIZE:format(first.size) or L.RAID), Kit.RGB(C.muted))
             GameTooltip:Show()
             return
         end
-        GameTooltip:SetText(#list > 1 and (first.family or FDJ.DungeonTitle(first)) or FDJ.DungeonTitle(first), 1, 1, 1)
+        GameTooltip:SetText(Addon.TrText(#list > 1 and (first.family or FDJ.DungeonTitle(first)) or FDJ.DungeonTitle(first)), 1, 1, 1)
         for _, d in ipairs(list) do
             local c = FDJ.RangeColor(d)
             c = type(c) == "string" and FDJ.Colors[c] or c
             local label = #list > 1 and d.name or L.LEVELS
-            GameTooltip:AddDoubleLine(label, d.range[1] .. "-" .. d.range[2], 0.85, 0.86, 0.9, c[1], c[2], c[3])
+            GameTooltip:AddDoubleLine(Addon.TrText(label), Addon.TrText(d.range[1] .. "-" .. d.range[2]), 0.85, 0.86, 0.9, c[1], c[2], c[3])
         end
         local side = FDJ.FactionTag and FDJ.FactionTag(first)
-        if side then GameTooltip:AddLine(side) end
+        if side then GameTooltip:AddLine(Addon.TrText(side)) end
         GameTooltip:AddLine(" ")
-        GameTooltip:AddLine(#list > 1 and L.ENTRANCE_PICK or L.ENTRANCE_HINT, Kit.RGB(C.muted))
+        GameTooltip:AddLine(Addon.TrText(#list > 1 and L.ENTRANCE_PICK or L.ENTRANCE_HINT), Kit.RGB(C.muted))
         GameTooltip:Show()
     end)
     pin:SetScript("OnLeave", function(self)

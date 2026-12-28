@@ -399,9 +399,10 @@ local function shift(p, i, q)
 end
 local function moveCards(p, i, q)
     remember()
+    game.p.lastCard, game.p.lastPile = p[i], p
     started()
-    shift(p, i, q)
     game.moves = game.moves + 1
+    shift(p, i, q)
     if not game.won then
         game.sweep, game.sweepIn = true, 0.22
         animate()
@@ -618,6 +619,7 @@ local function hideHints()
         end
     end
     tbl.target:Hide()
+    tbl.capacity:Hide()
 end
 local function showHints()
     local lead, n, k = drag.cards[1], #drag.cards, 0
@@ -672,6 +674,7 @@ local function shake(c)
 end
 
 local function onDown(button)
+    if drag or (button ~= "LeftButton" and button ~= "RightButton") then return end
     tbl.ClearGuide()
     if bounce.on then bounce.stop() return end
     if not game or game.won or (win and win.paused) then return end
@@ -698,28 +701,7 @@ local function onDown(button)
     drag = { p = p, i = i, x0 = x, y0 = y, ox = x - c.x, oy = y - c.y, cards = {} }
     for k = i, #p do drag.cards[#drag.cards + 1] = p[k] end
 end
-local function onUp()
-    local d = drag
-    drag = nil
-    if not d or not game then return end
-    if not d.moving then
-        local c = d.p[d.i]
-        if not c then return end
-        if smart(c) then
-            last.card, last.t, last.x, last.y = c, GetTime(), d.x0, d.y0
-        else
-            shake(c)
-        end
-        return
-    end
-    local lead = d.cards[1]
-    letGo(d)
-    local q = dropPile(lead)
-    if canDrop(lead, #d.cards, q, d.p) then moveCards(d.p, d.i, q) else layout() snd("arc-paper") animate() end
-end
-
-function onUpdate(dt, loop)
-    local busy = false
+local function trackDrag()
     if drag and game then
         local x, y = cursor()
         if x then
@@ -741,6 +723,18 @@ function onUpdate(dt, loop)
                 end
                 local lead = drag.cards[1]
                 local q = dropPile(lead)
+                if #drag.cards > 1 and drag.checked ~= (q or false) then
+                    drag.checked = q or false
+                    local maxCards = maxMove(q)
+                    local chip = tbl.capacity
+                    local ink = #drag.cards > maxCards and Games.SoftRed or GOLD
+                    chip:SetEdge(ink[1], ink[2], ink[3], 1)
+                    chip.text:SetTextColor(ink[1], ink[2], ink[3])
+                    chip.text:SetText(("%d / %d"):format(#drag.cards, maxCards))
+                    chip:ClearAllPoints()
+                    chip:SetPoint("TOPRIGHT", lead.frame, "TOPRIGHT", -2, -2)
+                    chip:Show()
+                end
                 if not canDrop(lead, #drag.cards, q, drag.p) then q = nil end
                 if drag.over ~= q then
                     drag.over = q
@@ -753,8 +747,32 @@ function onUpdate(dt, loop)
                 end
             end
         end
-        busy = true
+        return true
     end
+end
+local function onUp()
+    trackDrag()
+    local d = drag
+    drag = nil
+    if not d or not game then return end
+    if not d.moving then
+        local c = d.p[d.i]
+        if not c then return end
+        if smart(c) then
+            last.card, last.t, last.x, last.y = c, GetTime(), d.x0, d.y0
+        else
+            shake(c)
+        end
+        return
+    end
+    local lead = d.cards[1]
+    letGo(d)
+    local q = dropPile(lead)
+    if canDrop(lead, #d.cards, q, d.p) then moveCards(d.p, d.i, q) else layout() snd("arc-paper") animate() end
+end
+
+function onUpdate(dt, loop)
+    local busy = trackDrag()
     if bounce.on then
         bounceStep(dt)
         busy = true
@@ -918,6 +936,7 @@ local function undo()
     game.sweep = nil
     local h = table.remove(game.hist)
     decode(h[1])
+    game.p.lastCard, game.p.lastPile = nil, nil
     game.moves = h[2]
     layout()
     animate()
@@ -937,7 +956,7 @@ local function askDeal(n)
 end
 -- every deal has a number; typing one brings that deal back
 local function pickDeal(text)
-    local n = dealNumber((tostring(text or ""):gsub("%D", "")))
+    local n = dealNumber(tostring(text or ""):match("^%s*#?(%d+)%s*$"))
     if not (n and win) then return false end
     askDeal(n)
     return true
@@ -960,6 +979,20 @@ local function giveUp()
     else
         go()
     end
+end
+
+local function priority(p, i, q)
+    local score = q.kind == "cell" and -20 or q.kind == "found" and 40 or #q == 0 and 0 or 20
+    if p.kind == "cell" then return score + (#q > 0 and 55 or 0) end
+    if i == 1 then return score + 75 end
+    local nextCard = p[i - 1]
+    if fitsFound(nextCard, game.p.found[nextCard.s]) and safeHome(nextCard) then return score + 120 end
+    for _, t in ipairs(game.p.cell) do
+        local c = top(t)
+        if c and red(c) ~= red(nextCard) and c.r + 1 == nextCard.r then return score + 45 end
+    end
+    if isRun(p, i - 1) then return score - 50 end
+    return score + math.max(0, 15 - nextCard.r * 3)
 end
 
 local function build()
@@ -1042,6 +1075,9 @@ local function build()
     t.hintLayer:SetAllPoints()
     t.hintLayer:SetFrameLevel(t:GetFrameLevel() + 90)
     t.hints = {}
+    t.capacity = Games.Chip(t, 48, 17)
+    t.capacity:SetFrameLevel(t:GetFrameLevel() + 240)
+    t.capacity:Hide()
     t.fx = CreateFrame("Frame", nil, t)
     t.fx:SetAllPoints()
     t.fx:SetFrameLevel(t:GetFrameLevel() + 270)
@@ -1069,7 +1105,7 @@ local function build()
 
     t:EnableMouse(true)
     t:SetScript("OnMouseDown", function(_, button) onDown(button) animate() end)
-    t:SetScript("OnMouseUp", function() onUp() end)
+    t:SetScript("OnMouseUp", function(_, button) if button == "LeftButton" then onUp() end end)
 
     f.card = Games.ResultCard(t.top)
     function f.showResult()
@@ -1082,9 +1118,9 @@ local function build()
         f.card:Open({
             title = winTitle, tone = "win", big = clock(game.elapsed),
             lines = {
-                ("Deal #%d solved in %d moves"):format(game.seed, game.moves),
-                ("Best time %s  ·  fewest moves %s"):format(clock(s.bestTime or 0), tostring(s.bestMoves or "-")),
-                ("Won %d of %d  ·  streak %d"):format(s.won or 0, s.played or 0, s.streak or 0),
+                Addon.Tr("Deal #%d solved in %d moves"):format(game.seed, game.moves),
+                Addon.Tr("Best time %s  ·  fewest moves %s"):format(clock(s.bestTime or 0), tostring(s.bestMoves or "-")),
+                Addon.Tr("Won %d of %d  ·  streak %d"):format(s.won or 0, s.played or 0, s.streak or 0),
             },
             best = game.record and "New best!" or nil,
             buttons = { { "New deal", function() deal() end } },
@@ -1128,17 +1164,18 @@ local function build()
     stop.tip = "Give up"
     stop.tipBody = "End this deal. It counts as a loss."
     Games.Cards.Guide(t, f, stop, CW, CH, function()
-        if game and not (game.won or game.auto or drag or f.paused) then return game.p end
+        if not game or game.won or drag or f.paused then return end
+        flush()
+        if not game.won then return game.p end
     end, function(p, i, c)
         return (p.kind == "tab" and isRun(p, i)) or (p.kind == "cell" and i == #p)
-    end, canDrop, pileXY)
+    end, canDrop, pileXY, priority)
     local newDeal = Kit.Button(f, "New deal", 96, 26, function() askDeal() end, "primary")
     newDeal:SetPoint("BOTTOMRIGHT", -12, 14)
     f.pick = Kit.Input(f, 104, 26, "Deal number", nil, function(self, text)
-        pickDeal(text)
-        self:SetText("")
+        if pickDeal(text) then self:SetText("") end
     end)
-    f.pick:SetMaxLetters(7)
+    f.pick:SetMaxLetters(12)
     f.pick:SetPoint("RIGHT", newDeal, "LEFT", -6, 0)
     f.pick:SetScript("OnEnter", function(self) Kit.Tip(self, "Deal number", "Type one and press Enter to play that deal.") end)
     f.pick:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -1218,9 +1255,9 @@ Games.Register({
         if type(s) ~= "table" then return nil end
         local out = {}
         if (s.won or 0) > 0 then
-            out.stat = ("Won %d · streak %d"):format(s.won, s.streak or 0)
+            out.stat = Addon.Tr("Won %d · streak %d"):format(s.won, s.streak or 0)
         elseif (s.played or 0) > 0 then
-            out.stat = ("Played %d"):format(s.played)
+            out.stat = Addon.Tr("Played %d"):format(s.played)
         end
         if type(s.game) == "table" and s.game.started then out.badge = "live" end
         return out

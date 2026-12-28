@@ -102,13 +102,13 @@ function Vendor.OnMerchant()
     local parts = {}
     if Vendor.SellOn() then
         local count, total = sellGreys()
-        if count > 0 then parts[#parts + 1] = ("sold %d grey item%s for %s"):format(count, count == 1 and "" or "s", coins(total)) end
+        if count > 0 then parts[#parts + 1] = Addon.Tr(count == 1 and "sold %d grey item for %s" or "sold %d grey items for %s"):format(count, coins(total)) end
     end
     if Vendor.RepairNow() then
         local cost, guild, unknown = repair()
-        if unknown then parts[#parts + 1] = "repaired your gear"
-        elseif cost > 0 then parts[#parts + 1] = ("repaired for %s%s"):format(coins(cost), guild and " (guild bank)" or "")
-        elseif cost < 0 then parts[#parts + 1] = ("not enough gold to repair (%s)"):format(coins(-cost)) end
+        if unknown then parts[#parts + 1] = Addon.Tr("repaired your gear")
+        elseif cost > 0 then parts[#parts + 1] = Addon.Tr("repaired for %s"):format(coins(cost)) .. (guild and " " .. Addon.Tr("(guild bank)") or "")
+        elseif cost < 0 then parts[#parts + 1] = Addon.Tr("not enough gold to repair (%s)"):format(coins(-cost)) end
     end
     if #parts > 0 and Addon.Print then
         local line = table.concat(parts, ", ")
@@ -217,11 +217,11 @@ local function addLine(tooltip, state)
         stateCount = stateCount + 1
     end
     if state == "known" then
-        tooltip:AddLine("|TInterface\\RaidFrame\\ReadyCheck-Ready:12:12|t " .. KNOWN, 0.45, 0.85, 0.45)
+        tooltip:AddLine(Addon.UIKit.InlineTick(12) .. " " .. Addon.TrText(KNOWN), 0.45, 0.85, 0.45)
     elseif state == "other" then
-        tooltip:AddLine(OTHER, 0.45, 0.85, 0.45, true)
+        tooltip:AddLine(Addon.TrText(OTHER), 0.45, 0.85, 0.45, true)
     else
-        tooltip:AddLine(UNKNOWN, 0.53, 0.67, 1)
+        tooltip:AddLine(Addon.TrText(UNKNOWN), 0.53, 0.67, 1)
     end
     tooltip:Show()
 end

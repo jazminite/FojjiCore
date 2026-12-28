@@ -206,27 +206,51 @@ function GM.Materials()
     return mats
 end
 
--- Who holds what, by material: { [item] = { { h = holder, n = how many }, ... } }, and how many
--- kinds are held at all. Only materials this side knows to bind on pickup are taken.
-local held, heldGen, heldKinds
+GM.Librams = {
+    [12938] = "Libram of Rapidity",
+    [12753] = "Libram of Focus",
+    [12735] = "Libram of Protection",
+}
+
+local function hasBound(h, use)
+    local rg = use.rec.rg
+    for i = 1, #rg, 2 do
+        if GM.IsBoP(rg[i]) and (tonumber(h.items[rg[i]]) or 0) < rg[i + 1] then return false end
+    end
+    return true
+end
+
+local held, heldGen, heldKinds, turnIns
 function GM.Holders()
     local tag = tostring(G.gen) .. ":" .. gen
-    if held and heldGen == tag then return held, heldKinds end
-    held, heldGen, heldKinds = {}, tag, 0
+    if held and heldGen == tag then return held, heldKinds, turnIns end
+    held, heldGen, heldKinds, turnIns = {}, tag, 0, {}
     for _, h in ipairs(G.Mats and G.Mats() or {}) do
         for id, n in pairs(h.items) do
             if type(id) == "number" and type(n) == "number" and n >= 1 and GM.IsBoP(id) then
-                local list = held[id]
-                if not list then
-                    list = {}
-                    held[id] = list
-                    heldKinds = heldKinds + 1
+                local uses
+                for _, u in ipairs(usesOf(id) or {}) do
+                    if n >= u.count and G.Knows(h.key, u.code, u.rec.s) and hasBound(h, u) then
+                        uses = uses or {}
+                        uses[#uses + 1] = u
+                    end
                 end
-                list[#list + 1] = { h = h, n = n }
+                if uses or GM.Librams[id] then
+                    if not held[id] and not turnIns[id] then heldKinds = heldKinds + 1 end
+                    local x = { h = h, n = n, uses = uses }
+                    if uses then
+                        held[id] = held[id] or {}
+                        table.insert(held[id], x)
+                    end
+                    if GM.Librams[id] then
+                        turnIns[id] = turnIns[id] or {}
+                        table.insert(turnIns[id], x)
+                    end
+                end
             end
         end
     end
-    return held, heldKinds
+    return held, heldKinds, turnIns
 end
 
 -- ---------------------------------------------------------------------------------------------

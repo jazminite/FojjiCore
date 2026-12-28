@@ -54,8 +54,36 @@ local function splitTransmutes(e)
     end
     alerts.tm = nil
 end
-function CD.AlertFor(key, kind)
+local function newer(key)
+    local L = Addon.Linked
+    return L and L.Any() and L.Newer(key) or nil
+end
+local function entryOf(key)
     local e = key and db()[key]
+    if type(e) == "table" and e.cds and next(e.cds) and not newer(key) then return e end
+    local L = Addon.Linked
+    return L and key and L.Char(key) or e
+end
+local function each()
+    local list, seen, i = {}, {}, 0
+    for key, e in pairs(db()) do
+        if type(e) == "table" and type(e.cds) == "table" and not newer(key) then
+            list[#list + 1] = { key, e }
+            if next(e.cds) then seen[key] = true end
+        end
+    end
+    if Addon.Linked then
+        for key, e, id in Addon.Linked.Each() do
+            if not seen[key] then list[#list + 1] = { key, e, id } end
+        end
+    end
+    return function()
+        i = i + 1
+        if list[i] then return list[i][1], list[i][2], list[i][3] end
+    end
+end
+function CD.AlertFor(key, kind)
+    local e = entryOf(key)
     if TRANSMUTE[kind] then splitTransmutes(e) end
     local own = type(e) == "table" and type(e.alerts) == "table" and e.alerts[kind]
     if type(own) == "table" then return own, true end
@@ -104,7 +132,7 @@ local function changed() for _, fn in ipairs(listeners) do pcall(fn) end end
 function CD.SetAlertFor(key, kind, what, on)
     if not key or kind == nil then return end
     local all = db()
-    local e = all[key]
+    local e = entryOf(key)
     if TRANSMUTE[kind] then splitTransmutes(e) end
     if what == nil then
         if type(e) == "table" and type(e.alerts) == "table" then
@@ -371,6 +399,19 @@ local function recipeOf(spell)
 end
 CD.RecipeOf = recipeOf
 
+local QUESTION = 134400
+local function usable(icon) return icon and not secret(icon) and icon ~= QUESTION and icon or nil end
+function CD.IconOf(c, slot)
+    local kept = usable(c.icon)
+    if slot == "i" .. SALT then
+        return usable(C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(SALT)) or kept or QUESTION
+    end
+    if TRANSMUTE[c.spell] and kept then return kept end
+    local PG, rec = Addon.ProfGuide, c.spell and recipeOf(c.spell)
+    return usable(rec and rec.i and PG and PG.ItemIcon and PG.ItemIcon(rec.i)) or kept
+        or usable(c.spell and C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(c.spell)) or QUESTION
+end
+
 local function sortRows(rows, now)
     table.sort(rows, function(a, b)
         local ra = a.ready and math.max(0, a.ready - now) or math.huge
@@ -381,9 +422,9 @@ local function sortRows(rows, now)
 end
 
 -- The Characters tab only needs recorded timers, without scanning every saved recipe.
-function CD.ForCharacter(key, now)
+function CD.ForCharacter(key, now, linked)
     local all = FojjiCoreDB and FojjiCoreDB.profCD
-    local entry = type(all) == "table" and all[key]
+    local entry = linked or type(all) == "table" and all[key]
     local timers = type(entry) == "table" and entry.cds
     local rows, ready, soonest = {}, 0, nil
     if type(timers) ~= "table" then return ready, soonest, rows end
@@ -391,7 +432,7 @@ function CD.ForCharacter(key, now)
     for slot, cd in pairs(timers) do
         local at = type(cd) == "table" and cd.ready
         if type(at) == "number" and at > 0 and type(cd.n) == "string" then
-            rows[#rows + 1] = { name = cd.n, icon = cd.icon, ready = at, spell = cd.spell,
+            rows[#rows + 1] = { name = cd.n, icon = CD.IconOf(cd, slot), ready = at, spell = cd.spell,
                 item = slot == "i" .. SALT and SALT or nil }
             if at <= now then ready = ready + 1
             elseif not soonest or at < soonest then soonest = at end
@@ -400,10 +441,32 @@ function CD.ForCharacter(key, now)
     if #rows > 1 then sortRows(rows, now) end
     return ready, soonest, rows
 end
+function CD.Together(rows, now)
+    local out, seen = {}, {}
+    for _, r in ipairs(rows) do
+        local at = TRANSMUTE[r.spell] and math.max(now, r.ready)
+        local same
+        for i, q in pairs(at and seen or {}) do if math.abs(q - at) <= 5 then same = i break end end
+        if not same then
+            out[#out + 1] = r
+            if at then seen[#out] = at end
+        elseif r.spell == 17187 then
+            out[same] = r
+        end
+    end
+    return out
+end
 
 -- one card per character: its cooldowns, and the cooldown recipes it knows but hasn't been seen using
-function CD.Cards()
+function CD.Cards(ownOnly)
     local now, me, cards, byKey = time(), R.CharKey and R.CharKey(), {}, {}
+    local function fill(c, e)
+        for slot, cd in pairs(e.cds) do
+            c.seen[cd.spell or slot] = true
+            c.rows[#c.rows + 1] = { name = cd.n, icon = CD.IconOf(cd, slot), ready = cd.ready, dur = cd.dur, spell = cd.spell, item = slot == "i" .. SALT and SALT or nil,
+                rec = cd.spell and recipeOf(cd.spell) or nil, kind = cd.spell or slot }
+        end
+    end
     local function card(k)
         local c = byKey[k]
         if c then return c end
@@ -422,25 +485,30 @@ function CD.Cards()
         return c
     end
     for k, e in pairs(db()) do
-        if type(e) == "table" and type(e.cds) == "table" and next(e.cds) then
-            local c = card(k)
-            for slot, cd in pairs(e.cds) do
-                c.seen[cd.spell or slot] = true
-                c.rows[#c.rows + 1] = { name = cd.n, icon = cd.icon, ready = cd.ready, dur = cd.dur, spell = cd.spell, item = slot == "i" .. SALT and SALT or nil,
-                    rec = cd.spell and recipeOf(cd.spell) or nil, kind = cd.spell or slot }
-            end
+        if type(e) == "table" and type(e.cds) == "table" and next(e.cds) and (ownOnly or not newer(k)) then
+            fill(card(k), e)
         end
     end
     for _, ch in ipairs(R.Chars and R.Chars() or {}) do
-        for _, p in pairs(R.StoreOf(ch.key)) do
+        for _, p in pairs((ownOnly or not newer(ch.key)) and R.StoreOf(ch.key) or {}) do
             for _, rec in ipairs(type(p) == "table" and p.list or {}) do
                 if KNOWN[rec.spell] then
                     local c = card(ch.key)
                     if not c.seen[rec.spell] then
                         c.seen[rec.spell] = true
-                        c.rows[#c.rows + 1] = { name = rec.name, icon = rec.icon, spell = rec.spell, rec = recipeOf(rec.spell), kind = rec.spell }
+                        c.rows[#c.rows + 1] = { name = rec.name, icon = CD.IconOf(rec), spell = rec.spell, rec = recipeOf(rec.spell), kind = rec.spell }
                     end
                 end
+            end
+        end
+    end
+    if Addon.Linked and not ownOnly then
+        for k, e, id in Addon.Linked.Each() do
+            if next(e.cds) and not byKey[k] then
+                local c = { key = k, who = e.who or "?", class = e.class, linked = id, profs = e.profs or {}, rows = {}, seen = {} }
+                byKey[k] = c
+                cards[#cards + 1] = c
+                fill(c, e)
             end
         end
     end
@@ -463,8 +531,8 @@ end
 -- how many are ready, and when the next one is
 function CD.Summary()
     local now, ready, soonest = time(), 0, nil
-    for _, e in pairs(db()) do
-        for _, c in pairs(type(e) == "table" and e.cds or {}) do
+    for _, e in each() do
+        for _, c in pairs(e.cds) do
             if c.ready then
                 if c.ready <= now then ready = ready + 1
                 elseif not soonest or c.ready < soonest then soonest = c.ready end
@@ -724,7 +792,7 @@ local function loudNow(entries, sound)
         if not pcall(bannerShow, entries) then
             local bits = {}
             for _, e in ipairs(entries) do bits[#bits + 1] = ("%s (%s)"):format(e.name or "?", e.who or "?") end
-            local text = "Ready to craft: " .. table.concat(bits, ", ") .. "."
+            local text = Addon.Tr("Ready to craft: %s."):format(table.concat(bits, ", "))
             if RaidNotice_AddMessage and RaidWarningFrame then
                 pcall(RaidNotice_AddMessage, RaidWarningFrame, text, { r = 1, g = 0.82, b = 0.3 })
             elseif UIErrorsFrame then
@@ -745,20 +813,6 @@ local function loud(entries, sound)
     end
 end
 
--- the picture for a cooldown on the banner: what it makes, or the craft's own for a transmute
-local function bannerIcon(c, slot)
-    if slot == "i" .. SALT then
-        local icon = C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(SALT)
-        if type(icon) == "number" and not secret(icon) then return icon end
-        return c.icon
-    end
-    if TRANSMUTE[c.spell] and c.icon then return c.icon end
-    local PG, rec = Addon.ProfGuide, CD.RecipeOf(c.spell)
-    local icon = rec and rec.i and PG and PG.ItemIcon and PG.ItemIcon(rec.i)
-    if icon and icon ~= 134400 then return icon end
-    return c.icon
-end
-
 -- one cooldown in the chat line: its picture, its name, and whose it is in their class colour
 local function chatBit(name, icon, who, class)
     local c = class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
@@ -771,10 +825,31 @@ end
 -- what's ready and hasn't been said yet. Each ready time gets its chat line once ("told") and its
 -- banner and sound once ("loud"), whether it came ready while you played or while you were away.
 -- At a fresh login everything still ready is said again, on whichever character you log in to.
-local function announce(again)
+local announce
+local function askThere(id)
+    Addon.Linked.Check(id, function(there)
+        if not there then announce(false, id) return end
+        local now = time()
+        for _, e, from in each() do
+            if from == id then
+                for _, c in pairs(e.cds) do if c.ready and c.ready <= now then c.told, c.loud = c.ready, c.ready end end
+            end
+        end
+    end)
+end
+announce = function(again, gone)
     local now, chat, banner, sound = time(), {}, {}, false
-    for key, e in pairs(db()) do
-        if type(e) == "table" and type(e.cds) == "table" then
+    local there
+    for key, e, id in each() do
+        local again, known = again and not id, not id or Addon.Linked.Settled(id)
+        if known and id and id ~= gone and Addon.Linked.Online(id) then
+            for _, c in pairs(e.cds) do
+                if c.ready and c.ready <= now and c.told ~= c.ready then
+                    there = there or {}
+                    there[id] = true
+                end
+            end
+        elseif known then
             local who = e.who or "?"
             local tmChat, tmBanner = {}, {}
             for slot, c in pairs(e.cds) do
@@ -784,13 +859,13 @@ local function announce(again)
                     if again or c.told ~= c.ready then
                         c.told = c.ready
                         if a.chat then
-                            if tm then tmChat[#tmChat + 1] = { c.n, bannerIcon(c, slot) } else chat[#chat + 1] = chatBit(c.n, bannerIcon(c, slot), who, e.class) end
+                            if tm then tmChat[#tmChat + 1] = { c.n, CD.IconOf(c, slot) } else chat[#chat + 1] = chatBit(c.n, CD.IconOf(c, slot), who, e.class) end
                         end
                     end
                     if again or c.loud ~= c.ready then
                         c.loud = c.ready
                         if a.banner then
-                            local entry = { name = c.n, who = who, class = e.class, icon = bannerIcon(c, slot) }
+                            local entry = { name = c.n, who = who, class = e.class, icon = CD.IconOf(c, slot) }
                             if tm then tmBanner[#tmBanner + 1] = entry else banner[#banner + 1] = entry end
                         end
                         if a.sound then sound = true end
@@ -810,9 +885,10 @@ local function announce(again)
         table.sort(chat, function(x, y) return x.key < y.key end)
         local list = {}
         for i, b in ipairs(chat) do list[i] = b.text end
-        Addon.Print("|cff4ee06aReady to craft:|r " .. table.concat(list, "|cff8a8f98, |r"))
+        Addon.Print("|cff4ee06a" .. Addon.Tr("Ready to craft:") .. "|r " .. table.concat(list, "|cff8a8f98, |r"))
     end
     loud(banner, sound)
+    for id in pairs(there or {}) do askThere(id) end
 end
 
 -- the next one to come ready while you're online gets its own line
@@ -820,8 +896,8 @@ local timer
 local function schedule()
     if timer then timer:Cancel() timer = nil end
     local now, soonest = time(), nil
-    for _, e in pairs(db()) do
-        for _, c in pairs(type(e) == "table" and e.cds or {}) do
+    for _, e in each() do
+        for _, c in pairs(e.cds) do
             if c.ready and c.ready > now and (not soonest or c.ready < soonest) then soonest = c.ready end
         end
     end
@@ -834,6 +910,12 @@ local function schedule()
     end)
 end
 CD.OnChange(schedule)
+if Addon.Linked then
+    local told
+    CD.OnChange(function() if not told then Addon.Linked.Push() end end)
+    Addon.Linked.OnChange(function() told = true changed() told = nil end)
+    Addon.Linked.OnSettled(function() if CD.greeted then announce() end end)
+end
 
 local f = CreateFrame("Frame")
 f:RegisterEvent("PLAYER_ENTERING_WORLD")
@@ -886,6 +968,7 @@ f:SetScript("OnEvent", function(_, event, ...)
                 pcall(readSalt)
                 pcall(readStudy)
                 pcall(announce, again)
+                CD.greeted = true
                 schedule()
             end)
         end
@@ -908,9 +991,7 @@ function CD.TestBanner()
     for _, card in ipairs(CD.Cards()) do
         for _, row in ipairs(card.rows) do
             if #entries < 3 then
-                local PG = Addon.ProfGuide
-                local icon = not TRANSMUTE[row.spell] and row.rec and row.rec.i and PG and PG.ItemIcon and PG.ItemIcon(row.rec.i) or row.icon
-                entries[#entries + 1] = { name = row.name, who = card.who, class = card.class, icon = icon }
+                entries[#entries + 1] = { name = row.name, who = card.who, class = card.class, icon = row.icon }
             end
         end
     end
@@ -930,7 +1011,7 @@ CD._test = { pruneMine = pruneMine, readStudy = readStudy, readSalt = readSalt, 
 
 ---------------------------------------------------------------- the tab
 
-local K
+local K = Addon.UIKit
 local DIM, GREEN = "|cffa3a8b1", "|cff66dd77"
 local DOT = DIM .. "  ·  |r"
 local function clock(sec)
@@ -944,19 +1025,18 @@ local function money(c) local AH = Addon.Auctions return AH and AH.Money(c) or t
 
 local HEAD_H, ROW_H, GAP, STRIP_H = 36, 46, 10, 56
 local NAME_X, PAD_R, COL_GAP = 56, 16, 16
-local TRACK_H, STATE_W = 6, 76
+local TRACK_H, STATE_W = 4, 76
 -- how long the game makes you wait, for a cooldown whose length hasn't been read yet
 local USUAL = { [18560] = 345600, ["i" .. SALT] = 259200 }
 
 local ALERTS = { { "chat", "Chat line" }, { "banner", "Banner" }, { "sound", "Sound" } }
 local function alertWords(a)
     local on = {}
-    if a.chat then on[#on + 1] = "Chat" end
-    if a.banner then on[#on + 1] = "Banner" end
-    if a.sound then on[#on + 1] = "Sound" end
-    return #on > 0 and table.concat(on, " + ") or "Off"
+    if a.chat then on[#on + 1] = Addon.Tr("Chat") end
+    if a.banner then on[#on + 1] = Addon.Tr("Banner") end
+    if a.sound then on[#on + 1] = Addon.Tr("Sound") end
+    return #on > 0 and table.concat(on, " + ") or Addon.Tr("Off")
 end
-local function defaultText() return "Default alerts: " .. alertWords(CD.Alerts()) end
 
 local function defaultMenu()
     local items, a = {}, CD.Alerts()
@@ -966,6 +1046,10 @@ local function defaultMenu()
             changed()
         end }
     end
+    items[#items + 1] = { text = "Off", checked = not (a.chat or a.banner or a.sound), onClick = function()
+        for _, it in ipairs(ALERTS) do CD.SetAlert(it[1], false) end
+        changed()
+    end }
     return items
 end
 
@@ -973,7 +1057,10 @@ end
 local function rowMenu(key, kind)
     return function()
         local a, own = CD.AlertFor(key, kind)
-        local items = { { text = "Default", checked = not own, onClick = function() CD.SetAlertFor(key, kind) end } }
+        local items = {
+            { text = "Use default alerts", checked = not own, tag = alertWords(CD.Alerts()), onClick = function() CD.SetAlertFor(key, kind) end },
+            { text = "Custom alerts", header = true },
+        }
         for _, it in ipairs(ALERTS) do
             items[#items + 1] = { text = it[2], checked = a[it[1]] == true, keepOpen = true, onClick = function()
                 local now = CD.AlertFor(key, kind)
@@ -990,7 +1077,6 @@ end
 local function newPill(c)
     local p = CreateFrame("Frame", nil, c)
     p:SetHeight(18)
-    K.Surface(p, "field", 1, "borderDim", 1)
     p.text = K.T(p, 11, "dim", "CENTER", true)
     p.text:SetPoint("CENTER", 0, 0)
     return p
@@ -1004,12 +1090,16 @@ local function newCard(parent)
     c.bar:SetPoint("TOPLEFT") c.bar:SetPoint("BOTTOMLEFT") c.bar:SetWidth(3)
     c.who = K.T(c, 12, "white", "LEFT", true)
     c.who:SetPoint("TOPLEFT", 16, -11)
+    c.link = K.Glyph(c, "icon-link", 12, "dim")
+    c.link:Hide()
+    c.seen = K.T(c, 10, "dim", "LEFT", true)
+    c.seen:SetPoint("LEFT", c.link, "RIGHT", 6, 0)
     c.count = K.T(c, 10, "dim", "RIGHT", true)
     c.count:SetPoint("TOPRIGHT", -PAD_R, -11)
     c.forget = K.Button(c, "Forget", 60, 20)
     c.forget:Hide()
     function c.hover(over)
-        if over and not c.me then c.forget:Show()
+        if over and not c.me and not c.linked then c.forget:Show()
         elseif not c:IsMouseOver() then c.forget:Hide() end
     end
     c:SetScript("OnEnter", function() c.hover(true) end)
@@ -1024,17 +1114,32 @@ end
 -- the character's name, its professions as pills (onto a second line when they don't fit) and
 -- how many of its cooldowns are ready; gives back the header's height
 local function paintHead(c, d, W)
-    c.me, c.key = d.me, d.key
+    c.me, c.key, c.linked = d.me, d.key, d.linked
+    if c.me or c.linked then c.forget:Hide() end
     local col = d.class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[d.class]
     if col then c.bar:SetColorTexture(col.r, col.g, col.b, 1) else c.bar:SetColorTexture(0.6, 0.6, 0.6, 1) end
     c.who:SetText(R.ClassText and R.ClassText(d.who, d.class) or d.who)
-    local count = d.ready > 0 and (GREEN .. d.ready .. " ready|r") or ""
+    local count = #d.rows > 1 and d.ready > 0 and (GREEN .. d.ready .. " ready|r") or ""
     c.count:SetText(count)
     local countW = count ~= "" and (K.TextWidth(count, 12) + 10) or 0
     c.forget:ClearAllPoints()
     c.forget:SetPoint("TOPRIGHT", -(PAD_R + countW), -8)
     local limit = W - PAD_R - countW - (d.me and 0 or 68)
     local x, line = 14 + K.TextWidth(d.who, 14) + 10, 0
+    c.link:SetShown(d.linked ~= nil)
+    if d.linked then
+        x = 16 + K.TextWidth(d.who, 12) + 8
+        c.link:ClearAllPoints()
+        c.link:SetPoint("LEFT", c, "TOPLEFT", x, -18)
+        x = x + 20
+    end
+    local last = d.linked and not Addon.Linked.Online(d.linked) and Addon.Linked.Seen(d.linked)
+    c.seen:SetShown(last and true or false)
+    if last then
+        local text = Addon.Tr("seen %s"):format(Addon.DJ.Ago(last))
+        c.seen:SetText(text)
+        x = x + K.TextWidth(text, 10) + 10
+    end
     for i, p in ipairs(d.profs) do
         local pill = c.pills[i] or newPill(c)
         c.pills[i] = pill
@@ -1065,7 +1170,7 @@ local function rowTip(self)
     GameTooltip:SetItemByID(self.tipItem)
     if self.reagents then
         GameTooltip:AddLine(" ")
-        for _, line in ipairs(self.reagents) do GameTooltip:AddLine(line, 0.8, 0.82, 0.86) end
+        for _, line in ipairs(self.reagents) do GameTooltip:AddLine(Addon.TrText(line), 0.8, 0.82, 0.86) end
     end
     GameTooltip:Show()
 end
@@ -1081,11 +1186,6 @@ local function newMeter(r)
     r.track:SetHeight(TRACK_H)
     r.track:SetPoint("BOTTOMLEFT", 0, 3)
     r.track:SetPoint("BOTTOMRIGHT", 0, 3)
-    r.glow = m:CreateTexture(nil, "BACKGROUND")
-    r.glow:SetTexture(K.WHITE)
-    r.glow:SetVertexColor(0.4, 0.87, 0.47, 0.2)
-    r.glow:SetPoint("TOPLEFT", r.track, "TOPLEFT", -2, 2)
-    r.glow:SetPoint("BOTTOMRIGHT", r.track, "BOTTOMRIGHT", 2, -2)
     r.fill = m:CreateTexture(nil, "ARTWORK")
     r.fill:SetTexture(K.WHITE)
     r.fill:SetPoint("TOPLEFT", r.track, "TOPLEFT", 0, 0)
@@ -1111,23 +1211,21 @@ local function newRow(c)
     r.line:SetPoint("TOPRIGHT", -1, 0)
     K.PixelLine(r.line)
     r.icon = K.Icon(r, 30)
-    r.icon:SetPoint("LEFT", 16, 0)
+    r.icon:SetPoint("TOPLEFT", 16, -8)
     r.name = K.T(r, 12, "white", "LEFT", true)
     r.sub = K.T(r, 10, "dim", "LEFT", true)
     newMeter(r)
+    r.alert = K.T(r, 11, "text", "RIGHT", true)
+    r.alert:SetText("Alert")
+    r.scope = K.T(r, 10, "dim", "RIGHT", true)
     r.chip = K.Dropdown(r, 120, function(self)
         if r.key and r.kind ~= nil then K.openMenu(self, rowMenu(r.key, r.kind)) end
     end)
-    r.chip:SetHeight(24)
+    r.chip:SetHeight(26)
+    r.chip:SetPoint("BOTTOMRIGHT", -PAD_R, 10)
     K.setFont(r.chip.label, 12)
-    r.chip:SetPoint("RIGHT", -PAD_R, 0)
-    r.prog:SetPoint("RIGHT", r.chip, "LEFT", -COL_GAP, 0)
-    -- alerts left at the default read quieter than ones set for this cooldown
-    local base = r.chip.Paint
-    function r.chip:Paint(hover)
-        base(self, hover)
-        if self.inherit and not hover and not self.nativeArt and not self.nativeDropdown then self.label:SetTextColor(K.C("dim")) end
-    end
+    r.alert:SetPoint("RIGHT", r.chip, "LEFT", -10, 7)
+    r.scope:SetPoint("RIGHT", r.chip, "LEFT", -10, -7)
     r:SetScript("OnEnter", function(self) self.hover:Show() c.hover(true) rowTip(self) end)
     r:SetScript("OnLeave", function(self)
         self.hover:Hide()
@@ -1161,7 +1259,7 @@ local function subLine(r, d, me, room)
             end
             r.reagents[#r.reagents + 1] = ("%s  %d / %d"):format(name, math.min(have, need), need)
         end
-        mats = all and (GREEN .. "Materials ready|r") or (DIM .. "Needs|r " .. table.concat(short, DIM .. ", |r"))
+        mats = all and (GREEN .. "Materials ready|r") or (DIM .. Addon.Tr("Needs") .. "|r " .. table.concat(short, DIM .. ", |r"))
         matsShort = not all and "Missing materials" or nil
     end
     if type(made) ~= "string" or made == "" or made == d.name then made = nil end
@@ -1182,7 +1280,7 @@ local function paintMeter(r, d, now, L)
     local dur = d.dur or USUAL[d.kind]
     if dur and left and left > dur then dur = nil end
     local frac = ready and 1 or (left and dur and dur > 0 and math.max(0, math.min(1, 1 - left / dur))) or nil
-    local bar = L.track and left ~= nil and (ready or frac ~= nil)
+    local bar = L.track and not ready and frac ~= nil
     r.prog:SetWidth(L.block)
     r.state:ClearAllPoints()
     if L.track then
@@ -1197,17 +1295,12 @@ local function paintMeter(r, d, now, L)
     else r.state:SetText(DIM .. "Not seen|r") end
     r.track:SetShown(bar)
     r.fill:SetShown(bar)
-    r.glow:SetShown(bar and ready)
     r.pct:SetShown(bar and not ready)
     if bar then
         r.fill:SetWidth(math.max(1, math.floor(L.block * frac + 0.5)))
-        if ready then
-            r.fill:SetVertexColor(0.4, 0.87, 0.47, 1)
-        else
-            local cr, cg, cb = K.C("accent")
-            r.fill:SetVertexColor(cr, cg, cb, 1)
-            r.pct:SetText(math.floor(frac * 100) .. "%")
-        end
+        local cr, cg, cb = K.C("accent")
+        r.fill:SetVertexColor(cr, cg, cb, 1)
+        r.pct:SetText(math.floor(frac * 100) .. "%")
     end
     r.wash:SetShown(ready)
 end
@@ -1215,7 +1308,7 @@ end
 local function paintRow(r, d, card, now, L, first)
     local PG = Addon.ProfGuide
     r.key, r.kind = card.key, d.kind
-    r.icon:SetIcon(d.icon or (d.rec and PG and PG.ItemIcon(d.rec.i)) or 134400)
+    r.icon:SetIcon(d.icon)
     r.line:SetShown(not first)
     local name = d.name or "?"
     local sub = subLine(r, d, card.me, L.name)
@@ -1227,36 +1320,45 @@ local function paintRow(r, d, card, now, L, first)
     r.name:SetWordWrap(wrap)
     if r.name.SetMaxLines then r.name:SetMaxLines(wrap and 3 or 1) end
     if wrap or sub == "" then
-        r.name:SetPoint("LEFT", r, "LEFT", NAME_X, 0)
+        r.name:SetPoint("LEFT", r.icon, "LEFT", NAME_X - 16, 0)
         r.sub:Hide()
     else
         r.name:SetPoint("TOPLEFT", r, "TOPLEFT", NAME_X, -9)
-        r.sub:SetPoint("BOTTOMLEFT", r, "BOTTOMLEFT", NAME_X, 9)
+        r.sub:SetPoint("BOTTOMLEFT", r, "TOPLEFT", NAME_X, 9 - ROW_H)
         r.sub:SetWidth(L.name)
         r.sub:SetText(sub)
         r.sub:Show()
     end
+    r:SetHeight(L.row)
+    r.prog:ClearAllPoints()
+    r.prog:SetPoint("TOPRIGHT", -PAD_R - (L.stacked and 0 or L.alerts + COL_GAP), -9)
     paintMeter(r, d, now, L)
     local a, own = CD.AlertFor(card.key, d.kind)
     r.chip:SetWidth(L.chip)
     r.chip:SetText(alertWords(a))
-    r.chip.inherit = not own
-    r.chip:Paint(r.chip:IsMouseOver())
+    r.scope:SetText(own and "Custom" or "Default")
+    r.scope:SetColorName(own and "accent" or "dim")
 end
 
 -- column widths for every row on the page, from what they have to hold: the meter gives way first
 -- (shorter, then just the time) so a name is never cut short
 local function columns(list, W)
-    local nameW, chipW = 0, 0
+    local nameW = 0
     for _, d in ipairs(list) do
         for _, row in ipairs(d.rows) do
             nameW = math.max(nameW, K.TextWidth(row.name or "?", 13))
-            chipW = math.max(chipW, K.TextWidth(alertWords((CD.AlertFor(d.key, row.kind))), 13))
         end
     end
-    chipW = chipW + 36
-    local L = { chip = chipW }
-    local free = W - NAME_X - PAD_R - chipW - COL_GAP * 2
+    local labelW = math.max(K.TextWidth("Default", 10), K.TextWidth("Custom", 10), K.TextWidth("Alert", 11)) + 12
+    local all = alertWords({ chat = true, banner = true, sound = true })
+    local chipW = math.min(math.max(134, K.TextWidth(all, 12) + 46), W - PAD_R * 2 - labelW)
+    local L = { chip = chipW, alerts = chipW + labelW, row = ROW_H }
+    local free = W - NAME_X - PAD_R - COL_GAP
+    if free - L.alerts - COL_GAP < 145 + STATE_W then
+        L.stacked, L.row = true, ROW_H + 36
+    else
+        free = free - L.alerts - COL_GAP
+    end
     for _, block in ipairs({ 190, 150, 110 }) do
         if free - block >= math.max(nameW, 150) then
             L.block, L.track = block, true
@@ -1270,10 +1372,10 @@ end
 
 local function newStat(strip, caption, x)
     local s = {}
-    s.value = K.T(strip, 20, "white", "LEFT", true)
+    s.value = K.T(strip, 16, "white", "LEFT", true)
     s.value:SetPoint("TOPLEFT", x, -9)
     s.cap = K.T(strip, 10, "dim", "LEFT", true)
-    s.cap:SetPoint("BOTTOMLEFT", x, 9)
+    s.cap:SetPoint("TOPLEFT", x, -34)
     s.cap:SetText(caption)
     return s
 end
@@ -1283,7 +1385,7 @@ local function newStrip(page)
     local strip = CreateFrame("Frame", nil, page)
     K.Surface(strip, "panel", 0.97, "borderDim", 1)
     if K.Sheen then K.Sheen(strip, 30, 0.05) end
-    strip:SetPoint("TOPLEFT", 0, -58)
+    strip:SetPoint("TOPLEFT", 0, -56)
     strip:SetPoint("RIGHT", page, "RIGHT", -18, 0)
     strip:SetHeight(STRIP_H)
     -- the banner's wash and accent line, as on the Bags tab
@@ -1305,21 +1407,27 @@ local function newStrip(page)
     strip.ready = newStat(strip, "Ready", 16)
     local split = K.solid(strip:CreateTexture(nil, "ARTWORK"), "borderDim", 1)
     split:SetPoint("TOPLEFT", 84, -10)
-    split:SetPoint("BOTTOMLEFT", 84, 10)
+    split:SetPoint("BOTTOMLEFT", strip, "TOPLEFT", 84, 10 - STRIP_H)
     K.PixelLine(split, true)
     strip.next = newStat(strip, "Next ready", 100)
     strip.what = K.T(strip, 11, "dim", "LEFT", true)
-    strip.what:SetPoint("BOTTOMLEFT", strip.next.value, "BOTTOMRIGHT", 10, 2)
-    strip.alerts = K.Dropdown(strip, K.TextWidth("Default alerts: Chat + Banner + Sound", 13) + 36, function(self)
+    strip.what:SetPoint("LEFT", strip.next.value, "RIGHT", 10, 0)
+    strip.caption = K.T(strip, 12, "text", "RIGHT", true)
+    strip.caption:SetText("Default alerts")
+    strip.alerts = K.Dropdown(strip, 160, function(self)
         K.openMenu(self, defaultMenu)
     end)
-    strip.alerts:SetPoint("RIGHT", -PAD_R, 0)
     strip.alerts:SetHeight(26)
     K.setFont(strip.alerts.label, 12)
+    if Addon.Linked and Addon.Characters then
+        strip.link = K.Button(strip, "", 26, 26, "ghost", "icon-link")
+        strip.link:SetScript("OnClick", Addon.Characters.LinkMenu)
+        K.Tip(strip.link, "Linked accounts")
+    end
     return strip
 end
 
-local function paintStrip(strip, list, now)
+local function paintStrip(strip, list, now, L)
     local ready, soon, soonRow, soonWho = 0, nil, nil, nil
     for _, d in ipairs(list) do
         ready = ready + d.ready
@@ -1330,20 +1438,37 @@ local function paintStrip(strip, list, now)
     strip.ready.value:SetText(ready > 0 and (GREEN .. ready .. "|r") or (DIM .. "0|r"))
     local when = soon and clock(soon - now) or (DIM .. "-|r")
     strip.next.value:SetText(when)
-    strip.alerts:SetText(defaultText())
+    local width = strip:GetWidth() or 0
+    local controls = L.chip + K.TextWidth("Default alerts", 12) + 18
+    local linkW = strip.link and 36 or 0
+    local stack = width - controls - linkW < 230
+    local tight = stack and width - controls < PAD_R * 2
+    strip:SetHeight(STRIP_H + (tight and 55 or stack and 35 or 0))
+    strip.alerts:SetWidth(L.chip)
+    strip.alerts:SetText(alertWords(CD.Alerts()))
+    strip.alerts:ClearAllPoints()
+    strip.alerts:SetPoint("BOTTOMRIGHT", -PAD_R - 4, stack and 9 or 15)
+    strip.caption:ClearAllPoints()
+    if tight then strip.caption:SetPoint("BOTTOMRIGHT", strip.alerts, "TOPRIGHT", 0, 4)
+    else strip.caption:SetPoint("RIGHT", strip.alerts, "LEFT", -10, 0) end
+    if strip.link then
+        strip.link:ClearAllPoints()
+        if stack then strip.link:SetPoint("TOPRIGHT", -PAD_R, -15)
+        else strip.link:SetPoint("RIGHT", strip.caption, "LEFT", -12, 0) end
+    end
     local what = ""
     if soonRow then
-        local x = 100 + K.TextWidth(when, 20) + 10
-        local room = (strip:GetWidth() or 0) - x - (strip.alerts:GetWidth() or 0) - PAD_R - 14
+        local x = 100 + K.TextWidth(when, 16) + 10
+        local room = width - x - (stack and 0 or controls) - PAD_R - 14 - linkW
         local name = soonRow.name or "?"
         what = K.PickFit(room, 12, name .. "  ·  " .. (soonWho or "?"), name)
     end
     strip.what:SetText(what)
 end
 
-local function newEmpty(page)
+local function newEmpty(page, strip)
     local e = CreateFrame("Frame", nil, page)
-    e:SetPoint("TOPLEFT", 0, -(58 + STRIP_H + GAP))
+    e:SetPoint("TOPLEFT", strip, "BOTTOMLEFT", 0, -GAP)
     e:SetPoint("RIGHT", page, "RIGHT", -18, 0)
     e:SetHeight(120)
     K.Surface(e, "panel", 0.97, "borderDim", 1)
@@ -1360,13 +1485,12 @@ local function newEmpty(page)
 end
 
 function Addon.CreateCooldownsPage(page)
-    K = K or Addon.UIKit
     local strip = newStrip(page)
     local scroll = Addon.ProfScroll(page)
-    scroll:SetPoint("TOPLEFT", 0, -(58 + STRIP_H + GAP))
+    scroll:SetPoint("TOPLEFT", strip, "BOTTOMLEFT", 0, -GAP)
     scroll:SetPoint("BOTTOMRIGHT", -18, 0)
     local body = scroll.content
-    local empty = newEmpty(page)
+    local empty = newEmpty(page, strip)
     local cards = {}
     local ticker
     local function paint()
@@ -1375,8 +1499,8 @@ function Addon.CreateCooldownsPage(page)
         local W = math.max(300, (scroll:GetWidth() or 600) - 4)
         body:SetWidth(W)
         local list, y = CD.Cards(), 0
-        paintStrip(strip, list, now)
         local L = columns(list, W)
+        paintStrip(strip, list, now, L)
         for i, d in ipairs(list) do
             local c = cards[i] or newCard(body)
             cards[i] = c
@@ -1388,13 +1512,13 @@ function Addon.CreateCooldownsPage(page)
                 local r = c.rows[j] or newRow(c)
                 c.rows[j] = r
                 r:ClearAllPoints()
-                r:SetPoint("TOPLEFT", 0, -(head + 2 + (j - 1) * ROW_H))
+                r:SetPoint("TOPLEFT", 0, -(head + 2 + (j - 1) * L.row))
                 r:SetPoint("RIGHT", c, "RIGHT", 0, 0)
                 paintRow(r, row, d, now, L, j == 1)
                 r:Show()
             end
             for j = #d.rows + 1, #c.rows do c.rows[j]:Hide() end
-            local h = head + 4 + #d.rows * ROW_H
+            local h = head + 4 + #d.rows * L.row
             c:SetHeight(h)
             c:Show()
             y = y + h + GAP
@@ -1407,6 +1531,7 @@ function Addon.CreateCooldownsPage(page)
     local PG = Addon.ProfGuide
     if PG and PG.OnItemInfo then PG.OnItemInfo(function() if page:IsVisible() then paint() end end) end
     page:HookScript("OnShow", function()
+        if Addon.Linked then Addon.Linked.Look() end
         paint()
         if not ticker then ticker = C_Timer.NewTicker(30, paint) end
     end)

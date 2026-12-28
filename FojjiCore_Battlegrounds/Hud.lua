@@ -294,7 +294,7 @@ local function scoreLines(S, now, room)
     Hud.midRoom = mid
     local low = room - 2 * (12 + math.max(K.TextWidth(s.a2:GetText(), 10), K.TextWidth(s.h2:GetText(), 10))) - 12
     if p then
-        s.mid2:SetText(K.PickFit(low, 10, ("Final %d : %d"):format(p.A, p.H), ("%d : %d"):format(p.A, p.H)))
+        s.mid2:SetText(K.PickFit(low, 10, Addon.Tr("Final %d : %d"):format(p.A, p.H), ("%d : %d"):format(p.A, p.H)))
     else
         s.mid:SetText("")
         s.mid2:SetText("")
@@ -305,14 +305,14 @@ end
 local function predictionText(now)
     local p, s = Hud.pred, hud.score
     if not p then return end
-    local name, short = BG.SideName(p.side), p.side == "A" and "A" or "H"
+    local name, short = Addon.Tr(BG.SideName(p.side)), p.side == "A" and "A" or "H"
     local t = BG.Clock(p.at - now)
     s.mid:SetTextColor(BG.SideColor(p.side))
     if p.done then
-        s.mid:SetText(K.PickFit(Hud.midRoom, 11, name .. " wins", name, short))
+        s.mid:SetText(K.PickFit(Hud.midRoom, 11, Addon.Tr("%s wins"):format(name), name, short))
     else
         -- the room is judged with the widest clock so the wording doesn't flip as the seconds change
-        local pick = K.PickFit(Hud.midRoom, 11, name .. " wins in 00:00", name .. " in 00:00", short .. " in 00:00", "00:00")
+        local pick = K.PickFit(Hud.midRoom, 11, Addon.Tr("%s wins in 00:00"):format(name), Addon.Tr("%s in 00:00"):format(name), Addon.Tr("%s in 00:00"):format(short), "00:00")
         s.mid:SetText((pick:gsub("00:00", t)))
     end
 end
@@ -327,7 +327,7 @@ end
 local function clockText(S, now)
     local over = S.over
     if over then
-        local t = over.winner == "draw" and "Draw" or (BG.SideName(over.winner) .. " won")
+        local t = over.winner == "draw" and "Draw" or Addon.Tr("%s won"):format(Addon.Tr(BG.SideName(over.winner)))
         return t, t
     elseif S.preview then
         return "Preview", "Preview"
@@ -565,7 +565,7 @@ function Hud.Tick(S, now, second)
             local names = (not GameTooltip:IsShown() or Hud.tipOurs) and chart:Hover()
             if names then
                 GameTooltip:SetOwner(chart.over, "ANCHOR_CURSOR")
-                for _, n in ipairs(names) do GameTooltip:AddLine(n, 1, 1, 1) end
+                for _, n in ipairs(names) do GameTooltip:AddLine(Addon.TrText(n), 1, 1, 1) end
                 GameTooltip:Show()
                 Hud.tipOurs = true
             elseif Hud.tipOurs then

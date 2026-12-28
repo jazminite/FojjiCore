@@ -36,7 +36,7 @@ Measure.LIST = {
     -- faster melee and ranged attacks only (some enchants): worth what haste is, to specs that hit things
     { id = "ATKSPEED", label = "Attack Speed", group = "off", pct = true },
     { id = "EXPERTISE", label = "Expertise", group = "off", pct = true },
-    { id = "ARP", label = "Armour Penetration", group = "off" },
+    { id = "ARP", label = "Armor Penetration", group = "off" },
     { id = "MP5", label = "Mana per 5", group = "off" },
     { id = "SPELLPEN", label = "Spell Penetration", group = "off" },
     { id = "ARMOR", label = "Armor", group = "def" },
@@ -120,9 +120,9 @@ local function equipLines(itemID)
     return out
 end
 
-function Measure.Item(itemID)
+function Measure.Item(itemID, own)
     if not itemID then return nil end
-    local hit = cache[itemID]
+    local hit = cache[own or itemID]
     if hit then return hit end
     local name, link = C_Item.GetItemInfo(itemID)
     if not name then
@@ -130,7 +130,8 @@ function Measure.Item(itemID)
         return nil
     end
     local get = (C_Item and C_Item.GetItemStats) or GetItemStats
-    local ok, raw = pcall(get, link or ("item:" .. itemID))
+    local ok, raw = pcall(get, own or link or ("item:" .. itemID))
+    if own and not (ok and type(raw) == "table" and next(raw)) then return Measure.Item(itemID) end
     local stats, effects = {}, {}
     for key, value in pairs(ok and type(raw) == "table" and raw or {}) do
         -- spell damage for one school is its own stat, not general spell damage
@@ -220,8 +221,19 @@ function Measure.Item(itemID)
     -- only keep it once the game has the whole item (its "Equip:" lines can arrive a moment later,
     -- and an item read too early would miss its spell damage and the like for good)
     local whole = #lines > 0 or not (C_Item.IsItemDataCachedByID) or C_Item.IsItemDataCachedByID(itemID)
-    if whole and ok then cache[itemID] = hit end
+    if whole and ok then cache[own or itemID] = hit end
     return hit
+end
+
+function Measure.WornItem(slot)
+    local link = GetInventoryItemLink("player", slot)
+    if type(link) ~= "string" or FDJ.Secret(link) then return Measure.Item(GetInventoryItemID("player", slot)) end
+    local text = link:match("item:[%d:%-]+")
+    local parts = text and { strsplit(":", text) } or {}
+    local id = tonumber(parts[2])
+    if (tonumber(parts[8]) or 0) == 0 and (tonumber(parts[14]) or 0) == 0 then return Measure.Item(id) end
+    for i = 3, 7 do parts[i] = "" end
+    return Measure.Item(id, table.concat(parts, ":"))
 end
 
 local D = {
@@ -251,16 +263,15 @@ function Measure.Role(class, spec)
         or ((class == "WARRIOR" or class == "PALADIN") and "melee") or "caster"
 end
 
--- WoWSims Forever 1.0.129. Rating weights are per percentage point.
+-- WoWSims Forever 1.0.154. Rating weights are per percentage point.
 -- Specs without an EP preset retain the class or role defaults.
 local SPEC = {
     WARRIOR = {
         -- BiS, dual wield.
-        fury = { STR = 2.2, AGI = 1.69, AP = 1, HIT = 21.4, CRIT = 30.94, HASTE = 20.1, DPS = 10.42, DPS_OFF = 4.13, ARP = 0.45,
-            EXPERTISE = 22.9 },
-        -- BiS Arms is over the cap. Use its pre-raid hit value below the cap and apply the cap once.
-        arms = { STR = 2.2, AGI = 1.85, AP = 1, HIT = 50.3, CRIT = 33.32, HASTE = 13.6, DPS = 17.27, DPS_OFF = 0, ARP = 0.5,
-            EXPERTISE = 16.4 },
+        fury = { STR = 2.2, AGI = 1.49, AP = 1, HIT = 24.1, CRIT = 27.72, HASTE = 21.1, DPS = 10.52, DPS_OFF = 4.2, ARP = 0.44,
+            EXPERTISE = 26.2 },
+        arms = { STR = 2.2, AGI = 1.92, AP = 1, HIT = 48.8, CRIT = 35.56, HASTE = 13.2, DPS = 17.24, DPS_OFF = 0, ARP = 0.5,
+            EXPERTISE = 17.8 },
         -- BiS, balanced.
         protection = { STA = 1.15, STR = 0.63, AGI = 0.66, AP = 0.27, HIT = 6.8, CRIT = 6.86, HASTE = 2.8, DEF = 0.5,
             BLOCKVAL = 0.95, DODGE = 2.4, PARRY = 3.3, ARMOR = 0.08, DPS = 1.32, EXPERTISE = 7.9, ARP = 0.12 },
@@ -278,9 +289,9 @@ local SPEC = {
         -- attack power on gear is ranged attack power too, so its value here is the sim's two added up
         -- Fold average hit into DPS at each measured preset's weapon speed, as in the sim's export.
         -- Turret uses Bloodseeker (3.3). Weave uses Deep Jungle Rifle (3.1) and Arcanite Reaper (3.8).
-        beastmastery = { AGI = 1, INT = 0.81, AP = 0.34, RAP = 0.34, HIT = 13.2, CRIT = 12.18, HASTE = 7.1, MP5 = 0.66,
+        beastmastery = { AGI = 1, INT = 0.81, AP = 0.34, RAP = 0.34, HIT = 13.2, CRIT = 12.18, HASTE = 8.4, MP5 = 0.66,
             DPS = 3.323, SPI = 0.21, ARP = 0.12 },
-        marksmanship = { AGI = 1, INT = 0.81, AP = 0.34, RAP = 0.34, HIT = 13.2, CRIT = 12.18, HASTE = 7.1, MP5 = 0.66,
+        marksmanship = { AGI = 1, INT = 0.81, AP = 0.34, RAP = 0.34, HIT = 13.2, CRIT = 12.18, HASTE = 8.4, MP5 = 0.66,
             DPS = 3.323, SPI = 0.21, ARP = 0.12 },
         -- "Weave" (the sim's default, and its first Survival build): DPS is the ranged weapon
         survival = { AGI = 1, STR = 0.22, INT = 0.44, AP = 0.39, RAP = 0.19, HIT = 14.3, CRIT = 11.62, HASTE = 5.2, MP5 = 0.1,
@@ -296,8 +307,8 @@ local SPEC = {
     },
     PALADIN = {
         -- "Unsealed Wrath" (the sim's default build); hit is its value 2% under the 8% cap
-        retribution = { STR = 2.4, AGI = 1.91, INT = 1.48, SP = 1.95, SP_HOLY = 1.59, SPELLPEN = 0.66, AP = 1, HIT = 77.6,
-            CRIT = 38.36, HASTE = 35.3, MP5 = 0.01, DPS = 14.14, ARP = 0.23, EXPERTISE = 54.5 },
+        retribution = { STR = 2.4, AGI = 1.79, INT = 1.11, SP = 1.46, SP_HOLY = 1.46, SPELLPEN = 0.17, AP = 1, HIT = 67.26,
+            CRIT = 34.41, HASTE = 20.67, MP5 = 0.03, DPS = 14.25, ARP = 0.25, EXPERTISE = 53.41 },
     },
     DRUID = {
         -- "Pre-BiS"
@@ -626,7 +637,7 @@ local function dpsStatForLoc(loc, class)
 end
 
 -- enchants: { [slot] = enchant } adds each one's stats to the slot's item
-function Measure.Sum(set, class, enchants)
+function Measure.Sum(set, class, enchants, worn)
     local total, effects, missing = {}, {}, 0
     local mh = set[16] and Measure.Item(set[16])
     local isTwoHander = mh and mh.loc == "INVTYPE_2HWEAPON"
@@ -635,7 +646,7 @@ function Measure.Sum(set, class, enchants)
     for _, slot in ipairs(SLOTS) do
         local id = set[slot]
         if id and not (slot == 17 and isTwoHander) then
-            local item = Measure.Item(id)
+            local item = worn and worn[slot] == id and Measure.WornItem(slot) or Measure.Item(id)
             if item then
                 local dps = Measure.DpsStat(slot, class)
                 for k, v in pairs(item.stats) do
@@ -672,8 +683,8 @@ function Measure.Value(total, weights)
 end
 
 -- an item's worth on its own: its weapon DPS counts as the slot it normally goes in would
-function Measure.ItemValue(itemID, weights)
-    local item = Measure.Item(itemID)
+function Measure.ItemValue(itemID, weights, item)
+    item = item or Measure.Item(itemID)
     if not item then return nil end
     weights = weights or Measure.StatValues()
     local value = Measure.Value(item.stats, weights)
@@ -922,7 +933,7 @@ local function addLine(tooltip, data)
         local own = not otherItemLevel(tooltip)
         local fs = existingLine(tooltip)
         if fs then fs:SetText(lineText(data, own)) keepLast(tooltip) return end
-        tooltip:AddLine(lineText(data, own), 0.85, 0.87, 0.9)
+        tooltip:AddLine(Addon.TrText(lineText(data, own)), 0.85, 0.87, 0.9)
         -- another addon may add its item level line just after ours: look again a moment later
         if own and C_Timer then
             C_Timer.After(0, function()
@@ -933,7 +944,7 @@ local function addLine(tooltip, data)
         end
         return
     end
-    tooltip:AddLine(lineText(data, not ellesmereLoaded()), 0.85, 0.87, 0.9)
+    tooltip:AddLine(Addon.TrText(lineText(data, not ellesmereLoaded())), 0.85, 0.87, 0.9)
 end
 
 -- Prefer a unit token that stays valid after the mouse moves away (target,

@@ -225,7 +225,7 @@ function CD:Import(text, title)
     for i, p in ipairs(plans) do if p.title == title then at = i end end
     if at then plans[at] = plan else plans[#plans + 1] = plan; at = #plans end
     db().selected = at
-    say(("Imported %d assignments%s as \"%s\"."):format(#list, bad > 0 and (" (" .. bad .. " lines skipped)") or "", title))
+    say(Addon.Tr("Imported %d assignments%s as \"%s\"."):format(#list, bad > 0 and Addon.Tr(" (%d lines skipped)"):format(bad) or "", title))
     self:Use(at)
     return at
 end
@@ -406,7 +406,7 @@ comm:SetScript("OnEvent", function(_, event, prefix, msg, channel, sender)
     if #list == 0 then return end
     title = title:gsub("[|\n\r]", ""):sub(1, 60)
     setActive({ title = title, by = short, t = time(), list = list, body = body })
-    say(("Assignments \"%s\" received from %s (%d entries)."):format(title or "?", short, #list))
+    say(Addon.Tr("Assignments \"%s\" received from %s (%d entries)."):format(title or "?", short, #list))
 end)
 
 function CD:BossKeys(encounterID)

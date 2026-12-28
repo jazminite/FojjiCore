@@ -56,7 +56,7 @@ local function plural(n, one, many) return n .. " " .. (n == 1 and one or many) 
 function GM.Board(parent, host)
     K = Addon.UIKit
     local GR = Addon.GuildRecipes
-    local state = { query = "", sort = "held", desc = true, open = {}, seen = {} }
+    local state = { query = "", sort = "held", desc = true, open = {} }
     local cols = { num = 40, side = 50, showSide = true }
     local board = CreateFrame("Frame", nil, parent)
     board:SetPoint("TOPLEFT", 1, -1)
@@ -64,7 +64,6 @@ function GM.Board(parent, host)
     board:SetFrameLevel(parent:GetFrameLevel() + 10)
     board:Hide()
 
-    -- the heading: title, what it is, three figures at the right; then the search and the count
     local head = CreateFrame("Frame", nil, board)
     head:SetPoint("TOPLEFT")
     head:SetPoint("TOPRIGHT")
@@ -108,8 +107,6 @@ function GM.Board(parent, host)
     search.hint:SetText("Material, recipe or player...")
     elides(search.hint)
     search.hint:SetPoint("RIGHT", -8, 0)
-    local countText = K.T(head, 10, "dim", "RIGHT", true)
-    countText:SetPoint("RIGHT", head, "TOPRIGHT", -12, -73)
     local rule = K.solid(head:CreateTexture(nil, "ARTWORK"), "borderDim", 1)
     rule:SetPoint("BOTTOMLEFT")
     rule:SetPoint("BOTTOMRIGHT")
@@ -129,10 +126,10 @@ function GM.Board(parent, host)
     local function paintSort()
         for key, b in pairs(sortBtns) do
             local on = state.sort == key
-            b.text:SetColorName(on and "accent" or (b.hover and "white" or "dim"))
-            b.arrow:SetTexture(K.TEX .. ((on and state.desc) and "icon-chevron-up" or "icon-chevron-down"))
-            b.arrow:SetColorName(on and "accent" or "dim")
-            b.arrow:SetAlpha(on and 1 or 0.35)
+            b.text:SetColorName((on or b.hover) and "white" or "dim")
+            b.arrow:SetTexture(K.TEX .. ((on and not state.desc) and "icon-chevron-up" or "icon-chevron-down"))
+            b.arrow:SetColorName(on and "accent" or "white")
+            b.arrow:SetShown(on or b.hover or false)
         end
     end
     local headW = {}
@@ -147,8 +144,8 @@ function GM.Board(parent, host)
             b.text:SetPoint("LEFT", 4, 0)
             b.arrow:SetPoint("LEFT", b.text, "RIGHT", 4, 0)
         else
-            b.arrow:SetPoint("RIGHT", -2, 0)
-            b.text:SetPoint("RIGHT", b.arrow, "LEFT", -3, 0)
+            b.text:SetPoint("RIGHT", -2, 0)
+            b.arrow:SetPoint("RIGHT", b.text, "LEFT", -3, 0)
         end
         headW[key] = textW(def[2], 11) + 4 + 3 + 10 + 4
         b:SetWidth(headW[key])
@@ -186,32 +183,32 @@ function GM.Board(parent, host)
         if it.kind == "mat" then
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
             if GameTooltip.SetItemByID then GameTooltip:SetItemByID(it.id) end
-            if (GameTooltip.NumLines and GameTooltip:NumLines() or 0) == 0 then GameTooltip:AddLine(it.name, 1, 1, 1) end
-            GameTooltip:AddDoubleLine("Held in the guild", tostring(it.total), 0.6, 0.62, 0.66, 1, 1, 1)
+            if (GameTooltip.NumLines and GameTooltip:NumLines() or 0) == 0 then GameTooltip:AddLine(Addon.TrText(it.name), 1, 1, 1) end
+            GameTooltip:AddDoubleLine(Addon.TrText("Held in the guild"), Addon.TrText(tostring(it.total)), 0.6, 0.62, 0.66, 1, 1, 1)
             GameTooltip:Show()
         elseif it.kind == "holder" then
             local h = it.h
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:AddLine(G.ClassText(h.name, h.class))
-            if h.me then GameTooltip:AddLine("This is you", 0.75, 0.78, 0.82) end
-            if h.main then GameTooltip:AddLine(h.mine and "One of your characters" or ("One of " .. h.main .. "'s characters"), 0.75, 0.78, 0.82) end
+            GameTooltip:AddLine(Addon.TrText(G.ClassText(h.name, h.class)))
+            if h.me then GameTooltip:AddLine(Addon.TrText("This is you"), 0.75, 0.78, 0.82) end
+            if h.main then GameTooltip:AddLine((h.mine and Addon.Tr("One of your characters") or Addon.Tr("One of %s's characters"):format(h.main)), 0.75, 0.78, 0.82) end
             if not h.mine then
-                GameTooltip:AddLine(h.online and "Online" or (h.via and (h.main .. " is online") or "Offline"),
+                GameTooltip:AddLine(Addon.TrText(h.online and "Online" or (h.via and (h.main .. " is online") or "Offline")),
                     h.online and 0.3 or 0.6, h.online and 0.85 or 0.62, h.online and 0.42 or 0.66)
             end
             GameTooltip:AddLine(" ")
-            GameTooltip:AddDoubleLine(it.mat, tostring(it.n), 1, 0.82, 0, 1, 1, 1)
-            if h.t then GameTooltip:AddLine("Counted " .. G.Ago(h.t), 0.6, 0.62, 0.66) end
+            GameTooltip:AddDoubleLine(Addon.TrText(it.mat), Addon.TrText(tostring(it.n)), 1, 0.82, 0, 1, 1, 1)
+            if h.t then GameTooltip:AddLine(Addon.Tr("Counted %s"):format(G.Ago(h.t)), 0.6, 0.62, 0.66) end
             GameTooltip:Show()
         elseif it.kind == "use" then
             local v, u = it.view, it.u
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
             if v.item and GameTooltip.SetItemByID then GameTooltip:SetItemByID(v.item)
             elseif v.spell and GameTooltip.SetSpellByID then GameTooltip:SetSpellByID(v.spell) end
-            if (GameTooltip.NumLines and GameTooltip:NumLines() or 0) == 0 then GameTooltip:AddLine(v.name, 1, 1, 1) end
-            if v.level then GameTooltip:AddDoubleLine(G.ByCode[u.code].name .. " skill needed", tostring(v.level), 0.6, 0.62, 0.66, 1, 1, 1) end
-            GameTooltip:AddDoubleLine(it.mat .. " needed", tostring(u.count), 0.6, 0.62, 0.66, 1, 1, 1)
-            if G.MyKnows and G.MyKnows(u.code, u.rec.s) == true then GameTooltip:AddLine("You can make this.", K.C("accent")) end
+            if (GameTooltip.NumLines and GameTooltip:NumLines() or 0) == 0 then GameTooltip:AddLine(Addon.TrText(v.name), 1, 1, 1) end
+            if v.level then GameTooltip:AddDoubleLine(Addon.Tr("%s skill needed"):format(Addon.Tr(G.ByCode[u.code].name)), Addon.TrText(tostring(v.level)), 0.6, 0.62, 0.66, 1, 1, 1) end
+            GameTooltip:AddDoubleLine(Addon.Tr("%s needed"):format(it.mat), Addon.TrText(tostring(u.count)), 0.6, 0.62, 0.66, 1, 1, 1)
+            if G.MyKnows and G.MyKnows(u.code, u.rec.s) == true then GameTooltip:AddLine(Addon.TrText("You can make this."), K.C("accent")) end
             GameTooltip:Show()
         end
     end
@@ -264,7 +261,7 @@ function GM.Board(parent, host)
             local link = Addon.IsLinkClick and Addon.IsLinkClick(button)
             if it.kind == "mat" then
                 if link then return end
-                state.open[it.id] = (not state.open[it.id]) or nil
+                state.open[it.key] = (not state.open[it.key]) or nil
                 board:Refresh()
             elseif it.kind == "holder" then
                 if it.target and host.whisper then host.whisper(it.target) end
@@ -403,7 +400,7 @@ function GM.Board(parent, host)
             local left = kind == "cap" and 50 or 12
             r.name:SetPoint("LEFT", left, 0)
             r.name:SetPoint("RIGHT", r, "LEFT", x, 0)
-            r.name:SetColorName("dim")
+            r.name:SetColorName(kind == "section" and "accent" or "dim")
             r.name:SetText(it.text or "")
             if kind == "section" then
                 -- a heading between the two halves of the list, with a line running out from it
@@ -480,7 +477,7 @@ function GM.Board(parent, host)
         end
         local subRoom = room - backW - (showCells and (total + 24) or 0)
         if showCells then
-            sub:SetText(K.PickFit(subRoom, 11, "Bind on pickup materials, and who in the guild holds them", "Bind on pickup materials"))
+            sub:SetText(K.PickFit(subRoom, 11, "Crafting and Libram turn-ins", "Crafting"))
         else
             -- no room for the figures: the line under the title says them
             sub:SetText(K.PickFit(subRoom, 11,
@@ -499,47 +496,60 @@ function GM.Board(parent, host)
         local inGuild = G.InGuild()
         local onlineOnly = host.state.online and true or false
         local q = state.query:lower():gsub("^%s+", ""):gsub("%s+$", "")
-        local holders = inGuild and GM.Holders() or {}
-        local all = GM.Materials()
-        local held, others = {}, {}
-        local seenPeople, people, online, kinds = {}, 0, 0, 0
-        for _, m in ipairs(all) do
-            local name = itemName(m.id)
-            local e = { kind = "mat", id = m.id, name = name, uses = m.uses or {}, list = {}, total = 0, on = 0, via = 0 }
-            for _, x in ipairs(holders[m.id] or {}) do
+        local held, librams = {}, {}
+        local seenPeople, seenKinds, people, online, kinds = {}, {}, 0, 0, 0
+        local function collect(group, id, stock, quest)
+            local name = itemName(id)
+            local key = quest and ("l" .. id) or id
+            local e = { kind = "mat", key = key, id = id, name = name, quest = quest, uses = {}, byRecipe = {}, list = {}, total = 0, on = 0, via = 0 }
+            local matchAll = q == "" or name:lower():find(q, 1, true) or (quest and quest:lower():find(q, 1, true))
+            for _, x in ipairs(stock) do
                 local h = x.h
                 if not onlineOnly or h.online or h.via then
-                    e.list[#e.list + 1] = x
-                    e.total = e.total + x.n
-                    if h.online then e.on = e.on + 1 elseif h.via then e.via = e.via + 1 end
-                    if not seenPeople[h.key] then
-                        seenPeople[h.key] = true
-                        people = people + 1
-                        if h.online or h.via then online = online + 1 end
+                    local matchHolder = matchAll or h.name:lower():find(q, 1, true) or (h.main and h.main:lower():find(q, 1, true))
+                    local show = matchHolder
+                    if not quest then
+                        for _, u in ipairs(x.uses) do
+                            if matchHolder or u.rec.n:lower():find(q, 1, true) then
+                                show = true
+                                local batch = e.byRecipe[u]
+                                if not batch then batch = {} e.byRecipe[u] = batch end
+                                batch[#batch + 1] = h
+                            end
+                        end
+                    end
+                    if show then
+                        e.list[#e.list + 1] = x
+                        e.total = e.total + x.n
+                        if h.online then e.on = e.on + 1 elseif h.via then e.via = e.via + 1 end
+                        if not seenPeople[h.key] then
+                            seenPeople[h.key] = true
+                            people = people + 1
+                            if h.online or h.via then online = online + 1 end
+                        end
                     end
                 end
             end
-            if e.total > 0 then kinds = kinds + 1 end
-            local hit = q == "" or name:lower():find(q, 1, true) ~= nil
-            if not hit then
-                for _, u in ipairs(e.uses) do
-                    if u.rec.n:lower():find(q, 1, true) then hit = true break end
+            if e.total > 0 then
+                if not seenKinds[id] then seenKinds[id], kinds = true, kinds + 1 end
+                if not quest then
+                    for _, u in ipairs(GM.Uses(id) or {}) do
+                        if e.byRecipe[u] then e.uses[#e.uses + 1] = u end
+                    end
                 end
-            end
-            if not hit then
-                for _, x in ipairs(e.list) do
-                    if x.h.name:lower():find(q, 1, true) or (x.h.main and x.h.main:lower():find(q, 1, true)) then hit = true break end
-                end
-            end
-            if hit then
-                e.text = itemText(m.id, name)
-                e.icon = PG and PG.ItemIcon and PG.ItemIcon(m.id) or nil
+                e.text = itemText(id, name)
+                e.icon = PG and PG.ItemIcon and PG.ItemIcon(id) or nil
                 table.sort(e.list, byState)
-                if e.total > 0 then held[#held + 1] = e else others[#others + 1] = e end
+                group[#group + 1] = e
             end
         end
+        if inGuild then
+            local holders, _, turnIns = GM.Holders()
+            for id, stock in pairs(holders) do collect(held, id, stock) end
+            for id, stock in pairs(turnIns) do collect(librams, id, stock, GM.Librams[id]) end
+        end
         local sort, desc = state.sort, state.desc
-        table.sort(held, function(a, b)
+        local function less(a, b)
             local x, y
             if sort == "holders" then x, y = #a.list, #b.list elseif sort == "held" then x, y = a.total, b.total end
             if x and x ~= y then if desc then return x > y else return x < y end end
@@ -548,37 +558,21 @@ function GM.Board(parent, host)
                 return a.name < b.name
             end
             return a.id < b.id
-        end)
-        table.sort(others, function(a, b)
-            if a.name ~= b.name then return a.name < b.name end
-            return a.id < b.id
-        end)
-        -- the first few materials somebody holds start opened; after that it's as you left them
-        local opened = 0
-        for _ in pairs(state.open) do opened = opened + 1 end
-        for _, e in ipairs(held) do
-            if not state.seen[e.id] then
-                state.seen[e.id] = true
-                if opened < 3 then
-                    state.open[e.id] = true
-                    opened = opened + 1
-                end
-            end
         end
-
-        -- rows: each material, and under an opened one who holds it and what takes it
+        table.sort(held, less)
+        table.sort(librams, less)
         local rows = {}
         local numW, sideW, nameW = headW.held - 2, headW.holders - 2, 0
         local chipW = (GR and GR.ChipWidth) and GR.ChipWidth() or 34
         local function add(e)
-            e.open = state.open[e.id] and true or false
+            e.open = state.open[e.key] and true or false
             rows[#rows + 1] = e
             numW = math.max(numW, textW(tostring(e.total), 12))
             sideW = math.max(sideW, textW(tostring(#e.list), 11) + 9)
             nameW = math.max(nameW, textW(e.text, 12))
             if not e.open then return end
             if #e.list > 0 then
-                rows[#rows + 1] = { kind = "cap", text = "Held by" }
+                rows[#rows + 1] = { kind = "cap", text = e.quest or "Held by" }
                 for _, x in ipairs(e.list) do
                     local h = x.h
                     rows[#rows + 1] = { kind = "holder", h = h, n = x.n, mat = e.name, target = tellTarget(h),
@@ -594,46 +588,38 @@ function GM.Board(parent, host)
                     local prof = G.ByCode[u.code].name .. (v.level and (" " .. v.level) or "")
                     rows[#rows + 1] = { kind = "use", u = u, view = v, label = v.label, mat = e.name,
                         sideLong = prof .. "   ·   takes " .. u.count, sideShort = "takes " .. u.count,
-                        crafters = (GR and GR.Crafters) and GR.Crafters("spell", u.rec.s) or nil }
+                        crafters = e.byRecipe[u] }
                 end
                 numW = math.max(numW, chipW)
             end
             if rows[#rows] ~= e then rows[#rows].last = true end
         end
-        local shown = #held + #others
-        if shown > 0 then
-            if not inGuild then
-                rows[1] = { kind = "lead", text = "You're not in a guild." }
-            elseif #held == 0 and q == "" then
-                rows[1] = { kind = "lead", text = K.PickFit(listW - 20, 12,
-                    onlineOnly and "Nobody holding any of these is online." or "Nobody in the guild holds any of these yet.",
-                    onlineOnly and "No holder online." or "Nobody holds any yet.") }
+        if #held + #librams > 0 then
+            if #held > 0 then
+                rows[#rows + 1] = { kind = "section", text = "Crafting" }
+                for _, e in ipairs(held) do add(e) end
             end
-            for _, e in ipairs(held) do add(e) end
-            if #held > 0 and #others > 0 then
-                rows[#rows + 1] = { kind = "section", text = onlineOnly and "No holder online" or "Not held by anyone" }
+            if #librams > 0 then
+                rows[#rows + 1] = { kind = "section", text = "Libram" }
+                for _, e in ipairs(librams) do add(e) end
             end
-            for _, e in ipairs(others) do add(e) end
-            if GM.Resolving() then rows[#rows + 1] = { kind = "lead", text = "Reading item data..." } end
             empty:SetText("")
+        elseif not inGuild then
+            empty:SetText("You're not in a guild.")
         elseif q ~= "" then
             empty:SetText("No material matches.")
         elseif GM.Resolving() then
             empty:SetText("Reading item data...")
         else
-            empty:SetText("No recipe takes a soulbound material.")
+            empty:SetText(onlineOnly and "No holder online." or "No matching materials in the guild.")
         end
         cols.num, cols.side = numW, sideW
         -- the holder count gives way before a material's name would be shortened
         cols.showSide = listW - 54 - 8 - numW - 12 - sideW - 12 >= nameW
 
         local room = W - 24
-        local base = plural(#all, "material", "materials")
-        local of = q ~= "" and (shown .. " of ") or ""
-        local searchW = math.max(130, math.min(240, room - 10 - textW(of .. base, 11)))
+        local searchW = math.max(80, math.min(320, room))
         search:SetWidth(searchW)
-        countText:SetWidth(math.max(1, room - searchW - 10))
-        countText:SetText(K.PickFit(room - searchW - 10, 11, of .. base, of .. tostring(#all)))
         layoutHead(W, kinds, people, online)
 
         list:Set(rows)

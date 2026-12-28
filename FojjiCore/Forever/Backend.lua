@@ -42,5 +42,5 @@ function Addon.ChatPrefix()
 end
 
 function Addon.Print(message)
-    print(Addon.ChatPrefix() .. tostring(Addon.Tr and Addon.Tr(message) or message))
+    print(Addon.ChatPrefix() .. tostring(Addon.TrText and Addon.TrText(message) or message))
 end

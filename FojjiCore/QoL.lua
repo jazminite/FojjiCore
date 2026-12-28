@@ -270,8 +270,8 @@ local function buildTrainAll()
     end)
     trainAll:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:AddLine("Train all")
-        GameTooltip:AddLine("Learns everything you can afford here.", 0.75, 0.78, 0.82, true)
+        GameTooltip:AddLine(Addon.TrText("Train all"))
+        GameTooltip:AddLine(Addon.TrText("Learns everything you can afford here."), 0.75, 0.78, 0.82, true)
         GameTooltip:Show()
     end)
     trainAll:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -349,7 +349,7 @@ local function showNotice(link, icon, price, qty)
     local money = Addon.Money and Addon.Money(price) or (GetCoinTextureString and GetCoinTextureString(price)) or tostring(price)
     f.icon:SetTexture(icon or 134400)
     f.name:SetText(link .. ((qty and qty > 1) and ("|cffffffff x" .. qty .. "|r") or ""))
-    f.worth:SetText("Worth " .. money .. " on the Auction House")
+    f.worth:SetText(Addon.Tr("Worth %s on the Auction House"):format(money))
     local w = math.max(f.name:GetUnboundedStringWidth(), f.worth:GetUnboundedStringWidth())
     f:SetWidth(math.ceil(w) + 11 + 26 + 9 + 14)
     f.fade:Stop()
@@ -732,16 +732,15 @@ local function copyButton(cf)
     b:SetSize(18, 18)
     b:SetPoint("TOPRIGHT", cf, "TOPRIGHT", -2, -2)
     b:SetFrameLevel(cf:GetFrameLevel() + 6)
-    b:SetNormalTexture("Interface\\Buttons\\UI-GuildButton-PublicNote-Up")
-    b:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
-    b:SetAlpha(0.25)
+    Addon.UIKit.Glyph(b, "icon-copy", 14, "text"):SetPoint("CENTER")
+    b:SetAlpha(0.4)
     b:SetScript("OnEnter", function(self)
         self:SetAlpha(1)
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-        GameTooltip:SetText("Copy chat")
+        GameTooltip:SetText(Addon.TrText("Copy chat"))
         GameTooltip:Show()
     end)
-    b:SetScript("OnLeave", function(self) self:SetAlpha(0.25) GameTooltip:Hide() end)
+    b:SetScript("OnLeave", function(self) self:SetAlpha(0.4) GameTooltip:Hide() end)
     b:SetScript("OnClick", function()
         local K = Addon.UIKit
         local text = chatText(cf)
@@ -888,7 +887,7 @@ apply.quickDE = function(on)
             if type(bag) ~= "number" or type(slot) ~= "number" then return end
             deAt = { owner = tt:GetOwner(), bag = bag, slot = slot }
             if deName() and canDisenchant(bag, slot) then
-                tt:AddLine("Alt+click to disenchant", 0.7, 0.55, 1)
+                tt:AddLine(Addon.TrText("Alt+click to disenchant"), 0.7, 0.55, 1)
                 tt:Show()
             end
             deUpdate()
@@ -1259,12 +1258,12 @@ local function logWindow()
         local hours = math.max(s.active, 60) / 3600
         local rank, max = fishingSkill()
         local lines = {
-            ("Catches  |cffffffff%d|r   |cff8a8f98(%d an hour)|r"):format(s.catches, math.floor(s.catches / hours + 0.5)),
-            ("Casts  |cffffffff%d|r"):format(s.casts) .. ((s.lost or 0) > 0 and ("   Got away  |cffffffff%d|r"):format(s.lost) or ""),
+            Addon.Tr("Catches  |cffffffff%d|r   |cff8a8f98(%d an hour)|r"):format(s.catches, math.floor(s.catches / hours + 0.5)),
+            Addon.Tr("Casts  |cffffffff%d|r"):format(s.casts) .. ((s.lost or 0) > 0 and Addon.Tr("   Got away  |cffffffff%d|r"):format(s.lost) or ""),
         }
         if rank then
             local gain = s.skill and rank - s.skill or 0
-            lines[#lines + 1] = ("Skill  |cffffffff%d|r / %d%s"):format(rank, max or 0, gain > 0 and ("  |cff66dd77+" .. gain .. "|r") or "")
+            lines[#lines + 1] = Addon.Tr("Skill  |cffffffff%d|r / %d%s"):format(rank, max or 0, gain > 0 and ("  |cff66dd77+" .. gain .. "|r") or "")
         end
         local AH, value = Addon.Auctions, 0
         local list = {}
@@ -1273,7 +1272,7 @@ local function logWindow()
             local p = AH and AH.Price and AH.Price(id)
             if p then value = value + p * n end
         end
-        if AH and AH.Money and value > 0 then lines[#lines + 1] = "Worth about  " .. AH.Money(value) end
+        if AH and AH.Money and value > 0 then lines[#lines + 1] = Addon.Tr("Worth about") .. "  " .. AH.Money(value) end
         self.stats:SetText(table.concat(lines, "\n"))
         table.sort(list, function(a, b) return a.n > b.n end)
         local y = -32 - #lines * 15 - 8
@@ -1582,7 +1581,7 @@ local function declineFriendRequests()
         local info = C_BattleNet.GetFriendInviteInfo(i)
         if info and info.inviteID then
             BNDeclineFriendInvite(info.inviteID)
-            if readable(info.accountName) then Addon.Print("Declined a friend request from " .. info.accountName .. ".") end
+            if readable(info.accountName) then Addon.Print(Addon.Tr("Declined a friend request from %s."):format(info.accountName)) end
         end
     end
 end
@@ -1927,7 +1926,7 @@ apply.chatRestore = function(on)
             local fresh = chatLines(cf)
             cf:Clear()
             for _, l in ipairs(lines) do cf:AddMessage(l) end
-            cf:AddMessage(("|cffffd800Restored %d message%s from before the reload.|r"):format(#lines, #lines == 1 and "" or "s"))
+            cf:AddMessage("|cffffd800" .. Addon.Tr(#lines == 1 and "Restored %d message from before the reload." or "Restored %d messages from before the reload."):format(#lines) .. "|r")
             for _, l in ipairs(fresh) do cf:AddMessage(l) end
         end
     end
@@ -1972,7 +1971,7 @@ apply.wowheadLinks = function(on)
         measure:SetText(eb:GetText())
         eb:SetWidth(measure:GetStringWidth() + 90)
         local link = GetQuestLink and GetQuestLink(id)
-        eb.tip = link and ((link:match("%[(.-)%]") or "") .. "|nPress Ctrl+C to copy.") or nil
+        eb.tip = link and ((link:match("%[(.-)%]") or "") .. "|n" .. Addon.Tr("Press Ctrl+C to copy.")) or nil
     end
     eb:RegisterEvent("SUPER_TRACKING_CHANGED")
     eb:SetScript("OnEvent", fill)
@@ -1981,7 +1980,7 @@ apply.wowheadLinks = function(on)
     eb:HookScript("OnEnter", function(self)
         self:HighlightText()
         self:SetFocus()
-        if self.tip then GameTooltip:SetOwner(self, "ANCHOR_BOTTOM", 0, -10) GameTooltip:SetText(self.tip, nil, nil, nil, nil, true) GameTooltip:Show() end
+        if self.tip then GameTooltip:SetOwner(self, "ANCHOR_BOTTOM", 0, -10) GameTooltip:SetText(Addon.TrText(self.tip), nil, nil, nil, nil, true) GameTooltip:Show() end
     end)
     eb:HookScript("OnLeave", function(self) self:HighlightText(0, 0) self:ClearFocus() GameTooltip:Hide() fill() end)
     fill()

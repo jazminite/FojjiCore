@@ -626,7 +626,7 @@ local function paint(now)
         if people == 0 then
             note = K.PickFit(inner - 22, TEXT - 1, "No guildmates in a queue", "Nobody else queued", "Nobody else")
         elseif hidden > 0 then
-            note = K.PickFit(inner - 22, TEXT - 1, ("and %d more"):format(hidden), ("+%d"):format(hidden))
+            note = K.PickFit(inner - 22, TEXT - 1, Addon.Tr("and %d more"):format(hidden), ("+%d"):format(hidden))
         end
     end
     f.note:SetText(note)

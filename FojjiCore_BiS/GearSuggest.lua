@@ -376,13 +376,13 @@ function Gear.Crafted()
                         if raid then
                             where = raid
                         elseif rec.m == "t" then
-                            where = "Taught by " .. (names[slug] or slug) .. " trainers"
+                            where = Addon.Tr("Taught by %s trainers"):format(Addon.Tr(names[slug] or slug))
                         elseif src and src[1] == "vendor" then
-                            where = "Sold by " .. (src[3] or "a vendor") .. (src[4] and (", " .. src[4]) or "")
+                            where = Addon.Tr("Sold by %s"):format(src[3] or Addon.Tr("a vendor")) .. (src[4] and (", " .. src[4]) or "")
                         elseif src and src[1] == "drop" then
-                            where = "Drops from " .. (src[3] or "a mob") .. (src[4] and (", " .. src[4]) or "")
+                            where = Addon.Tr("Drops from %s"):format(src[3] or Addon.Tr("a mob")) .. (src[4] and (", " .. src[4]) or "")
                         elseif src and src[1] == "quest" then
-                            where = "Quest: " .. (src[3] or "?")
+                            where = Addon.Tr("Quest: %s"):format(src[3] or "?")
                         elseif src and src[1] == "world" then
                             where = "World drop"
                         end
@@ -406,7 +406,7 @@ function Gear.CostText(itemID, compact)
     local copper = c[1] or 0
     if copper > 0 then
         local AH = Addon.Auctions
-        parts[#parts + 1] = (AH and AH.Money and AH.Money(copper)) or (GetCoinTextureString and GetCoinTextureString(copper)) or tostring(copper)
+        parts[#parts + 1] = (AH and AH.Money and AH.Money(copper)) or Addon.Money(copper)
     end
     local cur = c[2] or {}
     for i = 1, #cur, 2 do
@@ -919,21 +919,6 @@ local function blend(curated, contenders)
         if not seen[e.id] and endgame then out[#out + 1], seen[e.id] = e, true end
     end
     return out
-end
-
-Advisor.PRESETS = {
-    { key = "lv20", level = 20 },
-    { key = "lv30", level = 30 },
-    { key = "lv40", level = 40 },
-    { key = "lv50", level = 50 },
-    { key = "preraid", level = 60 },
-    { key = "phase1", level = 60, raid = true },
-}
-
-function Advisor.PresetName(p)
-    if p.key == "preraid" then return L.BIS_PRESET_PRERAID end
-    if p.key == "phase1" then return L.BIS_PRESET_PHASE1 end
-    return L.BIS_PRESET_LEVEL:format(p.level)
 end
 
 function Advisor.HasRaidLoot()

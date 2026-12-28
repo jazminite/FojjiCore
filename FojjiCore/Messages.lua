@@ -304,7 +304,7 @@ do
         if fighting() then waiting = true return end
         waiting = nil
         toldNow = v
-        local text = ("A newer FojjiCore is out: |cffffd100%s|r (you have %s)."):format(v, tostring(FojjiCore_Version))
+        local text = Addon.Tr("A newer FojjiCore is out: |cffffd100%s|r (you have %s)."):format(v, tostring(FojjiCore_Version))
         if Addon.Print then Addon.Print(text) else print(text) end
     end
     local function justLoggedIn() return loginAt and GetTime() - loginAt < 180 end

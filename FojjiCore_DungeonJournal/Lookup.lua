@@ -25,7 +25,7 @@ end
 
 local function indexLoot(boss, shared)
     for i, item in ipairs(boss.loot) do
-        if not (shared and tContains(shared, item)) then
+        if not (shared and tContains(shared, item)) and not (boss.given and boss.given[item]) then
             local list = FDJ.LootSources[item] or {}
             FDJ.LootSources[item] = list
             list[#list + 1] = { boss = boss, odds = boss.odds and boss.odds[i] or nil }
@@ -50,7 +50,7 @@ for index, d in ipairs(FDJ.Dungeons) do
         indexLoot(boss)
     end
     if d.trash and #d.trash > 0 then
-        local t = { n = "Trash drops", trash = true, dungeon = d, f = 1, icon = "Interface\\Icons\\INV_Misc_Bag_10", loot = d.trash }
+        local t = { n = "Trash drops", trash = true, dungeon = d, f = 1, icon = FDJ.TRASH_ICON, loot = d.trash }
         d.trashBoss = t
         indexLoot(t)
     end
@@ -69,7 +69,7 @@ local function buildLootRows(d)
     local rows = {}
     if d.unknownBoss then rows[#rows + 1] = d.unknownBoss end
     if d.pendingLoot then rows[#rows + 1] = d.pendingLoot end
-    for _, reward in ipairs(d.raid and d.rewards or {}) do rows[#rows + 1] = reward.row end
+    for _, reward in ipairs(d.raid and d.rewards or {}) do if not reward.row.under then rows[#rows + 1] = reward.row end end
     if d.trashBoss then rows[#rows + 1] = d.trashBoss end
     for _, source in ipairs(d.extras or {}) do
         source.dungeon, source.f, source.trash = d, source.f or 1, true
@@ -82,7 +82,7 @@ end
 for _, d in ipairs(FDJ.Dungeons) do buildLootRows(d) end
 local raidMaps = {}
 for _, raid in ipairs(FDJ.Raids or {}) do
-    if raid.mapInstance and #raid.floors > 0 then raidMaps[raid.mapInstance] = raid end
+    if raid.mapInstance and raid.floors[1] then raidMaps[raid.mapInstance] = raid end
     for _, boss in ipairs(raid.bosses) do indexLoot(boss, raid.every) end
     if raid.every then indexLoot({ n = "All bosses", trash = true, dungeon = raid, f = 1, loot = raid.every }) end
     if raid.trashBoss then indexLoot(raid.trashBoss) end
@@ -281,7 +281,7 @@ local ZONE_HINTS = {
     ["Un'Goro Crater"] = 1449, ["Moonglade"] = 1450, ["Silithus"] = 1451, ["Winterspring"] = 1452,
     ["Stormwind City"] = 1453, ["Orgrimmar"] = 1454, ["Ironforge"] = 1455, ["Thunder Bluff"] = 1456,
     ["Darnassus"] = 1457, ["Undercity"] = 1458, ["Blackrock Mountain"] = 1427,
-    ["Zephras Isle"] = 2521, ["Riverglades"] = 2548,
+    ["Zephras Isle"] = 2521, ["Riverglades"] = 2548, ["Mount Hyjal"] = 2482, ["Shen'dralas"] = 2652,
 }
 
 local ENTRANCES = {
@@ -434,7 +434,6 @@ function FDJ.GiverSpot(name)
     if cached ~= nil then return cached or nil end
     local seed = FDJ.Givers[name]
     local mapID = seed and FDJ.ZoneMap(seed[1])
-    if mapID == 1453 then mapID = nil end
     if mapID then
         cached = { m = mapID, x = seed[2] / 100, y = seed[3] / 100, how = "known" }
     end

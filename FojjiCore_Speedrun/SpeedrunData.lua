@@ -228,6 +228,8 @@ Dungeon(389, "Ragefire Chasm", "RFC", {
     { -38904, "Bazzalan", final = true },
 }, 4)
 D.wings = {}
+D.RARE = {}
+for name in ("Deviate Faerie Dragon|Miner Johnson|Deathsworn Captain|Bruegal Ironknuckle|Dark Iron Ambassador|Earthcaller Halmgar|Blind Hunter|Ragglesnout|Sandarr Dunereaver|Zerillis|Dustwraith|Meshlok the Harvester|Pyromancer Loregrain|Panzor the Invincible|Azshir the Sleepless|Fallen Champion|Ironspine|Burning Felguard|Spirestone Butcher|Spirestone Battle Lord|Spirestone Lord Magus|Bannok Grimaxe|Crystal Fang|Ghok Bashguud|Jed Runewatcher|Tsu'zee|Hearthsinger Forresten|Skul|Stonespine|Lordaeron Captain|Lyn the Ignored|Gill|Umbra|Zin'aka|\"Pyromancer\" Braxton|Kroog|King Op|Moontouched Wanderer|Gortek the Apprentice|Tunnelweb Matriarch|Mopes|Sabella No-Eyes"):gmatch("[^|]+") do D.RARE[name] = true end
 -- dungeons whose run ends on this boss, even if some bosses were skipped
 D.endBoss = { [289] = "Darkmaster Gandling", [-32901] = "Balnazzar", [-32902] = "Baron Rivendare", [109] = "Shade of Eranikus" }
 local function NamedDungeon(key, name, short, names, optional, parent)
@@ -297,6 +299,10 @@ NamedDungeon(349, "Maraudon (full clear)", "Mara",
 Reorder(349, { "Noxxion", "Lord Vyletongue", "Tinkerer Gizlock", "Razorlash", "Celebras the Cursed", "Landslide", "Rotgrip", "Princess Theradras" })
 NamedDungeon(230, "Blackrock Depths (full clear)", "BRD",
     "High Interrogator Gerstahn|Lord Roccor|Houndmaster Grebmar|Ring of Law|Pyromancer Loregrain|Lord Incendius|Warder Stilgiss|Fineous Darkvire|Bael'Gar|General Angerforge|Golem Lord Argelmach|Hurley Blackbreath|Phalanx|Ribbly Screwspigot|Plugger Spazzring|The Vault|Ambassador Flamelash|The Seven|Magmus|Princess Moira Bronzebeard|Emperor Dagran Thaurissan", "Panzor the Invincible", nil)
+for _, b in ipairs(D.raids[230].bosses) do
+    if b.name == "Pyromancer Loregrain" then b.optional = true end
+end
+D.raids[230].expectedBosses = D.raids[230].expectedBosses - 1
 NamedDungeon(289, "Scholomance", "Scholo",
     "Kirtonos the Herald|Jandice Barov|Rattlegore|Marduk Blackpool|Vectus|Ras Frostwhisper|Instructor Malicia|Doctor Theolen Krastinov|Lorekeeper Polkelt|The Ravenian|Lord Alexei Barov|Lady Illucia Barov|Darkmaster Gandling", "Kormok|Death Knight Darkreaver", nil)
 NamedDungeon(-18901, "Scarlet Monastery: Graveyard", "SM GY",
@@ -369,13 +375,13 @@ if Addon.ForeverClient or Addon.IsForever then
         { -298113, "The Wild King", encounter = 3349 },
     }
     Raid(2981, "Mount Hyjal", "MH", "Forever", hyjal, { expectedBosses = #hyjal })
-    -- Sonya ends a normal clear. All bosses also requires the secret encounter.
+    -- The finish stays on Umbrinoth even when the player rearranges the boss list.
     Raid(3052, "Barrow Deeps", "BD", "Forever", {
         { 3491, "Chillhowl" }, { 3486, "Elder Tangleclaw" },
         { 3489, "Khalith the Dreadspinner" }, { 3483, "Well of Sorrow" },
         { 3484, "Amethrax" }, { 3487, "Del'lynar Songwood" },
-        { 3485, "Ravus and Darlissa" }, { 3490, "Sonya Darkhallow", final = true },
-        { 3488, "Umbrinoth" },
+        { 3485, "Ravus and Darlissa" }, { 3490, "Sonya Darkhallow" },
+        { 3488, "Umbrinoth", final = true },
     }, { endEarly = true })
 
     D.byName = D.byName or {}

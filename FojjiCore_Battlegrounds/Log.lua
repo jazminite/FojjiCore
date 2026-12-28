@@ -152,7 +152,7 @@ function Log.Refresh()
             c:SetPoint("TOPLEFT", 12 + (i - 1) * (cw + gap), -40)
             c:SetWidth(cw)
             c.name:SetText(BG.Fit(s.name, TEXT, cw - 14))
-            c.line:SetText(K.PickFit(cw - 14, TEXT, ("%d of %d won, %d%%"):format(s.won, s.played, s.rate),
+            c.line:SetText(K.PickFit(cw - 14, TEXT, Addon.Tr("%d of %d won, %d%%"):format(s.won, s.played, s.rate),
                 ("%d of %d, %d%%"):format(s.won, s.played, s.rate), ("%d/%d"):format(s.won, s.played)))
         end
     end

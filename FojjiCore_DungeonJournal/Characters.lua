@@ -88,19 +88,33 @@ function A.List(showHidden, now)
     local rows, total, ready, hidden, count = {}, 0, 0, 0, 0
     local cap = maxLevel()
     local cd = Addon.ProfCooldowns
+    local all = {}
     for key, c in pairs(DJ.db and DJ.db.chars or {}) do
-        local s = type(c) == "table" and c.alt
-        if type(s) == "table" and number(s.level) and number(s.last) and type(c.name) == "string" then
+        if type(c) == "table" and type(c.alt) == "table" then all[key] = { c.name, c.class, c.alt } end
+    end
+    if Addon.Linked then
+        for key, e, id in Addon.Linked.Each() do
+            local s, own = e.alt, all[key]
+            if type(s) == "table" and (not own or number(s.last) and number(own[3].last) and s.last > own[3].last and key ~= DJ.charKey) then
+                all[key] = { e.who, e.class, s, id, e }
+            end
+        end
+    end
+    for key, c in pairs(all) do
+        local s, id = c[3], c[4]
+        if number(s.level) and number(s.last) and type(c[1]) == "string" then
             local me = key == DJ.charKey
+            local there = id and Addon.Linked.Online(id)
             local hide = not me and s.hidden == true
             count = count + 1
             if number(s.money) then total = total + s.money end
             if hide then hidden = hidden + 1 end
             if not hide or showHidden then
-                local r = { key = key, name = c.name, class = c.class, s = s, me = me, hidden = hide,
+                local r = { key = key, name = c[1], class = c[2], s = s, me = me, hidden = hide, linked = id,
+                    online = me or there ~= nil and there ~= false and there == c[1],
                     capped = s.level >= cap, score = -1, ready = 0, now = now }
                 if not r.capped then
-                    r.frac, r.cap, r.left, r.untilLogin = A.Rest(s, now, me)
+                    r.frac, r.cap, r.left, r.untilLogin = A.Rest(s, now, r.online)
                     if r.frac then
                         r.points = me and s.rested or math.floor(r.frac * r.cap + 0.5)
                         r.levelPct = r.points * 100 / s.xpMax
@@ -109,7 +123,9 @@ function A.List(showHidden, now)
                     end
                 end
                 if cd and cd.ForCharacter then
-                    r.ready, r.nextAt, r.crafts = cd.ForCharacter(key, now)
+                    local _, _, crafts = cd.ForCharacter(key, now, c[5])
+                    r.crafts, r.shown = crafts, cd.Together(crafts, now)
+                    for _, one in ipairs(r.shown) do if one.ready <= now then r.ready = r.ready + 1 end end
                     if not hide then ready = ready + r.ready end
                 end
                 rows[#rows + 1] = r
@@ -131,8 +147,10 @@ local function other(key)
     end
 end
 function A.Hide(key, hide)
-    local c = other(key)
-    if c then c.alt.hidden = hide and true or nil A.Refresh() end
+    local mine, linked = other(key), Addon.Linked and Addon.Linked.Char(key)
+    if mine then mine.alt.hidden = hide and true or nil end
+    if linked and linked.alt then linked.alt.hidden = hide and true or nil end
+    A.Refresh()
 end
 function A.Remove(key)
     local c = other(key)
@@ -171,6 +189,10 @@ local function duration(seconds)
     return minutes .. "m"
 end
 
+local function craftTime(r, cd)
+    return cd.ready <= r.now and "Ready" or duration(cd.ready - r.now)
+end
+
 local function restLine(r)
     if r.capped then return "Max level" end
     if r.s.locked then return "XP paused" end
@@ -180,9 +202,9 @@ local function restLine(r)
     if r.me and not r.s.resting then return "Outside rest area" end
     if r.untilLogin and r.left > r.untilLogin then
         if r.untilLogin == 0 then return "Login needed" end
-        return "Log in within " .. duration(r.untilLogin)
+        return Addon.Tr("Log in within %s"):format(Addon.TrText(duration(r.untilLogin)))
     end
-    return "Full in " .. duration(r.left)
+    return Addon.Tr("Full in %s"):format(Addon.TrText(duration(r.left)))
 end
 
 local function tip(row)
@@ -190,41 +212,76 @@ local function tip(row)
     if not r or not t then return end
     local s = r.s
     t:SetOwner(row, "ANCHOR_RIGHT")
-    t:AddLine(r.name, 1, 1, 1)
-    t:AddLine("Level " .. s.level .. (s.zone and "   " .. s.zone or ""), 0.8, 0.83, 0.88, true)
+    t:AddLine(Addon.TrText(r.name), 1, 1, 1)
+    t:AddLine(Addon.Tr("Level %d"):format(s.level) .. (s.zone and "   " .. s.zone or ""), 0.8, 0.83, 0.88, true)
+    if r.linked then t:AddLine(Addon.TrText("Linked account"), 0.55, 0.58, 0.64) end
     if r.frac then
         t:AddLine(" ")
-        t:AddDoubleLine(r.me and "Rested XP" or "Estimated rested XP",
-            ("%d / %d"):format(r.points, r.cap), 1, 1, 1, unpack(BLUE))
-        t:AddDoubleLine("Of one level", ("%.1f%% / %d%%"):format(r.levelPct, r.capPct), 1, 1, 1, unpack(BLUE))
-        t:AddDoubleLine("Well Rested", s.rank and s.rank .. " / 5" or "Base rate assumed")
+        t:AddDoubleLine(Addon.TrText(r.me and "Rested XP" or "Estimated rested XP"),
+            Addon.TrText(("%d / %d"):format(r.points, r.cap)), 1, 1, 1, unpack(BLUE))
+        t:AddDoubleLine(Addon.TrText("Of one level"), Addon.TrText(("%.1f%% / %d%%"):format(r.levelPct, r.capPct)), 1, 1, 1, unpack(BLUE))
+        t:AddDoubleLine(Addon.TrText("Well Rested"), Addon.TrText(s.rank and s.rank .. " / 5" or "Base rate assumed"))
         if r.untilLogin and r.left > r.untilLogin then
-            t:AddDoubleLine("Time to full rest", duration(r.left))
-            t:AddLine(r.untilLogin == 0 and "Rested XP stopped building after seven days. Log in to start earning it again."
-                or "Log in at least once every seven days to keep earning rested XP.", 0.76, 0.8, 0.86, true)
+            t:AddDoubleLine(Addon.TrText("Time to full rest"), Addon.TrText(duration(r.left)))
+            t:AddLine(Addon.TrText(r.untilLogin == 0 and "Rested XP stopped building after seven days. Log in to start earning it again."
+                or "Log in at least once every seven days to keep earning rested XP."), 0.76, 0.8, 0.86, true)
         end
     end
-    if s.money then t:AddDoubleLine("Gold", Addon.Money(s.money), 1, 1, 1, 1, 1, 1) end
+    if s.money then t:AddDoubleLine(Addon.TrText("Gold"), Addon.Money(s.money), 1, 1, 1, 1, 1, 1) end
     if r.crafts and #r.crafts > 0 then
         t:AddLine(" ")
-        t:AddLine("Profession cooldowns", 1, 1, 1)
-        for i, cd in ipairs(r.crafts) do
-            local ready = i <= r.ready
-            local colour = ready and GREEN or BLUE
-            t:AddDoubleLine(cd.name, ready and "Ready" or duration(cd.ready - r.now), 0.88, 0.9, 0.95, unpack(colour))
+        t:AddLine(Addon.TrText("Profession cooldowns"), 1, 1, 1)
+        for _, cd in ipairs(r.crafts) do
+            t:AddDoubleLine(("|T%s:14:14:0:0:64:64:5:59:5:59|t "):format(cd.icon) .. Addon.TrText(cd.name),
+                Addon.TrText(craftTime(r, cd)), 0.88, 0.9, 0.95, unpack(cd.ready <= r.now and GREEN or BLUE))
         end
     end
     t:Show()
+end
+
+function A.Unlink(id)
+    for _, acc in ipairs(Addon.Linked.Accounts()) do
+        if acc.id == id then
+            K.AskBox("Unlink account", Addon.Tr("Unlink the account of %s? Its characters and cooldowns are removed here."):format(acc.name or "?"),
+                "Unlink", function() Addon.Linked.Unlink(id) end)
+        end
+    end
+end
+function A.Link()
+    local target = UnitExists("target") and UnitIsPlayer("target") and not UnitIsUnit("target", "player") and Addon.FullName and Addon.FullName("target")
+    K.NameBox("Character on your other account", target or "", "Link", function(name)
+        local ok, why = Addon.Linked.Ask(name)
+        if ok then Addon.Print(Addon.Tr("Asking %s."):format(name)) elseif why then Addon.Print(why) end
+        return ok
+    end)
+end
+function A.LinkMenu(button)
+    local items = {}
+    for _, acc in ipairs(Addon.Linked.Accounts()) do
+        items[#items + 1] = { text = acc.name or "?", title = true }
+        items[#items + 1] = { text = Addon.Tr("%d characters   ·   %s"):format(acc.chars, acc.online and Addon.Tr("online") or Addon.Tr("seen %s"):format(DJ.Ago(acc.seen or 0))), disabled = true }
+        items[#items + 1] = { text = "Unlink", onClick = function() A.Unlink(acc.id) end }
+    end
+    if #items == 0 then A.Link() return end
+    items[#items + 1] = { text = "Link another account", onClick = A.Link }
+    K.openMenu(button, items, 230)
 end
 
 local function menu(button)
     local r = button:GetParent().data
     if not r or r.me then return end
     local key, hide = r.key, not r.hidden
+    if r.linked then
+        K.openMenu(button, {
+            { text = hide and "Hide character" or "Show character", onClick = function() A.Hide(key, hide) end },
+            { text = "Unlink this account", onClick = function() A.Unlink(r.linked) end },
+        }, 190)
+        return
+    end
     K.openMenu(button, {
         { text = hide and "Hide character" or "Show character", onClick = function() A.Hide(key, hide) end },
         { text = "Remove from list", onClick = function()
-            K.AskBox("Remove from list", "Remove " .. r.name .. " from the list? Logging in again adds them back.",
+            K.AskBox("Remove from list", Addon.Tr("Remove %s from the list? Logging in again adds them back."):format(r.name),
                 "Remove", function() A.Remove(key) end)
         end },
     }, 190)
@@ -281,42 +338,106 @@ local function label(parent, size, colour, justify)
     return fs
 end
 
-local function place(fs, x, top, w, value)
-    fs:ClearAllPoints()
-    fs:SetPoint("TOPLEFT", x, -top)
-    fs:SetWidth(math.max(1, w))
+local function measure(fs, width, value)
+    fs:SetWidth(math.max(1, width))
     fs:SetText(value)
     return math.max(fs.lineSize + 1, math.ceil(fs:GetStringHeight() or 0))
+end
+
+local function position(fs, x, y)
+    fs:ClearAllPoints()
+    fs:SetPoint("LEFT", x, math.floor(y + 0.5))
+end
+
+local function cell(fs, x, width, value)
+    position(fs, x, 0)
+    return measure(fs, width, value)
+end
+
+local function pair(a, b, x, width, first, second, gap)
+    b:SetShown(second ~= nil)
+    if not second then return cell(a, x, width, first) end
+    local h1 = measure(a, width, first)
+    local h2 = measure(b, width, second)
+    position(a, x, (h2 + gap) / 2)
+    position(b, x, -(h1 + gap) / 2)
+    return h1 + h2 + gap
+end
+
+local function line(parent, vertical, tone, weight)
+    local rule = K.solid(parent:CreateTexture(nil, "BORDER"), tone or "borderDim")
+    K.PixelLine(rule, vertical, weight)
+    return rule
+end
+
+local function portrait(f, size, level)
+    local frame = DJ.Kit.Portrait(f, size)
+    frame:SetPoint("LEFT", level and 13 or 17, 0)
+    f.icon = frame.face
+    f.ring = frame.ring
+    if not level then return end
+    local rim = frame:CreateTexture(nil, "ARTWORK", nil, 1)
+    rim:SetTexture(DJ.Glyph("ui-disc"), nil, nil, "TRILINEAR")
+    rim:SetSize(21, 21)
+    rim:SetPoint("CENTER", frame, "BOTTOMLEFT", 5, 5)
+    local badge = frame:CreateTexture(nil, "ARTWORK", nil, 2)
+    badge:SetTexture(DJ.Glyph("ui-disc"), nil, nil, "TRILINEAR")
+    badge:SetPoint("CENTER", rim)
+    K.paint(function()
+        rim:SetVertexColor(K.C("border"))
+        badge:SetVertexColor(K.C("frame"))
+    end)
+    local function resize()
+        local inner = 21 - 2 * K.PixelUnit(frame)
+        badge:SetSize(inner, inner)
+    end
+    K.ScaleLayout(frame, resize)
+    resize()
+    f.level = K.T(frame, 10, "white", "CENTER", true)
+    f.level:SetPoint("CENTER", badge)
+end
+
+local function identity(f, r)
+    classIcon(f.icon, r.class)
+    classColour(f.name, r.class)
+    local c = r.class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[r.class]
+    if c then f.ring:SetVertexColor(c.r, c.g, c.b, 0.72) else f.ring:SetVertexColor(K.C("border")) end
 end
 
 local function rowFrame(body)
     local f = CreateFrame("Frame", nil, body)
     f:EnableMouse(true)
-    K.Surface(f, "panel", 0.86, false)
-    f.hover = K.solid(f:CreateTexture(nil, "BACKGROUND", nil, 1), "accent", 0.06)
+    f.bg = K.solid(f:CreateTexture(nil, "BACKGROUND"), "panel")
+    f.bg:SetAllPoints()
+    f.wash = DJ.Kit.Gradient(f, "HORIZONTAL", DJ.Colors.accent, 0.16, 0, "BACKGROUND", 1)
+    f.wash:SetPoint("TOPLEFT")
+    f.wash:SetPoint("BOTTOMLEFT")
+    f.hover = K.solid(f:CreateTexture(nil, "BACKGROUND", nil, 2), "accent", 0.06)
     f.hover:SetAllPoints()
     f.hover:Hide()
-    f.edge = K.solid(f:CreateTexture(nil, "ARTWORK"), "accent", 1)
+    local rule = line(f)
+    rule:SetPoint("BOTTOMLEFT")
+    rule:SetPoint("BOTTOMRIGHT")
+    f.edge = line(f, true, "accent", 2)
     f.edge:SetPoint("TOPLEFT")
     f.edge:SetPoint("BOTTOMLEFT")
-    f.edge:SetWidth(K.PixelUnit(f) * 2)
-    f.icon = f:CreateTexture(nil, "ARTWORK")
-    f.icon:SetSize(30, 30)
-    f.icon:SetPoint("LEFT", 11, 0)
-    f.name, f.location = label(f, 14, "text"), label(f, 11, "dim")
+    portrait(f, 35, true)
+    f.name, f.location = label(f, 13, "text"), label(f, 11, "dim")
+    f.link = K.Glyph(f, "icon-link", 12, "dim")
     f.status, f.percent = label(f, 11, "dim"), label(f, 12, "text", "RIGHT")
     f.track = K.solid(f:CreateTexture(nil, "ARTWORK"), "frame", 1)
-    f.track:SetHeight(6)
+    f.track:SetHeight(5)
     f.fill = f:CreateTexture(nil, "ARTWORK", nil, 1)
     f.fill:SetTexture(K.WHITE)
-    f.fill:SetHeight(6)
+    f.fill:SetHeight(5)
     f.fill:SetPoint("LEFT", f.track, "LEFT")
     f.gold = label(f, 12, "text", "RIGHT")
-    f.cds = label(f, 12, "dim", "CENTER")
+    f.cds = label(f, 12, "dim")
+    f.crafts = {}
     f.seen = label(f, 12, "text")
     f.rest = label(f, 11, "dim")
-    f.menu = K.Button(f, "", 24, 24, "ghost", "icon-chevron-down")
-    f.menu:SetPoint("RIGHT", -8, 0)
+    f.menu = K.WindowControl(f, "icon-chevron-down", 28)
+    f.menu:SetPoint("RIGHT", -6, 0)
     f.menu:SetScript("OnClick", menu)
     K.Tip(f.menu, "Character options")
     f:SetScript("OnEnter", function(self) self.hover:Show() tip(self) K.KeepTip(self, tip) end)
@@ -326,121 +447,208 @@ local function rowFrame(body)
     return f
 end
 
-local function drawRow(f, r, p, y, best)
+local CRAFT, STEP = 20, 25
+local function drawCrafts(f, r, p, h)
+    local list = p.cds and r.shown or {}
+    local tall = math.ceil(#list / p.cdCols) * STEP - (STEP - CRAFT)
+    h = math.max(h, tall + 20)
+    local top = math.floor((h - tall) / 2 + 0.5)
+    for i, cd in ipairs(list) do
+        local c = f.crafts[i]
+        if not c then
+            c = { icon = K.Icon(f, CRAFT), text = K.T(f, 12, "text", "LEFT", true) }
+            f.crafts[i] = c
+        end
+        local name = #list == 1 and (#r.crafts > 1 and "Transmutes" or cd.name)
+        local detailed = name and K.TextWidth(name, 11, f) + 35 <= p.cdsW
+        c.icon:SetIcon(cd.icon)
+        c.icon:ClearAllPoints()
+        c.text:ClearAllPoints()
+        if detailed then
+            c.icon:SetSize(26, 26)
+            c.icon:SetPoint("LEFT", p.cds, 0)
+            if not c.name then
+                c.name = K.T(f, 11, "dim", "LEFT", true)
+                c.name:SetPoint("LEFT", c.icon, "RIGHT", 7, 8)
+            end
+            c.name:SetText(name)
+            c.name:Show()
+            c.text:SetPoint("LEFT", c.icon, "RIGHT", 7, -8)
+        else
+            c.icon:SetSize(CRAFT, CRAFT)
+            c.icon:SetPoint("TOPLEFT", p.cds + (i - 1) % p.cdCols * p.cdCell, -(top + math.floor((i - 1) / p.cdCols) * STEP))
+            c.text:SetPoint("LEFT", c.icon, "RIGHT", 6, 0)
+            if c.name then c.name:Hide() end
+        end
+        c.text:SetText(craftTime(r, cd))
+        tint(c.text, cd.ready <= r.now and GREEN or "text")
+        c.icon:Show()
+        c.text:Show()
+    end
+    for i = #list + 1, #f.crafts do
+        local c = f.crafts[i]
+        c.icon:Hide()
+        c.text:Hide()
+        if c.name then c.name:Hide() end
+    end
+    return h
+end
+
+local function percent(r)
+    local pct = ("%.1f"):format(r.levelPct):gsub("%.0$", "") .. "%"
+    return r.points > 0 and pct == "0%" and "<0.1%" or pct
+end
+
+local function drawRest(f, r, p)
+    local bar = r.frac ~= nil and not r.s.locked
+    f.track:SetShown(bar)
+    f.fill:SetShown(bar and r.frac > 0)
+    f.percent:SetShown(bar)
+    local status = restLine(r)
+    if not bar then return cell(f.status, p.xp, p.bar, status) end
+    local colour = r.frac >= 1 and GREEN or BLUE
+    local pct = percent(r)
+    local full = pct .. " / " .. r.capPct .. "%"
+    if K.TextWidth(full, 12, f) + K.TextWidth(status, 11, f) + 12 <= p.bar then
+        pct = pct .. " |cffabb4c2/ " .. r.capPct .. "%|r"
+    end
+    local pw = K.TextWidth(pct, 12, f) + 2
+    local lineH = math.max(measure(f.percent, pw, pct), measure(f.status, p.bar - pw - 6, status))
+    tint(f.percent, colour)
+    local height = lineH + 12
+    position(f.percent, p.xp + p.bar - pw, 6)
+    position(f.status, p.xp, 6)
+    f.track:ClearAllPoints()
+    f.track:SetPoint("LEFT", p.xp, -math.floor((height - 5) / 2))
+    f.track:SetWidth(p.bar)
+    f.fill:SetWidth(math.max(K.PixelUnit(f), p.bar * r.frac))
+    f.fill:SetVertexColor(unpack(colour))
+    return height
+end
+
+local function closeMenu(f)
+    if Addon.OptionsMenu and Addon.OptionsMenu.IsOpen(f.menu) then Addon.OptionsMenu.Close() end
+end
+
+local function drawRow(f, r, p, y, best, index)
     local s = r.s
+    if f.data and (f.data.key ~= r.key or f.data.hidden ~= r.hidden or f.data.linked ~= r.linked) then
+        closeMenu(f)
+        K.DropTip(f)
+    end
     f.data = r
     f:ClearAllPoints()
     f:SetPoint("TOPLEFT", 0, -y)
     f:SetWidth(p.w)
     f:SetAlpha(r.hidden and 0.66 or 1)
+    f.bg:SetAlpha(index % 2 == 0 and 0.6 or 0.87)
     f.menu:SetShown(not r.me)
     f.edge:SetShown(r == best)
-    classIcon(f.icon, r.class)
-    local nameH = place(f.name, 51, 11, p.xp - 62, r.name)
-    classColour(f.name, r.class)
-    local where = ("Level %d"):format(s.level) .. (s.zone and "   ·   " .. s.zone or "")
-    local detailH = place(f.location, 51, 14 + nameH, p.xp - 62, where)
-    local h = math.max(58, 25 + nameH + detailH)
-    local bar = r.frac ~= nil and not s.locked
-    f.track:SetShown(bar)
-    f.fill:SetShown(bar and r.frac > 0)
-    f.percent:SetShown(bar)
-    if bar then
-        local colour = r.frac >= 1 and GREEN or BLUE
-        local pct = ("%.1f"):format(r.levelPct):gsub("%.0$", "") .. "%"
-        if r.points > 0 and pct == "0%" then pct = "<0.1%" end
-        local status = restLine(r)
-        local full = pct .. " / " .. r.capPct .. "%"
-        if K.TextWidth(full, 12) + K.TextWidth(Addon.Tr(status), 11) + 12 <= p.bar then
-            pct = pct .. " |cffabb4c2/ " .. r.capPct .. "%|r"
-        end
-        local pw = K.TextWidth(pct, 12) + 2
-        place(f.percent, p.xp + p.bar - pw, 12, pw, pct)
-        tint(f.percent, colour)
-        local lineH = place(f.status, p.xp, 13, p.bar - pw - 6, status)
-        f.track:ClearAllPoints()
-        f.track:SetPoint("TOPLEFT", p.xp, -(lineH + 20))
-        f.track:SetWidth(p.bar)
-        f.fill:SetWidth(math.max(K.PixelUnit(f), p.bar * r.frac))
-        f.fill:SetVertexColor(unpack(colour))
-        h = math.max(h, lineH + 39)
-    else
-        h = math.max(h, 34 + place(f.status, p.xp, 22, p.bar, restLine(r)))
+    f.wash:SetShown(r == best)
+    f.wash:SetWidth(p.xp + 28)
+    identity(f, r)
+    f.level:SetText(s.level)
+    local room = p.xp - 70 - (r.linked and 18 or 0)
+    local h = pair(f.name, f.location, 58, room, r.name, s.zone, 4)
+    f.link:SetShown(r.linked ~= nil)
+    if r.linked then
+        f.link:ClearAllPoints()
+        f.link:SetPoint("LEFT", f.name, "LEFT", math.min(room, K.TextWidth(r.name, 13, f)) + 6, 0)
     end
-    local money = s.money and Addon.Money(s.money, 11, false, true) or "-"
-    h = math.max(h, 34 + place(f.gold, p.gold, 21, p.goldW, money))
-    if p.cds then
-        local text = r.ready > 0 and (r.ready .. " ready") or (r.nextAt and duration(r.nextAt - r.now) or "-")
-        tint(f.cds, r.ready > 0 and GREEN or "dim")
-        h = math.max(h, 34 + place(f.cds, p.cds, 21, p.cdsW, text))
+    local bare = p.cds ~= nil and #(r.shown or {}) == 0
+    f.cds:SetShown(bare)
+    if bare then
+        f.cds:ClearAllPoints()
+        f.cds:SetPoint("LEFT", p.cds, 0)
+        f.cds:SetText("-")
     end
-    f.cds:SetShown(p.cds ~= nil)
-    local area = r.hidden and "Hidden" or (s.resting and "Rest area" or "")
-    local seen = r.me and "Online" or DJ.Ago(s.last)
-    local seenH = place(f.seen, p.seen, area ~= "" and 12 or 21, p.seenW, seen)
-    tint(f.seen, r.me and GREEN or "text")
-    if area ~= "" then
-        local areaH = place(f.rest, p.seen, 15 + seenH, p.seenW, area)
-        tint(f.rest, r.hidden and "dim" or BLUE)
-        h = math.max(h, 25 + seenH + areaH)
-    else
-        h = math.max(h, 34 + seenH)
-    end
-    f.rest:SetShown(area ~= "")
+    local area = r.hidden and "Hidden" or s.resting and "Rest area" or nil
+    local seen = r.online and "Online" or DJ.Ago(s.last)
+    local seenH = pair(f.seen, f.rest, p.seen, p.seenW, seen, area, 3)
+    tint(f.seen, r.online and GREEN or "text")
+    tint(f.rest, r.hidden and "dim" or BLUE)
+    local coinH = cell(f.gold, p.gold, p.goldW, r.money)
+    h = math.max(56, math.max(h, drawRest(f, r, p), coinH, seenH) + 20)
+    h = drawCrafts(f, r, p, h)
     f:SetHeight(h)
     f:Show()
-    return y + h + 3
+    if GameTooltip and GameTooltip:IsShown() and GameTooltip:IsOwned(f) then tip(f) end
+    return y + h
 end
-
 
 local function summary(view, w, best, me, total, ready, count, hasCD)
     local f = view.summary
     local featured = best or me
-    local gold = Addon.Money(total, 13)
-    local goldW = math.max(122, math.min(math.floor(w * 0.31), K.TextWidth(gold, 16) + 16))
-    local goldX = w - goldW - 14
-    local readyX = goldX - (hasCD and 120 or 0)
-    local countX = readyX - 110
-    local title = best and "Most rested alt" or "Current character"
-    local titleH = place(f.title, 60, 13, countX - 70, title)
-    local nameH = place(f.name, 60, 17 + titleH, countX - 70, featured and featured.name or "-")
-    if featured then
-        classIcon(f.icon, featured.class)
-        classColour(f.name, featured.class)
+    local gold = Addon.Money(total, 14)
+    local gap = w < 820 and 12 or 20
+    local goldW = math.max(math.floor(w * 0.18), K.TextWidth(gold, 16, f) + 2)
+    local goldX = w - goldW - gap
+    local function span(caption, fraction)
+        return math.max(math.floor(w * fraction), K.TextWidth(caption, 11, f) + gap + 26)
     end
-    local h = math.max(66, 31 + titleH + nameH)
+    local readyX = goldX - (hasCD and span("Crafts ready", 0.17) or 0)
+    local countX = readyX - span("Characters", 0.15)
+    f.wash:SetWidth(countX)
+    f.rule:SetWidth(countX)
+    local title = best and Addon.Tr("Most rested alt") .. "   ·   " .. percent(best) or "Current character"
+    local h = pair(f.title, f.name, 72, countX - gap - 80, title, featured and featured.name or "-", 4)
+    if featured then identity(f, featured) end
     local function metric(key, caption, value, x, width)
-        local a = place(f[key .. "Title"], x, 13, width, caption)
-        local b = place(f[key], x, a + 17, width, value)
-        h = math.max(h, a + b + 30)
+        position(f[key .. "Line"], x - gap, 0)
+        local item = f[key .. "Title"]
+        local labelH = measure(item, width - 20, caption)
+        local valueH = measure(f[key], width, value)
+        position(item, x + 20, (valueH + 5) / 2)
+        position(f[key], x, -(labelH + 5) / 2)
+        h = math.max(h, labelH + valueH + 5)
     end
-    metric("count", "Characters", tostring(count), countX, 100)
-    if hasCD then metric("ready", "Crafts ready", tostring(ready), readyX, 110) end
+    metric("count", "Characters", tostring(count), countX, readyX - countX - gap - 5)
+    if hasCD then metric("ready", "Crafts ready", tostring(ready), readyX, goldX - readyX - gap - 5) end
+    tint(f.ready, ready > 0 and GREEN or "dim")
     f.readyTitle:SetShown(hasCD)
+    f.readyLine:SetShown(hasCD)
+    f.readyIcon:SetShown(hasCD)
     f.ready:SetShown(hasCD)
     metric("balance", "Total gold", gold, goldX, goldW)
-    f:SetHeight(h)
+    f:SetHeight(math.max(68, h + 24))
 end
 
-local function layout(view, w, hasCD)
+local TOP, GAP = 45, 11
+local function layout(view, w, hasCD, rows)
     local head = view.head
-    local p = { w = w, seenW = w < 830 and 82 or 104, cdsW = w < 830 and 92 or 115 }
-    p.seen = w - p.seenW - 38
-    p.cds = hasCD and (p.seen - p.cdsW - 6) or nil
-    p.goldW = w < 830 and 99 or 126
-    p.gold = (p.cds or p.seen) - p.goldW - (hasCD and 8 or 22)
-    p.bar = math.min(264, math.floor((p.gold - 12) * 0.43))
-    p.xp = p.gold - p.bar - 14
+    local most, wide, coins = 0, K.TextWidth("2d 10h", 12, head), 0
+    for _, r in ipairs(rows) do
+        r.money = r.s.money and Addon.Money(r.s.money, 11, false, true) or "-"
+        coins = math.max(coins, K.TextWidth(r.money, 12, head))
+        for i, cd in ipairs(r.shown or {}) do most, wide = math.max(most, i), math.max(wide, K.TextWidth(craftTime(r, cd), 12, head)) end
+    end
+    local seenW = math.max(math.floor(w * 0.115), K.TextWidth("Last played", 11, head) + 2)
+    local p = { w = w, seenW = seenW, cdCols = 1 }
+    local gap = w < 830 and 16 or 24
+    p.seen = w - p.seenW - 36
+    p.goldW = math.max(math.floor(w * 0.095), coins + 3)
+    p.gold = p.seen - gap - p.goldW
+    p.cdCell = CRAFT + 18 + wide
+    local span = p.gold - gap
+    if hasCD then
+        if most > 1 and span - 2 * p.cdCell >= 408 then p.cdCols = 2 end
+        local minimal = math.max(p.cdCell * p.cdCols - 8, K.TextWidth("Cooldowns", 11, head))
+        p.cdsW = math.max(minimal, math.min(math.floor(w * 0.18), span - 400))
+        p.cds = span - p.cdsW
+        span = p.cds - gap
+    end
+    p.bar = math.min(232, math.floor(span * 0.45))
+    p.xp = span - p.bar
     head:ClearAllPoints()
-    head:SetPoint("TOPLEFT", view.summary, "BOTTOMLEFT", 0, -8)
+    head:SetPoint("TOPLEFT", view.summary, "BOTTOMLEFT", 0, -GAP)
     head:SetWidth(w)
-    local h = math.max(place(head.name, 12, 7, p.xp - 20, "Character"),
-        place(head.rest, p.xp, 7, p.bar, "Rested XP"),
-        place(head.gold, p.gold, 7, p.goldW, "Gold"),
-        place(head.seen, p.seen, 7, p.seenW, "Last played"))
-    if hasCD then h = math.max(h, place(head.cds, p.cds, 7, p.cdsW, "Cooldowns")) end
+    local h = math.max(cell(head.name, 13, p.xp - 20, "Character"),
+        cell(head.rest, p.xp, p.bar, "Rested XP"),
+        cell(head.gold, p.gold, p.goldW, "Gold"),
+        cell(head.seen, p.seen, p.seenW, "Last played"))
+    if hasCD then h = math.max(h, cell(head.cds, p.cds, p.cdsW, "Cooldowns")) end
     head.cds:SetShown(hasCD)
-    head:SetHeight(h + 16)
+    head:SetHeight(h + 17)
     return p
 end
 
@@ -454,69 +662,111 @@ function A.Refresh()
     local rows, best, total, ready, hidden, count = A.List(view.includeHidden, now)
     local hasCD = Addon.ProfCooldowns and Addon.ProfCooldowns.ForCharacter ~= nil
     if hidden == 0 then view.includeHidden = false end
+    local link = view.link
+    if link then
+        link.label:SetText(Addon.Linked.Any() and "Linked accounts" or "Link other account")
+        link:SetWidth(K.OwnWidth(link.label) + 40)
+    end
     local show = view.showHidden
     show:SetShown(hidden > 0)
     if hidden > 0 then
-        show.label:SetText(view.includeHidden and "Hide again" or ("Show hidden (%d)"):format(hidden))
+        show.label:SetText(view.includeHidden and "Hide again" or Addon.Tr("Show hidden (%d)"):format(hidden))
         show:SetWidth(math.max(112, K.OwnWidth(show.label) + 26))
     end
-    local room = w - (hidden > 0 and show:GetWidth() + 14 or 0)
+    local taken = link and link:GetWidth() + 14 or 0
+    show:SetPoint("RIGHT", -taken + (link and 6 or 0), 0)
+    local room = w - (hidden > 0 and show:GetWidth() + 14 or 0) - taken - 22
     local note = count <= 1 and "Log in on each character to add them here." or "Offline rested XP is estimated. Gains stop after 7 days without a login."
-    if hidden > 0 then note = note .. " Total gold includes hidden characters." end
+    if hidden > 0 then note = Addon.Tr(note) .. " " .. Addon.Tr("Total gold includes hidden characters.") end
     view.note:SetWidth(math.max(1, room))
     view.note:SetText(note)
     view.footer:SetHeight(math.max(34, math.ceil(view.note:GetStringHeight() or 0) + 12))
     summary(view, w, best, rows[1], total, ready, count, hasCD)
-    local p = layout(view, w, hasCD)
+    local p = layout(view, w, hasCD, rows)
     local y = 0
     for i, data in ipairs(rows) do
         local f = view.rows[i] or rowFrame(view.body)
         view.rows[i] = f
-        y = drawRow(f, data, p, y, best)
+        y = drawRow(f, data, p, y, best, i)
     end
     for i = #rows + 1, #view.rows do
+        closeMenu(view.rows[i])
         view.rows[i].data = nil
         view.rows[i]:Hide()
     end
     view.body:SetSize(w, math.max(1, y))
+    local roomForList = view:GetHeight() - TOP - GAP - view.summary:GetHeight() - view.head:GetHeight() - view.footer:GetHeight()
+    local inset = math.max(0, math.floor(roomForList - y - 10))
+    view.footer:ClearAllPoints()
+    view.footer:SetPoint("BOTTOMLEFT", 0, inset)
+    view.footer:SetPoint("BOTTOMRIGHT", -18, inset)
 end
 
 local function build(view)
     view.rows = {}
     local f = CreateFrame("Frame", nil, view)
     view.summary = f
-    f:SetPoint("TOPLEFT", 0, -45)
-    f:SetPoint("TOPRIGHT", -18, -45)
-    K.Surface(f, "panel", 0.97, "borderDim")
-    f.icon = f:CreateTexture(nil, "ARTWORK")
-    f.icon:SetSize(36, 36)
-    f.icon:SetPoint("LEFT", 14, 0)
-    f.title, f.name = label(f, 11, "accent"), label(f, 16, "text")
-    for _, key in ipairs({ "count", "ready", "balance" }) do
-        f[key .. "Title"] = label(f, 11, "dim", "RIGHT")
-        f[key] = label(f, 16, "text", "RIGHT")
+    f:SetPoint("TOPLEFT", 0, -TOP)
+    f:SetPoint("TOPRIGHT", -18, -TOP)
+    K.Surface(f, "panel", 0.96, false)
+    f.wash = DJ.Kit.Gradient(f, "HORIZONTAL", DJ.Colors.accent, 0.21, 0, "BACKGROUND", 1)
+    f.wash:SetPoint("TOPLEFT")
+    f.wash:SetPoint("BOTTOMLEFT")
+    local stars = f:CreateTexture(nil, "BACKGROUND", nil, 2)
+    stars:SetTexture("Interface\\AddOns\\FojjiCore\\textures\\Themes\\pat-stars")
+    stars:SetTexCoord(0, 1, 0.35, 0.65)
+    stars:SetPoint("TOPLEFT")
+    stars:SetPoint("BOTTOMLEFT")
+    stars:SetWidth(236)
+    K.paint(function() stars:SetVertexColor(K.C("accent")) end)
+    stars:SetAlpha(0.18)
+    f.rule = K.Rule(f, 0.95)
+    f.rule:SetPoint("TOPLEFT")
+    portrait(f, 43)
+    f.title, f.name = K.Lift(label(f, 11, "accent")), K.Lift(label(f, 17, "text"))
+    local function metric(key, icon)
+        local rule = line(f, true, "border")
+        rule:SetHeight(34)
+        local caption = label(f, 11, "dim")
+        local mark = K.Glyph(f, icon, 14, "accent")
+        mark:SetPoint("RIGHT", caption, "LEFT", -6, 0)
+        f[key .. "Title"], f[key .. "Line"], f[key .. "Icon"] = caption, rule, mark
+        f[key] = label(f, 16, "white")
     end
+    metric("count", "ui-party")
+    metric("ready", "icon-clock")
+    metric("balance", "qol-coins")
     local head = CreateFrame("Frame", nil, view)
     view.head = head
+    K.Surface(head, "field", 0.79, false)
+    local rule = line(head)
+    rule:SetPoint("BOTTOMLEFT")
+    rule:SetPoint("BOTTOMRIGHT")
     head.name = label(head, 11, "dim")
     head.rest = label(head, 11, "dim")
     head.gold = label(head, 11, "dim", "RIGHT")
-    head.cds = label(head, 11, "dim", "CENTER")
+    head.cds = label(head, 11, "dim")
     head.seen = label(head, 11, "dim")
     local foot = CreateFrame("Frame", nil, view)
     view.footer = foot
-    foot:SetPoint("BOTTOMLEFT")
-    foot:SetPoint("BOTTOMRIGHT", -18, 0)
     view.note = label(foot, 11, "dim")
-    view.note:SetPoint("LEFT", 2, 0)
+    view.note:SetPoint("LEFT", 22, 0)
+    local info = K.Glyph(foot, "icon-info", 14, "dim")
+    info:SetPoint("LEFT", 1, 0)
     local show = K.Button(foot, "Show hidden", 120, 26)
     view.showHidden = show
     show:SetPoint("RIGHT")
     show:SetScript("OnClick", function() view.includeHidden = not view.includeHidden A.Refresh() end)
+    if Addon.Linked then
+        view.link = K.Button(foot, "Link other account", 150, 26, nil, "icon-link")
+        view.link:SetPoint("RIGHT")
+        view.link:SetScript("OnClick", A.LinkMenu)
+        Addon.Linked.OnChange(queue)
+    end
     local scroll = K.ScrollFrame(view)
     view.scroll = scroll
     scroll:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, 0)
-    scroll:SetPoint("BOTTOMRIGHT", foot, "TOPRIGHT", 0, 4)
+    scroll:SetPoint("BOTTOMRIGHT", foot, "TOPRIGHT", 0, 7)
     view.body = CreateFrame("Frame", nil, scroll)
     view.body:SetSize(10, 10)
     scroll:SetScrollChild(view.body)
@@ -534,6 +784,7 @@ function A.Attach(view)
     if Addon.Search then Addon.Search.Note(view, "Rested XP", "Alts, character gold and profession cooldowns") end
     view:HookScript("OnShow", function()
         if not view.body then build(view) end
+        if Addon.Linked then Addon.Linked.Look() end
         update()
         if not view.timer and C_Timer and C_Timer.NewTicker then
             view.timer = C_Timer.NewTicker(60, update)

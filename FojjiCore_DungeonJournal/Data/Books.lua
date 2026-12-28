@@ -2,13 +2,10 @@ local Addon = FojjiCoreNS
 if not (Addon and Addon.IsForever and Addon.ForeverModules ~= false) then return end
 local FDJ = Addon.DJ
 
-FDJ.Guides = FDJ.Guides or {}
-FDJ.Guides[#FDJ.Guides + 1] = {
+FDJ.BookGuide = {
     key = "books",
     name = "Library Books",
     level = 1,
-    summary = "Hand in books at the library for rewards at 10, 20, 25 and 35 books. "
-        .. "Alliance: Garion Wendell, top of the Mage Tower in Stormwind (49.0, 86.3). Horde: Owen Thadd, Magic Quarter of Undercity (74.0, 32.5).",
     stepsText = "%d of %d books found",
     optimize = true,
     library = {
@@ -16,7 +13,6 @@ FDJ.Guides[#FDJ.Guides + 1] = {
         Horde = { zone = "Undercity", x = 74.0, y = 32.5, npc = "Owen Thadd", where = "Magic Quarter" },
     },
     itemSteps = true,
-    allDone = "Every book is found - hand them in at the library.",
     tiers = {
         { books = 10, level = 1, quest = 78150, name = "Friend of the Library", items = { 277203, 277204 } },
         { books = 20, level = 20, quest = 79536, name = "Greater Friend of the Library", items = { 281634, 281635 } },
@@ -106,3 +102,4 @@ FDJ.Guides[#FDJ.Guides + 1] = {
             text = "Lost Rigger Cove: the bookshelf in the middle of the three buildings." },
     },
 }
+FDJ.Guides[#FDJ.Guides + 1] = FDJ.BookGuide

@@ -167,6 +167,17 @@ local function message(str,col)
     t:SetText(str or ui.side.instructions or "")
 end
 -- Keep the destination visible even when crossing an objective en route.
+local function exits(visible)
+    local f=ui.field
+    local x,y=xy(s.pos)
+    for i,dir in ipairs(dirs) do
+        local arrow=f.exits[i]
+        if visible and not solved() and not viewing() and slide(s.pos,s.mask,dir)~=s.pos then
+            local u,v=xy(s.pos+b.step[dir])
+            draw(arrow,(x+u)*.5,(y+v)*.5,b.stepSize*.31,nil,.93)
+        else arrow:Hide() end
+    end
+end
 local function clearGuide()
     local f=ui.field
     if not f.guide then return end
@@ -212,10 +223,11 @@ local function preview(dir)
     if f.guide and f.guide.dir==dir then return end
     clearGuide()
     if motion or solved() or viewing() or not ui:IsVisible() then return end
-    if not dir then message() return end
+    if not dir then exits(true) message() return end
     message()
     local dest,mask=slide(s.pos,s.mask,dir)
     if dest==s.pos then
+        exits(true)
         if b.gates[s.pos+b.step[dir]]==s.tide then
             message("Closed gate. Slide another way to open it.",gold)
         end
@@ -229,6 +241,7 @@ local function preview(dir)
     local occupied=dest==b.home or (b.targets[dest] and not has(s.mask,b.targets[dest]))
     local g={dir=dir,x=x,y=y,tx=tx,ty=ty,dx=(tx-x)/dist,dy=(ty-y)/dist,
         width=b.stepSize*(occupied and .98 or .59),age=0}
+    exits(false)
     f.guide=g
     -- Project only objectives earned by this move. The glow and chime wait for the pickup.
     if mask~=s.mask then
@@ -603,6 +616,7 @@ function I.Move(dir,keyboard)
     local p,m=slide(s.pos,s.mask,dir)
     local f=ui.field
     if p==s.pos then
+        if keyboard and not s.tip then preview(dir) end
         if Games.Motion() and not f.landing and not f.bump then
             f.twinkle:Hide()
             f.blink=nil
@@ -612,6 +626,7 @@ function I.Move(dir,keyboard)
         return
     end
     clearGuide()
+    exits(false)
     f.hover=nil
     if f.landing and b.tidal then
         local size=b.stepSize*.95
@@ -655,6 +670,7 @@ function I.Move(dir,keyboard)
     end
     if dir=="L" or dir=="R" then b.left=dir=="L" end
     if not Games.Motion() then stop() settle() return end
+    ui.side.undo:SetEnabled(not solved())
     motion={age=0,x=x,y=y,tx=tx,ty=ty,dx=(tx-x)/dist,dy=(ty-y)/dist,
         duration=.175+dist*.00054,distance=dist,steps=dist/b.stepSize,
         dir=dir,origin=origin,before=before,total=caught(before),next=1,spray=1}
@@ -664,7 +680,7 @@ function I.Move(dir,keyboard)
 end
 
 local function action(cmd)
-    if motion or not current() then return end
+    if (motion and cmd~="undo") or not current() then return end
     if ui.guild and ui.guild:IsShown() and (cmd~="next" or s.completed~=3) then
         ranks(false)
         return
@@ -827,7 +843,7 @@ paint=function()
     p.note:SetTone((won or s.tip or s.mask==7) and gold or white)
     p.note:SetText(done and (s.perfect==3 and "Perfect run" or "All harbours reached")
         or won and (best and "Perfect crossing" or "Safe in the harbour")
-        or s.tip and ("Slide "..names[s.tip]) or s.mask==7 and "Stop at the lighthouse" or b.chest and s.mask==3 and "Slide over the chest" or tasks[s.stage])
+        or s.tip and FojjiCoreNS.Tr("Slide "..names[s.tip]) or s.mask==7 and "Stop at the lighthouse" or b.chest and s.mask==3 and "Slide over the chest" or tasks[s.stage])
     p.instructions=done and ("Moves / Perfect by stage\n"..table.concat(s.splits,"      "))
         or won and ("Next stop  ·  "..(stages[s.stage+1] or ""))
         or b.combo
@@ -847,7 +863,7 @@ paint=function()
     p.switch:SetLabel(s.practice and "Back to daily" or "Practice")
     local d=store()
     p.streak:SetText("Streak   "..((d.last or -2)>=Games.Today()-1 and d.streak or 0))
-    preview(s.tip or direction(f.hover))
+    if won or not visible then exits(false) else preview(s.tip or direction(f.hover)) end
 end
 
 load=function(isPractice)
@@ -894,6 +910,12 @@ local function build()
     if f.SetClipsChildren then f:SetClipsChildren(true) end
     f.cells,f.arrows,f.flights,f.bits={},{},{},{}
     f.count,f.cursor=0,0
+    f.exits={}
+    for i,dir in ipairs(dirs) do
+        local arrow=sprite(f,"ARTWORK",3,"chevron")
+        arrow:SetRotation(angle[dir])
+        f.exits[i]=arrow
+    end
     f.ribbon=sprite(f,"BORDER",0)
     f.runner=sprite(f,"ARTWORK",4,"shine")
     f.pool=sprite(f,"BORDER",0,"halo")
@@ -1017,7 +1039,7 @@ local function build()
         if key=="BACKSPACE" then action("undo") else I.Move(keys[key],true) end
     end,nil,function(key)
         return s and s.completed~=s.stage and not viewing()
-            and (keys[key] or (key=="BACKSPACE" and #s.history>0 and not motion))
+            and (keys[key] or (key=="BACKSPACE" and #s.history>0))
     end)
     ui:HookScript("OnShow",function() load(false) schedule() end)
     ui:HookScript("OnHide",function() snooze() stop() if timer then timer:Cancel() timer=nil end end)

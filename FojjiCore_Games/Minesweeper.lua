@@ -128,7 +128,7 @@ end
 
 local puffs = {}
 local function puff(i, n, ember)
-    if not (win and win:IsVisible()) then return end
+    if not (win and win:IsVisible() and Games.Motion()) then return end
     local g = game
     local size = LEVELS[g.level].cell
     local cx, cy = ((i - 1) % g.cols + 0.5) * size, (floor((i - 1) / g.cols) + 0.5) * size
@@ -216,7 +216,9 @@ local function fire(a)
     return false
 end
 
+local flush
 local function step(dt, loop)
+    if not Games.Motion() then flush() return end
     local g = game
     local busy = false
     if g and g.animN > 0 then
@@ -251,7 +253,7 @@ local function step(dt, loop)
 end
 
 -- everything still waiting happens at once (the window is closing, or a new dig starts)
-local function flush()
+function flush()
     local g = game
     if not win then return end
     local card = false
@@ -286,7 +288,7 @@ local function finish(won, at)
     local s = store()
     local st = s.stats[g.level]
     st.played = st.played + 1
-    local size = g.cols
+    local size, motion = g.cols, Games.Motion()
     local ac, ar = (at - 1) % size, floor((at - 1) / size)
     if won then
         st.won = st.won + 1
@@ -295,33 +297,37 @@ local function finish(won, at)
         -- flags pop up on the mines you never marked, rippling out from the last dig
         for i, cell in ipairs(g.cells) do
             if cell.mine and not cell.flag then
-                cell.flag, cell.late = true, true
-                local c, r = (i - 1) % size, floor((i - 1) / size)
-                queue(i, 0.10 + min(0.7, math.sqrt((c - ac) ^ 2 + (r - ar) ^ 2) * 0.045), "flag")
+                cell.flag = true
+                if motion then
+                    cell.late = true
+                    local c, r = (i - 1) % size, floor((i - 1) / size)
+                    queue(i, 0.10 + min(0.7, math.sqrt((c - ac) ^ 2 + (r - ar) ^ 2) * 0.045), "flag")
+                end
             end
         end
         g.flags = g.mines
         g.line = LINES.win[random(#LINES.win)]
         setFace("win")
         snd.Play("jewel-end")
-        queue(at, 1.0, "card")
+        if motion then queue(at, 1.0, "card") else showCard() end
     else
         g.line = LINES.lose[random(#LINES.lose)]
         setFace("lose")
         snd.Play("sb-explode")
-        win.shake = 0.35
+        if motion then win.shake = 0.35 end
         g.cells[at].scorch = true
         puff(at, 8, true)
         -- the other mines go off one after another, nearest first
-        local n = 0
         for i, cell in ipairs(g.cells) do
             if cell.mine and i ~= at and not cell.flag then
-                local c, r = (i - 1) % size, floor((i - 1) / size)
-                n = n + 1
-                queue(i, 0.15 + min(1.3, math.sqrt((c - ac) ^ 2 + (r - ar) ^ 2) * 0.07), "blast")
+                if motion then
+                    local c, r = (i - 1) % size, floor((i - 1) / size)
+                    queue(i, 0.15 + min(1.3, math.sqrt((c - ac) ^ 2 + (r - ar) ^ 2) * 0.07), "blast")
+                else
+                    cell.scorch = true
+                end
             end
         end
-        if win.loop then win.loop:Start() end
     end
     Games.Notify("mines")
 end
@@ -340,7 +346,7 @@ local function open(i)
     wipe(wave)
     wipe(seen)
     wave[1], seen[i] = i, true
-    local stepN, total = 0, 0
+    local stepN, total, motion = 0, 0, Games.Motion()
     local cols, rows = g.cols, g.rows
     while #wave > 0 do
         wipe(nextWave)
@@ -350,7 +356,7 @@ local function open(i)
                 c.open = true
                 total = total + 1
                 g.opened = g.opened + 1
-                if stepN > 0 then queue(j, min(0.5, stepN * 0.035), "open") end
+                if motion and stepN > 0 then queue(j, min(0.5, stepN * 0.035), "open") end
                 if c.n == 0 then
                     local cc, cr = (j - 1) % cols, floor((j - 1) / cols)
                     for dr = -1, 1 do
@@ -400,7 +406,7 @@ local function click(i, button)
         win.hud:Pop("flags")
         return
     end
-    if button == "chord" and not cell.open then return end
+    if cell.flag or (button == "chord" and not cell.open) then return end
     local dug = 0
     if not g.laid then
         layMines(i)
@@ -431,9 +437,14 @@ end
 
 ---------------------------------------------------------------- chord highlight
 -- While a number is held down, the squares it would dig sink a little so you can see what it checks.
+local function readClue(j)
+    local c = game.cells[j]
+    if c.flag then win.nearFlags = win.nearFlags + 1
+    elseif not c.open then win.unmarked = win.unmarked + 1 end
+end
 local function pressOn(j)
     local c = game.cells[j]
-    if not c.open and not c.flag then c.press = true paintCell(j) end
+    if not c.open and not c.flag then c.press = win.clue paintCell(j) end
 end
 local function pressOff(j)
     local c = game.cells[j]
@@ -442,16 +453,26 @@ end
 local function chordHide()
     if not (win and win.chordAt) then return end
     local i = win.chordAt
-    win.chordAt = nil
-    if game and game.cells[i] then around(i, pressOff) end
+    win.chordAt, win.clue = nil, nil
+    if game and game.cells[i] then
+        around(i, pressOff)
+        if not game.over then win.msgText = "" win.msg:SetText("") end
+    end
 end
 local function chordShow(i)
     chordHide()
     local g = game
     if not g or g.over then return end
     local cell = g.cells[i]
-    if not (cell and cell.open and cell.n > 0) then return end
+    if not (cell and cell.open and cell.n > 0 and not cell.pending) then return end
     win.chordAt = i
+    win.nearFlags, win.unmarked = 0, 0
+    around(i, readClue)
+    local left = cell.n - win.nearFlags
+    win.clue = left < 0 and "over" or left == 0 and "matched" or left == win.unmarked and "full" or "open"
+    local text = Addon.Tr("Flags %d/%d  ·  Unmarked %d"):format(win.nearFlags, cell.n, win.unmarked)
+    win.msgText = left < 0 and FDJ.Paint("bad", text) or text
+    win.msg:SetText(win.msgText)
     around(i, pressOn)
 end
 
@@ -530,7 +551,13 @@ function paintCell(i)
     b.cross:SetShown(flag and lost and not cell.mine and not cell.pending or false)
     b.mine:SetShown(not raised and cell.mine or false)
     b.boom:SetShown(not raised and cell.mine and (g.boom == i or cell.blasting) or false)
-    if cell.press and raised then pressTex(b):Show() elseif b.press then b.press:Hide() end
+    if cell.press and raised then
+        local t = pressTex(b)
+        if cell.press == "matched" then t:SetVertexColor(.22, .89, 1)
+        elseif cell.press == "over" or cell.press == "full" then t:SetVertexColor(1, .24, .12)
+        else t:SetVertexColor(1, .82, .45) end
+        t:Show()
+    elseif b.press then b.press:Hide() end
     if not raised and cell.mine and cell.scorch then scorchTex(b):Show() elseif b.scorch then b.scorch:Hide() end
 end
 
@@ -548,7 +575,9 @@ function paintFoot()
     local s = store()
     local st = s.stats[g.level]
     local L = LEVELS[g.level]
-    local foot = ("%s   ·   %s   ·   best %s   ·   won %d of %d"):format(L.name, L.sub, st.best and clock(st.best) or "-", st.won, st.played)
+    local foot = ("%s  ·  %s  ·  best %s  ·  won %d of %d"):format(L.name, L.sub, st.best and clock(st.best) or "-", st.won, st.played)
+    local room = win.foot:GetWidth() or 0
+    if room > 0 and Addon.UIKit.TextWidth(foot, 11) > room then foot = ("%s  ·  best %s  ·  won %d of %d"):format(L.name, st.best and clock(st.best) or "-", st.won, st.played) end
     if win.footText ~= foot then win.footText = foot win.foot:SetText(foot) end
     local msg
     if g.over then
@@ -558,9 +587,9 @@ function paintFoot()
             msg = FDJ.Paint("bad", g.line) .. "   Click the goblin to dig again."
         end
     elseif g.laid then
-        msg = ""
+        msg = win.chordAt and win.msgText or ""
     else
-        msg = (s.swap and "Right-click to dig, left-click to flag a mine." or "Left-click to dig, right-click to flag a mine.") .. " The first dig is always safe."
+        msg = Addon.Tr(s.swap and "Right-click to dig, left-click to flag a mine." or "Left-click to dig, right-click to flag a mine.") .. " " .. Addon.Tr("The first dig is always safe.")
     end
     if win.msgText ~= msg then win.msgText = msg win.msg:SetText(msg) end
 end
@@ -629,6 +658,7 @@ local function cellUp(_, button)
     if game and not game.over and win.mood == "worry" then setFace("idle") end
 end
 local function cellClick(self, button)
+    chordHide()
     if win.gesture then
         if not win.gestureDid then
             win.gestureDid = true
@@ -646,10 +676,14 @@ local function cellClick(self, button)
 end
 local function cellEnter(self)
     self.hot = true
-    if game and self.i <= #game.cells then paintCell(self.i) end
+    if game and self.i <= #game.cells then
+        paintCell(self.i)
+        if not win.paused and not next(held) then chordShow(self.i) end
+    end
 end
 local function cellLeave(self)
     self.hot = nil
+    if win.chordAt == self.i then chordHide() end
     if game and self.i <= #game.cells then paintCell(self.i) end
 end
 
@@ -694,7 +728,7 @@ local function sizeCell(b, cell)
     if b.sized == cell then return end
     b.sized = cell
     b:SetSize(cell, cell)
-    b.num:SetFont(FDJ.Font(), floor(cell * 0.62), "OUTLINE")
+    Addon.UIKit.Type(b.num, floor(cell * 0.62), nil, nil, "OUTLINE")
     b.mine:SetSize(floor(cell * 0.82), floor(cell * 0.82))
     b.boom:SetSize(floor(cell * 1.5), floor(cell * 1.5))
     b.flag:SetSize(floor(cell * 0.8), floor(cell * 0.8))
@@ -776,7 +810,7 @@ local function build()
     for _, k in ipairs(ORDER) do defs[#defs + 1] = { k, LEVELS[k].name } end
     f.ready = false
     f.levels = Kit.Tabs(f, defs, function(k) if f.ready and (not game or game.level ~= k) then newGame(k) end end)
-    f.levels.first:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -38)
+    f.levels.first:SetPoint("TOPLEFT", f, "TOPLEFT", Kit.TabX(), -38)
     local rule = f:CreateTexture(nil, "ARTWORK")
     rule:SetPoint("TOPLEFT", 12, -(HEAD + TABS))
     rule:SetPoint("TOPRIGHT", -12, -(HEAD + TABS))
@@ -968,9 +1002,9 @@ Games.Register({
         local st = s.stats[s.level]
         local out = {}
         if st.best then
-            out.stat = LEVELS[s.level].name .. " best " .. clock(st.best)
+            out.stat = Addon.Tr("%s best %s"):format(LEVELS[s.level].name, clock(st.best))
         elseif st.played > 0 then
-            out.stat = ("Won %d of %d"):format(st.won, st.played)
+            out.stat = Addon.Tr("Won %d of %d"):format(st.won, st.played)
         end
         if running() then out.badge = "live" end
         return out

@@ -467,6 +467,7 @@ end
 -- on the ground this rolls; in the air it drops you straight back down, already rolling
 function Sim.Roll(g)
     if g.state ~= "play" or g.fly > 0 then return false end
+    g.jumpBuf = 0
     if g.air then
         if g.vy > -R.SLAM_V then g.vy = -R.SLAM_V end
         g.slam = true
@@ -649,12 +650,13 @@ function Sim.Step(g, dt)
         y = y + g.vy * dt
         if y <= ground and g.vy <= 0 then
             y, g.vy, g.air = ground, 0, false
-            if g.slam then
+            local slam = g.slam
+            if slam then
                 g.slam = false
                 g.roll = R.ROLL_T
                 g.rolls = g.rolls + 1
             end
-            fire("land")
+            fire("land", slam)
         end
     else
         if ground < y - 3 then

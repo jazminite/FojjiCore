@@ -151,10 +151,10 @@ local function build(page, opts)
     scanAll:HookScript("OnEnter", function(self)
         local ok, n, people = G.ScanAllState()
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-        GameTooltip:AddLine("Scan the whole guild", 1, 1, 1)
-        GameTooltip:AddLine(ok and ("Asks " .. people .. " guildmates online for their recipes, in " .. n .. (n == 1 and " profession." or " professions."))
+        GameTooltip:AddLine(Addon.TrText("Scan the whole guild"), 1, 1, 1)
+        GameTooltip:AddLine(Addon.TrText(ok and ("Asks " .. people .. " guildmates online for their recipes, in " .. n .. (n == 1 and " profession." or " professions."))
             or (G.Calm and not G.Calm() and "Can't scan in a raid.")
-            or "Nothing to ask for right now: every profession was scanned lately, or you have everyone's recipes.", 0.75, 0.78, 0.82, true)
+            or "Nothing to ask for right now: every profession was scanned lately, or you have everyone's recipes."), 0.75, 0.78, 0.82, true)
         GameTooltip:Show()
     end)
     scanAll:HookScript("OnLeave", function() GameTooltip:Hide() end)
@@ -236,8 +236,8 @@ local function build(page, opts)
             if not (it and it.kind == "prof" and GameTooltip) then return end
             local title, text = G.ScanTip(it.code)
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:AddLine(title, 1, 1, 1)
-            GameTooltip:AddLine(text, 0.75, 0.78, 0.82, true)
+            GameTooltip:AddLine(Addon.TrText(title), 1, 1, 1)
+            GameTooltip:AddLine(Addon.TrText(text), 0.75, 0.78, 0.82, true)
             GameTooltip:Show()
         end)
         r.scan:HookScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
@@ -260,26 +260,26 @@ local function build(page, opts)
             if it.kind == "member" then
                 local e = it.entry
                 GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-                GameTooltip:AddLine(classText(e.name, e.class))
-                if e.me then GameTooltip:AddLine("This is you", 0.75, 0.78, 0.82) end
-                if e.main then GameTooltip:AddLine(e.mine and "One of your characters" or ("One of " .. e.main .. "'s characters"), 0.75, 0.78, 0.82) end
+                GameTooltip:AddLine(Addon.TrText(classText(e.name, e.class)))
+                if e.me then GameTooltip:AddLine(Addon.TrText("This is you"), 0.75, 0.78, 0.82) end
+                if e.main then GameTooltip:AddLine(Addon.TrText(e.mine and "One of your characters" or Addon.Tr("One of %s's characters"):format(e.main)), 0.75, 0.78, 0.82) end
                 if not e.mine then
-                    GameTooltip:AddLine(e.online and "Online" or (e.via and (e.main .. " is online") or "Offline"),
+                    GameTooltip:AddLine(Addon.TrText(e.online and "Online" or (e.via and Addon.Tr("%s is online"):format(e.main) or "Offline")),
                         e.online and 0.3 or 0.6, e.online and 0.85 or 0.62, e.online and 0.42 or 0.66)
                 end
                 GameTooltip:AddLine(" ")
                 for _, prof in ipairs(G.PROFS) do
                     local p = e.p[prof.code]
-                    if p then GameTooltip:AddDoubleLine(prof.name, rankOf(p), 1, 0.82, 0, 1, 1, 1) end
+                    if p then GameTooltip:AddDoubleLine(Addon.TrText(prof.name), Addon.TrText(rankOf(p)), 1, 0.82, 0, 1, 1, 1) end
                 end
                 GameTooltip:AddLine(" ")
-                GameTooltip:AddLine("Updated " .. G.Ago(e.t), 0.6, 0.62, 0.66)
+                GameTooltip:AddLine(Addon.Tr("Updated %s"):format(Addon.TrText(G.Ago(e.t))), 0.6, 0.62, 0.66)
                 GameTooltip:Show()
             elseif it.kind == "recipe" or it.kind == "note" then
                 GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-                GameTooltip:AddLine(it.text, 1, 1, 1, true)
-                if it.side and it.kind == "recipe" then GameTooltip:AddLine(it.side, 0.75, 0.78, 0.82) end
-                if it.tip then GameTooltip:AddLine(it.tip, 0.75, 0.78, 0.82, true) end
+                GameTooltip:AddLine(Addon.TrText(it.text), 1, 1, 1, true)
+                if it.side and it.kind == "recipe" then GameTooltip:AddLine(Addon.TrText(it.side), 0.75, 0.78, 0.82) end
+                if it.tip then GameTooltip:AddLine(Addon.TrText(it.tip), 0.75, 0.78, 0.82, true) end
                 GameTooltip:Show()
             end
         end)
@@ -480,7 +480,7 @@ local function build(page, opts)
     tell:HookScript("OnEnter", function(self)
         if not (GameTooltip and self.target) then return end
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:AddLine("Whisper " .. G.Short(self.target), 1, 1, 1)
+        GameTooltip:AddLine(Addon.Tr("Whisper %s"):format(G.Short(self.target)), 1, 1, 1)
         GameTooltip:Show()
     end)
     tell:HookScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
@@ -506,7 +506,7 @@ local function build(page, opts)
         b = K.Button(head, "", 120, 24)
         b:SetScript("OnClick", function(self) if self.code then pick(self.key, self.code) end end)
         b:HookScript("OnEnter", function(self)
-            if self.tip and GameTooltip then GameTooltip:SetOwner(self, "ANCHOR_TOP") GameTooltip:AddLine(self.tip, 1, 1, 1) GameTooltip:Show() end
+            if self.tip and GameTooltip then GameTooltip:SetOwner(self, "ANCHOR_TOP") GameTooltip:AddLine(Addon.TrText(self.tip), 1, 1, 1) GameTooltip:Show() end
         end)
         b:HookScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
         chips[i] = b
@@ -551,7 +551,7 @@ local function build(page, opts)
     state.sort, state.desc = "skill", true
 
     -- column headings over the recipe list: click one to sort by it, again to turn it round
-    local SORTS = { { "name", "Recipe" }, { "new", "New" }, { "skill", "Skill" } }
+    local SORTS = { { "name", "Recipe" }, { "new", Addon.TrAs("New", "badge") }, { "skill", "Skill" } }
     local sortBar = CreateFrame("Frame", nil, right)
     sortBar:SetPoint("TOPLEFT", 1, -(HEAD_H + 1))
     sortBar:SetPoint("TOPRIGHT", -20, -(HEAD_H + 1))
@@ -645,23 +645,23 @@ local function build(page, opts)
                 if v.item and GameTooltip.SetItemByID then GameTooltip:SetItemByID(v.item)
                 elseif v.spell and GameTooltip.SetSpellByID then GameTooltip:SetSpellByID(v.spell) end
                 -- (the name again when the game had nothing to show for it)
-                if (GameTooltip.NumLines and GameTooltip:NumLines() or 0) == 0 then GameTooltip:AddLine(v.name, 1, 1, 1) end
-                if v.level then GameTooltip:AddDoubleLine("Skill needed", tostring(v.level), 0.6, 0.62, 0.66, 1, 1, 1) end
-                if it.isNew then GameTooltip:AddLine("You can't make this yet.", K.C("accent")) end
-                GameTooltip:AddLine(it.open and "Click to close." or "Click for the materials.", 0.6, 0.62, 0.66)
+                if (GameTooltip.NumLines and GameTooltip:NumLines() or 0) == 0 then GameTooltip:AddLine(Addon.TrText(v.name), 1, 1, 1) end
+                if v.level then GameTooltip:AddDoubleLine(Addon.TrText("Skill needed"), Addon.TrText(tostring(v.level)), 0.6, 0.62, 0.66, 1, 1, 1) end
+                if it.isNew then GameTooltip:AddLine(Addon.TrText("You can't make this yet."), K.C("accent")) end
+                GameTooltip:AddLine(Addon.TrText(it.open and "Click to close." or "Click for the materials."), 0.6, 0.62, 0.66)
                 GameTooltip:Show()
             elseif it.kind == "mat" then
                 GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
                 if GameTooltip.SetItemByID then GameTooltip:SetItemByID(it.id) end
-                if (GameTooltip.NumLines and GameTooltip:NumLines() or 0) == 0 then GameTooltip:AddLine(it.name, 1, 1, 1) end
-                GameTooltip:AddDoubleLine("Needed", tostring(it.count), 0.6, 0.62, 0.66, 1, 1, 1)
-                if it.have then GameTooltip:AddDoubleLine("You have", tostring(it.have), 0.6, 0.62, 0.66, 1, 1, 1) end
-                if it.banked then GameTooltip:AddDoubleLine("In the guild bank", tostring(it.banked), 0.6, 0.62, 0.66, 1, 1, 1) end
+                if (GameTooltip.NumLines and GameTooltip:NumLines() or 0) == 0 then GameTooltip:AddLine(Addon.TrText(it.name), 1, 1, 1) end
+                GameTooltip:AddDoubleLine(Addon.TrText("Needed"), Addon.TrText(tostring(it.count)), 0.6, 0.62, 0.66, 1, 1, 1)
+                if it.have then GameTooltip:AddDoubleLine(Addon.TrText("You have"), Addon.TrText(tostring(it.have)), 0.6, 0.62, 0.66, 1, 1, 1) end
+                if it.banked then GameTooltip:AddDoubleLine(Addon.TrText("In the guild bank"), Addon.TrText(tostring(it.banked)), 0.6, 0.62, 0.66, 1, 1, 1) end
                 GameTooltip:Show()
             elseif it.tip then
                 GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-                GameTooltip:AddLine(it.text, 1, 1, 1, true)
-                GameTooltip:AddLine(it.tip, 0.75, 0.78, 0.82, true)
+                GameTooltip:AddLine(Addon.TrText(it.text), 1, 1, 1, true)
+                GameTooltip:AddLine(Addon.TrText(it.tip), 0.75, 0.78, 0.82, true)
                 GameTooltip:Show()
             end
         end)
@@ -938,7 +938,7 @@ local function build(page, opts)
                             local sums = {}
                             local at = AH.LastScan and AH.LastScan() or 0
                             sums[1] = { kind = "sum", first = true,
-                                text = "Total" .. ((at > 0 and AH.Ago) and (GREY .. "  ·  prices from " .. AH.Ago(at) .. "|r") or ""),
+                                text = Addon.Tr("Total") .. ((at > 0 and AH.Ago) and (GREY .. "  ·  " .. Addon.Tr("prices from %s"):format(AH.Ago(at)) .. "|r") or ""),
                                 cost = priced > 0 and (AH.Money(total) .. (unpriced > 0 and (GREY .. " +|r") or "")) or nil }
                             if sells then
                                 sums[2] = { kind = "sum", cost = AH.Money(sells),
@@ -960,7 +960,7 @@ local function build(page, opts)
                         end
                         if bank then
                             local partial = (bank.tabs or 0) > bank.seen
-                            rows[#rows + 1] = { kind = "note", text = "Guild bank as of " .. G.Ago(bank.at),
+                            rows[#rows + 1] = { kind = "note", text = Addon.Tr("Guild bank as of %s"):format(G.Ago(bank.at)),
                                 tip = partial and ("From the " .. bank.seen .. " of " .. bank.tabs .. " bank tabs looked at so far. Open the guild bank to bring it up to date.")
                                     or "Open the guild bank to bring it up to date." }
                         end
@@ -989,12 +989,12 @@ local function build(page, opts)
         if how == "noaddon" then
             empty:SetText("Turn on FojjiCore: Professions to see recipes.")
         elseif how == "empty" then
-            if prof.gather then empty:SetText("No recipes to show for " .. prof.name .. ".")
-            elseif e.mine then empty:SetText("Open " .. prof.name .. " on " .. who .. " once and the recipes show up here.")
-            else empty:SetText(who .. " hasn't opened " .. prof.name .. " with FojjiCore yet.") end
+            if prof.gather then empty:SetText(Addon.Tr("No recipes to show for %s."):format(prof.name))
+            elseif e.mine then empty:SetText(Addon.Tr("Open %s on %s once and the recipes show up here."):format(prof.name, who))
+            else empty:SetText(Addon.Tr("%s hasn't opened %s with FojjiCore yet."):format(who, Addon.Tr(prof.name))) end
         elseif how == "ask" then
             if not reachable then
-                empty:SetText((e.main or who) .. " is offline. The recipes arrive next time you're both on.")
+                empty:SetText(Addon.Tr("%s is offline. The recipes arrive next time you're both on."):format(e.main or who))
             else
                 local sent, why = G.AskRecipes(sel.key, sel.code)
                 if why == "town" then
@@ -1002,7 +1002,7 @@ local function build(page, opts)
                 elseif why == "wait" then
                     empty:SetText("Too many requests just now. Try again in a minute.")
                 elseif sent or G.Asking(sel.key, sel.code) then
-                    empty:SetText("Asking " .. (e.online and who or (e.main or who)) .. "...")
+                    empty:SetText(Addon.Tr("Asking %s..."):format(e.online and who or (e.main or who)))
                     -- one check back at a time
                     local key, code = sel.key, sel.code
                     if not ui.recheck then
@@ -1019,9 +1019,9 @@ local function build(page, opts)
                     local v = M and M.VersionOf and M.VersionOf(name)
                     local old = M and M.HasVersion and M.HasVersion(name, "4.0.58") == false
                     if old then
-                        empty:SetText("No answer from " .. name .. ". They run FojjiCore " .. v .. ", which only shares recipes in towns. It fills in once they update.")
+                        empty:SetText(Addon.Tr("No answer from %s. They run FojjiCore %s, which only shares recipes in towns. It fills in once they update."):format(name, tostring(v)))
                     else
-                        empty:SetText("No answer from " .. name .. " yet. They may be in a raid, or on an older FojjiCore.")
+                        empty:SetText(Addon.Tr("No answer from %s yet. They may be in a raid, or on an older FojjiCore."):format(name))
                     end
                 end
             end
@@ -1060,10 +1060,10 @@ local function build(page, opts)
         icon:SetIcon(prof.icon)
         local rankText = rankOf(p)
         local bits = {}
-        if not e.mine then bits[#bits + 1] = e.online and "Online" or (e.via and (e.main .. " is online") or "Offline") end
+        if not e.mine then bits[#bits + 1] = e.online and "Online" or (e.via and Addon.Tr("%s is online"):format(e.main) or "Offline") end
         if e.me then bits[#bits + 1] = "This is you"
-        elseif e.main then bits[#bits + 1] = e.mine and "Your character" or (e.main .. "'s character") end
-        bits[#bits + 1] = "Updated " .. G.Ago(e.t)
+        elseif e.main then bits[#bits + 1] = e.mine and "Your character" or Addon.Tr("%s's character"):format(e.main) end
+        bits[#bits + 1] = Addon.Tr("Updated %s"):format(Addon.TrText(G.Ago(e.t)))
         ui.detail = { name = e.name, class = e.class, prof = prof.name, rank = rankText, lines = bits }
         tell.target = (not e.mine and (e.online and e.key or (e.via and e.mainKey))) or nil
         if tell.target and tell.target:match("%-(.+)$") == (G.MyKey() or ""):match("%-(.+)$") then tell.target = G.Short(tell.target) end
@@ -1249,7 +1249,7 @@ local function build(page, opts)
                         for _, e in ipairs(can) do items[#items + 1] = { kind = "member", entry = e, code = hit.code, recipe = hit.rec.n } end
                         if unknown > 0 then
                             items[#items + 1] = { kind = "note", text = unknown .. " more not checked yet",
-                                tip = unknown .. " more with " .. prof.name .. (unknown == 1 and " hasn't" or " haven't") .. " sent recipes yet. They're asked when they're online." }
+                                tip = Addon.Tr(unknown == 1 and "%d more with %s hasn't sent recipes yet. They're asked when they're online." or "%d more with %s haven't sent recipes yet. They're asked when they're online."):format(unknown, Addon.Tr(prof.name)) }
                         end
                     end
                 end

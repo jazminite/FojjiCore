@@ -360,15 +360,15 @@ local function nodeTip(btn, tries)
     end
     GameTooltip:SetOwner(btn, "ANCHOR_RIGHT")
     if #lines > 0 then
-        GameTooltip:SetText(tal.name, 1, 1, 1)
+        GameTooltip:SetText(Addon.TrText(tal.name), 1, 1, 1)
         for i, ln in ipairs(lines) do
             if not (i == 1 and ln[1] == tal.name) then
-                if ln[5] then GameTooltip:AddDoubleLine(ln[1], ln[5], ln[2], ln[3], ln[4], ln[6], ln[7], ln[8])
-                else GameTooltip:AddLine(ln[1], ln[2], ln[3], ln[4], true) end
+                if ln[5] then GameTooltip:AddDoubleLine(Addon.TrText(ln[1]), Addon.TrText(ln[5]), ln[2], ln[3], ln[4], ln[6], ln[7], ln[8])
+                else GameTooltip:AddLine(Addon.TrText(ln[1]), ln[2], ln[3], ln[4], true) end
             end
         end
     elseif not (tal.spell and GameTooltip.SetSpellByID and pcall(GameTooltip.SetSpellByID, GameTooltip, tal.spell)) then
-        GameTooltip:SetText(tal.name, 1, 1, 1)
+        GameTooltip:SetText(Addon.TrText(tal.name), 1, 1, 1)
     end
     local have = data.mine and Talents.LiveRank and Talents.LiveRank(tal.id) or (data.mine and tal.rank or n)
     GameTooltip:AddLine(" ")
@@ -426,7 +426,7 @@ local function newNode(parent)
     pb:SetAllPoints()
     pb:SetColorTexture(0.03, 0.03, 0.04, 0.95)
     b.rank = b.pill:CreateFontString(nil, "OVERLAY")
-    b.rank:SetFont(STANDARD_TEXT_FONT, 12, "OUTLINE")
+    Addon.UIKit.Type(b.rank, 12, nil, STANDARD_TEXT_FONT, "OUTLINE")
     b.rank:SetShadowOffset(0, 0)
     b.rank:SetPoint("CENTER", 0, 0)
     b.pill:Hide()
@@ -689,12 +689,12 @@ local function saveOver(after)
     if #list == 0 then FDJ.Print(L.TAL_NOTHING) return end
     local tpl = plan.tpl
     if not tpl then return save(after) end
-    Kit.Confirm(("Overwrite \"%s\" with this plan?"):format(tpl.name), function()
+    Kit.Confirm(Addon.Tr("Overwrite \"%s\" with this plan?"):format(tpl.name), function()
         tpl.picks = list
         plan.dirty = nil
         FDJ:Emit("FDJ_TALENTS")
         paint()
-        FDJ.Print(("Saved %s."):format(tpl.name))
+        FDJ.Print(Addon.Tr("Saved %s."):format(tpl.name))
         if type(after) == "function" then after(tpl) end
     end)
 end
@@ -852,9 +852,9 @@ local function makeAuto(parent)
     local function tip()
         local tpl = Talents.Following()
         GameTooltip:SetOwner(b, "ANCHOR_BOTTOM")
-        GameTooltip:AddLine("Auto-spend on level-up", 1, 1, 1)
-        if tpl then GameTooltip:AddLine(tpl.name, 1, 0.82, 0, true) end
-        GameTooltip:AddLine("Only spends a new talent point when you level up.", 0.8, 0.82, 0.87, true)
+        GameTooltip:AddLine(Addon.TrText("Auto-spend on level-up"), 1, 1, 1)
+        if tpl then GameTooltip:AddLine(Addon.TrText(tpl.name), 1, 0.82, 0, true) end
+        GameTooltip:AddLine(Addon.TrText("Only spends a new talent point when you level up."), 0.8, 0.82, 0.87, true)
         GameTooltip:Show()
     end
     local function leave() GameTooltip:Hide() end
@@ -890,7 +890,7 @@ local function learnNow(self)
         Talents.Apply({ name = planName(), picks = list, cfg = cfg }, count)
     end
     if count > 1 then
-        Kit.Confirm(("Spend %d talent points on this plan now?"):format(count), apply)
+        Kit.Confirm(Addon.Tr("Spend %d talent points on this plan now?"):format(count), apply)
     else
         apply()
     end
@@ -908,7 +908,7 @@ local function makeBar(parent)
     bar.pick:HookScript("OnEnter", function(self)
         if not self.full then return end
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:AddLine(self.full, 1, 1, 1, true)
+        GameTooltip:AddLine(Addon.TrText(self.full), 1, 1, 1, true)
         GameTooltip:Show()
     end)
     bar.pick:HookScript("OnLeave", function() GameTooltip:Hide() end)
@@ -1031,7 +1031,7 @@ local function paintBar(bar)
     bar.apply:SetAlpha(can > 0 and 1 or 0.5)
     if need <= 0 then bar.apply:SetLabel(L.TAL_APPLY_NOW)
     elseif can == 0 then bar.apply:SetLabel("No unspent points")
-    else bar.apply:SetLabel(("Learn %d now"):format(can)) end
+    else bar.apply:SetLabel(Addon.Tr("Learn %d now"):format(can)) end
 end
 
 local outerWin, treeFrame
@@ -1407,7 +1407,7 @@ function Panel.View(class, tpl)
     if win and win:IsShown() then
         data = Talents.Read(view)
         if not data then
-            FDJ.Print(("Can't read the %s talents right now (/fc talents debug %s shows why)."):format(tostring(class), tostring(class)))
+            FDJ.Print(Addon.Tr("Can't read the %s talents right now (/fc talents debug %s shows why)."):format(tostring(class), tostring(class)))
             data = Talents.Read()
             view = nil
             return
@@ -1725,11 +1725,8 @@ local function levelRow(i)
     Addon.UIKit.Crop(r.icon)
     r.name = Kit.Text(r, 12, C.text, "LEFT")
     r.name:SetWordWrap(true)
-    r.done = r:CreateTexture(nil, "OVERLAY")
-    r.done:SetSize(14, 14)
+    r.done = Kit.Glyph(r, "fc:icon-check", 14, C.good, "OVERLAY")
     r.done:SetPoint("RIGHT", -10, 0)
-    r.done:SetTexture(UI.CONTROLS .. "check.tga")
-    r.done:SetVertexColor(0.42, 0.83, 0.59)
     r.badge = Kit.Text(r, 10, C.accent, "RIGHT")
     r.badge:SetPoint("RIGHT", -10, 0)
     r.badge:SetText("NEXT")
@@ -1739,7 +1736,7 @@ local function levelRow(i)
         self.hl:SetColorTexture(1, 1, 1, 0.05)
         if not self.learned then return end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:AddLine(self.name:GetText() or "", 1, 1, 1)
+        GameTooltip:AddLine(Addon.TrText(self.name:GetText() or ""), 1, 1, 1)
         GameTooltip:AddLine(L.TAL_ALREADY, 0.3, 0.9, 0.3)
         GameTooltip:Show()
     end)
@@ -1784,11 +1781,11 @@ function Panel.PaintLevels()
     lv.plan:SetWidth(width)
     lv.note:SetWidth(width)
     lv.plan:SetText(planName() .. (plan.tpl and plan.dirty and "  *" or ""))
-    lv.progress:SetText(data.mine and ("%d / %d learnt"):format(learnt, #order) or (#order .. " points"))
+    lv.progress:SetText(data.mine and Addon.Tr("%d / %d learnt"):format(learnt, #order) or (#order .. " points"))
     local note = "Auto-spend off"
     if following then
-        note = same and "Auto-spend on level-up" or ("Auto-spend on  ·  " .. following.name)
-        if plan.dirty and following == plan.tpl then note = note .. " (saved)" end
+        note = same and "Auto-spend on level-up" or (Addon.Tr("Auto-spend on") .. "  ·  " .. following.name)
+        if plan.dirty and following == plan.tpl then note = Addon.TrText(note) .. " " .. Addon.Tr("(saved)") end
     elseif not data.mine then
         note = "Class preview"
     elseif #order == 0 then

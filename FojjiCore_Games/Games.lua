@@ -236,6 +236,7 @@ function Games.ClassHex(name, readable)
     local hit = cache[name]
     if hit then return hit end
     local class = Games.Find(known(), name)
+    if not class and Games.Fighting() then return "ffffff" end
     if not class then
         local k = keyOf(name)
         for _, unit in ipairs(UNITS) do
@@ -301,7 +302,10 @@ function Games.Rng(seed)
 end
 
 function Games.Fighting()
-    return (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player")) or false
+    local locked = InCombatLockdown and InCombatLockdown()
+    if FDJ.Secret(locked) or locked then return true end
+    local fighting = UnitAffectingCombat and UnitAffectingCombat("player")
+    return FDJ.Secret(fighting) or fighting or false
 end
 local afterCombat, combatDone = {}, CreateFrame("Frame")
 combatDone:SetScript("OnEvent", function(self)
@@ -649,14 +653,14 @@ function Remind.Text(list)
     if #list == 1 then
         local e = list[1]
         local word = e.slash and e.slash[1]
-        if not word then return ("Today's %s is ready."):format(e.name) end
-        return ("Today's %s is ready. Type |cffffd100/fc %s|r to play."):format(e.name, word)
+        if not word then return Addon.Tr("Today's %s is ready."):format(e.name) end
+        return Addon.Tr("Today's %s is ready. Type |cffffd100/fc %s|r to play."):format(e.name, word)
     end
     -- up to three are named; more than that is just a count
-    if #list > 3 then return ("%d dailies are ready today. Type |cffffd100/fc games|r to play."):format(#list) end
+    if #list > 3 then return Addon.Tr("%d dailies are ready today. Type |cffffd100/fc games|r to play."):format(#list) end
     local names = {}
     for i, e in ipairs(list) do names[i] = e.name end
-    return ("Today's dailies are ready: %s. Type |cffffd100/fc games|r to play."):format(table.concat(names, ", "))
+    return Addon.Tr("Today's dailies are ready: %s. Type |cffffd100/fc games|r to play."):format(table.concat(names, ", "))
 end
 function Remind.Check()
     local list = Remind.Due()
@@ -686,6 +690,20 @@ end
 -- It remembers where the window was dragged to, closes it in combat (if that setting is on),
 -- and with a key counts each showing as a play for the games menu.
 Games.onOpen = {}
+local gameFits = {}
+local screen = CreateFrame("Frame")
+screen:RegisterEvent("UI_SCALE_CHANGED")
+screen:RegisterEvent("DISPLAY_SIZE_CHANGED")
+screen:SetScript("OnEvent", function(self)
+    if self.pending then return end
+    self.pending = true
+    C_Timer.After(0, function()
+        self.pending = nil
+        for win, fit in pairs(gameFits) do
+            if win:IsShown() then fit() end
+        end
+    end)
+end)
 function Games.Window(f, key)
     local name = f and f.GetName and f:GetName()
     if not name or f.gamesWindow then return end
@@ -697,10 +715,25 @@ function Games.Window(f, key)
         local w, h = f:GetWidth() or 0, f:GetHeight() or 0
         local x, y = UIParent:GetWidth() or 0, UIParent:GetHeight() or 0
         if w < 1 or h < 1 or x < 300 or y < 300 then return end
-        local scale = math.min(original, (x - 16) / w, (y - 16) / h)
-        if math.abs((f:GetScale() or 1) - scale) > .001 then f:SetScale(scale) end
+        local roof = f.nativeRoof or 0
+        local scale = math.min(original, (x - 16) / w, (y - 16) / (h + 2 * roof))
+        if math.abs((f:GetScale() or 1) - scale) > .00001 then f:SetScale(scale) end
+        local left, top = f:GetLeft(), f:GetTop()
+        if not left or not top then return end
+        local sw, sh = x / scale, y / scale
+        if left < 0 or top > sh - roof or top < h or left + w > sw then
+            local cx = math.max(4, math.min(sw - w - 4, left))
+            local cy = math.max(h + 4, math.min(sh - roof - 4, top))
+            f:ClearAllPoints()
+            f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", cx, cy)
+        end
     end
-    if key == "mines" then f:HookScript("OnSizeChanged", fit) end
+    gameFits[f] = fit
+    if f.SetClampedToScreen then
+        f:SetClampedToScreen(true)
+        if f.SetClampRectInsets then f:SetClampRectInsets(0, 0, f.nativeRoof or 0, 0) end
+    end
+    f:HookScript("OnSizeChanged", fit)
     f:HookScript("OnShow", function()
         fit()
         if f.gameKey then Games.Played(f.gameKey) end
@@ -825,7 +858,7 @@ function Games.Slash(cmd, rest)
     local key = slashWords[cmd]
     if key and registry[key] then
         local raw = (rest or ""):gsub("^%s+", ""):gsub("%s+$", "")
-        registry[key].open(raw ~= "" and raw or nil)
+        registry[key].open(raw ~= "" and raw or nil, cmd)
         return true
     end
     return false
@@ -900,7 +933,7 @@ local function targetEntry()
     fromUnit(list, {}, "target")
     return list[1]
 end
-function Games.PeopleMenu(anchor, onPick, picked)
+function Games.PeopleMenu(anchor, onPick, picked, recent)
     local Kit = FDJ.Kit
     local items, seen = {}, {}
     local function add(p)
@@ -921,12 +954,49 @@ function Games.PeopleMenu(anchor, onPick, picked)
         for _, p in ipairs(people) do add(p) end
         if #items >= at then table.insert(items, at, { text = title, title = true }) end
     end
+    local raid = IsInRaid and IsInRaid()
+    local near, guild = raid and SOURCES.raid() or SOURCES.party(), SOURCES.guild()
     local target = targetEntry()
     if target then group("Target", { target }) end
-    if IsInRaid and IsInRaid() then group("Raid", SOURCES.raid()) else group("Party", SOURCES.party()) end
-    group("Guild", SOURCES.guild())
+    local online, before = {}, {}
+    for _, list in ipairs({ near, guild }) do
+        for _, p in ipairs(list) do if not p.title and not p.off then online[Games.Key(p.name) or p.name] = p end end
+    end
+    for _, n in ipairs(recent and recent() or {}) do
+        local p = online[Games.Key(n) or n]
+        if p and #before < 5 then before[#before + 1] = p end
+    end
+    group("Recent", before)
+    group(raid and "Raid" or "Party", near)
+    group("Guild", guild)
     if #items == 0 then items[1] = { text = "Nobody in your party or guild is online", disabled = true } end
     Kit.Menu(anchor, items, math.max(200, math.floor((anchor:GetWidth() or 0) + 0.5)))
+end
+
+function Games.NamePicker(box, onPick, picked, recent)
+    local Kit = FDJ.Kit
+    local size = math.min(26, math.floor(box:GetHeight() + 0.5) - 4)
+    local b = Kit.IconButton(box, "fc:icon-chevron-down", size, nil, function()
+        box:ClearFocus()
+        Games.PeopleMenu(box, onPick, picked, recent)
+    end)
+    b:SetPoint("RIGHT", -3, 0)
+    local left = box:GetTextInsets()
+    box:SetTextInsets(left or 8, size + 6, 0, 0)
+    box.hint:SetPoint("RIGHT", -(size + 6), 0)
+    box.drop = b
+    return b
+end
+
+function Games.NameBox(parent, width, height, hint, onSend, onPick, recent)
+    local box = FDJ.Kit.Input(parent, width, height, hint or "Player name", nil, onSend)
+    box:SetMaxLetters(64)
+    Games.NamePicker(box, function(n)
+        box:SetText(n or "")
+        box:SetCursorPosition(0)
+        if onPick then onPick(n) end
+    end, nil, recent)
+    return box
 end
 
 function Games.People()
@@ -945,68 +1015,10 @@ function Games.People()
     return list
 end
 
--- With picked (a function telling whether a name is chosen), the menus stay open and tick each name,
--- so several people can be chosen at once.
-function Games.PeopleRow(parent, onPick, recent, bw, picked)
-    local Kit = FDJ.Kit
-    bw = bw or 64
-    local row = CreateFrame("Frame", nil, parent)
-    row:SetHeight(22)
-    local defs = { { "party", "Party" }, { "raid", "Raid" }, { "guild", "Guild" } }
-    if recent then defs[#defs + 1] = { "recent", "Recent" } end
-    local x = 0
-    row.buttons = {}
-    for _, d in ipairs(defs) do
-        local key = d[1]
-        local b
-        b = Kit.Button(row, d[2], bw, 22, function()
-            local people
-            if key == "recent" then
-                people = {}
-                for _, n in ipairs(recent() or {}) do people[#people + 1] = { name = n, hex = Games.ClassHex(Games.Name(n)) } end
-            else
-                people = SOURCES[key]()
-            end
-            local items = {}
-            for _, p in ipairs(people) do
-                if p.title then
-                    items[#items + 1] = { text = p.title, title = true }
-                else
-                    local n = p.name
-                    local it = { text = shown(n, p.hex) .. (p.off and "  |cff6b6f76offline|r" or "") }
-                    if picked then
-                        it.keep, it.checked = true, picked(n) and true or false
-                        it.onClick = function() onPick(n) it.checked = picked(n) and true or false end
-                    else
-                        it.onClick = function() onPick(n) end
-                    end
-                    items[#items + 1] = it
-                end
-            end
-            if #items == 0 then
-                local none = { party = "You're not in a party", raid = "You're not in a raid", guild = "Nobody in your guild is online", recent = "No games yet" }
-                items[1] = { text = none[key], disabled = true }
-            end
-            Kit.Menu(b, items, 190)
-        end)
-        b:SetPoint("LEFT", x, 0)
-        x = x + bw + 6
-        row.buttons[#row.buttons + 1] = b
-    end
-    row:SetWidth(x - 6)
-    return row
-end
-
--- The name box, Invite button and Party / Raid / Guild pickers a party game's host uses to ask
--- people by name (Games.Party lobbies). Two lines when narrow (width under 380), else one.
 function Games.InviteRow(parent, L, width, label)
     local Kit = FDJ.Kit
     local row = CreateFrame("Frame", nil, parent)
-    local wide = width >= 380
-    local bw = wide and 64 or math.floor((width - 12) / 3)
-    local pw = 3 * bw + 12
     local box
-    -- the box holds one name or several, split by commas
     local function names()
         local out = {}
         for n in (box:GetText() or ""):gmatch("[^,]+") do
@@ -1020,8 +1032,8 @@ function Games.InviteRow(parent, L, width, label)
         return false
     end
     local function toggle(n)
-        local list, out, gone = names(), {}, false
-        for _, v in ipairs(list) do
+        local out, gone = {}, false
+        for _, v in ipairs(names()) do
             if Games.Same(v, n) then gone = true else out[#out + 1] = v end
         end
         if not gone then out[#out + 1] = n end
@@ -1043,28 +1055,16 @@ function Games.InviteRow(parent, L, width, label)
         end
         box:ClearFocus()
     end
-    local btnW = wide and 84 or 64
-    local boxW = wide and (width - pw - btnW - 20) or (width - btnW - 6)
-    box = Kit.Input(row, boxW, 26, "Their names", nil, send)
+    local tight = width < 300
+    local h = tight and 26 or 28
+    local go = Kit.Button(row, "Invite", tight and width or 84, h, send, L.kind ~= "SKP" and "primary" or nil)
+    go:SetPoint("BOTTOMRIGHT")
+    box = Kit.Input(row, tight and width or width - 90, h, "Player names", nil, send)
     box:SetMaxLetters(0)
-    box:SetPoint("TOPLEFT", 0, 0)
-    local inviteStyle
-    if L.kind ~= "SKP" then inviteStyle = "primary" end
-    local go = Kit.Button(row, "Invite", btnW, 26, send, inviteStyle)
-    go:SetPoint("LEFT", box, "RIGHT", 6, 0)
-    local people = Games.PeopleRow(row, function(n) if n then toggle(n) end end, nil, bw, has)
-    if wide then
-        people:SetHeight(26)
-        for _, b in pairs(people.buttons) do b:SetHeight(26) end
-    end
-    if wide then
-        people:SetPoint("LEFT", go, "RIGHT", 14, 0)
-        row:SetSize(width, 26)
-    else
-        people:SetPoint("TOPLEFT", 0, -32)
-        row:SetSize(width, 54)
-    end
-    row.box, row.go, row.people = box, go, people
+    box:SetPoint("TOPLEFT")
+    Games.NamePicker(box, toggle, has)
+    row:SetSize(width, tight and 2 * h + 5 or h)
+    row.box, row.go = box, go
     return row
 end
 
@@ -1085,10 +1085,8 @@ local THEMES = {
     sudoku = { accent = { 0.49, 0.77, 1.00 }, head = { 0.04, 0.06, 0.11 } },
     wyrm = { accent = { 1.00, 0.48, 0.26 }, head = { 0.03, 0.09, 0.09 }, fx = "embers" },
     runestack = { accent = { 0.56, 0.72, 1.00 }, head = { 0.05, 0.05, 0.10 }, fx = "motes" },
-    totems = { accent = { 0.95, 0.62, 0.30 }, head = { 0.10, 0.06, 0.03 } },
+    tables = { accent = { 1.00, 0.81, 0.39 }, head = { 0.09, 0.05, 0.03 } },
     broadside = { accent = { 0.36, 0.74, 0.95 }, head = { 0.02, 0.07, 0.12 }, fx = "bubbles" },
-    reversi = { accent = { 1.00, 0.86, 0.50 }, head = { 0.06, 0.05, 0.10 } },
-    draughts = { accent = { 0.92, 0.66, 0.36 }, head = { 0.10, 0.06, 0.03 } },
     gryphon = { accent = { 0.55, 0.82, 1.00 }, head = { 0.04, 0.08, 0.13 } },
     runner = { accent = { 0.56, 0.78, 1.00 }, head = { 0.05, 0.08, 0.14 }, fx = "motes" },
     hub = { accent = { 0.40, 0.70, 1.00 }, head = { 0.06, 0.07, 0.10 } },
@@ -1262,7 +1260,7 @@ end
 local function isFriend(n)
     if not (C_FriendList and C_FriendList.GetFriendInfo) then return false end
     local ok, info = pcall(C_FriendList.GetFriendInfo, n)
-    return ok and info ~= nil
+    return ok and not FDJ.Secret(info) and info ~= nil
 end
 local function playedChess(n)
     local t = FojjiCoreDB and FojjiCoreDB.chessRatings

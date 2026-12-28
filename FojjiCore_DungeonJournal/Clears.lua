@@ -27,8 +27,8 @@ local FDJ = Addon.DJ
 local Clears = {}
 FDJ.Clears = Clears
 
-local KIND = "clr"
-local RECORD = 4
+local RECORD = 5
+local KIND = "clr" .. RECORD
 local MIN_TIME, MAX_TIME = 60, 6 * 3600
 local PER_BOSS = 15
 local MAX_PARTY = 14
@@ -405,8 +405,6 @@ local function accept(k, who, rec)
 end
 
 local wanted = {}
--- who answered with nothing of the current version (an older FojjiCore): not asked again this session
-local outdated = {}
 local function hear(payload, sender)
     local me, from = myKey(), key(sender)
     if not me or not from or from == me or #payload > 8000 then return end
@@ -417,18 +415,15 @@ local function hear(payload, sender)
         accept(k, from, rec)
         FDJ:Emit("FDJ_CLEARS")
     elseif kind == "A" then
-        local seen = {}
-        for part in body:gmatch("[^/]+") do
+        local records = {}
+        for part in (body .. "/"):gmatch("(.-)/") do
             local k, rec = decode(part, sender)
-            if k then
-                accept(k, from, rec)
-                seen[k] = true
-            end
+            if not k or records[k] then return end
+            records[k] = rec
         end
-        if not next(seen) then outdated[from] = true return end
-        outdated[from] = nil
+        for k, rec in pairs(records) do accept(k, from, rec) end
         for k, list in pairs(store()) do
-            if not seen[k] then list[from] = nil end
+            if not records[k] then list[from] = nil end
         end
         FDJ:Emit("FDJ_CLEARS")
     elseif kind == "Q" then
@@ -442,7 +437,7 @@ local function hear(payload, sender)
         -- left off a full list says nothing about what they hold for us: our turn comes another time
         if mine and listed ~= mine and (listed or count < ASK_LIST) then answer(not listed) end
         -- their own bests have changed since they were last heard: ask, unless someone else does first
-        if theirs ~= "-" and theirs ~= (sum(from) or "0") and not wanted[from] and not outdated[from] then
+        if theirs ~= "-" and theirs ~= (sum(from) or "0") and not wanted[from] then
             wanted[from] = true
             C_Timer.After(3 + math.random() * 9, function()
                 if not wanted[from] then return end
@@ -541,22 +536,18 @@ local function finished(k, elapsed)
         local src = Clears.Route(k)
         local clock = FDJ.ClearBoard and FDJ.ClearBoard.Clock
         if rank and src and clock and IsInGuild and IsInGuild() then
-            FDJ.Print(("New best for %s: %s, #%d on the guild leaderboard."):format(src.name or "?", clock(t), rank))
+            FDJ.Print(Addon.Tr("New best for %s: %s, #%d on the guild leaderboard."):format(src.name or "?", clock(t), rank))
         end
     end
     fill(0)
 end
 
--- times from before 4.0.71 go: the timer could start over on coming back into a dungeon, so some
--- were far too short. Runs timed since then (v = 2) stay when their clock saw enough of the bosses;
--- runs from 4.0.73 (v = 3) were checked for a late start as they ran.
 local function dropPartial()
     for k, list in pairs(store()) do
         local gone = {}
         for who, held in pairs(list) do
             local _, _, n, v, full = numbers(held)
-            if not full or type(n) ~= "number"
-                or (Clears.Route(k) and not trustedRun(k, v, n)) then gone[#gone + 1] = who end
+            if not full or type(n) ~= "number" or not trustedRun(k, v, n) then gone[#gone + 1] = who end
         end
         for _, who in ipairs(gone) do list[who] = nil end
     end
@@ -694,9 +685,9 @@ local function started()
 end
 
 FDJ:On("PLAYER_LOGIN", function()
+    dropPartial()
     local SR = FojjiCore and FojjiCore.Speedrun
     if not (SR and SR.Subscribe and Clears.Ready()) then return end
-    dropPartial()
     SR:Subscribe(function(event, k, elapsed)
         if event == "FOJJI_CORE_SPEEDRUN_FINISH" then finished(k, elapsed)
         elseif event == "FOJJI_CORE_SPEEDRUN_START" then started() end

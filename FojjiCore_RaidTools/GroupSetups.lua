@@ -21,6 +21,7 @@ local function db()
     if d.buttonLeadOnly == nil then d.buttonLeadOnly = true end
     return d
 end
+GS.DB = db
 function GS:List() return db().list end
 function GS:Get(i) return db().list[i] end
 
@@ -137,7 +138,7 @@ function GS:Parse(text, defaultName)
             if g and t ~= "" then
                 local grp = cur.groups[g]
                 if #grp < 5 then grp[#grp + 1] = t
-                else warn[#warn + 1] = t .. " skipped (group " .. g .. " already has 5)" end
+                else warn[#warn + 1] = Addon.Tr("%s skipped (group %d already has 5)"):format(t, g) end
             end
         end
     end
@@ -211,8 +212,8 @@ function GS:ImportRoster(text, title)
     end
     title = trim(title)
     self:SetRoster(pairs_, title ~= "" and title or nil)
-    say(("Roster imported: %d players%s."):format(#pairs_, title ~= "" and (" (" .. title .. ")") or ""))
-    if #skipped > 0 then say(("|cffffaa00Skipped %d without a key: %s|r"):format(#skipped, table.concat(skipped, ", ", 1, math.min(5, #skipped)) .. (#skipped > 5 and ", ..." or ""))) end
+    say(Addon.Tr("Roster imported: %d players%s."):format(#pairs_, title ~= "" and (" (" .. title .. ")") or ""))
+    if #skipped > 0 then say(Addon.Tr("|cffffaa00Skipped %d without a key: %s|r"):format(#skipped, table.concat(skipped, ", ", 1, math.min(5, #skipped)) .. (#skipped > 5 and ", ..." or ""))) end
     return #pairs_
 end
 
@@ -232,7 +233,7 @@ local function confirmDelete(i)
     local setup = GS:Get(i)
     if not setup then return end
     local name = setup.name
-    K.AskBox("Delete setup", ('Delete the saved setup "%s"?'):format(name or ("Setup " .. i)), "Delete", function()
+    K.AskBox("Delete setup", Addon.Tr('Delete the saved setup "%s"?'):format(Addon.TrText(name or ("Setup " .. i))), "Delete", function()
         -- The dialog can stay open while the list changes.
         if GS:Get(i) == setup and setup.name == name then GS:Delete(i) end
     end)
@@ -288,7 +289,7 @@ function GS:CaptureRaid()
     end
     local list = db().list
     list[#list + 1] = s
-    say("Saved the current raid as \"" .. s.name .. "\".")
+    say(Addon.Tr("Saved the current raid as \"%s\"."):format(Addon.TrText(s.name)))
     changed()
     return #list
 end
@@ -352,6 +353,8 @@ local function canMove()
     return false
 end
 
+function GS.CanMove() return canMove() and true or false end
+
 local function inCombat()
     local list
     for i = 1, GetNumGroupMembers() do
@@ -373,7 +376,7 @@ local function step()
     passes = passes + 1
     if passes > 40 then return finish("|cffff4444Group sort stopped|r - the raid did not settle.") end
     local fighting = inCombat()
-    if fighting then return finish("|cffff4444Group sort stopped|r - in combat: " .. fighting) end
+    if fighting then return finish("|cffff4444" .. Addon.Tr("Group sort stopped") .. "|r - " .. Addon.Tr("in combat: %s"):format(fighting)) end
 
     local cur, id, size = {}, {}, {}
     for g = 1, 8 do size[g] = 0 end
@@ -427,7 +430,7 @@ function GS:Apply(setup)
     if not IsInRaid() then say("You need to be in a raid.") return end
     if not canMove() then say("You need to be raid leader or assistant to move players.") return end
     local fighting = inCombat()
-    if fighting then say("|cffff4444Can't sort in combat|r: " .. fighting) return end
+    if fighting then say("|cffff4444" .. Addon.Tr("Can't sort in combat") .. "|r: " .. fighting) return end
     local roster, missing = self:Roster(), {}
     need = {}
     local classSlots = {}
@@ -453,12 +456,12 @@ function GS:Apply(setup)
         if hit then need[spare[hit].name] = slot.g; table.remove(spare, hit)
         else missing[#missing + 1] = slot.class:sub(1, 1) .. slot.class:sub(2):lower() end
     end
-    if #missing > 0 then say("|cffffaa00Not in raid:|r " .. table.concat(missing, ", ")) end
-    if not next(need) then return finish("Nobody from \"" .. (setup.name or "?") .. "\" is in the raid.") end
+    if #missing > 0 then say("|cffffaa00" .. Addon.Tr("Not in raid:") .. "|r " .. table.concat(missing, ", ")) end
+    if not next(need) then return finish(Addon.Tr("Nobody from \"%s\" is in the raid."):format(Addon.TrText(setup.name or "?"))) end
     busy, passes = setup.name or "Current groups", 0
     setup.used = time()
     driver:RegisterEvent("GROUP_ROSTER_UPDATE")
-    say("Applying \"" .. (setup.name or "?") .. "\"...")
+    say(Addon.Tr("Applying \"%s\"..."):format(Addon.TrText(setup.name or "?")))
     changed()
     step()
 end
@@ -507,7 +510,7 @@ local function GroupGrid(parent)
                 local kind, value
                 if n then kind, value = GS:Token(n) end
                 if kind == "class" then
-                    fs:SetText("Any " .. value:sub(1, 1) .. value:sub(2):lower())
+                    fs:SetText(Addon.Tr("Any %s"):format(value:sub(1, 1) .. value:sub(2):lower()))
                     fs:SetTextColor(classColor(value))
                 elseif n then
                     local label = n
@@ -698,7 +701,7 @@ local function buildPopup()
         apply:SetEnabled(has and IsInRaid() and canMove() and not GS:IsBusy()); export:SetEnabled(has); del:SetEnabled(has); ren:SetEnabled(has); ren:SetAlpha(has and 1 or 0.45)
         apply:SetAlpha(apply:IsEnabled() and 1 or 0.45); export:SetAlpha(has and 1 or 0.45); del:SetAlpha(has and 1 or 0.45)
         cap:SetEnabled(IsInRaid()); cap:SetAlpha(IsInRaid() and 1 or 0.45)
-        if GS:IsBusy() then self.status:SetText("|cffffcc44applying " .. GS:IsBusy() .. "...|r")
+        if GS:IsBusy() then self.status:SetText("|cffffcc44" .. Addon.Tr("applying %s..."):format(Addon.TrText(GS:IsBusy())) .. "|r")
         elseif #list == 0 then self.status:SetText("no setups yet - Import... or Save current raid")
         elseif not IsInRaid() then self.status:SetText("not in a raid - preview only")
         elseif not canMove() then self.status:SetText("|cffff8866need lead or assist to apply|r")
@@ -730,224 +733,6 @@ function GS:TogglePopup()
     self.popup:SetShown(not self.popup:IsShown())
     if self.popup:IsShown() then self.popup:Raise() end
 end
-
-local raidBtn
-local function updateButton()
-    if not raidBtn then return end
-    local d = db()
-    local show = IsInRaid() and (not d.buttonLeadOnly or canMove())
-    raidBtn:SetShown(d.showButton and show and true or false)
-    if not raidBtn:IsShown() and GS.flyout then GS.flyout:Hide() end
-end
-function GS:SetShowButton(v) db().showButton = v and true or false; updateButton() end
-function GS:GetShowButton() return db().showButton end
-function GS:SetButtonLeadOnly(v) db().buttonLeadOnly = v and true or false; updateButton() end
-function GS:GetButtonLeadOnly() return db().buttonLeadOnly end
-
-local LOGO = "Interface\\AddOns\\FojjiCore\\textures\\UI\\"
-
-local function menuEntries()
-    local RL = Addon.RaidLead
-    local e = {}
-    e[#e + 1] = { text = "Group setups", onClick = function() GS:TogglePopup() end }
-    local CDA = Addon.CDAssign
-    if CDA and CDA.active and CDA.active.own then e[#e + 1] = { text = "Send assignments", tag = CDA.active.title, onClick = function() CDA:Send() end } end
-    if Addon.Assignments and Addon.Assignments.Open then e[#e + 1] = { text = "Position maps", onClick = function() Addon.Assignments:Open() end } end
-    local list = GS:List()
-    if #list > 0 then
-        local last, lastI
-        for i, s in ipairs(list) do if s.used and (not last or s.used > last.used) then last, lastI = s, i end end
-        if last then
-            e[#e + 1] = { text = "Apply " .. (last.name or "setup"), tag = "last", disabled = not canMove(), onClick = function() GS:Apply(GS:Get(lastI)) end }
-        end
-        e[#e + 1] = { text = "Apply groups", tag = #list .. "  >", page = function()
-            local p = { { text = "< Back", back = true } }
-            local order = {}
-            for i in ipairs(list) do order[#order + 1] = i end
-            table.sort(order, function(a, b) return (list[a].used or 0) > (list[b].used or 0) or ((list[a].used or 0) == (list[b].used or 0) and a > b) end)
-            for n, i in ipairs(order) do
-                if n > 12 then
-                    p[#p + 1] = { text = "All " .. #list .. " setups...", onClick = function() GS:TogglePopup() end }
-                    break
-                end
-                local s = list[i]
-                p[#p + 1] = { text = s.name or ("Setup " .. i), tag = tostring(GS:Count(s)), disabled = not canMove(), onClick = function() GS:Apply(GS:Get(i)) end }
-            end
-            return p
-        end }
-    end
-    local ready = (C_PartyInfo and C_PartyInfo.DoReadyCheck) or DoReadyCheck
-    if ready then e[#e + 1] = { text = "Ready check", disabled = not canMove(), onClick = function() ready() end } end
-    if RL then
-        e[#e + 1] = { text = "Check versions", onClick = function() RL:CheckVersions(); if FojjiCore.ToggleOptions then FojjiCore:ToggleOptions("raidlead") end; if Addon.RaidLeadPage then Addon.RaidLeadPage.SelectView("versions") end end }
-        e[#e + 1] = { text = "Set raid roles", disabled = not (UnitIsGroupLeader and UnitIsGroupLeader("player")), onClick = function() RL:ApplyRoles(true) end }
-        e[#e + 1] = { text = "Invite roster", onClick = function() RL:InviteRoster() end }
-    end
-    return e
-end
-
-GS.DIRECTIONS = { { "auto", "Auto" }, { "down", "Down" }, { "up", "Up" }, { "left", "Left" }, { "right", "Right" } }
-function GS:GetDirection() return db().buttonDir or "auto" end
-function GS:SetDirection(v) db().buttonDir = v; if self.flyout then self.flyout:Hide() end end
-function GS:ResetButton()
-    db().buttonPos = nil
-    if raidBtn then raidBtn:ClearAllPoints(); raidBtn:SetPoint("TOP", UIParent, "TOP", 0, -14) end
-end
-
-local flyout
-local function closeFlyout() if flyout then flyout:Hide() end end
-
-local function placeFlyout(f, b)
-    local dir = GS:GetDirection()
-    local cx, cy = b:GetCenter()
-    local sw, sh = UIParent:GetWidth(), UIParent:GetHeight()
-    local scale = b:GetEffectiveScale() / UIParent:GetEffectiveScale()
-    cx, cy = (cx or 0) * scale, (cy or 0) * scale
-    local onRight, onTop = cx > sw / 2, cy > sh / 2
-    if dir == "auto" then
-        local edgeX = math.min(cx, sw - cx) / sw
-        local edgeY = math.min(cy, sh - cy) / sh
-        if edgeX < 0.12 and edgeY > 0.12 then dir = onRight and "left" or "right"
-        else dir = onTop and "down" or "up" end
-    end
-    f:ClearAllPoints()
-    if dir == "down" then
-        if onRight then f:SetPoint("TOPRIGHT", b, "BOTTOMRIGHT", 0, -4) else f:SetPoint("TOPLEFT", b, "BOTTOMLEFT", 0, -4) end
-    elseif dir == "up" then
-        if onRight then f:SetPoint("BOTTOMRIGHT", b, "TOPRIGHT", 0, 4) else f:SetPoint("BOTTOMLEFT", b, "TOPLEFT", 0, 4) end
-    elseif dir == "left" then
-        if onTop then f:SetPoint("TOPRIGHT", b, "TOPLEFT", -4, 0) else f:SetPoint("BOTTOMRIGHT", b, "BOTTOMLEFT", -4, 0) end
-    else
-        if onTop then f:SetPoint("TOPLEFT", b, "TOPRIGHT", 4, 0) else f:SetPoint("BOTTOMLEFT", b, "BOTTOMRIGHT", 4, 0) end
-    end
-end
-
-local function buildFlyout()
-    local f = CreateFrame("Frame", "FojjiCoreRaidFlyout", UIParent)
-    f:SetFrameStrata("FULLSCREEN_DIALOG")
-    f:SetClampedToScreen(true)
-    f:EnableMouse(true)
-    f:SetWidth(196)
-    f:SetFrameLevel(50)
-    K.Surface(f, "frame", 0.97, "border", 1)
-    if Addon.EscapeCloses then Addon.EscapeCloses("FojjiCoreRaidFlyout") end
-    local catcher = CreateFrame("Button", nil, UIParent)
-    catcher:SetAllPoints(UIParent)
-    catcher:SetFrameStrata("FULLSCREEN_DIALOG")
-    catcher:SetFrameLevel(1)
-    catcher:RegisterForClicks("AnyDown")
-    catcher:SetScript("OnClick", closeFlyout)
-    catcher:Hide()
-    f.rows = {}
-    function f:Fill(entries)
-        local y = 6
-        for i, e in ipairs(entries) do
-            local r = self.rows[i]
-            if not r then
-                r = CreateFrame("Button", nil, self)
-                r:SetPoint("LEFT", 4, 0); r:SetPoint("RIGHT", -4, 0)
-                r.bg = r:CreateTexture(nil, "BACKGROUND"); r.bg:SetAllPoints(); r.bg:SetTexture(K.WHITE); r.bg:SetVertexColor(1, 1, 1, 0)
-                r.t = K.T(r, 12, "text"); r.t:SetPoint("LEFT", 8, 0); r.t:SetPoint("RIGHT", -34, 0)
-                r.tag = K.T(r, 11, "dim", "RIGHT"); r.tag:SetPoint("RIGHT", -8, 0)
-                r:SetScript("OnEnter", function(self) if self.e and not self.e.header and not self.e.disabled then local cr, cg, cb = K.C("accent"); self.bg:SetVertexColor(cr, cg, cb, 0.25) end end)
-                r:SetScript("OnLeave", function(self) self.bg:SetVertexColor(1, 1, 1, 0) end)
-                r:SetScript("OnClick", function(self)
-                    local e = self.e
-                    if not e or e.header or e.disabled then return end
-                    if e.back then flyout:Fill(menuEntries()); return end
-                    if e.page then flyout:Fill(e.page()); return end
-                    closeFlyout()
-                    if e.onClick then e.onClick() end
-                end)
-                self.rows[i] = r
-            end
-            r.e = e
-            local h = e.header and 20 or 24
-            r:SetHeight(h)
-            r:SetPoint("TOP", 0, -y)
-            y = y + h
-            r.t:SetText(e.header and e.text:upper() or e.text)
-            r.t:SetTextColor(K.C(e.header and "accent" or (e.disabled and "dim" or "text")))
-            r.tag:SetText(e.tag or "")
-            r.bg:SetVertexColor(1, 1, 1, 0)
-            r:Show()
-        end
-        for i = #entries + 1, #self.rows do self.rows[i]:Hide() end
-        self:SetHeight(y + 6)
-    end
-    f:SetScript("OnShow", function() catcher:Show() end)
-    f:SetScript("OnHide", function() catcher:Hide(); if raidBtn then raidBtn:Paint() end end)
-    f:Hide()
-    return f
-end
-
-local function toggleFlyout(b)
-    if not flyout then flyout = buildFlyout(); GS.flyout = flyout end
-    if flyout:IsShown() then flyout:Hide() return end
-    flyout:Fill(menuEntries())
-    placeFlyout(flyout, b)
-    flyout:Show(); flyout:Raise()
-    b:Paint()
-end
-
-local function buildButton()
-    kit()
-    local b = CreateFrame("Button", "FojjiCoreRaidButton", UIParent)
-    b:SetSize(34, 34)
-    b:SetFrameStrata("MEDIUM")
-    Addon.FreeWindow(b)
-    b:SetMovable(true); b:EnableMouse(true); b:RegisterForDrag("LeftButton")
-    b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-    K.Surface(b, "frame", 0.94, "border", 1)
-    b.sheen = b:CreateTexture(nil, "BACKGROUND", nil, 1)
-    b.sheen:SetPoint("TOPLEFT", 1, -1); b.sheen:SetPoint("TOPRIGHT", -1, -1); b.sheen:SetHeight(16)
-    b.sheen:SetTexture(K.WHITE)
-    if b.sheen.SetGradient and CreateColor then b.sheen:SetGradient("VERTICAL", CreateColor(1, 1, 1, 0), CreateColor(1, 1, 1, 0.06)) else b.sheen:SetVertexColor(1, 1, 1, 0.03) end
-    b.logo = b:CreateTexture(nil, "ARTWORK", nil, 1)
-    b.logo:SetSize(24, 24); b.logo:SetPoint("CENTER")
-    b.logo:SetTexture(LOGO .. "logo-small-base")
-    b.arc = b:CreateTexture(nil, "ARTWORK", nil, 2)
-    b.arc:SetAllPoints(b.logo)
-    b.arc:SetTexture(LOGO .. "logo-small-arc")
-    b.grip = b:CreateTexture(nil, "OVERLAY")
-    b.grip:SetSize(6, 6); b.grip:SetPoint("BOTTOMRIGHT", -3, 3); b.grip:SetTexture(K.WHITE)
-    function b:Paint()
-        local open = flyout and flyout:IsShown()
-        local r, g, bl = K.C("accent")
-        self.arc:SetVertexColor(r, g, bl)
-        self.bd:Set((self.hover or open) and "accent" or "border", (self.hover or open) and 0.9 or 1)
-        self.bg:SetVertexColor(K.C(open and "buttonHover" or "frame"))
-        self.grip:SetVertexColor(r, g, bl, self.hover and 0.6 or 0)
-    end
-    K.paint(function() b:Paint() end)
-    b:SetScript("OnEnter", function(self) self.hover = true; self:Paint() end)
-    b:SetScript("OnLeave", function(self) self.hover = false; self:Paint() end)
-    b:SetScript("OnDragStart", function(self) closeFlyout(); self.dragging = true; self:StartMoving() end)
-    b:SetScript("OnDragStop", function(self)
-        self:StopMovingOrSizing(); self.dragging = false
-        local p, _, rp, x, y = self:GetPoint(); db().buttonPos = { p, rp, x, y }
-    end)
-    b:SetScript("OnClick", function(self, button)
-        if button == "RightButton" then closeFlyout(); if FojjiCore.ToggleOptions then FojjiCore:ToggleOptions() end return end
-        toggleFlyout(self)
-    end)
-    K.Tip(b, "FojjiCore", "Click: raid tools\nRight-click: open FojjiCore\nDrag: move")
-    local pos = db().buttonPos
-    if pos then b:SetPoint(pos[1], UIParent, pos[2], pos[3], pos[4]) else b:SetPoint("TOP", UIParent, "TOP", 0, -14) end
-    return b
-end
-
-local ev = CreateFrame("Frame")
-ev:RegisterEvent("PLAYER_LOGIN")
-ev:RegisterEvent("GROUP_ROSTER_UPDATE")
-ev:RegisterEvent("PARTY_LEADER_CHANGED")
-ev:SetScript("OnEvent", function(_, event)
-    if event == "PLAYER_LOGIN" then
-        db()
-        if not raidBtn then raidBtn = buildButton() end
-    end
-    updateButton()
-end)
 
 function GS.Slash(rest)
     rest = trim(rest or ""):lower()
@@ -1120,7 +905,7 @@ function GS:SaveDraft()
     if not at then for i, old in ipairs(list) do if old.name == s.name then at = i break end end end
     if at then list[at] = s else list[#list + 1] = s; at = #list end
     d.src, d.name = at, s.name
-    say(("Saved \"%s\"."):format(s.name))
+    say(Addon.Tr("Saved \"%s\"."):format(s.name))
     changed()
 end
 
@@ -1257,7 +1042,7 @@ local function buildBuilderView(view)
     local function label(n)
         if not n or n == "" then return "" end
         local cls = classOf(n)
-        if cls then return classHex(cls) .. "Any " .. className(cls) .. "|r" end
+        if cls then return classHex(cls) .. Addon.Tr("Any %s"):format(className(cls)) .. "|r" end
         local u = GS:Resolve(roster or {}, n)
         local c = u and u.class or knownClass(n, GS.draft)
         if c then GS.draft.classes[classKey(n)] = c end
@@ -1372,7 +1157,7 @@ local function buildBuilderView(view)
             if not target then for _, sl in ipairs(slots) do if GS.draft.groups[sl.g][sl.s] == "" then target = sl break end end end
             if target then place(target, className(c)) end
         end)
-        K.Tip(ch, "Any " .. className(c), "Takes any " .. className(c):lower() .. " not placed by name.")
+        K.Tip(ch, Addon.Tr("Any %s"):format(className(c)), Addon.Tr("Takes any %s not placed by name."):format(className(c):lower()))
     end
     local listSc = CreateFrame("ScrollFrame", nil, poolArea)
     local function placeChips(w)
@@ -1582,8 +1367,8 @@ local function buildRosterView(view, UI)
         local order = r.order or {}
         local n = #order
         if n > 0 then
-            info:SetText(("|cffffffff%s|r  |cff8a8f98%d players%s|r"):format(r.title or "Roster", n,
-                r.t and ("  -  imported " .. date("%d/%m %H:%M", r.t)) or ""))
+            info:SetText(Addon.Tr("|cffffffff%s|r  |cff8a8f98%d players%s|r"):format(r.title or "Roster", n,
+                r.t and ("  -  " .. Addon.Tr("imported %s"):format(date("%d/%m %H:%M", r.t))) or ""))
         else
             info:SetText("|cff8a8f98No roster yet.|r")
         end

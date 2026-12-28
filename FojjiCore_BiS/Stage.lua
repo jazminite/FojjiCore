@@ -73,7 +73,7 @@ function Plan.BuildStage(parent, api)
             b.hl:SetAllPoints(b.icon)
             b.text:ClearAllPoints()
             b.text:SetPoint("TOP", b.icon, "BOTTOM", 0, -3)
-            b.text:SetWidth(70)
+            b.text:SetWidth(78)
             b.text:SetJustifyH("CENTER")
             b.text:SetFontObject(GameFontNormalSmall)
         end
@@ -130,29 +130,30 @@ function Plan.BuildStage(parent, api)
 
     -- The model footer doubles as a shortcut to each set of slots.
     local summary = CreateFrame("Frame", nil, stage)
-    summary:SetPoint("BOTTOMLEFT", 4, 4)
-    summary:SetPoint("BOTTOMRIGHT", -4, 4)
-    summary:SetHeight(38)
+    summary:SetPoint("BOTTOMLEFT", 4, 6)
+    summary:SetPoint("BOTTOMRIGHT", -4, 6)
+    summary:SetHeight(30)
     local cells = {}
-    local function category(key, label, tone, short)
+    local function category(key, label, tone, glyph)
         local b = CreateFrame("Button", nil, summary)
         cells[#cells + 1] = b
-        b.key, b.tone, b.label, b.shortLabel = key, tone, label, short or label
-        b.bg = Kit.Fill(b, C.panel, 0.9)
-        b.rule = b:CreateTexture(nil, "ARTWORK")
-        b.rule:SetPoint("BOTTOMLEFT")
-        b.rule:SetPoint("BOTTOMRIGHT")
-        Addon.UIKit.PixelLine(b.rule)
-        b.total = Kit.Text(b, "normal", C.white, "CENTER")
-        b.total:SetPoint("TOP", 0, -3)
-        b.caption = Kit.Text(b, "tiny", C.muted, "CENTER")
-        b.caption:SetPoint("BOTTOM", 0, 5)
+        b.key, b.tone, b.label = key, tone, label
+        b.divider = b:CreateTexture(nil, "ARTWORK")
+        b.divider:SetPoint("LEFT")
+        b.divider:SetHeight(12)
+        Addon.UIKit.PixelLine(b.divider, true)
+        Kit.Paint(b.divider, C.border, 0.65)
+        b.glyph = Kit.Glyph(b, glyph, 14, C[tone])
+        b.glyph:SetPoint("LEFT", 11, 0)
+        b.total = Kit.Text(b, "small", C.white)
+        b.caption = Kit.Text(b, "tiny", C.muted)
+        b.caption:SetPoint("LEFT", b.total, "RIGHT", 5, 0)
         b.caption:SetText(label)
         b:SetScript("OnEnter", function(self)
             self.hot = true
-            Kit.Paint(self.bg, C[self.tone], 0.15)
-            if self.key == "owned" then Kit.Tip(self, "Bags and bank")
-            elseif self.short then Kit.Tip(self, self.label) end
+            self.caption:SetTone(C.white)
+            self.total:SetTone(C.white)
+            if not self.caption:IsShown() then Kit.Tip(self, self.label) end
             for _, tile in ipairs(summary.tiles) do
                 tile:SetAlpha(tile.bucket == self.key and 1 or 0.42)
             end
@@ -160,8 +161,9 @@ function Plan.BuildStage(parent, api)
         local function leave(self)
             if not self.hot then return end
             self.hot = nil
-            Kit.Paint(self.bg, C.panel, 0.9)
-            if self.short or self.key == "owned" then Kit.HideTip() end
+            self.caption:SetTone(C.muted)
+            self.total:SetTone(C[self.tone])
+            if GameTooltip:IsOwned(self) then Kit.HideTip(self) end
             for _, tile in ipairs(summary.tiles or {}) do tile:SetAlpha(1) end
         end
         b:SetScript("OnLeave", leave)
@@ -169,9 +171,20 @@ function Plan.BuildStage(parent, api)
         b:SetScript("OnDisable", leave)
         b:Hide()
         b:SetScript("OnClick", function(self)
-            local items = {}
+            local items, at = {}, {}
+            for _, tile in ipairs(summary.tiles) do at[tile.group.key .. tile.index] = tile end
+            for _, place in ipairs(self.places and Plan.Places(summary.todo) or {}) do
+                local gain = Plan.PointsText(place.gain, not api.mine())
+                items[#items + 1] = { text = place.label .. (gain ~= "" and "  " .. gain or ""), title = true }
+                for _, e in ipairs(place) do
+                    local slot = at[e.group.key .. e.index]
+                    local name, qc = Plan.TodoName(e)
+                    items[#items + 1] = { text = qc and qc.hex and qc.hex .. name .. "|r" or name,
+                        tag = Plan.SlotNameOne(e.group, e.index), onClick = function() slot:Click() end }
+                end
+            end
             for _, tile in ipairs(summary.tiles) do
-                if tile.bucket == self.key then
+                if tile.bucket == self.key and not self.places then
                     local slot = tile
                     local name = Plan.SlotNameOne(slot.group, slot.index)
                     items[#items + 1] = { text = slot.itemID and slot.name:GetText() or name,
@@ -181,14 +194,16 @@ function Plan.BuildStage(parent, api)
             if #items > 0 then Kit.Menu(self, items, 360) end
         end)
     end
-    category("equipped", L.BIS_STATUS_WORN, "good", "Worn")
-    category("owned", "Stored", "amber")
-    category("missing", L.BIS_STATUS_MISSING, "accent", "To get")
-    category("planned", "Planned", "accent")
-    category("none", L.PLAN_GROUP_OPEN, "muted", "Open")
+    category("equipped", L.PLAN_EQUIPPED, "good", "fc:icon-check")
+    category("owned", "Bags and bank", "amber", "fc:qol-bag")
+    category("missing", "Missing", "accent", "fc:icon-target")
+    cells[#cells].places = true
+    category("planned", "Planned", "accent", "fc:plan-mark")
+    cells[#cells].places = true
+    category("none", L.PLAN_GROUP_OPEN, "muted", "fc:icon-plus")
 
-    function stage.Progress(tiles, width, twoHand)
-        summary.tiles = tiles
+    function stage.Progress(tiles, width, twoHand, todo)
+        summary.tiles, summary.todo = tiles, todo
         local own = api.mine()
         local counts = summary.counts or {}
         summary.counts = counts
@@ -200,27 +215,35 @@ function Plan.BuildStage(parent, api)
             t.bucket = key
             if key then counts[key] = counts[key] + 1 end
         end
-        local n, k = own and 4 or 2, 0
-        local space = math.max(n, width - 8 - 3 * (n - 1))
+        local room, labels, numbers, n = width - 8, 0, 0, 0
         for _, cell in ipairs(cells) do
-            local key = cell.key
-            local visible = key == "none" or (own and key ~= "planned") or (not own and key == "planned")
-            cell:SetShown(visible)
-            if visible then
-                local x, count = math.floor(space * k / n), counts[key]
-                local w = math.floor(space * (k + 1) / n) - x
-                cell:ClearAllPoints()
-                cell:SetPoint("TOPLEFT", x + k * 3, 0)
-                cell:SetSize(w, 38)
-                cell:SetEnabled(count > 0)
+            local count = counts[cell.key]
+            cell:SetShown(count > 0)
+            if count > 0 then
                 cell.total:SetText(count)
-                cell.total:SetTone(count > 0 and C[cell.tone] or C.dim)
-                cell.caption:SetText(cell.label)
-                cell.short = cell.caption:GetUnboundedStringWidth() > w - 4
-                if cell.short then cell.caption:SetText(cell.shortLabel) end
-                cell.caption:SetTone(count > 0 and C.text or C.dim)
-                Kit.Paint(cell.rule, C[cell.tone], count > 0 and 0.9 or 0.15)
-                k = k + 1
+                cell.numberW = math.ceil(Addon.UIKit.FullWidth(cell.total))
+                cell.labelW = math.ceil(Addon.UIKit.FullWidth(cell.caption)) + 5
+                numbers, labels, n = numbers + cell.numberW, labels + cell.labelW, n + 1
+            end
+        end
+        local named = numbers + labels + n * 22 <= room
+        local icons = not named or numbers + labels + n * 40 <= room
+        local used = numbers + (named and labels or 0) + n * (icons and 40 or 22)
+        local x = math.floor((room - used) / 2)
+        local first = true
+        for _, cell in ipairs(cells) do
+            if counts[cell.key] > 0 then
+                local w = cell.numberW + (named and cell.labelW or 0) + (icons and 40 or 22)
+                cell:ClearAllPoints()
+                cell:SetPoint("TOPLEFT", x, 0)
+                cell:SetSize(w, 30)
+                cell.divider:SetShown(not first)
+                cell.glyph:SetShown(icons)
+                cell.glyph:SetVertexColor(RGB(C[cell.tone]))
+                cell.total:SetPoint("LEFT", icons and 29 or 11, 0)
+                cell.total:SetTone(cell.hot and C.white or C[cell.tone])
+                cell.caption:SetShown(named)
+                x, first = x + w, false
             end
         end
     end
@@ -332,7 +355,7 @@ function Plan.BuildStage(parent, api)
         local cur = Plan.SpecOf(api.view())
         local w = stage:GetWidth() or 0
         local each = math.floor((w - 8 - (#list - 1) * 4) / math.max(1, #list))
-        local x0 = math.floor((w - (#list * 64 + (#list - 1) * 10)) / 2)
+        local x0 = math.floor((w - (#list * 64 + (#list - 1) * 16)) / 2)
         for i, sp in ipairs(list) do
             local b = specPill(i)
             b.key = sp.key
@@ -342,7 +365,7 @@ function Plan.BuildStage(parent, api)
             local on = sp.key == cur
             b:SetEnabled(api.mine() or Plan.IsBrowse(api.view()))
             if b.native then
-                b:SetPoint("TOPLEFT", x0 + (i - 1) * 74, -2)
+                b:SetPoint("TOPLEFT", x0 + (i - 1) * 80, -2)
                 b.bg:SetColorTexture(0, 0, 0, 0)
                 b.under:SetColorTexture(0, 0, 0, 0)
                 b.glow:SetShown(on)
@@ -408,7 +431,7 @@ function Plan.BoardStats(left, right, api)
     colNow:SetText(L.PLAN_STATS_NOW)
     local colPlan = Kit.Text(L1, "tiny", C.dim, "RIGHT")
     colPlan:SetPoint("TOPRIGHT", -58, -12)
-    colPlan:SetText(L.PLAN_STATS_PLAN)
+    colPlan:SetText(L.PLAN_TAB_BOARD)
     local rows = {}
     local ROW_H = 18
     local TOP = 50
@@ -431,8 +454,25 @@ function Plan.BoardStats(left, right, api)
         r.plan:SetPoint("RIGHT", -46, 0)
         r.diff = Kit.Text(r, "tiny", C.good, "RIGHT")
         r.diff:SetPoint("RIGHT", -4, 0)
+        r:SetScript("OnEnter", function(self) if self.tip then self.tip(self) end end)
+        r:SetScript("OnLeave", Kit.HideTip)
         rows[i] = r
         return r
+    end
+    local function hitTip(self)
+        local e = self.hit
+        Kit.Tip(self, L.PLAN_HITCAP, { { L.PLAN_STATS_NOW, ("%.1f%%"):format(e.now) },
+            { L.PLAN_TAB_BOARD, ("%.1f%%"):format(e.plan), e.plan >= e.cap and C.good or nil }, { L.PLAN_HITCAP, ("%d%%"):format(e.cap) } }, "ANCHOR_RIGHT")
+    end
+    local function setTip(self)
+        local e = self.set
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(Addon.TrText(("%s  (%d/%d)"):format(e.name, e.plan, e.total)), 1, 1, 1)
+        for _, b in ipairs(e.bonuses) do
+            local tone = C[Plan.BonusState(e, b)]
+            GameTooltip:AddLine(Addon.TrText((b.need and "(" .. b.need .. ") " or "") .. b.text), tone[1], tone[2], tone[3], true)
+        end
+        GameTooltip:Show()
     end
 
     local R1 = boxFrame(right)
@@ -470,13 +510,14 @@ function Plan.BoardStats(left, right, api)
         r.name = Kit.Text(r, "small", C.white)
         r.name:SetPoint("TOPLEFT", r.icon, "TOPRIGHT", 8, 1)
         r.name:SetPoint("RIGHT", -52, 0)
-        r.slot = Kit.Text(r, "tiny", C.dim)
+        r.slot = Kit.Text(r, "tiny", C.muted)
         r.slot:SetPoint("BOTTOMLEFT", r.icon, "BOTTOMRIGHT", 8, -1)
         r.gain = Kit.Text(r, "small", C.good, "RIGHT")
         r.gain:SetPoint("RIGHT", -8, 0)
-        r:SetScript("OnClick", function(self) if self.group and api.focus then api.focus(self.group, self.index) end end)
+        r:SetScript("OnClick", function(self) if self.group and api.focus then api.focus(self.group, self.index, self.enchant and "ench") end end)
         r:SetScript("OnEnter", function(self)
             if not self.itemID then return end
+            if self.enchant then Plan.Enchants.Tip(self, self.enchant, "ANCHOR_LEFT") return end
             GameTooltip:SetOwner(self, "ANCHOR_LEFT")
             FDJ.ItemTip(self.itemID)
             GameTooltip:Show()
@@ -503,34 +544,29 @@ function Plan.BoardStats(left, right, api)
         R1:SetPoint("TOPRIGHT", belowR, "BOTTOMRIGHT", 0, -gap)
         R1:SetHeight(math.max(1, panelH))
     end
-    function out.Update()
-        local hL, hR = panelH, panelH
-        L1:SetShown(hL >= 60)
-        R1:SetShown(hR >= 60)
+    function out.Update(weights, todo)
+        L1:SetShown(panelH >= 60)
+        R1:SetShown(panelH >= 60 and api.mine())
         if not L1:IsShown() and not R1:IsShown() then return end
-        local weights = Measure.StatValues(Plan.ClassOf(api.view()), Plan.SpecOf(api.view()))
+        weights = weights or Measure.StatValues(Plan.ClassOf(api.view()), Plan.SpecOf(api.view()))
         local mine = api.mine()
-        local worn = mine and Measure.Worn() or {}
-        local planSet, planEnch = Measure.PlannedSet(api.view(), mine)
-        local wornEnch = mine and Measure.WornEnchants() or {}
-        local Ench = Plan.Enchants
-        -- what the enchants of a set are worth, in the same points as the items
-        local function enchantPoints(set, enchants, cls)
-            local total = 0
-            for slot, row in pairs(enchants or {}) do
-                if set[slot] then total = total + Ench.Value(row, weights, set[slot], slot, cls) end
-            end
-            return total
-        end
         if L1:IsShown() then
+            local worn = mine and Measure.Worn() or {}
+            local planSet, planEnch = Measure.PlannedSet(api.view(), mine)
+            local wornEnch = mine and Measure.WornEnchants() or {}
+            local Ench = Plan.Enchants
+            local function enchantPoints(set, enchants, cls)
+                local total = 0
+                for slot, row in pairs(enchants or {}) do
+                    if set[slot] then total = total + Ench.Value(row, weights, set[slot], slot, cls) end
+                end
+                return total
+            end
             local cls = Plan.ClassOf(api.view())
-            local a = Measure.Sum(worn, cls, wornEnch)
-            local b = Measure.Sum(planSet, cls, planEnch)
-            -- the same gear score the player tooltip shows (item level and quality per slot)
+            local a = Measure.Sum(worn, cls, wornEnch, worn)
+            local b = Measure.Sum(planSet, cls, planEnch, worn)
             local gsA, _, missA = Measure.TooltipScore(worn, cls)
             local gsB, _, missB = Measure.TooltipScore(planSet, cls)
-            -- items still loading: no number yet, rather than a wrong one (it's counted again shortly)
-            -- an item the server never sends stops the wait after a few tries
             local loading = (missA or 0) > 0 or (missB or 0) > 0
             if loading then out.tries = (out.tries or 0) + 1 else out.tries = 0 end
             if loading and out.tries > 8 then loading = false end
@@ -538,104 +574,92 @@ function Plan.BoardStats(left, right, api)
                 out.retry = true
                 C_Timer.After(1, function() out.retry = nil if left:IsVisible() then out.Update() end end)
             end
-            nowNum:SetText(mine and (loading and "..." or gsA) or "-")
+            nowNum:SetText(not mine and "" or loading and "..." or gsA)
+            arrow:SetShown(mine)
             planNum:SetText(loading and "..." or gsB)
+            planNum:ClearAllPoints()
+            if mine then planNum:SetPoint("LEFT", arrow, "RIGHT", 8, 0) else planNum:SetPoint("TOPLEFT", 12, -24) end
             if mine and not loading and gsA > 0 and gsB ~= gsA then
                 gainTag:SetText(("%+d"):format(math.floor(gsB - gsA + 0.5)))
                 gainTag:SetTextColor(RGB(gsB > gsA and C.good or C.bad))
             else
                 gainTag:SetText("")
             end
-            -- a fixed list for the spec: its main stat and stamina first, then what matters for it
             local list = {}
-            local owner = api.view() and Plan.Owner(api.view())
-            local cls = owner and owner.class or select(2, UnitClass("player"))
-            if Ench then
-                list[1] = { st = { id = "ENCH", label = L.ENCH_ROW }, a = enchantPoints(worn, wornEnch, cls),
-                    b = enchantPoints(planSet, planEnch, cls), w = 1, accent = true }
+            local enchA, enchB = enchantPoints(worn, wornEnch, cls), enchantPoints(planSet, planEnch, cls)
+            if enchA > 0 or enchB > 0 then
+                list[1] = { st = { id = "ENCH", label = L.ENCH_ROW }, a = enchA, b = enchB, accent = true }
             end
             for _, id in ipairs(Measure.ShowStats(cls, Plan.SpecOf(api.view()), weights)) do
                 local st = Measure.BY_ID[id]
-                if st then
-                    list[#list + 1] = { st = st, a = a[id] or 0, b = b[id] or 0, w = weights[id] or 0 }
+                local e = st and { st = st, a = a[id] or 0, b = b[id] or 0 }
+                if e and id == "HIT" and mine and (weights.HIT or Measure.RawStatValues(cls, Plan.SpecOf(api.view())).HIT) then
+                    local now, with, cap = Plan.HitTotals(weights, a, b)
+                    e.a, e.b, e.hit = now, with, { now = now, plan = with, cap = cap }
                 end
+                if e and (e.hit or e.a ~= 0 or e.b ~= 0) then list[#list + 1] = e end
             end
-            local room = math.max(0, math.floor((hL - TOP - 8) / ROW_H))
-            local shown = 0
+            local sets = Plan.SetPieces(worn, planSet)
+            local room = math.max(0, math.floor((panelH - TOP - 8) / ROW_H))
+            local keep = math.min(#sets, 2, math.max(0, room - 4))
+            while #list > math.max(0, room - keep) do table.remove(list, list[#list].hit and #list > 1 and #list - 1 or #list) end
+            for i = 1, keep do list[#list + 1] = { set = sets[i] } end
+            local shown = #list
             for i, e in ipairs(list) do
-                if i > room then break end
-                shown = i
                 local r = row(i)
                 r:ClearAllPoints()
                 r:SetPoint("TOPLEFT", 8, -(TOP + (i - 1) * ROW_H))
                 r:SetPoint("RIGHT", -8, 0)
                 r.bg:SetColorTexture(RGB(C.field, i % 2 == 1 and 0.5 or 0.2))
-                local pct = e.st.pct or e.st.id == "DPS"
-                local function fmt(v) return pct and ("%.1f"):format(v) or tostring(math.floor(v + 0.5)) end
-                r.name:SetText(e.st.label)
-                r.name:SetTextColor(RGB(e.accent and C.accent or C.text))
-                r.now:SetText(mine and fmt(e.a) or "-")
-                r.plan:SetText(fmt(e.b))
-                local d = e.b - e.a
-                if mine and math.abs(d) >= 0.05 then
-                    r.diff:SetText((d > 0 and "+" or "") .. fmt(d))
-                    r.diff:SetTextColor(RGB(d > 0 and C.good or C.bad))
-                else
+                r.hit, r.set, r.tip = e.hit, e.set, e.hit and hitTip or e.set and setTip or nil
+                r:EnableMouse(r.tip ~= nil)
+                r.name:ClearAllPoints()
+                r.name:SetPoint("LEFT", 6, 0)
+                if e.set then
+                    r.name:SetText(e.set.name)
+                    r.name:SetTextColor(RGB(C.text))
+                    r.now:SetText(mine and e.set.now or "")
+                    r.plan:SetText(("%d/%d"):format(e.set.plan, e.set.total))
+                    r.plan:SetTone(C.white)
                     r.diff:SetText("")
+                    local width = r.name:GetUnboundedStringWidth()
+                    local full = (left:GetWidth() or 0) - 16
+                    if width > full - 126 then r.now:SetText("") end
+                    r.name:SetPoint("RIGHT", r, "RIGHT", width > full - 126 and -84 or -120, 0)
+                else
+                    r.name:SetPoint("RIGHT", r, "RIGHT", -136, 0)
+                    local pct = e.st.pct or e.st.id == "DPS"
+                    local function fmt(v) return pct and v % 1 ~= 0 and ("%.1f"):format(v) or tostring(math.floor(v + 0.5)) end
+                    r.name:SetText(e.hit and Addon.Tr(e.st.label) .. FDJ.Paint("dim", "  /  " .. e.hit.cap .. "%") or e.st.label)
+                    r.name:SetTextColor(RGB(e.accent and C.accent or C.text))
+                    r.now:SetText(mine and fmt(e.a) or "")
+                    r.plan:SetText(fmt(e.b))
+                    r.plan:SetTone(e.hit and e.hit.plan >= e.hit.cap and C.good or C.white)
+                    local d = e.b - e.a
+                    if mine and math.abs(d) >= 0.05 then
+                        r.diff:SetText((d > 0 and "+" or "") .. fmt(d))
+                        r.diff:SetTextColor(RGB(d > 0 and C.good or C.bad))
+                    else
+                        r.diff:SetText("")
+                    end
                 end
                 r:Show()
             end
             for i = shown + 1, #rows do rows[i]:Hide() end
-            colNow:SetShown(shown > 0)
+            colNow:SetShown(shown > 0 and mine)
             colPlan:SetShown(shown > 0)
         end
         if R1:IsShown() then
-            local have, total = 0, 0
-            for _, g in ipairs(Plan.GROUPS) do
-                if not g.optional then
-                    local picks = Plan.ItemsIn(g, api.view())
-                    for i = 1, #g.slots do
-                        total = total + 1
-                        local id = picks[i]
-                        local st = id and mine and Plan.State(g, id)
-                        if st == "equipped" or st == "owned" then have = have + 1 end
-                    end
-                end
-            end
-            if Plan.TwoHanded(Plan.ActivePicks(api.view())) then total = total - 1 end
-            -- Another character's collection is private.
-            got:SetText(mine and L.PLAN_FIT_GOT:format(have, total) or "")
+            todo = todo or Plan.Todo(api.view(), mine, Plan.WornGear(weights, api.view()))
+            local have, total = todo.have, todo.planned
+            got:SetText(total > 0 and L.PLAN_FIT_GOT:format(have, total) or "")
             fill:SetWidth(math.max(0.01, (track:GetWidth() or 0) * (total > 0 and have / total or 0)))
             fill:SetShown(have > 0)
             local found = {}
-            if mine then
-                for _, g in ipairs(Plan.GROUPS) do
-                    local picks = Plan.ItemsIn(g, api.view())
-                    local base
-                    for idx = 1, #g.slots do
-                        local id = Plan.SlotPick and Plan.SlotPick(g, idx, api.view()) or picks[idx]
-                        if id and Plan.State(g, id) == "missing" then
-                            if not base then
-                                base = math.huge
-                                for _, slot in ipairs(g.slots) do
-                                    local w = GetInventoryItemID("player", slot)
-                                    local v = w and Measure.ItemValue(w, weights) or 0
-                                    if w and Ench then v = v + Ench.Value(wornEnch[slot], weights, w, slot) end
-                                    if v < base then base = v end
-                                end
-                            end
-                            local v = Measure.ItemValue(id, weights) or 0
-                            if Ench then v = v + Ench.Value(Ench.Planned(g, idx, api.view()), weights, id, g.slots[idx]) end
-                            if v > base then found[#found + 1] = { g = g, i = idx, id = id, gain = v - base, base = base } end
-                        end
-                    end
-                end
+            for _, e in ipairs(todo) do
+                if (e.gain or 0) >= 0.5 or (e.row and not Plan.Enchants.Scored(e.row)) then found[#found + 1] = e end
             end
-            table.sort(found, function(x, y)
-                if x.gain ~= y.gain then return x.gain > y.gain end
-                return x.id < y.id
-            end)
-            local room = math.max(0, math.floor((hR - UP_TOP - 6) / (UP_H + 3)))
+            local room = math.max(0, math.floor((panelH - UP_TOP - 6) / (UP_H + 3)))
             local count = math.min(room, #found)
             for k = 1, count do
                 local e = found[k]
@@ -643,20 +667,29 @@ function Plan.BoardStats(left, right, api)
                 r:ClearAllPoints()
                 r:SetPoint("TOPLEFT", 8, -(UP_TOP + (k - 1) * (UP_H + 3)))
                 r:SetPoint("RIGHT", -8, 0)
-                r.group, r.index, r.itemID = e.g, e.i, e.id
-                local name, _, q = C_Item.GetItemInfo(e.id)
-                local qc = q and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
-                r.icon:SetTexture(C_Item.GetItemIconByID(e.id) or 134400)
-                r.name:SetText(name or "...")
-                if qc then r.name:SetTextColor(qc.r, qc.g, qc.b) else r.name:SetTextColor(RGB(C.white)) end
-                r.slot:SetText(Plan.SlotName(e.g))
-                -- points, like everywhere else in the BiS Manager
-                local pts = math.floor(e.gain + 0.5)
-                r.gain:SetText(pts > 0 and ("+" .. pts) or "")
+                r.group, r.index, r.itemID, r.enchant = e.group, e.index, e.id, e.row
+                local slot = Plan.SlotNameOne(e.group, e.index)
+                if e.row then
+                    local name, what = Plan.Enchants.ShortName(e.row), Plan.Enchants.Text(e.row)
+                    r.icon:SetTexture(Plan.Enchants.Icon(e.row))
+                    r.name:SetText(name)
+                    r.name:SetTextColor(RGB(C.white))
+                    r.slot:SetText(what ~= name and slot .. "  ·  " .. what or slot)
+                    r.slot:SetTone(C.amber)
+                else
+                    local name, qc = Plan.TodoName(e)
+                    r.icon:SetTexture(C_Item.GetItemIconByID(e.id) or 134400)
+                    r.name:SetText(name)
+                    if qc then r.name:SetTextColor(qc.r, qc.g, qc.b) else r.name:SetTextColor(RGB(C.white)) end
+                    r.slot:SetText(e.state == "owned" and slot .. "  ·  " .. Addon.Tr("Stored") or slot)
+                    r.slot:SetTone(e.state == "owned" and C.amber or C.muted)
+                end
+                r.gain:SetText((e.gain or 0) >= 0.5 and Plan.PointsText(e.gain) or "")
                 r:Show()
             end
             for k = count + 1, #ups do ups[k]:Hide() end
-            upsNone:SetShown(mine and #found == 0)
+            upsNone:SetText(total == 0 and L.PLAN_NOTHING or L.PLAN_STATS_UPS_NONE)
+            upsNone:SetShown(#found == 0)
         end
     end
     FDJ:On("PLAYER_EQUIPMENT_CHANGED", function() if left:IsVisible() then out.Update() end end)

@@ -149,6 +149,9 @@ local function applyTurn(s, i, value)
         if beside(s, i, 1) == beside(s, i, -1) then s.cancelled = "Not enough players left." return true end
     else
         s.scores[i], s.from[i], s.last = value, s.max, i
+        s.log = s.log or {}
+        if #s.log == 6 then table.remove(s.log, 1) end
+        s.log[#s.log + 1] = { i, value, s.max }
         if value == 1 then
             s.loser, s.winner, s.done = i, beside(s, i, -1), true
             return true
@@ -208,16 +211,16 @@ local function listen(channel)
     chat:UnregisterAllEvents()
     for _, e in ipairs(channel and JOIN_EVENTS[channel] or {}) do chat:RegisterEvent(e) end
 end
-local function names(s, list)
+local function names(s, list, plain)
     local out = {}
     for _, i in ipairs(list) do out[#out + 1] = short(s.players[i]) end
     if #out > 6 then
         local more = #out - 5
         for k = #out, 6, -1 do out[k] = nil end
-        return table.concat(out, ", ") .. " and " .. more .. " more"
+        return (plain and "%s and %d more" or Addon.Tr("%s and %d more")):format(table.concat(out, ", "), more)
     end
     if #out < 2 then return out[1] or "" end
-    return table.concat(out, ", ", 1, #out - 1) .. " and " .. out[#out]
+    return (plain and "%s and %s" or Addon.Tr("%s and %s")):format(table.concat(out, ", ", 1, #out - 1), out[#out])
 end
 local function waitingList(s)
     local out = {}
@@ -335,12 +338,30 @@ local function finish(s)
     end
 end
 
+local function publish(s, i, value)
+    local count = s.count
+    lobby:Send("D", count, i, value)
+    local batch = s.recent or {}
+    s.recent = batch
+    batch[#batch + 1] = ("%02d%d"):format(i, value)
+    if s.done or s.cancelled or #batch == 20 then
+        lobby:Send("Y", count - #batch + 1, table.concat(batch, "."))
+        s.recent = nil
+    elseif s.mode == "group" and s.turn ~= 1 and not s.guests[identity(s.players[s.turn])] then
+        C_Timer.After(4, function()
+            if current == s and live(s) and s.count == count then
+                lobby:Whisper(s.players[s.turn], "Y", count - #batch + 1, table.concat(batch, "."))
+            end
+        end)
+    end
+end
+
 function settle(s, i, value)
     local batch = s.batch
     if not apply(s, i, value) then return false end
     if seat(s, me()) == i then s.rolling = nil end
     if lobby:IsHost() then
-        lobby:Send("D", s.count, i, value)
+        publish(s, i, value)
         if s.broadcast then DR.TableRoll(i, value) end
     end
     if s.done or s.cancelled then finish(s)
@@ -349,7 +370,7 @@ function settle(s, i, value)
         elseif s.batch ~= batch then
             if s.tied then post(s, ("everyone rolled %s. /roll %d again."):format(commas(s.tied), s.limit))
             else
-                post(s, ("%s tied for %s. /roll %d again."):format(names(s, s.pool), s.phase == "high" and "highest" or "lowest", s.limit))
+                post(s, ("%s tied for %s. /roll %d again."):format(names(s, s.pool, true), s.phase == "high" and "highest" or "lowest", s.limit))
             end
         end
         touch(s)
@@ -380,7 +401,7 @@ end
 
 local function onMessage(L, op, text, from, private)
     local s = current
-    if not s or s.sid ~= L.sid or #text > 60 then return end
+    if not s or s.sid ~= L.sid or #text > (op == "Y" and 216 or 60) then return end
     if L:IsHost() then
         local i = seat(s, from)
         if op == "W" and private and eligible(s, i) and L.remote[identity(s.players[i])] and not groupMember(from) then
@@ -393,12 +414,29 @@ local function onMessage(L, op, text, from, private)
     if identity(from) ~= identity(L.host) then return end
     if op == "X" and s.lobby then
         leave("the host took you off the table.")
-    elseif op == "D" and live(s) then
-        local count, index, value = text:match("^(%d+)~(%d+)~(%d+)$")
-        count, index, value = tonumber(count), tonumber(index), tonumber(value)
-        if not count or count <= s.count or count > s.count + 12 or not s.players[index] or value > s.limit then return end
+    elseif (op == "D" or op == "Y") and live(s) then
+        local count, data = text:match("^(%d+)~(.+)$")
+        count = tonumber(count)
+        if not count or count < 1 or count > s.count + 40 then return end
         s.pending = s.pending or {}
-        s.pending[count] = { index, value }
+        if op == "D" then
+            local index, value = data:match("^(%d+)~(%d+)$")
+            index, value = tonumber(index), tonumber(value)
+            if count <= s.count or not s.players[index] or value > s.limit then return end
+            s.pending[count] = { index, value }
+        else
+            local batch = {}
+            for part in (data .. "."):gmatch("([^.]*)%.") do
+                local index, value = part:match("^(%d%d)(%d+)$")
+                index, value = tonumber(index), tonumber(value)
+                if #batch >= 20 or not s.players[index] or value > s.limit then return end
+                batch[#batch + 1] = { index, value }
+            end
+            for k, item in ipairs(batch) do
+                local n = count + k - 1
+                if n > s.count and n <= s.count + 40 then s.pending[n] = s.pending[n] or item end
+            end
+        end
         while live(s) and s.pending[s.count + 1] do
             local p = s.pending[s.count + 1]
             s.pending[s.count + 1] = nil
@@ -411,12 +449,12 @@ local function offerFrom(o)
     return o and not o.asked and FDJ.GroupChannel() or nil
 end
 lobby = Games.Party.Make("DRP", "High Low", {
-    hello = 1, fastRelay = true, max = MAX_PLAYERS,
+    hello = 1, fastRelay = true, bulkStart = true, max = MAX_PLAYERS,
     offerLabel = function(terms)
         local t = readTerms(terms)
         if not t then return end
-        if t.stake == 0 then return NAMES[t.mode] .. ", for fun" end
-        return t.mode == "group" and "Group Deathroll for " .. money(t.stake) or "High Low, up to " .. money(t.limit - 1)
+        if t.stake == 0 then return Addon.Tr("%s, for fun"):format(Addon.Tr(NAMES[t.mode])) end
+        return t.mode == "group" and Addon.Tr("Group Deathroll for %s"):format(money(t.stake)) or Addon.Tr("High Low, up to %s"):format(money(t.limit - 1))
     end,
     hush = function(o)
         if panel and panel:IsShown() and panel.session and not current and identity(panel.session.host) == identity(o.host) then return true end
@@ -431,7 +469,7 @@ lobby = Games.Party.Make("DRP", "High Low", {
         local t = readTerms(L.terms)
         if P.Busy() or Games.Fighting() or not t then
             L:Leave()
-            FDJ.Print(t and NAMES[t.mode] .. ": finish your duel or fight first." or "That table can't be joined.")
+            FDJ.Print(t and NAMES[t.mode] .. ": " .. Addon.Tr("finish your duel or fight first.") or "That table can't be joined.")
             return
         end
         L.label = NAMES[t.mode]
@@ -464,7 +502,7 @@ function DR.OpenTable(t, invited)
     if current then return DR.ResumeGroup() end
     if not validTerms(t) then return false end
     if P.Busy() or Games.Fighting() then
-        FDJ.Print(NAMES[t.mode] .. ": finish your duel or fight first.")
+        FDJ.Print(NAMES[t.mode] .. ": " .. Addon.Tr("finish your duel or fight first."))
         return false
     end
     lobby.label = NAMES[t.mode]
@@ -611,7 +649,7 @@ local function shareTable()
     local line = ("%s: %s beat %s%s, %s with %d players."):format(nameOf(s), short(s.players[s.winner]), short(s.players[s.loser]),
         s.gold and " for " .. money(amount(s)) or "", s.mode == "group" and s.count .. (s.count == 1 and " roll" or " rolls") or commas(s.high) .. " to " .. commas(s.low), #s.players)
     if #line > 255 or line:find("[|%c]") or not FDJ.Say(line, "GUILD") then
-        FDJ.Print(nameOf(s) .. ": couldn't post to guild chat.")
+        FDJ.Print(Addon.Tr("%s: couldn't post to guild chat."):format(nameOf(s)))
         return
     end
     s.shared = true
@@ -668,6 +706,7 @@ local function buildTable()
     vs.stake = Stage.Text(vs, 449, 198, 38, GOLD, "CENTER", 3)
     vs.terms = Stage.Text(vs, 449, 234, 16, WHITE)
     vs.names = { Stage.Text(vs, 129, 516, 24, WHITE, "CENTER", 3), Stage.Text(vs, 769, 516, 24, WHITE, "CENTER", 3) }
+    f.trail = Stage.Text(hud.frame, 449, 102, 17, WHITE)
     f.top = Stage.Text(hud.frame, 449, 134, 18, WHITE)
     f.box = CreateFrame("Frame", nil, hud.frame)
     f.box:SetSize(420, 80)
@@ -741,11 +780,11 @@ local function buildTable()
     return f
 end
 
-local function order(s)
+local function order(s, cols)
     local list = {}
     for i in ipairs(s.players) do list[i] = i end
     if s.lobby or s.mode == "group" then return list end
-    local long = #list > 2 * SHOWN
+    local long = #list > cols * SHOWN
     local chase = long and s == current and lobby:IsHost()
     local function rank(i)
         if s.winner == i then return 3e9 end
@@ -768,17 +807,30 @@ local function has(list, i)
     for _, k in ipairs(list or {}) do if k == i then return true end end
     return false
 end
-local function paintRows(s, mine)
+local function standings(s)
+    if s.mode == "group" or s.lobby or s.cancelled or s.high then return end
+    local low, high
+    for i, v in pairs(s.scores) do
+        if not s.out[i] then
+            if not low or v < low then low = v end
+            if not high or v > high then high = v end
+        end
+    end
+    if low ~= high then return high, low end
+end
+
+local function paintRows(s, mine, high, low)
     local f = panel
     local n = #s.players
     local on = n >= 3 or s.lobby and n >= 2
     f.card:SetShown(on)
     if not on then return end
-    local list = order(s)
+    local wide = f.wide == s
+    local cols = not wide and n > SHOWN and 2 or 1
+    local list = order(s, cols)
     local host = s == current and lobby:IsHost()
-    local cols = n > SHOWN and 2 or 1
     local lines = math.ceil(n / cols)
-    local w = cols == 2 and COL_W or 270
+    local w = wide and COL_W * 2 + 6 or cols == 2 and COL_W or 270
     local shown = math.min(lines, SHOWN)
     f.card:ClearAllPoints()
     f.card:SetPoint("TOP", f.hud.frame, "TOPLEFT", 449, -(358 + math.floor((SHOWN - shown) * ROW_H / 2)))
@@ -798,8 +850,8 @@ local function paintRows(s, mine)
         row.seat = i
         local name = s.players[i]
         local out = s.out and s.out[i]
-        local top = s.winner == i or not s.done and has(s.highs, i)
-        local bottom = s.loser == i or not s.done and has(s.lows, i)
+        local top = s.winner == i or not s.done and (has(s.highs, i) or high and s.scores[i] == high)
+        local bottom = s.loser == i or not s.done and (has(s.lows, i) or low and s.scores[i] == low)
         row.medal:SetShown(not out and (top or bottom) and s.mode ~= "group" or s.done and (top or bottom) or false)
         row.medal:SetTexture(top and Games.Media .. "sk-crown" or P.SKULL)
         local x = row.medal:IsShown() and 26 or 8
@@ -823,15 +875,25 @@ local function paintRows(s, mine)
         row.value:SetTone(tone)
         row.name:ClearAllPoints()
         row.name:SetPoint("LEFT", x, 0)
-        Stage.Fit(row.name, paint(name) .. (i == mine and "  |cffb8b2acyou|r" or ""), 14, w - x - (can and 26 or 14) - (value == "" and 0 or math.ceil(row.value:GetUnboundedStringWidth()) + 6), 9)
-        local lit = live(s) and (s.mode == "group" and s.turn == i) or false
+        local room = w - x - (can and 26 or 14) - (value == "" and 0 or math.ceil(row.value:GetUnboundedStringWidth()) + 6)
+        Stage.Fit(row.name, paint(name) .. (i == mine and "  |cffb8b2acyou|r" or ""), 14, room, 9)
+        if not wide and row.name:GetUnboundedStringWidth() > room then
+            f.wide = s
+            return paintRows(s, mine, high, low)
+        end
+        local lit = live(s) and (s.mode == "group" and s.turn == i or s.mode ~= "group" and s.last == i) or false
         row.lit:SetShown(lit)
         if lit or s.done and s.loser == i then target = line end
         row:SetAlpha(out and .5 or 1)
     end
     for k = n + 1, #f.rows do f.rows[k]:Hide() f.rows[k].seat = nil end
     f.list:SetContentHeight(lines * ROW_H)
-    if target and s.mode == "group" and lines > SHOWN then f.list:To((target - 2) * ROW_H) end
+    if target and s.mode == "group" and lines > SHOWN then
+        f.list:To((target - 2) * ROW_H)
+    elseif f.ranked ~= s or f.rankedBatch ~= s.batch or f.rankedDone ~= s.done then
+        f.ranked, f.rankedBatch, f.rankedDone = s, s.batch, s.done
+        f.list:To(0)
+    end
 end
 
 local function seats(s, mine)
@@ -877,24 +939,25 @@ local function headline(s, mine)
         local winner, loser = s.players[s.winner], s.players[s.loser]
         local won, lost = mine == s.winner, mine == s.loser
         local tone = won and GOLD or lost and LOSS or GOLD
-        local one = s.mode == "group" and (lost and "You" or paint(loser)) .. " rolled a 1" or ""
+        local one = s.mode == "group" and (lost and Addon.Tr("You rolled a 1") or Addon.Tr("%s rolled a 1"):format(paint(loser))) or ""
         if s.gold then
-            local who = lost and "You pay " .. paint(winner) or paint(loser) .. " pays " .. (won and "you" or paint(winner))
+            if s.mode ~= "group" then one = "|cffffcf64" .. commas(s.high) .. "|r  -  |cffff7761" .. commas(s.low) .. "|r" end
+            local who = lost and Addon.Tr("You pay %s"):format(paint(winner)) or won and Addon.Tr("%s pays you"):format(paint(loser)) or Addon.Tr("%s pays %s"):format(paint(loser), paint(winner))
             return who, money(amount(s)), one, tone
         end
-        return one, won and "You win" or lost and "You lost" or short(winner) .. " wins", "", tone
+        return one, won and "You win" or lost and "You lost" or Addon.Tr("%s wins"):format(short(winner)), "", tone
     end
     local left = waitingList(s)
     local open = #left
     for k = #left, 1, -1 do if left[k] == mine then table.remove(left, k) end end
     local mineToRoll = eligible(s, mine)
-    local who = #left == 0 and "" or #left <= 2 and "Waiting for " .. names(s, left) or ("%d of %d rolled"):format(#s.pool - open, #s.pool)
+    local who = #left == 0 and "" or #left <= 2 and Addon.Tr("Waiting for %s"):format(names(s, left)) or Addon.Tr("%d of %d rolled"):format(#s.pool - open, #s.pool)
     if s.phase ~= "all" then
-        return "Tied for " .. (s.phase == "high" and "highest" or "lowest"), mineToRoll and "Roll again" or "Rolling again", mineToRoll and "" or who, mineToRoll and GOLD or WHITE
+        return s.phase == "high" and "Tied for highest" or "Tied for lowest", mineToRoll and "Roll again" or "Rolling again", mineToRoll and "" or who, mineToRoll and GOLD or WHITE
     end
     if s.batch > 1 and open == #s.pool then return "Everyone tied", "Roll again", "", GOLD end
     if mineToRoll then return "", "Your roll", "", GOLD end
-    return "", #left == 1 and short(s.players[left[1]]) .. "'s roll" or "Rolling", #left == 1 and "" or who, WHITE
+    return "", #left == 1 and Addon.Tr("%s's roll"):format(short(s.players[left[1]])) or "Rolling", #left == 1 and "" or who, WHITE
 end
 
 local function paint_(s)
@@ -910,6 +973,7 @@ local function paint_(s)
     f.spread = (#s.players >= 3 or s.lobby) and 320 or 260
     Stage.Mount(f, f.spread)
     local L, R = seats(s, mine)
+    local high, low = standings(s)
     local pair = { L, R }
     local hexes = {}
     for i = 1, 2 do hexes[i] = pair[i] and P.hexOf(s.players[pair[i]]) or "bfa58a" end
@@ -935,9 +999,11 @@ local function paint_(s)
             local v = s.scores and s.scores[k]
             local again = v and not group and s.again and s.again[k]
             local share = v and (group and math.log(v) / math.log(math.max(2, s.limit)) or v / s.limit) or group and 1 or 0
-            local note = not group and (again and "Then rolled " .. commas(again) or s.high and (has(s.highs, k) and "Highest" or has(s.lows, k) and "Lowest")) or ""
+            local top = has(s.highs, k) or high and v == high
+            local bottom = has(s.lows, k) or low and v == low
+            local note = not group and (again and "Then rolled " .. commas(again) or top and Addon.Tr("Highest") or bottom and Addon.Tr("Lowest")) or ""
             hud:Side(i, short(s.players[k]), hexes[i], v and commas(v) or "", share, note)
-            hud.bars[i].note:SetTone(has(s.lows, k) and LOSS or GOLD)
+            hud.bars[i].note:SetTone(bottom and LOSS or GOLD)
             hud.bars[i].value:SetTone(s.done and (s.loser == k and LOSS or s.winner == k and GOLD) or group and v and P.heat(v) or WHITE)
         else hud:Side(i, "", hexes[i], "", 0) end
     end
@@ -952,10 +1018,19 @@ local function paint_(s)
         hud.stake:SetTone(s.gold and GOLD or PALE)
     end
     local playing = group and live(s)
+    hud:Odds(playing and s.max)
+    if group then
+        P.trail(s, f.trail)
+    elseif s.last and not over then
+        local v = s.again[s.last] or s.scores[s.last] or s.tied
+        local colour = v == high and "ffcf64" or v == low and "ff7761" or "fff2dc"
+        local line = v and paint(s.players[s.last]) .. "  ·  |cff" .. colour .. commas(v) .. "|r" or ""
+        Stage.Fit(f.trail, line, 19, 360)
+    else Stage.Fit(f.trail, "", 19, 360) end
     hud.halo:SetShown(not open)
     if playing then
         local yours = eligible(s, mine)
-        hud:Line(yours and "Your turn" or short(s.players[s.turn]) .. "'s turn", yours and GOLD or WHITE)
+        hud:Line(yours and "Your turn" or Addon.Tr("%s's turn"):format(short(s.players[s.turn])), yours and GOLD or WHITE)
         hud:Number(commas(s.max), P.heat(s.max))
         hud:Note("Chance of a 1   |cff" .. (s.max <= 5 and "ff6a50" or s.max <= 20 and "ffa040" or "ffcf64") .. DR.RiskText(s.max) .. "|r")
     else
@@ -979,13 +1054,13 @@ local function paint_(s)
             t:SetPoint("CENTER", f.hud.frame, "TOPLEFT", 449 + flow * (math.ceil(f.big:GetUnboundedStringWidth()) / 2 + 10 + (4 - i) * 17), -190)
         end
     end
-    paintRows(s, mine)
+    paintRows(s, mine, high, low)
     Stage.Danger(playing and (s.max <= 5 and .62 or s.max <= 20 and .40 or s.max <= 50 and .18 or 0) or 0)
     if not s.paid then Stage.Pot(s.gold and (group and s.stake or s.limit) or nil) end
     local label, enabled, wait
     if s == current and s.lobby then
         if host then label, enabled = "Start rolling", #s.players >= 2
-        else wait = "Waiting for " .. short(s.host) .. " to start" end
+        else wait = Addon.Tr("Waiting for %s to start"):format(short(s.host)) end
     elseif live(s) then
         if eligible(s, mine) then label, enabled = s.rolling and "Rolling..." or "Roll 1–" .. commas(s.max), not s.rolling end
     elseif over and not s.audience and not current then
@@ -1051,6 +1126,7 @@ local function landed(s, i, value)
     if group and s.done then
         f.throw = true
         local hud = f.hud
+        P.trail(s, f.trail)
         hud:Line("")
         hud:Note("")
         hud:Number("1", P.RED, 96)
@@ -1064,8 +1140,8 @@ local function landed(s, i, value)
         if win then win:Act("cheer") end
         DR.Verdict(f, s.players[s.winner], s.players[s.loser], s.gold)
         C_Timer.After(1.25, function()
+            if not visible(s) or not f.throw then return end
             f.throw, f.held = nil, nil
-            if not visible(s) then return end
             paint_(s)
             celebrate(s)
         end)
@@ -1077,14 +1153,21 @@ local function landed(s, i, value)
     if group then
         Games.Pop(f.hud.box, value <= 20 and 1.42 or 1.24, .24)
         Games.Glint(f.hud.number, value <= 5 and "fire" or "ivory", 92)
-        if value <= 5 then Stage.Flash(1, .22, .06) Stage.Shake() end
+        if value <= 5 then
+            if s.from[i] > 5 then Stage.Flash(1, .22, .06) Stage.Shake() end
+            Stage.Burst(449, 196, s.from[i] > 5 and 16 or 7, 1, .4, .1, 170)
+        elseif value <= 20 then Stage.Burst(449, 196, 9, 1, .62, .2, 120) end
         local foe = seatOf(s, s.turn)
         if value <= 20 and foe then foe:Act("beg") end
         if value <= 20 and who then who:Act("laugh") end
-    elseif who then
-        for _, b in ipairs(f.hud.bars) do if b.name:GetText() and b.name:GetText():find(short(s.players[i]), 1, true) then Games.Pop(b.value, 1.5, .24) end end
-        local share = value / s.limit
-        who:Act(share > .7 and "cheer" or share < .3 and "cry" or "talk")
+    else
+        Games.Glint(f.trail, "gold", 84)
+        if who then
+            local bar = f.hud.bars[who == Stage.left and 1 or 2]
+            Games.Pop(bar.value, 1.24, .24)
+            local share = value / s.limit
+            who:Act(share > .7 and "cheer" or share < .3 and "cry" or "talk")
+        end
     end
 end
 
@@ -1097,7 +1180,7 @@ function redraw(s)
         local first = f.painted == nil
         f.painted = s.count
         local i = s.last
-        local value = i and (s.mode ~= "group" and s.again and s.again[i] or s.scores[i])
+        local value = i and (s.mode ~= "group" and s.again and s.again[i] or s.scores[i] or s.tied)
         if i and value and not first then
             local group = s.mode == "group"
             local who = seatOf(s, i)
@@ -1108,7 +1191,7 @@ function redraw(s)
             if Games.Motion() and (group or #s.players == 2) then
                 f.throw = true
                 f.action:Hide()
-                f.hud:Line(group and paint(s.players[i]) .. " rolls" or "")
+                f.hud:Line(group and Addon.Tr("%s rolls"):format(paint(s.players[i])) or "")
                 f.hud:Note("")
                 if group then
                     f.hud:Tone(WHITE)
@@ -1118,8 +1201,8 @@ function redraw(s)
                 return
             end
             Stage.Throw(who and who.dir or (i % 2 == 0 and 1 or -1), one)
-            paint_(s)
             if s.done then
+                paint_(s)
                 if group then DR.Verdict(f, s.players[s.winner], s.players[s.loser], s.gold) end
                 local lose = group and seatOf(s, s.loser)
                 if lose then lose:Act("die") end
@@ -1139,6 +1222,8 @@ end
 function present(s)
     if not panel then panel = buildTable() end
     if panel.session ~= s then
+        if panel.session and panel:IsVisible() then DR.Hush() end
+        panel.wide = nil
         panel.painted = not s.lobby and s.count == 0 and 0 or nil
         panel.throw, panel.held = nil, nil
         panel.hud:Fresh()

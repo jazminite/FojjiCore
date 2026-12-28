@@ -857,7 +857,7 @@ local function toolButton(parent, tex, tip, text)
         local on = self.on
         local r, g, bl = K.C("accent")
         if on then self.bg:SetVertexColor(r, g, bl, 1) else self.bg:SetVertexColor(K.C(self.hover and "buttonHover" or "button")) end
-        self.bd:Set((on or self.hover) and "accent" or "border", 1)
+        self.bd:Set(on and "accent" or self.hover and "dim" or "border", self.hover and not on and 0.6 or 1)
         local dim = (on or self.hover) and 1 or 0.8
         self.icon:SetVertexColor(dim, dim, dim, 1)
         if self.t then self.t:SetTextColor(dim, dim, dim) end
@@ -873,7 +873,7 @@ local KIND = { pen = "L", arrow = "A", circle = "C", text = "T", stamp = "M", pl
 
 local TOOLS = {
     { "view", TEX .. "pos-cursor", { "Move", "Drag things to move them. Drag the map to pan, wheel to zoom." } },
-    { "pen", TEX .. "pos-pen", { "Draw", "Freehand lines." } },
+    { "pen", TEX .. "pos-pen", { Addon.TrAs("Draw", "pen"), "Freehand lines." } },
     { "arrow", TEX .. "pos-arrow", { "Arrow", "Drag from start to end." } },
     { "circle", TEX .. "pos-circle", { "Circle", "Drag out from the centre." } },
     { "stamp", nil, { "Marker" } },
@@ -936,14 +936,14 @@ local function buildWindow()
     local hereMap = K.Button(f, "Use this zone's map", 160, 28); hereMap:SetPoint("LEFT", import, "RIGHT", 8, 0)
     K.Tip(show, "Share and show", "Shares, and opens the plan for everyone who allows it.")
     K.Tip(hereMap, "Use this zone's map", "Draws this boss on the map you're standing on - for raids without journal maps.")
-    local floorPrev = K.Button(f, "<", 28, 28); local floorNext = K.Button(f, ">", 28, 28)
+    local floorPrev = K.Button(f, "", 28, 28, nil, "icon-chevron-left"); local floorNext = K.Button(f, "", 28, 28, nil, "icon-chevron-right")
     local floorText = K.T(f, 12, "text", "CENTER")
     floorNext:SetPoint("BOTTOMRIGHT", -232, 12)
     floorText:SetPoint("RIGHT", floorNext, "LEFT", -6, 0); floorText:SetWidth(170)
     floorPrev:SetPoint("RIGHT", floorText, "LEFT", -6, 0)
     local grip = CreateFrame("Button", nil, f)
     grip:SetSize(16, 16); grip:SetPoint("BOTTOMRIGHT", -2, 2)
-    grip.t = grip:CreateTexture(nil, "OVERLAY"); grip.t:SetAllPoints(); grip.t:SetTexture(TEX .. "ui-grip"); grip.t:SetAlpha(0.6)
+    K.Grip(grip)
     grip:SetScript("OnMouseDown", function() f:StartSizing("BOTTOMRIGHT") end)
     grip:SetScript("OnMouseUp", function() f:StopMovingOrSizing(); d.win.w, d.win.h = f:GetWidth(), f:GetHeight(); local p, _, rp, x, y = f:GetPoint(); d.win.p = { p, rp, x, y } end)
 
@@ -1007,7 +1007,7 @@ local function buildWindow()
                     local on = board.stamp == self.value
                     local r, g, bl = K.C("accent")
                     if on then self.bg:SetVertexColor(r, g, bl, 0.45) else self.bg:SetVertexColor(K.C(self.hover and "buttonHover" or "button")) end
-                    self.bd:Set((on or self.hover) and "accent" or "border", 1)
+                    self.bd:Set(on and "accent" or self.hover and "dim" or "border", self.hover and not on and 0.6 or 1)
                 end
                 c:SetScript("OnEnter", function(self) self.hover = true; self:Paint() end)
                 c:SetScript("OnLeave", function(self) self.hover = false; self:Paint() end)
@@ -1218,7 +1218,7 @@ local function buildWindow()
     local function placeSaved(count, chipsWidth)
         f.savedCount, f.chipsWidth = count, chipsWidth
         local tail = count > 0 and (" (" .. count .. ")") or ""
-        local long, short = "Saved plans" .. tail, "Saved" .. tail
+        local long, short = Addon.Tr("Saved plans") .. tail, Addon.Tr("Saved") .. tail
         local function need(text) return math.ceil(K.TextWidth(text, 12)) + 46 end
         local chipSpace = chipsWidth > 0 and (chipsWidth + 8) or 0
         local room = (bar:GetWidth() or 0) - toolsWidth - 14 - chipSpace - 64 - 4
@@ -1480,7 +1480,7 @@ local function buildWindow()
                 function c:Paint()
                     local r, g, bl = K.C("accent")
                     if self.on then self.bg:SetVertexColor(r, g, bl, 1) else self.bg:SetVertexColor(K.C(self.hover and "buttonHover" or "button")) end
-                    self.bd:Set((self.on or self.hover) and "accent" or "border", 1)
+                    self.bd:Set(self.on and "accent" or self.hover and "dim" or "border", self.hover and not self.on and 0.6 or 1)
                     if self.on then self.t:SetTextColor(1, 1, 1) else self.t:SetTextColor(K.C("text")) end
                 end
                 chips[i] = c
@@ -1506,7 +1506,7 @@ local function buildWindow()
         share:SetEnabled(grouped and plan ~= nil); share:SetAlpha(share:IsEnabled() and 1 or 0.45)
         show:SetEnabled(grouped and plan ~= nil); show:SetAlpha(show:IsEnabled() and 1 or 0.45)
         if plan then
-            status:SetText(plan.by and plan.by ~= UnitName("player") and ("|cff8a8f98from " .. plan.by .. (plan.t and date("  %d/%m %H:%M", plan.t) or "") .. "|r") or "")
+            status:SetText(plan.by and plan.by ~= UnitName("player") and ("|cff8a8f98" .. Addon.Tr("from %s"):format(plan.by) .. (plan.t and date("  %d/%m %H:%M", plan.t) or "") .. "|r") or "")
         end
         f:RefreshBosses()
         f:RefreshPlayers()
@@ -1548,7 +1548,7 @@ local function buildWindow()
     saveBtn:SetScript("OnClick", function()
         local plan = state.plan
         if not plan then return end
-        K.NameBox("Save plan: " .. (plan.name or ""), date("%d %b %H:%M"), "Save", function(name)
+        K.NameBox(Addon.Tr("Save plan: %s"):format(plan.name or ""), date("%d %b %H:%M"), "Save", function(name)
             if trim(name) == "" then return false end
             AM:SaveAs(plan, name)
             f:Refresh()
@@ -1730,7 +1730,7 @@ function AM.BuildPositionsView(page, UI)
                 lines[i] = l
             end
             l.key = p.key
-            l.label:SetText((p.name or "?") .. "  |cff8a8f98" .. ((p.raid or ""):gsub("%s*%(Forever%)", "")) .. (p.by and p.by ~= UnitName("player") and ("  -  from " .. p.by) or "") .. "|r")
+            l.label:SetText((p.name or "?") .. "  |cff8a8f98" .. ((p.raid or ""):gsub("%s*%(Forever%)", "")) .. (p.by and p.by ~= UnitName("player") and ("  -  " .. Addon.Tr("from %s"):format(p.by)) or "") .. "|r")
             l:Show()
         end
         for i = #list + 1, #lines do lines[i]:Hide() end

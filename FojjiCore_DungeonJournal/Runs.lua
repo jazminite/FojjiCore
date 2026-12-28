@@ -215,7 +215,7 @@ FDJ:On("PLAYER_ENTERING_WORLD", function()
         if FDJ.db and FDJ.db.enterHint ~= today then
             FDJ.db.enterHint = today
             C_Timer.After(3, function()
-                FDJ.Print(("Type %s to open the Dungeon Journal for %s."):format(FDJ.Paint("white", "/fc dj"), FDJ.Hi(FDJ.DungeonTitle(here))))
+                FDJ.Print(Addon.Tr("Type %s to open the Dungeon Journal for %s."):format(FDJ.Paint("white", "/fc dj"), FDJ.Hi(FDJ.DungeonTitle(here))))
             end)
         end
     end
@@ -243,13 +243,8 @@ end
 function Runs.PaintMark(tex, itemID)
     local wished = FDJ.char.wishes[itemID] ~= nil
     local plan = not wished and FDJ.Gear and FDJ.Gear.HasItem(itemID)
-    if plan then
-        tex:SetTexture(FDJ.Glyph("fc:mark-plan"))
-        tex:SetVertexColor(FDJ.Kit.RGB(FDJ.Colors.accent))
-    else
-        tex:SetTexture(FDJ.Glyph("mark-star"))
-        tex:SetVertexColor(FDJ.Kit.RGB(FDJ.Colors.amber))
-    end
+    local star = tex.mark or tex
+    star:SetVertexColor(FDJ.Kit.RGB(plan and FDJ.Colors.accent or FDJ.Colors.amber))
     tex:SetShown(plan or FDJ.char.wishes[itemID] ~= nil)
 end
 

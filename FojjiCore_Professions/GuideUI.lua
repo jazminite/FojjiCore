@@ -5,7 +5,7 @@ if not PG then return end
 
 local AH = Addon.Auctions
 local D = Addon.ProfessionData or {}
-local K
+local K = Addon.UIKit
 local function money(c) return AH and AH.Money(c) or tostring(c) end
 local DIM = "|cffa3a8b1"
 local function accentCode()
@@ -34,14 +34,20 @@ local function haveParts(id, need)
     return (have > 0 and "|cffffffff" .. have .. "|r" or (DIM .. "0|r")) .. DIM .. " /|r", "|cffffd27a" .. need .. "|r"
 end
 
+local pinnable = setmetatable({}, { __mode = "k" })
 local function spotButtons(parent, size, getT)
     local DK = Addon.DJ and Addon.DJ.Kit
     local function spot()
         local t = getT()
         if t and t.map and t.x then
-            local m, x, y = PG.Pinnable(t.map, t.x / 100, t.y / 100)
-            if m then return m, x, y, t.pin or t.name end
-            return t.map, t.x / 100, t.y / 100, t.pin or t.name
+            local at = pinnable[t]
+            if not at or at.map ~= t.map or at.fromX ~= t.x or at.fromY ~= t.y then
+                local m, x, y = PG.Pinnable(t.map, t.x / 100, t.y / 100)
+                if not m then return t.map, t.x / 100, t.y / 100, t.pin or t.name end
+                at = { map = t.map, fromX = t.x, fromY = t.y, m = m, x = x, y = y }
+                pinnable[t] = at
+            end
+            return at.m, at.x, at.y, t.pin or t.name
         end
     end
     if DK and DK.MapPinButton then
@@ -53,8 +59,9 @@ local function spotButtons(parent, size, getT)
     return b, nil
 end
 
+PG.SpotButtons = spotButtons
+
 local function Lines(parent, kit)
-    K = K or Addon.UIKit
     -- whether rows carry a waypoint button beside the map pin (the Dungeon Journal's kit gives both)
     local DKx = Addon.DJ and Addon.DJ.Kit
     local WAY_BUTTONS = DKx ~= nil and DKx.MapPinButton ~= nil and DKx.WaypointButton ~= nil
@@ -134,7 +141,7 @@ local function Lines(parent, kit)
                 if self.item and GameTooltip then
                     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
                     GameTooltip:SetItemByID(self.item)
-                    if self.itemNote then GameTooltip:AddLine(self.itemNote, 0.6, 0.62, 0.66, true) end
+                    if self.itemNote then GameTooltip:AddLine(Addon.TrText(self.itemNote), 0.6, 0.62, 0.66, true) end
                     GameTooltip:Show()
                 elseif self.spell and GameTooltip and GameTooltip.SetSpellByID then
                     -- a recipe that makes no item (an enchant): what the spell does
@@ -147,7 +154,7 @@ local function Lines(parent, kit)
                     local canTell = self.left and self.left.IsTruncated ~= nil
                     if not canTell or cut(self.left) or cut(self.right) or cut(self.mid) or self.tipAlways then
                         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-                        GameTooltip:AddLine(self.tip, 1, 1, 1, true)
+                        GameTooltip:AddLine(Addon.TrText(self.tip), 1, 1, 1, true)
                         GameTooltip:Show()
                     end
                 end
@@ -431,8 +438,8 @@ local function Lines(parent, kit)
                     self.t:SetAlpha(1)
                     if GameTooltip then
                         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-                        GameTooltip:AddLine(self.on and "Stop tracking" or "Track this item", 1, 1, 1)
-                        GameTooltip:AddLine("Tracked items show how many you have and need on their tooltip.", 0.7, 0.72, 0.76, true)
+                        GameTooltip:AddLine(Addon.TrText(self.on and "Stop tracking" or "Track this item"), 1, 1, 1)
+                        GameTooltip:AddLine(Addon.TrText("Tracked items show how many you have and need on their tooltip."), 0.7, 0.72, 0.76, true)
                         GameTooltip:Show()
                     end
                 end)
@@ -623,14 +630,7 @@ local function ProfPick(parent, getSlug, setSlug, craftsOnly)
             local side = K.Round(d:GetHeight(), u) - 2 * gap
             d.iconBox:SetSize(side, side)
             d.iconBox:SetPoint("TOPLEFT", d.fcFace[1], "TOPLEFT", gap, -gap)
-            local right = d.fcFace[3]
-            local col, inset = K.Round(34, u), K.Round(9, u)
-            local arrow = K.Round(14, u)
-            d.arrow:ClearAllPoints()
-            d.arrow:SetSize(arrow, arrow)
-            d.arrow:SetPoint("TOPRIGHT", right, "TOPRIGHT", -K.Round((col - arrow) / 2, u), -K.Round((d:GetHeight() - arrow) / 2, u))
-            d.fcDivider:SetPoint("TOPRIGHT", right, "TOPRIGHT", -col, -inset)
-            d.fcDivider:SetPoint("BOTTOMRIGHT", right, "BOTTOMRIGHT", -col, inset)
+            d.arrow:SetPoint("RIGHT", -12, 0)
         end
         d:HookScript("OnShow", layout)
         K.ScaleLayout(d.iconBox, layout)
@@ -671,7 +671,7 @@ local function ProfPick(parent, getSlug, setSlug, craftsOnly)
         self.profIcon:SetTexture(PG.PROF_ICON[slug] or 134400)
         local rank, max = PG.Skill(slug)
         if rank and rank > 0 then
-            self.sub:SetText(("Skill |cffffd27a%d|r / %d"):format(rank, max or PG.Cap(slug) or 300))
+            self.sub:SetText(Addon.Tr("Skill |cffffd27a%d|r / %d"):format(rank, max or PG.Cap(slug) or 300))
         else
             self.sub:SetText("Not learnt")
         end
@@ -708,7 +708,7 @@ local function trainerLine(L, slug, need, label, max, spell)
         return
     end
     local here = PG.MyZone()
-    if label then L:Text(label .. (here and (DIM .. "   ·   Nearest to " .. here .. "|r") or "")) end
+    if label then L:Text(label .. (here and (DIM .. "   ·   " .. Addon.Tr("Nearest to %s"):format(here) .. "|r") or "")) end
     for i = 1, math.min(max, #list) do
         local t = list[i]
         local where = (t.pin or t.zone or "?") .. (t.x and (" (%.1f, %.1f)"):format(t.x, t.y) or "")
@@ -852,6 +852,16 @@ local function buildBrowse(view, kit)
     view.browseState = browseState
     local pick = ProfPick(view, function() return st.slug end, function(s) st.slug = s; st.sel = nil; remember("browse", s); view.refresh() end)
     pick:SetPoint("TOPLEFT", 0, -42)
+    pick:HookScript("OnEnter", function(self)
+        if not (self.needsRecipes and GameTooltip) then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine(Addon.TrText("Recipes not synced"), 1, 1, 1)
+        GameTooltip:AddLine(Addon.TrText("Open a profession window first"), 0.75, 0.78, 0.82, true)
+        GameTooltip:Show()
+    end)
+    pick:HookScript("OnLeave", K.DropTip)
+    pick:HookScript("OnHide", K.DropTip)
+    pick:HookScript("OnClick", K.DropTip)
     local search = K.Search(view, 220, function(text) st.query = (text or ""):lower(); if view.refresh then view.refresh() end end)
     search:SetPoint("TOPRIGHT", view, "TOPRIGHT", -18, -51)
     search:SetHeight(26)
@@ -924,7 +934,7 @@ local function buildBrowse(view, kit)
         c.range:SetText(rangeText(b))
         c.near = K.T(c, 10, "dim", "LEFT", true)
         c.near.fcElide = true
-        c.pin, c.way = spotButtons(c, 20, function() return nearest(b) end)
+        c.pin, c.way = spotButtons(c, 20, function() return c.trainer end)
         c.more = K.Button(c, "", 20, 20, nil, "icon-chevron-down")
         c.more:SetPoint("RIGHT", -4, 0)
         c.more:SetScript("OnClick", function(self)
@@ -932,13 +942,13 @@ local function buildBrowse(view, kit)
             local shown = nearest(b)
             -- the map buttons, when the segment was too narrow to show them
             if shown and not c.pin:IsShown() then
-                items[#items + 1] = { text = "Set the map pin at " .. shown.name, onClick = function()
+                items[#items + 1] = { text = Addon.Tr("Set the map pin at %s"):format(shown.name), onClick = function()
                     local go = c.pin:GetScript("OnClick")
                     if go then go(c.pin, "LeftButton") end
                 end }
             end
             if shown and c.way and not c.way:IsShown() then
-                items[#items + 1] = { text = "Set a waypoint to " .. shown.name, onClick = function()
+                items[#items + 1] = { text = Addon.Tr("Set a waypoint to %s"):format(shown.name), onClick = function()
                     local go = c.way:GetScript("OnClick")
                     if go then go(c.way, "LeftButton") end
                 end }
@@ -963,17 +973,17 @@ local function buildBrowse(view, kit)
             GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
             local bookName = list[1] and list[1].bookName
             local quest = D.rankQuests and D.rankQuests[st.slug] and D.rankQuests[st.slug][b]
-            GameTooltip:AddDoubleLine(bookName or (quest and ("Quest: " .. quest[2])) or (PG.BRACKET_NAME[b] .. " trainers"), "skill " .. rangeText(b), 1, 1, 1, 0.75, 0.78, 0.82)
-            if self.due then GameTooltip:AddLine("Your next rank", K.C("accent")) end
+            GameTooltip:AddDoubleLine(bookName or (quest and Addon.Tr("Quest: %s"):format(quest[2])) or Addon.Tr("%s trainers"):format(Addon.Tr(PG.BRACKET_NAME[b])), Addon.TrText("skill " .. rangeText(b)), 1, 1, 1, 0.75, 0.78, 0.82)
+            if self.due then GameTooltip:AddLine(Addon.TrText("Your next rank"), K.C("accent")) end
             if #list == 0 then
-                GameTooltip:AddLine("No trainers for your side", 0.75, 0.78, 0.82)
+                GameTooltip:AddLine(Addon.TrText("No trainers for your side"), 0.75, 0.78, 0.82)
             else
                 local noun = bookName and "seller" or "trainer"
-                GameTooltip:AddLine((#list == 1 and ("1 " .. noun) or (#list .. " " .. noun .. "s")) .. (t and (isNearest and ", nearest:" or ", your pick:") or ""), 0.75, 0.78, 0.82)
-                if t then GameTooltip:AddDoubleLine(t.name, t.zone or "?", 1, 0.82, 0, 0.75, 0.78, 0.82) end
-                if t and t.note then GameTooltip:AddLine(t.note, 0.75, 0.78, 0.82, true) end
+                GameTooltip:AddLine(Addon.TrText((#list == 1 and ("1 " .. noun) or (#list .. " " .. noun .. "s")) .. (t and (isNearest and ", nearest:" or ", your pick:") or "")), 0.75, 0.78, 0.82)
+                if t then GameTooltip:AddDoubleLine(Addon.TrText(t.name), Addon.TrText(t.zone or "?"), 1, 0.82, 0, 0.75, 0.78, 0.82) end
+                if t and t.note then GameTooltip:AddLine(Addon.TrText(t.note), 0.75, 0.78, 0.82, true) end
             end
-            GameTooltip:AddLine("Click to show only these recipes.", 0.6, 0.62, 0.66)
+            GameTooltip:AddLine(Addon.TrText("Click to show only these recipes."), 0.6, 0.62, 0.66)
             GameTooltip:Show()
         end)
         c:SetScript("OnLeave", function(self)
@@ -1306,23 +1316,12 @@ local function buildBrowse(view, kit)
             local fr, fg, fb = 1, 0.36, 0.36
             if age and age < 3600 then fr, fg, fb = 0.4, 0.87, 0.47 elseif age and age < 86400 then fr, fg, fb = 1, 0.82, 0.48 end
             local count = n > 0 and BreakUpLargeNumbers and BreakUpLargeNumbers(n) or tostring(n)
-            local nextText, nextShort, nr, ng, nb
-            if AH.Scanning() then
-                nextText, nextShort, nr, ng, nb = "Scanning: " .. AH.StatusText(), "scanning", 1, 0.82, 0.48
-            elseif AH.Wait() > 0 then
-                local m = math.ceil(AH.Wait() / 60)
-                nextText, nextShort, nr, ng, nb = "In " .. m .. " min", "next scan in " .. m .. " min", 0.55, 0.57, 0.61
-            else
-                -- "Scan now" only where it can be done: at the auction house
-                local open = (_G.AuctionHouseFrame and _G.AuctionHouseFrame:IsShown()) or (_G.AuctionFrame and _G.AuctionFrame:IsShown())
-                if open then
-                    nextText, nextShort, nr, ng, nb = "Available now", "Scan now", 1, 0.59, 0.25
-                else
-                    nextText, nextShort, nr, ng, nb = "Available now", "scan ready", 0.4, 0.87, 0.47
-                end
-            end
-            return { n = n, count = count, last = last, ago = AH.Ago(last), imported = imported, fr = fr, fg = fg, fb = fb,
-                nextText = nextText, nextShort = nextShort, nr = nr, ng = ng, nb = nb, scanning = AH.Scanning() }
+            local state, nextText = AH.ScanState()
+            local nr, ng, nb = 0.72, 0.75, 0.81
+            if AH.Scanning() then nr, ng, nb = 1, 0.82, 0.48
+            elseif state == "ready" then nr, ng, nb = 0.4, 0.87, 0.47 end
+            return { n = n, count = count, ago = AH.Ago(last), imported = imported, fr = fr, fg = fg, fb = fb,
+                state = state, nextText = nextText, nr = nr, ng = ng, nb = nb, scanning = AH.Scanning() }
         end
         paintPrice = function()
             local f = facts()
@@ -1332,22 +1331,27 @@ local function buildBrowse(view, kit)
             local room = (view:GetWidth() or 800) - 18 - used - 12 - 27 - 10
             local function hex(r, g, b) return ("|cff%02x%02x%02x"):format(math.floor(r * 255), math.floor(g * 255), math.floor(b * 255)) end
             local SEP, MUTE = "  |cff4f545c\226\128\162|r  ", "|cff8d929b"
-            local age = hex(f.fr, f.fg, f.fb) .. f.ago .. "|r"
-            local nxt = hex(f.nr, f.ng, f.nb) .. f.nextShort .. "|r"
-            local text
-            if f.scanning then
-                text = K.PickFit(room, 11, hex(f.nr, f.ng, f.nb) .. f.nextText .. "|r", hex(f.nr, f.ng, f.nb) .. "Scanning...|r")
-            elseif AH.UseTSM and AH.UseTSM() then
-                text = K.PickFit(room, 11, "Prices from TSM", "TSM")
+            local nxt = hex(f.nr, f.ng, f.nb) .. f.nextText .. "|r"
+            local text, source, short
+            if AH.UseTSM and AH.UseTSM() then
+                source, short = Addon.Tr("Prices from TSM"), "TSM"
             elseif f.imported then
-                text = K.PickFit(room, 11, "Auctionator import " .. AH.Ago(f.imported), "Auctionator")
+                source = Addon.Tr("Auctionator import: %s"):format(AH.Ago(f.imported))
+                short = Addon.Tr("Auctionator import")
             elseif f.n == 0 then
-                text = K.PickFit(room, 11, MUTE .. "No AH scan|r" .. SEP .. nxt, MUTE .. "No AH scan|r")
+                source = MUTE .. Addon.Tr("No AH scan") .. "|r"
             else
-                -- how old the prices are, in plain text; the scan is the only coloured part
-                local when = f.ago
-                text = K.PickFit(room, 11, "Prices updated " .. when .. SEP .. nxt,
-                    "Updated " .. when .. SEP .. nxt, "Updated " .. when, when)
+                source = Addon.Tr("Prices updated %s"):format(f.ago)
+                short = Addon.Tr("Updated %s"):format(f.ago)
+            end
+            if f.scanning then
+                local action = AH.Phase() == "auctionator" and Addon.Tr("Importing...") or Addon.Tr("Full scan")
+                text = K.PickFit(room, 11, action .. SEP .. AH.StatusText(), nxt)
+            elseif f.state == "closed" then
+                text = K.PickFit(room, 11, source, short)
+            else
+                local status = f.state == "ready" and nxt or Addon.Tr("Full scan") .. SEP .. nxt
+                text = K.PickFit(room, 11, source .. SEP .. status, short and short .. SEP .. status, status, nxt)
             end
             price.text:SetText(text)
             price.dot:SetVertexColor(f.fr, f.fg, f.fb, 1)
@@ -1355,34 +1359,44 @@ local function buildBrowse(view, kit)
             -- no room even for the coin: the row is all filters
             price:SetShown(room + 27 + 10 >= 26)
         end
-        price:SetScript("OnEnter", function(self)
-            self.bd:Set("border", 1)
+        local function priceTip(self)
             if not GameTooltip then return end
             local f = facts()
-            GameTooltip:SetOwner(self, "ANCHOR_BOTTOMRIGHT")
-            GameTooltip:AddLine("Auction prices", 1, 0.82, 0)
-            GameTooltip:AddDoubleLine("Last FojjiCore scan", f.ago, 0.75, 0.78, 0.82, 1, 1, 1)
-            if f.imported then GameTooltip:AddDoubleLine("Auctionator import", AH.Ago(f.imported), 0.75, 0.78, 0.82, f.fr, f.fg, f.fb) end
-            GameTooltip:AddDoubleLine("Items priced", f.count, 0.75, 0.78, 0.82, 1, 1, 1)
-            GameTooltip:AddDoubleLine("Next full scan", f.scanning and "Scanning" or f.nextText, 0.75, 0.78, 0.82, f.nr, f.ng, f.nb)
-            if f.scanning then GameTooltip:AddLine(AH.StatusText(true) ~= "" and AH.StatusText(true) or AH.StatusText(), 1, 0.82, 0.48, true) end
-            if AH.HasAuctionator and AH.HasAuctionator() then
-                GameTooltip:AddLine("At the auction house, Scan uses today's Auctionator prices when available.", 0.75, 0.78, 0.82, true)
-                GameTooltip:AddLine("Shift-click for a full scan with stock counts.", 0.85, 0.87, 0.9, true)
+            if GameTooltip:IsOwned(self) then GameTooltip:ClearLines() else GameTooltip:SetOwner(self, "ANCHOR_BOTTOMRIGHT") end
+            GameTooltip:AddLine(Addon.TrText("Auction prices"), 1, 0.82, 0)
+            GameTooltip:AddDoubleLine(Addon.TrText("Last FojjiCore scan"), Addon.TrText(f.ago), 0.75, 0.78, 0.82, 1, 1, 1)
+            local imported = AH.Store().atrAt
+            if imported then GameTooltip:AddDoubleLine(Addon.TrText("Auctionator import"), AH.Ago(imported), 0.75, 0.78, 0.82, 1, 1, 1) end
+            GameTooltip:AddDoubleLine(Addon.TrText("Items priced"), Addon.TrText(f.count), 0.75, 0.78, 0.82, 1, 1, 1)
+            if f.scanning then
+                GameTooltip:AddLine(AH.StatusText(true), f.nr, f.ng, f.nb, true)
+            elseif f.state == "closed" then
+                GameTooltip:AddLine(f.nextText, f.nr, f.ng, f.nb, true)
+            elseif f.state == "blocked" then
+                GameTooltip:AddLine(Addon.Tr("The auction house is not allowing a full scan yet."), f.nr, f.ng, f.nb, true)
             else
-                GameTooltip:AddLine("Scanning needs the auction house open.", 0.6, 0.62, 0.66)
+                local when = f.state == "ready" and Addon.Tr("Available now") or f.nextText
+                GameTooltip:AddDoubleLine(Addon.Tr("Full scan"), when, 1, 1, 1, f.nr, f.ng, f.nb)
+                GameTooltip:AddLine(Addon.Tr("Checks current buyouts and stock."), 0.75, 0.78, 0.82, true)
             end
-            if AH.HasTSM and AH.HasTSM() then GameTooltip:AddLine("TradeSkillMaster prices can be changed in Filters.", 0.6, 0.62, 0.66, true) end
+            if AH.HasTSM and AH.HasTSM() then GameTooltip:AddLine(Addon.TrText("TradeSkillMaster prices can be changed in Filters."), 0.6, 0.62, 0.66, true) end
             GameTooltip:Show()
+        end
+        price:SetScript("OnEnter", function(self)
+            self.bd:Set("border", 1)
+            priceTip(self)
         end)
         price:SetScript("OnClick", function()
-            local open = (_G.AuctionHouseFrame and _G.AuctionHouseFrame:IsShown()) or (_G.AuctionFrame and _G.AuctionFrame:IsShown())
-            if not open then
-                if Addon.Print then Addon.Print("Open the auction house to scan.") end
-            elseif not AH.Scanning() then
-                AH.Scan(IsShiftKeyDown and IsShiftKeyDown())
-            end
+            AH.Scan()
             paintPrice()
+        end)
+        local elapsed = 0
+        price:SetScript("OnUpdate", function(self, dt)
+            elapsed = elapsed + dt
+            if elapsed < 1 then return end
+            elapsed = 0
+            paintPrice()
+            if GameTooltip and GameTooltip:IsOwned(self) then priceTip(self) end
         end)
         price:SetScript("OnLeave", function(self)
             self.bd:Set("borderDim", 1)
@@ -1390,39 +1404,6 @@ local function buildBrowse(view, kit)
         end)
     end
     view.paintPrice = function() paintPrice() end
-    -- ask the guild for this profession's recipes (the Guild tab has the same button on each profession)
-    local GP = Addon.Guild
-    local scanBtn = K.Button(view, "Scan guild", 100, 26)
-    scanBtn:SetPoint("LEFT", pick, "RIGHT", 10, 0)
-    scanBtn:SetWidth(K.OwnWidth(scanBtn.label) + 24)
-    scanBtn:Hide()
-    view.scanBtn = scanBtn
-    local function scanCode()
-        local p = PG.Prof(st.slug)
-        if not (p and GP and GP.PROFS) then return nil end
-        for _, q in ipairs(GP.PROFS) do if q.id == p.id then return q.code end end
-    end
-    scanBtn:SetScript("OnClick", function()
-        local code = scanCode()
-        if code then GP.Scan(code) end
-        if GameTooltip then GameTooltip:Hide() end
-        view.refresh()
-    end)
-    scanBtn:HookScript("OnEnter", function(self)
-        local code = scanCode()
-        if not (code and GameTooltip) then return end
-        local title, text = GP.ScanTip(code)
-        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-        GameTooltip:AddLine(title, 1, 1, 1)
-        GameTooltip:AddLine(text, 0.75, 0.78, 0.82, true)
-        GameTooltip:Show()
-    end)
-    scanBtn:HookScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
-    local info = K.T(view, 11, "dim", "LEFT", true)
-    info:SetPoint("LEFT", pick, "RIGHT", 14, 0)
-    info:SetPoint("RIGHT", search, "LEFT", -14, 0)
-    info:SetJustifyH("LEFT")
-    info:SetWordWrap(false)
     local rule = K.solid(view:CreateTexture(nil, "ARTWORK"), "borderDim", 1)
     Addon.UIKit.PixelLine(rule)
     rule:SetPoint("TOPLEFT", seg, "BOTTOMLEFT", 0, -10)
@@ -1480,7 +1461,7 @@ local function buildBrowse(view, kit)
         if not any then head:Paint(0, st.desc) end
         if head.crafters then head.crafters:Paint() end
     end
-    head = Addon.ProfSortHeader(listHost, { "Skill", "Recipe", "Profit", "From" }, function(i)
+    head = Addon.ProfSortHeader(listHost, { "Skill", "Recipe", "Profit", Addon.TrAs("From", "source") }, function(i)
         if st.sort == SORT_KEYS[i] then st.desc = not st.desc else st.sort, st.desc = SORT_KEYS[i], SORT_KEYS[i] == "profit" end
         paintHead()
         view.refresh()
@@ -1489,8 +1470,8 @@ local function buildBrowse(view, kit)
     -- what Profit counts
     head.btns[3]:HookScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:AddLine("Profit", 1, 1, 1)
-        GameTooltip:AddLine("What it sells for, less the cost of its materials. Auction prices have the auction house's 5% cut taken off already. Where a vendor pays more, the vendor price is used.", 0.85, 0.87, 0.9, true)
+        GameTooltip:AddLine(Addon.TrText("Profit"), 1, 1, 1)
+        GameTooltip:AddLine(Addon.TrText("What it sells for, less the cost of its materials. Auction prices have the auction house's 5% cut taken off already. Where a vendor pays more, the vendor price is used."), 0.85, 0.87, 0.9, true)
         GameTooltip:Show()
     end)
     head.btns[3]:HookScript("OnLeave", function() GameTooltip:Hide() end)
@@ -1502,10 +1483,6 @@ local function buildBrowse(view, kit)
         b.hl = K.solid(b:CreateTexture(nil, "ARTWORK"), "white", 0.05)
         b.hl:SetAllPoints()
         b.hl:Hide()
-        b.mark = K.solid(b:CreateTexture(nil, "OVERLAY"), "accent", 1)
-        b.mark:SetPoint("BOTTOMLEFT", 0, 0)
-        b.mark:SetPoint("BOTTOMRIGHT", 0, 0)
-        b.mark:SetHeight(2)
         b.arrow = K.Glyph(b, "icon-chevron-down", 10, "dim")
         b.arrow:SetPoint("RIGHT", -4, 0)
         b.text = K.T(b, 10, "dim", "RIGHT", true)
@@ -1514,12 +1491,11 @@ local function buildBrowse(view, kit)
         b:SetWidth(K.OwnWidth(b.text) + 26)
         function b:Paint()
             local on = st.sort == "crafters"
-            self.text:SetColorName(on and "accent" or (self.hover and "white" or "dim"))
+            self.text:SetColorName((on or self.hover) and "white" or "dim")
             self.arrow:SetTexture(K.TEX .. ((on and not st.desc) and "icon-chevron-up" or "icon-chevron-down"))
             self.arrow:SetColorName(on and "accent" or (self.hover and "white" or "dim"))
-            self.arrow:SetAlpha(on and 1 or (self.hover and 0.8 or 0.35))
+            self.arrow:SetShown(on or self.hover or false)
             self.hl:SetShown(self.hover and true or false)
-            self.mark:SetShown(on)
         end
         b:SetScript("OnEnter", function(self) self.hover = true self:Paint() end)
         b:SetScript("OnLeave", function(self) self.hover = nil self:Paint() end)
@@ -1544,9 +1520,10 @@ local function buildBrowse(view, kit)
     local function placeHead(w)
         w = w or listHost:GetWidth() or 440
         fromW = 56
-        for _, word in ipairs({ "Trainer", "Recipe", "Start", "Vendor", "Quest", "Object", "Drop", "Pickpocket", "Fishing", "World drop", "Auction" }) do fromW = math.max(fromW, K.TextWidth(word, 11) + 30) end
+        for _, word in ipairs({ "Trainer", "Recipe", Addon.TrAs("Start", "place"), "Vendor", "Quest", "Object", "Drop", "Pickpocket", "Fishing", "World drop", "Auction" }) do fromW = math.max(fromW, K.TextWidth(word, 11) + 30) end
         head:Place(1, 14, 62)
-        head:Place(2, 62, math.max(120, w - 142 - fromW))
+        local nameX = math.max(62, 28 + K.TextWidth("Skill", 11))
+        head:Place(2, nameX, math.max(120, w - 80 - nameX - fromW))
         if head.crafters and head.crafters:IsShown() then head.btns[2]:SetPoint("BOTTOMRIGHT", head.crafters, "BOTTOMLEFT", -4, 0) end
         head:Place(3, math.max(120, w - 142 - fromW), w - 30 - fromW)
         head:Place(4, w - 30 - fromW, w - 16)
@@ -1568,7 +1545,7 @@ local function buildBrowse(view, kit)
     end
     local function missedNote(e)
         if not (e and e.atLeast) then return nil end
-        return ("Last scan missed some auctions: %d confirmed up%s."):format(e.n or 0, e.before and (", " .. e.before .. " the time before") or "")
+        return e.before and Addon.Tr("Last scan missed some auctions: %d confirmed up, %d the time before."):format(e.n or 0, e.before) or Addon.Tr("Last scan missed some auctions: %d confirmed up."):format(e.n or 0)
     end
     local figures = browseFigures(det)
     local otherFigures = {}
@@ -1644,7 +1621,7 @@ local function buildBrowse(view, kit)
         if via == "ah" and unit and (yield > 1 or rough) then
             local label = source == "tsm" and "TSM market" or source == "auctionator" and "Auctionator"
                 or source == "last" and "Last buyout" or rough and "Estimate" or "Lowest buyout"
-            fact(label .. " each", price(unit))
+            fact(Addon.Tr("%s each"):format(Addon.Tr(label)), price(unit))
         end
         local complete = stocked == #materials and not rec.unresolved
         local sub = #materials > 0 and (complete and "|cff66dd77In stock|r" or ("In stock  " .. stocked .. " / " .. #materials)) or nil
@@ -1663,6 +1640,16 @@ local function buildBrowse(view, kit)
                 sub = mat.unit, tight = true, iconSize = 22, itemNote = mat.short > 0 and ("Short by " .. mat.short) or nil })
         end
         if rec.i and #materials > 0 and not complete then fact("Still to buy", bill) end
+        local rate, floor, history = Addon.Recipes.CraftReturns(rec.i, yield, spend, net, via)
+        if floor then
+            det:Head("Crafting", 6)
+            fact("AH break-even per item", price(floor, guessed or Addon.RoundCopper(floor) ~= floor))
+            if rate then
+                local tint = rate > 0 and "|cff66dd77" or rate < 0 and "|cffff6666" or DIM
+                fact("Return on cost", tint .. ((guessed or rough) and "~" or "") .. ("%.1f%%|r"):format(rate))
+            end
+            if history then fact("Profit at average price", change(history, guessed)) end
+        end
         if #materials == 0 or rec.unresolved then det:Text(DIM .. "Material list incomplete.|r") end
         return cost, missing, guessed
     end
@@ -1814,7 +1801,7 @@ local function buildBrowse(view, kit)
                         det:Head("Cheapest skill point")
                         det:Line(PG.ItemIcon(b.rec.i, st.slug), "|cffffffff" .. b.rec.n .. "|r", (b.guessed and (DIM .. "~|r") or "") .. (b.per < 0 and ("|cff66dd77+|r" .. money(-b.per)) or money(b.per)), {
                             item = b.rec.i, spell = (not b.rec.i) and b.rec.s or nil, wrap = true, size = 12, iconSize = 26,
-                            sub = DIM .. math.floor(b.chance * 100 + 0.5) .. "% chance" .. ((not b.known and b.rec.m == "t") and " · from a trainer" or "") .. "|r",
+                            sub = DIM .. Addon.Tr("%d%% chance"):format(math.floor(b.chance * 100 + 0.5)) .. ((not b.known and b.rec.m == "t") and " · " .. Addon.Tr("from a trainer") or "") .. "|r",
                             onClick = function() st.sel, st.item = b.rec, nil view.refresh() end })
                     end
                     if haveList then
@@ -1850,7 +1837,7 @@ local function buildBrowse(view, kit)
 
         local cost, missing, guessed = craftBreakdown(rec, qty, figures, true)
         det:Head("Recipe source")
-        det:Text(rec.m == "a" and ("Included when you learn " .. (prof and prof.name or "the profession")) or PG.LearnText(rec))
+        det:Text(rec.m == "a" and (Addon.Tr("Included when you learn %s"):format(prof and prof.name or Addon.Tr("the profession"))) or PG.LearnText(rec))
         if rec.m == "t" or rec.m == "a" then
             trainerLine(det, st.slug, PG.Bracket(rec.k and rec.k[1] or 1), "|cffffffffProfession trainer|r", 1, rec.s)
         end
@@ -1881,7 +1868,7 @@ local function buildBrowse(view, kit)
                 local subBits = { SRCW[k.kind] or k.kind }
                 if k.zone then subBits[#subBits + 1] = k.zone end
                 if k.limited then subBits[#subBits + 1] = "limited stock" end
-                if k.rep then subBits[#subBits + 1] = "at " .. (k.rep:match("^%a+") or k.rep) end
+                if k.rep then subBits[#subBits + 1] = Addon.Tr("at %s"):format(Addon.Tr(k.rep:match("^%a+") or k.rep)) end
                 if k.cost then subBits[#subBits + 1] = k.cost end
                 local right = (k.kind == "vendor" and k.price) and money(k.price)
                     or (k.kind == "drop" and k.chance) and (DIM .. (k.chance >= 10 and ("%.0f%%"):format(k.chance) or ("%.2g%%"):format(k.chance)) .. "|r") or ""
@@ -1924,7 +1911,7 @@ local function buildBrowse(view, kit)
             local limit = (#sorted <= 6 or st.allCrafters) and #sorted or 5
             for i = 1, limit do
                 local s = sorted[i]
-                det:Line(nil, GRx.CrafterName(s) .. ((s.c.main and not s.c.mine) and ("  " .. DIM .. s.c.main .. "|r") or ""), s.c.rank and (DIM .. "Skill|r " .. s.c.rank) or "", { band = false, h = 20, wrap = true,
+                det:Line(nil, GRx.CrafterName(s) .. ((s.c.main and not s.c.mine) and ("  " .. DIM .. s.c.main .. "|r") or ""), s.c.rank and (DIM .. Addon.Tr("Skill") .. "|r " .. s.c.rank) or "", { band = false, h = 20, wrap = true,
                     -- only worth a line when it isn't what the dot already says
                     tip = s.state == "via" and (s.c.mine and "One of your characters" or ((s.c.main or "Their owner") .. " is online")) or nil, tipAlways = true })
             end
@@ -1949,7 +1936,7 @@ local function buildBrowse(view, kit)
 
     -- Picking a recipe only moves the highlight and repaints the detail beside it; the list itself
     -- (hundreds of rows, each with a profit worked out) is left as it is.
-    local rowFor = {}
+    local rowFor, turn = {}, 0
     local function mark(line, on)
         if not line.tint and on then
             line.tint = K.solid(line:CreateTexture(nil, "BACKGROUND", nil, -1), "accent", 0.16)
@@ -1985,6 +1972,8 @@ local function buildBrowse(view, kit)
         local known, haveList = PG.Known(st.slug)
         local q = st.query
         local recs = PG.BrowseRecipes(st.slug)
+        pick.needsRecipes = skill and skill > 0 and not haveList and #recs > 0
+        if not pick.needsRecipes then K.DropTip(pick) end
         local shown, nKnown = 0, 0
         list:Clear()
         wipe(rowFor)
@@ -2084,7 +2073,7 @@ local function buildBrowse(view, kit)
                     })
                     if st.item == h.id and not st.sel then mark(line, true) end
                 end
-                if priced > 30 then list:Text(DIM .. ("Showing 30 of %d. Type more to narrow it down."):format(priced) .. "|r") end
+                if priced > 30 then list:Text(DIM .. Addon.Tr("Showing 30 of %d. Type more to narrow it down."):format(priced) .. "|r") end
             end
         end
         local pricesFirst = false
@@ -2095,6 +2084,7 @@ local function buildBrowse(view, kit)
             end
         end
         if pricesFirst then addPrices() end
+        local rows = {}
         for _, rec in ipairs(ordered) do
             local isKnown = known[rec.n] == true
             if isKnown then nKnown = nKnown + 1 end
@@ -2119,63 +2109,61 @@ local function buildBrowse(view, kit)
                     for i = 1, #rg, 2 do if PG.ItemName(rg[i]):lower():find(q, 1, true) then pass = true break end end
                 end
             end
-            if pass then
-                shown = shown + 1
-                if pricesFirst and priced > 0 and shown == 1 then list:Head("Recipes") end
-                local difficulty = skill and PG.Color(rec, skill)
-                local col = difficulty == "grey" and DIM or (skill and PG.COLORS[difficulty or "red"] or "|cffffffff")
-                local lvl = rec.k and rec.k[1] and (col .. rec.k[1] .. "|r") or (DIM .. "-|r")
-                local word = PG.SourceWord(rec)
-                local tag = rec.m == "t" and ("|cff6fb7ff" .. word .. "|r") or rec.m == "a" and ("|cff66dd77" .. word .. "|r") or ("|cffc9ccd2" .. word .. "|r")
-                local qc = type(ITEM_QUALITY_COLORS) == "table" and ITEM_QUALITY_COLORS[rec.i and PG.ItemQuality(rec.i) or 1]
-                local qhex = type(qc) == "table" and type(qc.hex) == "string" and qc.hex or "|cffffffff"
-                local line = list:Line(PG.ItemIcon(rec.i, st.slug), qhex .. (rec.n or "?") .. "|r",
-                    (isKnown and "|TInterface\\RaidFrame\\ReadyCheck-Ready:12:12|t " or "") .. tag, {
-                        recipeRow = true, lead = lvl, leadW = 26, wrap = true, iconSize = 20,
-                        rightSize = 10, rightW = fromW, midW = 82, h = 32,
-                        item = rec.i, tip = (not rec.i) and rec.n or nil,
-                        crafters = guildOn and GRx.CraftersOf(rec) or nil, rec = rec,
-                        mid = (function()
-                            local p, guess = profit(rec)
-                            if not p then return DIM .. "-|r" end
-                            -- a material priced from a guess: marked as rough
-                            return (guess and (DIM .. "~|r") or "") .. (p >= 0 and "|cff66dd77+" or "|cffff6666-") .. "|r" .. money(math.abs(p))
-                        end)(),
-                        onClick = function() pickRecipe(rec) end,
-                    })
-                rowFor[rec] = line
-                if st.sel == rec then mark(line, true) end
+            if pass then rows[#rows + 1] = rec end
+        end
+        shown = #rows
+        if pricesFirst and priced > 0 and shown > 0 then list:Head("Recipes") end
+        local function draw(rec)
+            local isKnown = known[rec.n] == true
+            local difficulty = skill and PG.Color(rec, skill)
+            local col = difficulty == "grey" and DIM or (skill and PG.COLORS[difficulty or "red"] or "|cffffffff")
+            local lvl = rec.k and rec.k[1] and (col .. rec.k[1] .. "|r") or (DIM .. "-|r")
+            local word = PG.SourceWord(rec)
+            local tag = rec.m == "t" and ("|cff6fb7ff" .. word .. "|r") or rec.m == "a" and ("|cff66dd77" .. word .. "|r") or ("|cffc9ccd2" .. word .. "|r")
+            local qc = type(ITEM_QUALITY_COLORS) == "table" and ITEM_QUALITY_COLORS[rec.i and PG.ItemQuality(rec.i) or 1]
+            local qhex = type(qc) == "table" and type(qc.hex) == "string" and qc.hex or "|cffffffff"
+            local line = list:Line(PG.ItemIcon(rec.i, st.slug), qhex .. (rec.n or "?") .. "|r",
+                (isKnown and K.InlineTick(12) .. " " or "") .. tag, {
+                    recipeRow = true, size = 11, lead = lvl, leadW = 26, wrap = true, iconSize = 20,
+                    rightSize = 10, rightW = fromW, midW = 82, h = 32,
+                    item = rec.i, tip = (not rec.i) and rec.n or nil,
+                    crafters = guildOn and GRx.CraftersOf(rec) or nil, rec = rec,
+                    mid = (function()
+                        local p, guess = profit(rec)
+                        if not p then return DIM .. "-|r" end
+                        -- a material priced from a guess: marked as rough
+                        return (guess and (DIM .. "~|r") or "") .. (p >= 0 and "|cff66dd77+" or "|cffff6666-") .. "|r" .. money(math.abs(p))
+                    end)(),
+                    onClick = function() pickRecipe(rec) end,
+                })
+            rowFor[rec] = line
+            if st.sel == rec then mark(line, true) end
+        end
+        local function finish()
+            if #recs == 0 then
+                list:Text(DIM .. (PG.GATHERING[st.slug] and "A gathering profession: no recipes. See the Levelling tab for its trainers." or "No recipes.") .. "|r")
             end
+            if not pricesFirst then addPrices() end
+            if #q >= 2 and shown == 0 and priced == 0 and #recs > 0 then
+                list:Text(DIM .. "No recipe or priced item matches.|r")
+            end
+            list:Done()
         end
-        if #recs == 0 then
-            list:Text(DIM .. (PG.GATHERING[st.slug] and "A gathering profession: no recipes. See the Levelling tab for its trainers." or "No recipes.") .. "|r")
+        local at, held = 0, list.body:GetHeight() or 0
+        local needed = (list.scroll:GetVerticalScroll() or 0) + (list.scroll:GetHeight() or 600) + 100
+        turn = turn + 1
+        local mine = turn
+        local function slice(last)
+            while at < #rows and (at < last or list.y < needed) do
+                at = at + 1
+                draw(rows[at])
+            end
+            if at == #rows then finish() return end
+            list:Done()
+            list.body:SetHeight(math.max(list.body:GetHeight(), held))
+            C_Timer.After(0, function() if mine == turn then slice(at + 40) end end)
         end
-        if not pricesFirst then addPrices() end
-        if #q >= 2 and shown == 0 and priced == 0 and #recs > 0 then
-            list:Text(DIM .. "No recipe or priced item matches.|r")
-        end
-        view.pricedShown = priced
-        list:Done()
-        local infoRoom = (view:GetWidth() or 800) - 18 - (search:GetWidth() or 220) - 14 - (pick:GetWidth() or 200) - 14
-        -- the Scan guild button, for a profession with recipes, when guild sharing and its recipe side are there
-        local code = scanCode()
-        local canScan = code ~= nil and Addon.GuildRecipes ~= nil and GP.ScanState ~= nil and GP.InGuild() and #recs > 0
-            and infoRoom >= scanBtn:GetWidth()
-        scanBtn:SetShown(canScan)
-        info:ClearAllPoints()
-        info:SetPoint("LEFT", canScan and scanBtn or pick, "RIGHT", canScan and 12 or 14, 0)
-        info:SetPoint("RIGHT", search, "LEFT", -14, 0)
-        local long, short
-        if canScan then
-            scanBtn:SetAlpha(GP.ScanState(code) and 1 or 0.4)
-            infoRoom = infoRoom - scanBtn:GetWidth() - 8
-            long, short = GP.ScanLine(code)
-        end
-        if long then
-            info:SetText(K.PickFit(infoRoom, 11, long, short))
-        else
-            info:SetText((haveList or not PG.Skill(st.slug)) and "" or K.PickFit(infoRoom, 11, "Recipes not synced", "Not synced"))
-        end
+        slice(24)
         showDetail()
     end
     if Addon.Recipes then Addon.Recipes.OnChange(function() if view:IsVisible() then view.refresh() else view.markDirty() end end) end
@@ -2271,7 +2259,7 @@ local function costSummary(parent)
     local title = K.T(box, 13, "accent", "LEFT", true)
     title:SetPoint("TOPLEFT", 16, -11)
     title:SetText("Total")
-    local total = K.T(box, 16, "white", "RIGHT", true)
+    local total = K.T(box, 14, "white", "RIGHT", true)
     local rule = K.solid(box:CreateTexture(nil, "ARTWORK"), "border", 0.75)
     K.PixelLine(rule)
     local fields = {}
@@ -2354,7 +2342,7 @@ local function costSummary(parent)
     function box:SetCosts(mats, training, plans, unpriced, info)
         self.gathering = not mats
         if mats then
-            total:SetText(Addon.Money(mats + training + plans, 14, false, false, true))
+            total:SetText(Addon.Money(mats + training + plans, 11, false, false, true))
             fields[1].value:SetText(Addon.Money(mats, 11, false, false, true))
             fields[2].value:SetText(training > 0 and Addon.Money(training, 11, false, false, true) or "-")
             fields[3].value:SetText(plans > 0 and Addon.Money(plans, 11, false, false, true) or "-")
@@ -2403,7 +2391,7 @@ local function buildLevelling(view, kit)
         view.refresh()
     end)
     modeSeg:SetPoint("TOPRIGHT", view, "TOPRIGHT", -18, -51)
-    modeSeg:SetWidth(2 * (K.TextWidth("Levelling guide", 12) + 30))
+    modeSeg:SetWidth(2 * (math.max(K.TextWidth("Levelling guide", 12), K.TextWidth("Cheapest cost", 12)) + 30))
     for _, b in ipairs(modeSeg.buttons or {}) do if b.t then K.setFont(b.t, 12) end end
     modeSeg:SetValue(st.mode == "cost" and 2 or 1)
     -- one toolbar row: the profession header, a fine divider, then the skill range; the route switch on the right
@@ -2443,40 +2431,42 @@ local function buildLevelling(view, kit)
             bar.text:SetPoint("RIGHT", bar, "RIGHT", -10, 0)
             local upTo = route and route.guided
             if not (D.guides and D.guides[st.slug]) then
-                text = "No guide for this profession yet, so this is the cheapest route."
+                text = Addon.Tr("No guide for this profession yet, so this is the cheapest route.")
             elseif upTo and upTo < st.to then
-                text = ("Steps from the |cffffffffwow-professions.com|r guide up to %d. Past that it picks the cheapest recipes."):format(upTo)
+                text = Addon.Tr("Steps from the |cffffffffwow-professions.com|r guide up to %d. Past that it picks the cheapest recipes."):format(upTo)
             else
-                text = "Steps from the |cffffffffwow-professions.com|r Forever guide."
+                text = Addon.Tr("Steps from the |cffffffffwow-professions.com|r Forever guide.")
             end
-            text = text .. DIM .. "  Costs use your auction prices.|r"
+            text = text .. DIM .. "  " .. Addon.Tr("Costs use your auction prices.") .. "|r"
         else
             plans:Show()
             bar.text:SetPoint("RIGHT", plans, "LEFT", -12, 0)
             local st = AH and AH.Store() or {}
             local at = math.max(st.scanned or 0, st.partial or 0)
             local age = at > 0 and (time() - at) or nil
-            if AH and AH.UseTSM and AH.UseTSM() then
+            if AH and AH.Scanning and AH.Scanning() then
+                r, g, b = 1, 0.72, 0.25
+                text = (AH.Phase() == "auctionator" and Addon.Tr("Importing...") or Addon.Tr("Full scan")) .. "  " .. DIM .. AH.StatusText() .. "|r"
+            elseif AH and AH.UseTSM and AH.UseTSM() then
                 r, g, b = 0.4, 0.87, 0.47
                 text = "Prices from TradeSkillMaster (DBMarket), and your auction scan where TSM has none."
-            elseif AH and AH.Scanning and AH.Scanning() then
-                r, g, b = 1, 0.72, 0.25
-                text = "Scanning the auction house" .. (AH.StatusText and ("  " .. DIM .. AH.StatusText() .. "|r") or "...")
             elseif AH and AH.AuctionatorLatest and AH.AuctionatorLatest() then
                 r, g, b = 0.4, 0.87, 0.47
-                text = "Auctionator prices imported " .. AH.Ago(AH.AuctionatorLatest()) .. "."
+                text = Addon.Tr("Auctionator prices imported %s."):format(AH.Ago(AH.AuctionatorLatest()))
             elseif not age then
                 r, g, b = 1, 0.4, 0.4
-                text = "|cffff6666No auction scan yet.|r Prices are rough guesses: open the auction house and press Scan."
+                text = "|cffff6666No auction scan yet.|r Open the auction house and click Full scan for current prices."
             elseif age < 86400 then
                 r, g, b = 0.4, 0.87, 0.47
-                text = "Prices from your auction scan " .. AH.Ago(at) .. "."
+                text = Addon.Tr("Prices from your auction scan %s."):format(AH.Ago(at))
             elseif age < 3 * 86400 then
                 r, g, b = 1, 0.82, 0.3
-                text = "|cffffd24dPrices are " .. AH.Ago(at):gsub(" ago", "") .. " old.|r A new scan gives a better route."
+                text = Addon.Translated and "|cffffd24d" .. Addon.Tr("Prices from your auction scan %s."):format(AH.Ago(at)) .. "|r " .. Addon.Tr("A new scan gives a better route.")
+                    or "|cffffd24dPrices are " .. AH.Ago(at):gsub(" ago", "") .. " old.|r A new scan gives a better route."
             else
                 r, g, b = 1, 0.4, 0.4
-                text = "|cffff6666Prices are " .. AH.Ago(at):gsub(" ago", "") .. " old.|r Scan the auction house again before you buy."
+                text = Addon.Translated and "|cffff6666" .. Addon.Tr("Prices from your auction scan %s."):format(AH.Ago(at)) .. "|r " .. Addon.Tr("Scan the auction house again before you buy.")
+                    or "|cffff6666Prices are " .. AH.Ago(at):gsub(" ago", "") .. " old.|r Scan the auction house again before you buy."
             end
         end
         bar.dot:SetVertexColor(r, g, b, 1)
@@ -2708,7 +2698,7 @@ local function buildLevelling(view, kit)
     K.Tip(shopTrack, "Tracked items window")
     shopTrack:SetScript("OnClick", function() if Addon.ProfTracker then Addon.ProfTracker.Toggle() end end)
     shopDD:Hide() shopDir:Hide() shopOut:Hide() shopTrack:Hide()
-    R.size, R.rowH = 11, 26
+    L.size, R.size, R.rowH = 11, 11, 26
     R.scroll:SetPoint("TOPLEFT", totals, "BOTTOMLEFT", 0, -10)
     R.scroll:SetPoint("BOTTOMRIGHT", right, "BOTTOMRIGHT", -12, 0)
 
@@ -2844,14 +2834,14 @@ local function buildLevelling(view, kit)
         local t = PG.Trainers(st.slug, b)[1]
         if not t then return nil end
         if t.book then
-            return { { "|cffffd27aBuy " .. t.bookName .. "|r\n|cffffffff" .. t.name .. "|r  " .. DIM .. (t.zone or "?") .. "|r",
+            return { { "|cffffd27a" .. Addon.Tr("Buy %s"):format(t.bookName) .. "|r\n|cffffffff" .. t.name .. "|r  " .. DIM .. (t.zone or "?") .. "|r",
                 t.map and t or nil, tag = "needed past " .. max } }
         end
         local quest = D.rankQuests and D.rankQuests[st.slug] and D.rankQuests[st.slug][b]
         if quest then
             local title = C_QuestLog and C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(quest[1])
             if type(title) ~= "string" or title == "" then title = quest[2] end
-            local out = { { "|cffffd27aQuest " .. title .. "|r\n|cffffffff" .. t.name .. "|r  " .. DIM .. (t.zone or "?") .. "|r",
+            local out = { { "|cffffd27a" .. Addon.Tr("Quest") .. " " .. title .. "|r\n|cffffffff" .. t.name .. "|r  " .. DIM .. (t.zone or "?") .. "|r",
                 t.map and t or nil, tag = "level " .. quest[3] .. ", skill " .. (t.min or max) } }
             if quest[4] then
                 local parts = {}
@@ -2860,11 +2850,11 @@ local function buildLevelling(view, kit)
                     if not name then PG.RequestItem(it[1]) end
                     parts[#parts + 1] = it[2] .. " " .. (name or it[3])
                 end
-                out[2] = { DIM .. "Bring|r  |cffffffff" .. table.concat(parts, "\n") .. "|r", nil }
+                out[2] = { DIM .. Addon.Tr("Bring") .. "|r  |cffffffff" .. table.concat(parts, "\n") .. "|r", nil }
             end
             return out
         end
-        return { { "|cffffd27aTrain " .. (PG.BRACKET_NAME[b] or "the next rank") .. "|r  |cffffffff" .. t.name .. "|r  " .. DIM .. (t.zone or "?") .. (t.note and ("\n" .. t.note) or "") .. "|r",
+        return { { "|cffffd27a" .. Addon.Tr("Train %s"):format(Addon.Tr(PG.BRACKET_NAME[b] or "the next rank")) .. "|r  |cffffffff" .. t.name .. "|r  " .. DIM .. (t.zone or "?") .. (t.note and ("\n" .. t.note) or "") .. "|r",
             t.map and t or nil, flat = true, tag = t.min and ("from " .. t.min) or nil } }
     end
     local function stepLines(s2, rec)
@@ -2886,7 +2876,7 @@ local function buildLevelling(view, kit)
         if wl.menu then
             local p = wl.picked
             return p and ("|cffffffff" .. p.name .. "|r  " .. DIM .. (p.zone or "?") .. "|r")
-                or ("Other " .. (wl.what or "trainers") .. "  " .. DIM .. (#wl.menu - 1) .. "|r")
+                or (Addon.Tr(wl.what == "vendors" and "Other vendors" or "Other trainers") .. "  " .. DIM .. (#wl.menu - 1) .. "|r")
         end
         if wl.tag and not sideTag(wl) then return tostring(wl[1]) .. "\n" .. DIM .. wl.tag .. "|r" end
         return wl[1]
@@ -3003,19 +2993,19 @@ local function buildLevelling(view, kit)
         end
         card.whereHead:SetText(needPlan and (sold and "Buy the recipe" or "Recipe needed") or "Where to learn")
         local room = (card:GetWidth() or 600) - 16 - 260
-        card.stepNo:SetText(K.PickFit(room, 12, ("Step %d of %d"):format(st.step, n) .. ((st.mode == "guide" and not s.guide) and (DIM .. (s.waitFor and ("   until " .. s.waitFor.n .. " can be learnt") or "   past the guide: cheapest recipe") .. "|r") or ""), ("Step %d of %d"):format(st.step, n)))
+        card.stepNo:SetText(K.PickFit(room, 12, Addon.Tr("Step %d of %d"):format(st.step, n) .. ((st.mode == "guide" and not s.guide) and (DIM .. "   " .. (s.waitFor and Addon.Tr("until %s can be learnt"):format(s.waitFor.n) or Addon.Tr("past the guide: cheapest recipe")) .. "|r") or ""), Addon.Tr("Step %d of %d"):format(st.step, n)))
         -- the instruction first and largest; the skill it covers under the recipe
-        card.range:SetText(("Craft about %d"):format(s.n))
+        card.range:SetText(Addon.Tr("Craft about %d"):format(s.n))
         local w = math.max(1, card.track:GetWidth() or 300)
         card.fill:SetWidth(math.max(2, w * st.step / n))
         card.item = rec.i
         card.icon:SetTexture(PG.ItemIcon(rec.i, st.slug))
         card.name:SetText(rec.n)
-        card.craft:SetText(("Skill |cffffd27a%d|r to |cffffd27a%d|r%s"):format(s.from, s.to, (rec.c or 1) > 1 and (DIM .. "  ·  makes " .. rec.c .. " each|r") or ""))
+        card.craft:SetText(Addon.Tr("Skill |cffffd27a%d|r to |cffffd27a%d|r%s"):format(s.from, s.to, (rec.c or 1) > 1 and (DIM .. "  ·  " .. Addon.Tr("makes %d each"):format(rec.c) .. "|r") or ""))
         local how
         if rec.m == "t" then how = "|cff6fb7ffTrainer|r" .. (rec.cost and rec.cost > 0 and ("  " .. money(rec.cost)) or "")
         elseif rec.m == "b" then
-            how = "|cffc69bffRecipe|r  " .. (rec.b and PG.ItemText(rec.b) or "")
+            how = "|cffc69bff" .. Addon.Tr("Recipe") .. "|r  " .. (rec.b and PG.ItemText(rec.b) or "")
         else how = "|cff66dd77Known when you learn the profession|r" end
         local altText = ""
         if s.alts and #s.alts > 0 then
@@ -3025,11 +3015,11 @@ local function buildLevelling(view, kit)
         end
         card.learn:SetText(how)
         card.alts:SetText("")
-        card.cost:SetText("Step cost   " .. (s.u.missing > 0 and (DIM .. "some prices unknown|r") or money(s.cost)))
+        card.cost:SetText(Addon.Tr("Step cost") .. "   " .. (s.u.missing > 0 and (DIM .. Addon.Tr("some prices unknown") .. "|r") or money(s.cost)))
         local each = rec.i and PG.Sells(rec)
         if each and each > 0 and s.n and s.n > 0 then
             local sells = math.floor(each * s.n + 0.5)
-            local text = DIM .. "Sells for|r  " .. money(sells)
+            local text = DIM .. Addon.Tr("Sells for") .. "|r  " .. money(sells)
             if s.u.missing == 0 then
                 local net = sells - s.cost
                 text = text .. DIM .. "   ·   |r" .. (net >= 0 and ("|cff66dd77+|r" .. money(net)) or ("|cffff6655-|r" .. money(-net)))
@@ -3179,7 +3169,7 @@ local function buildLevelling(view, kit)
                     if b.per then
                         per = (b.guessed and (DIM .. "~|r") or "") .. (b.per < 0 and ("|cff66dd77+|r" .. money(-b.per)) or money(b.per))
                     end
-                    L:Line(PG.ItemIcon(b.rec.i, st.slug), "|cffffffff" .. b.rec.n .. "|r" .. ((not b.known and b.rec.m == "t") and (DIM .. "  from a trainer|r") or ""), per, {
+                    L:Line(PG.ItemIcon(b.rec.i, st.slug), "|cffffffff" .. b.rec.n .. "|r" .. ((not b.known and b.rec.m == "t") and (DIM .. "  " .. Addon.Tr("from a trainer") .. "|r") or ""), per, {
                         item = b.rec.i, spell = (not b.rec.i) and b.rec.s or nil, h = 26, wrap = true, rightW = perW,
                         mid = (PG.COLORS[b.color] or "|cffffffff") .. math.floor(b.chance * 100 + 0.5) .. "%|r", midW = 40,
                     })
@@ -3194,14 +3184,14 @@ local function buildLevelling(view, kit)
         if #steps > 0 then
             local crafts = 0
             for _, sv in ipairs(steps) do crafts = crafts + sv.n end
-            L:Head("All steps", #best > 0 and 14 or 0, #steps .. " steps · ~" .. crafts .. " crafts")
+            L:Head("All steps", #best > 0 and 14 or 0, Addon.Tr("%d steps · ~%s crafts"):format(#steps, tostring(crafts)))
             local timesW = 24
             for _, sv in ipairs(steps) do timesW = math.max(timesW, K.TextWidth("x" .. sv.n, 12) + 2) end
             for i, s in ipairs(steps) do
                 local on = i == st.step
                 local done = mySkill and s.to <= mySkill
                 local nameCol = on and "|cffffffff" or done and DIM or "|cffc9ccd2"
-                local line = L:Line(PG.ItemIcon(s.rec.i, st.slug), (done and "|TInterface\\RaidFrame\\ReadyCheck-Ready:12:12|t " or "") .. nameCol .. s.rec.n .. "|r", DIM .. "x" .. s.n .. "|r", {
+                local line = L:Line(PG.ItemIcon(s.rec.i, st.slug), (done and K.InlineTick(12) .. " " or "") .. nameCol .. s.rec.n .. "|r", DIM .. "x" .. s.n .. "|r", {
                     lead = (done and DIM or "|cffffd27a") .. ("%d-%d|r"):format(s.from, s.to), leadW = 58, h = 26, rightW = timesW,
                     crafters = Addon.GuildRecipes and Addon.GuildRecipes.CraftersOf and Addon.GuildRecipes.CraftersOf(s.rec) or nil, rec = s.rec,
                     onClick = function() st.step = i paintStep() paintList() if view.paintRight then view.paintRight() end end,
@@ -3210,7 +3200,7 @@ local function buildLevelling(view, kit)
             end
         end
         for _, g in ipairs(route and route.gaps or {}) do
-            L:Line(nil, ("|cffff6666%d-%d|r  %sno recipe gives skill here|r"):format(g.from, g.to, DIM), "", { h = 26 })
+            L:Line(nil, Addon.Tr("|cffff6666%d-%d|r  %sno recipe gives skill here|r"):format(g.from, g.to, DIM), "", { h = 26 })
         end
         L:Done()
     end
@@ -3343,7 +3333,7 @@ local function buildLevelling(view, kit)
                     local bits = {}
                     if it.crafts then
                         for i = 1, #it.made.rg, 2 do bits[#bits + 1] = (it.made.rg[i + 1] * it.crafts) .. " " .. PG.ItemName(it.made.rg[i]) end
-                        note = "Craft " .. it.crafts .. "x " .. it.made.n .. "\n" .. table.concat(bits, ", ")
+                        note = Addon.Tr("Craft %dx %s"):format(it.crafts, it.made.n) .. "\n" .. table.concat(bits, ", ")
                     end
                 end
                 local name = PG.ItemName(it.id)
@@ -3422,7 +3412,7 @@ local function buildLevelling(view, kit)
         to:SetValue(st.to)
         if PG.GATHERING[st.slug] then
             route = nil
-            totals:SetCosts(nil, nil, nil, nil, p.name .. " is levelled by gathering. The trainers are on the Browse tab.")
+            totals:SetCosts(nil, nil, nil, nil, Addon.Tr("%s is levelled by gathering. The trainers are on the Browse tab."):format(Addon.Tr(p.name)))
         else
             route = PG.Route(st.slug, st.from, st.to, { plans = st.mode == "guide" or st.plans, guide = st.mode == "guide" })
             if not st.step then st.step = stepForSkill() end
@@ -3485,7 +3475,6 @@ local function buildLevelling(view, kit)
 end
 
 function Addon.CreateProfessionsPage(view, kit, mode)
-    K = Addon.UIKit
     if mode == "levelling" then buildLevelling(view, kit) else buildBrowse(view, kit) end
 end
 
@@ -3494,7 +3483,6 @@ local function plainScroll(parent)
     return Addon.UIKit.ScrollFrame(parent)
 end
 local function buildPop()
-    K = K or Addon.UIKit
     local f = CreateFrame("Frame", "FojjiCoreProfessionsWindow", UIParent)
     f:SetSize(1000, 700)
     f:SetFrameStrata("HIGH")
@@ -3534,11 +3522,11 @@ local function buildPop()
     title:SetPoint("LEFT", mark, "RIGHT", 10, 0)
     title:SetText("Professions")
     if K.Dress then K.Dress(f, head) end
-    local close = K.Button(head, "", 26, 26, nil, "close-cross")
+    local close = K.WindowControl(head, "close-cross", 26)
     close:SetPoint("RIGHT", -8, 0)
     close:SetScript("OnClick", function() f:Hide() end)
     -- minimise folds the window down to its title bar; the size it had comes back on restore
-    local mini = K.Button(head, "", 26, 26, nil, "icon-minus")
+    local mini = K.WindowControl(head, "icon-minus", 26)
     mini:SetPoint("RIGHT", close, "LEFT", -4, 0)
     -- window opacity, kept between sessions
     local alphaRow = CreateFrame("Frame", nil, head)
@@ -3599,7 +3587,7 @@ local function buildPop()
     end
     local function tip(self)
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-        GameTooltip:SetText(pos.min and "Restore" or "Minimise")
+        GameTooltip:SetText(Addon.TrText(pos.min and "Restore" or "Minimise"))
         GameTooltip:Show()
     end
     mini:HookScript("OnEnter", tip)
@@ -3607,7 +3595,7 @@ local function buildPop()
     local grip = CreateFrame("Button", nil, f)
     grip:SetSize(16, 16)
     grip:SetPoint("BOTTOMRIGHT", -2, 2)
-    grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
+    K.Grip(grip)
     grip:SetScript("OnMouseDown", function() f:StartSizing("BOTTOMRIGHT") end)
     grip:SetScript("OnMouseUp", function()
         f:StopMovingOrSizing()
@@ -3687,7 +3675,7 @@ local function buildPop()
             f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
             if on then pos.mr, pos.mt = right, top else pos.x, pos.y = left, top end
         end
-        mini.icon:SetTexture("Interface\\AddOns\\FojjiCore\\textures\\UI\\" .. (on and "icon-plus" or "icon-minus"))
+        mini.glyph:SetTexture("Interface\\AddOns\\FojjiCore\\textures\\UI\\" .. (on and "icon-plus" or "icon-minus"))
         if not on and f:IsShown() then sub:Select(sub.current) end
         if mini:IsMouseOver() then tip(mini) end
     end
@@ -3733,8 +3721,7 @@ local function tabOrigin(host)
     local scale = host:GetEffectiveScale() / sideTab:GetEffectiveScale()
     return right * scale, top * scale, scale
 end
-local function placeBelowTabs(host)
-    if sideTab.dragging then return end
+local function positionSideTab(host)
     local pos = tabPositions()[sideTab.hostKey]
     if pos and type(pos.x) == "number" and type(pos.y) == "number" then
         sideTab:ClearAllPoints()
@@ -3769,6 +3756,11 @@ local function placeBelowTabs(host)
     sideTab:ClearAllPoints()
     sideTab:SetPoint("TOPLEFT", host, "TOPRIGHT", 2, y)
 end
+local function placeBelowTabs(host)
+    if sideTab.dragging then return end
+    positionSideTab(host)
+    if Addon.PlacePricesTab then Addon.PlacePricesTab(sideTab) end
+end
 local function stopTabDrag(self)
     if not self.dragging then return end
     self.dragging = nil
@@ -3781,7 +3773,6 @@ local function stopTabDrag(self)
     placeBelowTabs(self.host)
 end
 local function placeSideTab(host, key)
-    K = K or Addon.UIKit
     if not sideTab then
         sideTab = CreateFrame("Button", "FojjiCoreProfessionsTab", UIParent)
         sideTab:SetSize(36, 36)
@@ -3822,8 +3813,8 @@ local function placeSideTab(host, key)
             self.bd:Set("accent", 1)
             if GameTooltip then
                 GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-                GameTooltip:AddLine("FojjiCore Professions", 1, 1, 1)
-                GameTooltip:AddLine("Drag to move. Right-click to reset.", 0.75, 0.78, 0.82, true)
+                GameTooltip:AddLine(Addon.TrText("FojjiCore Professions"), 1, 1, 1)
+                GameTooltip:AddLine(Addon.TrText("Drag to move. Right-click to reset."), 0.75, 0.78, 0.82, true)
                 GameTooltip:Show()
             end
         end)
@@ -3849,7 +3840,14 @@ local function hookHosts()
         if frame and not hooked[frame] and frame.HookScript then
             hooked[frame] = true
             frame:HookScript("OnShow", function(self) placeSideTab(self, name) end)
-            frame:HookScript("OnHide", function(self) if sideTab and sideTab.host == self then sideTab:Hide() end end)
+            frame:HookScript("OnHide", function(self)
+                if not sideTab or sideTab.host ~= self then return end
+                sideTab:Hide()
+                for i = #HOSTS, 1, -1 do
+                    local other = _G[HOSTS[i]]
+                    if other and other ~= self and other:IsVisible() then placeSideTab(other, HOSTS[i]) return end
+                end
+            end)
             if frame:IsShown() then placeSideTab(frame, name) end
         end
     end

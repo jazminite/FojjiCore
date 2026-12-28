@@ -116,6 +116,35 @@ local function draw(g, who)
         g.bag[#g.bag] = nil
     end
 end
+local function hasOpening(rack)
+    local counts = {}
+    for _, tile in ipairs(rack) do counts[tile] = (counts[tile] or 0) + 1 end
+    local function search(e)
+        if e == 0 then return false end
+        while true do
+            local letter, ends, last, child = edge(e)
+            local tile = (counts[letter] or 0) > 0 and letter or 0
+            if (counts[tile] or 0) > 0 then
+                if ends then return true end
+                counts[tile] = counts[tile] - 1
+                if search(child) then return true end
+                counts[tile] = counts[tile] + 1
+            end
+            if last then return false end
+            e = e + 1
+        end
+    end
+    return search(1)
+end
+local function dailyOpening(rack, bag)
+    if hasOpening(rack) then return end
+    for i = #bag, 1, -1 do
+        rack[RACK], bag[i] = bag[i], rack[RACK]
+        if hasOpening(rack) then return end
+        rack[RACK], bag[i] = bag[i], rack[RACK]
+    end
+end
+
 function WF.DailySeed(day) return day * 8191 + 977 end
 function WF.New(level, seed, day)
     local g = { level = level, daily = day, seed = seed, l = {}, bl = {}, rack = { me = {}, foe = {} },
@@ -123,7 +152,9 @@ function WF.New(level, seed, day)
     for i = 1, CELLS do g.l[i] = 0 end
     g.bag = newBag(seed)
     draw(g, "me")
-    if not day then
+    if day then
+        dailyOpening(g.rack.me, g.bag)
+    else
         draw(g, "foe")
         -- who starts is part of the deal
         g.turn = Games.Rng(seed + 7)(1, 2) == 1 and "me" or "foe"
@@ -217,7 +248,15 @@ function WF.Evaluate(g, tiles)
     local first, lastCell = run(tiles[1].idx, d)
     local inRun = 0
     for i = first, lastCell, d do if over[i] then inRun = inRun + 1 end end
-    if inRun ~= n then res.err = "gap" return res end
+    if inRun ~= n then
+        local low, high = first, lastCell
+        for _, t in ipairs(tiles) do low, high = min(low, t.idx), max(high, t.idx) end
+        res.err, res.gaps = "gap", {}
+        for i = low, high, d do
+            if at(i) == 0 then res.gaps[#res.gaps + 1] = i end
+        end
+        return res
+    end
     -- one word: its text, score, and whether it used a tile already on the board
     local function word(a, b, dd)
         local text, sum, mult, old = {}, 0, 1, false
@@ -245,14 +284,14 @@ function WF.Evaluate(g, tiles)
     for i = first, lastCell, d do res.cells[#res.cells + 1] = i end
     if #text < 2 then res.err = empty and "short" or "touch" return res end
     if old then touches = true end
-    res.words[1] = { text, sc }
+    res.words[1] = { text, sc, start = first, step = d }
     res.score = sc
     local pd = d == 1 and SIZE or 1
     for _, t in ipairs(tiles) do
         local a, b = run(t.idx, pd)
         if a ~= b then
             local w, s = word(a, b, pd)
-            res.words[#res.words + 1] = { w, s }
+            res.words[#res.words + 1] = { w, s, start = a, step = pd }
             res.score = res.score + s
             touches = true
         end
@@ -265,7 +304,8 @@ function WF.Evaluate(g, tiles)
     end
     for _, w in ipairs(res.words) do
         if not isWord(w[1]) then
-            res.err, res.bad = "word", w[1]
+            res.err, res.bad, res.fault = "word", w[1], {}
+            for i = 0, #w[1] - 1 do res.fault[w.start + i * w.step] = true end
             return res
         end
     end

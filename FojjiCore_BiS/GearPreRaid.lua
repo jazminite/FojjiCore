@@ -499,6 +499,25 @@ end
 -- where the listed items come from
 Gear.AdditionalDrops = { [18671] = true, [18678] = true, [19287] = true, [19290] = true, [282027] = true, [282085] = true, [284042] = true, [284231] = true, [286590] = true }
 Gear.ItemSource = {
+    [10388] = { "world", "World drop (BoE)", "" }, [15219] = { "world", "World drop (BoE)", "" },
+    [20525] = { "unknown", "where it comes from", "" },
+    [20721] = { "unknown", "where it comes from", "" },
+    [221344] = { "unknown", "where it comes from", "" },
+    [227935] = { "unknown", "where it comes from", "" },
+    [15863] = { "quest", "Return to Tinkee", "Winterspring" },
+    [20512] = { "quest", "Forging the Mightstone", "Paladin class quest (Alliance)" },
+    [20517] = { "quest", "Voodoo Feathers (Warrior only)", "Fallen Hero of the Horde, Swamp of Sorrows" },
+    [20521] = { "quest", "Voodoo Feathers (Warrior only)", "Fallen Hero of the Horde, Swamp of Sorrows" },
+    [22272] = { "quest", "A Better Ingredient", "Druid class quest" },
+    [22274] = { "quest", "A Better Ingredient", "Druid class quest" },
+    [20530] = { "quest", "Trolls of a Feather", "Warlock class quest" },
+    [20534] = { "quest", "Trolls of a Feather", "Warlock class quest" },
+    [20536] = { "quest", "Trolls of a Feather", "Warlock class quest" },
+    [20556] = { "quest", "Da Voodoo", "Shaman class quest (Horde)" },
+    [18473] = { "quest", "The Greatest Race of Hunters", "Dire Maul" },
+    [20082] = { "quest", "Blood of Morphaz", "Priest class quest" },
+    [279833] = { "quest", "Shaw Needs To Know (A) / Thrall Needs to Know (H)", "Stormwind City / Alcaz Prison" },
+    [12544] = { "quest", "The Princess Saved?", "Blackrock Depths (Horde)" },
     [18671] = { "drop", "Baron Charr", "Un'Goro Crater" },
     [18678] = { "drop", "Princess Tempestria", "Winterspring" },
     [19287] = { "event", "Darkmoon Warlords Deck", "Darkmoon Faire" },
@@ -929,7 +948,7 @@ Gear.ItemSource = {
     [276632] = { "event", "Scroll of Wit used on a Witchblade", "" },
     [278158] = { "pvp", "Rank 14", "Stormwind" },
     [280083] = { "drop", "Sabella No-Eyes", "" },
-    [284104] = { "world", "World drop (BoE)", "" },
+    [284104] = { "world", "World drop (BoE)", "Drops from Deathspeaker Selendre, Eastern Plaguelands" },
     [284866] = { "drop", "Arash-ethis", "Feralas" },
 }
 
@@ -1213,7 +1232,7 @@ Gear.PreRaidBiS = {
         legs = { 226827 },
         feet = { 226831 },
         rings = { 19325, 272408 },
-        trinkets = { 11815, 22321 },
+        trinkets = { 19289, 22321 },
         mainhand = { 12590 },
         offhand = { 18392 },
         ranged = { 18323 },
@@ -1230,10 +1249,10 @@ Gear.PreRaidBiS = {
         legs = { 15062 },
         feet = { 226831 },
         rings = { 19325, 272408 },
-        trinkets = { 13965, 22321 },
-        mainhand = { 1728 },
+        trinkets = { 11815, 22321 },
+        mainhand = { 22384 },
         offhand = { 871 },
-        ranged = { 2100 },
+        ranged = { 18323 },
     },
     rogue_subtlety = {
         head = { 226829 },
@@ -1247,10 +1266,10 @@ Gear.PreRaidBiS = {
         legs = { 15062 },
         feet = { 226831 },
         rings = { 19325, 272408 },
-        trinkets = { 22321, 260205 },
-        mainhand = { 12590 },
-        offhand = { 18392 },
-        ranged = { 2100 },
+        trinkets = { 19289, 22321 },
+        mainhand = { 22384 },
+        offhand = { 871 },
+        ranged = { 18323 },
     },
     shaman_ele = {
         head = { 227002 },
@@ -1409,6 +1428,11 @@ Gear.PreRaidBiS = {
 Gear.ItemSide = {
     [22753] = "Alliance", [260205] = "Alliance",
     [19121] = "Horde", [20134] = "Horde",
+    [271719] = "Horde", [275043] = "Horde", [275044] = "Horde", [275045] = "Horde", [279932] = "Horde", [281586] = "Horde", [281587] = "Horde", [281588] = "Horde",
+    [274444] = "Horde", [286408] = "Horde", [277236] = "Alliance",
+    [270118] = "Alliance", [271716] = "Alliance", [276898] = "Alliance", [276899] = "Alliance", [279901] = "Alliance", [279931] = "Alliance", [274445] = "Alliance",
+    [275021] = "Alliance", [275023] = "Alliance", [275025] = "Alliance", [281291] = "Alliance", [281292] = "Alliance", [281312] = "Alliance", [281313] = "Alliance", [281314] = "Alliance",
+    [281319] = "Alliance", [281320] = "Alliance", [281321] = "Alliance",
 }
 for side, upgrades in pairs(FDJ.PremierUpgrades) do
     for _, row in ipairs(upgrades) do
@@ -1454,6 +1478,7 @@ pair(274222, 273360)
 pair(278158, 272685)
 
 Gear.ItemNames = {
+    [279246] = "Torch of Light",
     [1076] = "Defias Renegade Ring",
     [1318] = "Night Reaver",
     [1454] = "Axe of the Enforcer",
@@ -2914,17 +2939,22 @@ function Gear.OtherSideOnly(id)
     return side ~= nil and side ~= UnitFactionGroup("player")
 end
 Gear.RaidBiS = {
-    mage_frost = { head = { 280455 }, neck = { 278495 }, shoulder = { 280454 }, back = { 278539 }, chest = { 14152 }, wrist = { 19595 }, hands = { 280451 }, waist = { 278659 }, legs = { 280453 }, feet = { 280452 }, rings = { 272406, 278395 }, trinkets = { 272438, 278304 }, mainhand = { 944 }, ranged = { 278226 } },
-    mage_arcane = { head = { 280455 }, neck = { 278495 }, shoulder = { 280454 }, back = { 278539 }, chest = { 280450 }, wrist = { 278210 }, hands = { 280451 }, waist = { 18405 }, legs = { 278389 }, feet = { 280452 }, rings = { 272406, 278395 }, trinkets = { 22268, 278304 }, mainhand = { 22383 }, offhand = { 17067 }, ranged = { 278226 } },
-    mage_fire = { head = { 280455 }, neck = { 278495 }, shoulder = { 280454 }, back = { 278539 }, chest = { 280450 }, wrist = { 279047 }, hands = { 280451 }, waist = { 18405 }, legs = { 278389 }, feet = { 280452 }, rings = { 272406, 278395 }, trinkets = { 272438, 278304 }, mainhand = { 944 }, ranged = { 278226 } },
-    warrior_arms = { head = { 12640 }, neck = { 18404 }, shoulder = { 280903 }, back = { 278412 }, chest = { 278452 }, wrist = { 278322 }, hands = { 278239 }, waist = { 278303 }, legs = { 278486 }, feet = { 280900 }, rings = { 278426, 19325 }, trinkets = { 13965, 22321 }, mainhand = { 647 }, ranged = { 278666 } },
+    mage_frost = { head = { 280455 }, neck = { 278546 }, shoulder = { 280454 }, back = { 280205 }, chest = { 14152 }, wrist = { 280208 }, hands = { 280451 }, waist = { 18405 }, legs = { 280453 }, feet = { 280452 }, rings = { 275982, 278981 }, trinkets = { 272438, 278304 }, mainhand = { 228166 }, ranged = { 278226 } },
+    mage_arcane = { head = { 280455 }, neck = { 278495 }, shoulder = { 280454 }, back = { 278270 }, chest = { 280450 }, wrist = { 280208 }, hands = { 280451 }, waist = { 18405 }, legs = { 278520 }, feet = { 280452 }, rings = { 278981, 278395 }, trinkets = { 272438, 278304 }, mainhand = { 278229 }, ranged = { 278226 } },
+    mage_fire = { head = { 280455 }, neck = { 278495 }, shoulder = { 278946 }, back = { 278270 }, chest = { 14152 }, wrist = { 279047 }, hands = { 278971 }, waist = { 18405 }, legs = { 278389 }, feet = { 280452 }, rings = { 278981, 278395 }, trinkets = { 272438, 278304 }, mainhand = { 278229 }, ranged = { 278226 } },
+    warrior_arms = { head = { 278488 }, neck = { 279498 }, shoulder = { 280903 }, back = { 18204 }, chest = { 278452 }, wrist = { 278977 }, hands = { 278537 }, waist = { 278308 }, legs = { 278486 }, feet = { 280900 }, rings = { 280212, 278311 }, trinkets = { 11815, 22321 }, mainhand = { 272851 }, ranged = { 278666 } },
     druid_cat = { head = { 278488 }, neck = { 19491 }, shoulder = { 271955 }, back = { 278412 }, chest = { 252484 }, wrist = { 278435 }, hands = { 271948 }, waist = { 272396 }, legs = { 15065 }, feet = { 278930 }, rings = { 19325, 278426 }, trinkets = { 13965, 280065 }, mainhand = { 278477 }, ranged = { 220606 } },
-    druid_heal = { head = { 280977 }, neck = { 18723 }, shoulder = { 280976 }, back = { 278317 }, chest = { 280974 }, wrist = { 278505 }, hands = { 280965 }, waist = { 278272 }, legs = { 280971 }, feet = { 278522 }, rings = { 278498, 275983 }, trinkets = { 272439, 19288 }, mainhand = { 266153 }, ranged = { 279250 } },
-    druid_balance = { head = { 22267 }, neck = { 278495 }, shoulder = { 278607 }, back = { 278539 }, chest = { 226776 }, wrist = { 278542 }, hands = { 281003 }, waist = { 18405 }, legs = { 252486 }, feet = { 281002 }, rings = { 278395, 275982 }, trinkets = { 272438, 12930 }, mainhand = { 20069 }, ranged = { 272430 } },
-    priest_shadow = { head = { 280924 }, neck = { 278495 }, shoulder = { 278441 }, back = { 278539 }, chest = { 280919 }, wrist = { 13409 }, hands = { 14146 }, waist = { 18405 }, legs = { 279495 }, feet = { 278463 }, rings = { 275982, 21563 }, trinkets = { 272438, 13968 }, mainhand = { 228166 }, ranged = { 278226 } },
-    paladin_heal = { head = { 226981 }, neck = { 278453 }, shoulder = { 280935 }, back = { 18510 }, chest = { 280934 }, wrist = { 278321 }, hands = { 274250 }, waist = { 278272 }, legs = { 280933 }, feet = { 280932 }, rings = { 280213, 275983 }, trinkets = { 272439, 18472 }, mainhand = { 278551 }, offhand = { 279262 }, ranged = { 279248 } },
+    druid_heal = { head = { 280977 }, neck = { 278913 }, shoulder = { 280976 }, back = { 278317 }, chest = { 280974 }, wrist = { 278505 }, hands = { 280965 }, waist = { 278272 }, legs = { 280971 }, feet = { 278522 }, rings = { 278498, 275983 }, trinkets = { 272439, 19288 }, mainhand = { 266153 }, ranged = { 279250 } },
+    druid_balance = { head = { 278457 }, neck = { 278495 }, shoulder = { 278946 }, back = { 278270 }, chest = { 278307 }, wrist = { 280208 }, hands = { 278941 }, waist = { 18405 }, legs = { 278414 }, feet = { 278274 }, rings = { 278395, 278981 }, trinkets = { 272438, 278304 }, mainhand = { 278229 }, ranged = { 272430 } },
+    priest_shadow = { head = { 278615 }, neck = { 278546 }, shoulder = { 278946 }, back = { 278270 }, chest = { 278236 }, wrist = { 278210 }, hands = { 278971 }, waist = { 18405 }, legs = { 279495 }, feet = { 278463 }, rings = { 278981, 275982 }, trinkets = { 272438, 278304 }, mainhand = { 278229 }, ranged = { 278226 } },
+    paladin_heal = { head = { 278247 }, neck = { 278913 }, shoulder = { 278263 }, back = { 18510 }, chest = { 278422 }, wrist = { 278321 }, hands = { 278407 }, waist = { 278392 }, legs = { 278414 }, feet = { 279496 }, rings = { 280213, 278498 }, trinkets = { 11832, 18472 }, mainhand = { 278985 }, offhand = { 279262 }, ranged = { 272436 } },
     shaman_ele = { head = { 280963 }, neck = { 278495 }, shoulder = { 278959 }, back = { 278539 }, chest = { 280057 }, wrist = { 278542 }, hands = { 280958 }, waist = { 278320 }, legs = { 252486 }, feet = { 278301 }, rings = { 278395, 272406 }, trinkets = { 278304, 272438 }, mainhand = { 272856 }, offhand = { 278658 }, ranged = { 23199 } },
     warlock_affliction = { head = { 279484 }, neck = { 278495 }, shoulder = { 280882 }, back = { 278539 }, chest = { 14153 }, wrist = { 19595 }, hands = { 280888 }, waist = { 18405 }, legs = { 279495 }, feet = { 278463 }, rings = { 278395, 275982 }, trinkets = { 272438, 18467 }, mainhand = { 272683 }, offhand = { 17067 }, ranged = { 278226 } },
+    priest_holy = { head = { 278318 }, neck = { 1443 }, shoulder = { 280917 }, back = { 278317 }, chest = { 14154 }, wrist = { 278505 }, hands = { 280913 }, waist = { 278272 }, legs = { 278448 }, feet = { 278455 }, rings = { 278498, 275983 }, trinkets = { 19288, 11832 }, mainhand = { 278223 }, offhand = { 15805 }, ranged = { 279246 } },
+    rogue_assassination = { head = { 278488 }, neck = { 279498 }, shoulder = { 280876 }, back = { 18204 }, chest = { 280879 }, wrist = { 278977 }, hands = { 280875 }, waist = { 278308 }, legs = { 280872 }, feet = { 280878 }, rings = { 280212, 278945 }, trinkets = { 22321, 19289 }, mainhand = { 278461 }, offhand = { 12590 }, ranged = { 278260 } },
+    rogue_subtlety = { head = { 278488 }, neck = { 18205 }, shoulder = { 280876 }, back = { 18204 }, chest = { 280879 }, wrist = { 278977 }, hands = { 280875 }, waist = { 278308 }, legs = { 280872 }, feet = { 280878 }, rings = { 280212, 278945 }, trinkets = { 22321, 19289 }, mainhand = { 17068 }, offhand = { 18202 }, ranged = { 278260 } },
+    rogue_combat = { head = { 278488 }, neck = { 279498 }, shoulder = { 280876 }, back = { 18204 }, chest = { 280879 }, wrist = { 278977 }, hands = { 280875 }, waist = { 278308 }, legs = { 280872 }, feet = { 280878 }, rings = { 278433, 280212 }, trinkets = { 22321, 19289 }, mainhand = { 17068 }, offhand = { 278218 }, ranged = { 278666 } },
+    shaman_heal = { head = { 278940 }, neck = { 278913 }, shoulder = { 278481 }, back = { 278317 }, chest = { 278422 }, wrist = { 278505 }, hands = { 278947 }, waist = { 278272 }, legs = { 278408 }, feet = { 278522 }, rings = { 278498, 275983 }, trinkets = { 272439, 11819 }, mainhand = { 278664 }, ranged = { 249398 } },
 }
 
 function Gear.PreRaidPicksFor(class, spec, raid)

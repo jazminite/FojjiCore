@@ -721,11 +721,11 @@ function G.Member(key) return bucket()[key] end
 function G.Ago(t)
     local s = now() - (tonumber(t) or 0)
     if not t or s < 0 then return "" end
-    if s < 90 then return "just now" end
-    if s < 3600 then return math.floor(s / 60) .. " min ago" end
-    if s < 86400 then local h = math.floor(s / 3600) return h .. (h == 1 and " hour ago" or " hours ago") end
+    if s < 90 then return Addon.Tr("just now") end
+    if s < 3600 then return Addon.Tr("%d min ago"):format(math.floor(s / 60)) end
+    if s < 86400 then local h = math.floor(s / 3600) return Addon.Tr(h == 1 and "%d hour ago" or "%d hours ago"):format(h) end
     local d = math.floor(s / 86400)
-    return d .. (d == 1 and " day ago" or " days ago")
+    return Addon.Tr(d == 1 and "%d day ago" or "%d days ago"):format(d)
 end
 
 -- ---------------------------------------------------------------------------------------------
@@ -1150,15 +1150,15 @@ function G.ScanTip(code)
     local ok, why, wait, n = G.ScanState(code)
     local mins = math.max(1, math.ceil((wait or 0) / 60))
     if ok then
-        return "Scan guild: " .. prof.name, "Asks " .. n .. " " .. (n == 1 and "player" or prof.people) .. " online for their recipes.", true
+        return Addon.Tr("Scan guild: %s"):format(prof.name), Addon.Translated and Addon.Tr("Asks %d players online for their recipes."):format(n) or "Asks " .. n .. " " .. (n == 1 and "player" or prof.people) .. " online for their recipes.", true
     elseif why == "mine" then
-        return "Scan guild: " .. prof.name, "Again in " .. mins .. " min.", false
+        return Addon.Tr("Scan guild: %s"):format(prof.name), "Again in " .. mins .. " min.", false
     elseif why == "heard" then
-        return "Scan guild: " .. prof.name, "Scanned lately by a guildmate. Again in " .. mins .. " min.", false
+        return Addon.Tr("Scan guild: %s"):format(prof.name), "Scanned lately by a guildmate. Again in " .. mins .. " min.", false
     elseif why == "town" then
-        return "Scan guild: " .. prof.name, "Can't scan in a raid.", false
+        return Addon.Tr("Scan guild: %s"):format(prof.name), "Can't scan in a raid.", false
     elseif why == "none" then
-        return "Scan guild: " .. prof.name, "You already have everyone's recipes.", false
+        return Addon.Tr("Scan guild: %s"):format(prof.name), "You already have everyone's recipes.", false
     elseif why == "guild" then
         return "Scan guild", "You're not in a guild.", false
     end

@@ -104,35 +104,49 @@ local function runs()
     return out
 end
 
+local function matchSize(c, r, dx, dy)
+    local k, n = at(c, r).k, 1
+    for dir = -1, 1, 2 do
+        local x, y = c + dx * dir, r + dy * dir
+        while at(x, y) and at(x, y).k == k do
+            n = n + 1
+            x, y = x + dx * dir, y + dy * dir
+        end
+    end
+    return n >= 3 and n or 0
+end
+
 local function swapWorks(c1, r1, c2, r2)
     local a, b = at(c1, r1), at(c2, r2)
     if not (a and b) then return false end
-    if a.sp == "meta" or b.sp == "meta" then return true end
-    if a.sp and b.sp then return true end
+    if a.sp and b.sp then return 30 end
+    if a.sp == "meta" or b.sp == "meta" then return 20 end
     game.grid[c1][r1], game.grid[c2][r2] = b, a
-    local ok = false
-    for _, p in ipairs({ { c1, r1 }, { c2, r2 } }) do
-        local g = at(p[1], p[2])
-        local n = 1
-        local x = p[1] - 1 while x >= 1 and at(x, p[2]).k == g.k do n = n + 1 x = x - 1 end
-        x = p[1] + 1 while x <= N and at(x, p[2]).k == g.k do n = n + 1 x = x + 1 end
-        if n >= 3 then ok = true break end
-        n = 1
-        local y = p[2] - 1 while y >= 1 and at(p[1], y).k == g.k do n = n + 1 y = y - 1 end
-        y = p[2] + 1 while y <= N and at(p[1], y).k == g.k do n = n + 1 y = y + 1 end
-        if n >= 3 then ok = true break end
-    end
+    local n = matchSize(c1, r1, 1, 0) + matchSize(c1, r1, 0, 1)
+            + matchSize(c2, r2, 1, 0) + matchSize(c2, r2, 0, 1)
     game.grid[c1][r1], game.grid[c2][r2] = a, b
-    return ok
+    if n > 0 then return n end
 end
 
-local function findMove()
+local function findMove(hint)
+    local sel = hint and game.sel
+    local best, a, b, x, y = 0
     for c = 1, N do
         for r = 1, N do
-            if c < N and swapWorks(c, r, c + 1, r) then return c, r, c + 1, r end
-            if r < N and swapWorks(c, r, c, r + 1) then return c, r, c, r + 1 end
+            for axis = 1, 2 do
+                local nc, nr = axis == 1 and c + 1 or c, axis == 2 and r + 1 or r
+                local worth = swapWorks(c, r, nc, nr)
+                if worth then
+                    if not hint then return c, r, nc, nr end
+                    if sel and ((sel[1] == c and sel[2] == r) or (sel[1] == nc and sel[2] == nr)) then
+                        worth = worth + 100
+                    end
+                    if worth > best then best, a, b, x, y = worth, c, r, nc, nr end
+                end
+            end
         end
     end
+    return a, b, x, y
 end
 
 local function freshKind(c, r)
@@ -706,7 +720,7 @@ local function paintHud()
     win.movesWas = g.moves
     local s = store()
     win.sub:SetWidth(g.daily and BOARD - 22 or BOARD - 114)
-    local sub = g.daily and ("Daily puzzle #%d  ·  today's best %s"):format(Games.Number(s.day), commas(s.best or 0)) or ("Free play  ·  your best %s"):format(commas(s.bestFree or 0))
+    local sub = g.daily and Addon.Tr("Daily puzzle #%d  ·  today's best %s"):format(Games.Number(s.day), commas(s.best or 0)) or Addon.Tr("Free play  ·  your best %s"):format(commas(s.bestFree or 0))
     if not g.over and g.score > 0 then
         local nextStar = STARS[starsFor(g.score) + 1]
         local goal = nextStar and (commas(nextStar - g.score) .. " to next star") or "All 3 stars"
@@ -770,7 +784,7 @@ end
 local function showHint()
     local g = game
     if not g or g.over or g.state ~= "idle" or g.hint or g.press or win.mode == "board" or not win:IsVisible() then return end
-    local c1, r1, c2, r2 = findMove()
+    local c1, r1, c2, r2 = findMove(true)
     if not c1 then return end
     g.hintBox = g.hintBox or {}
     local h = g.hintBox
@@ -937,6 +951,7 @@ local function endGame()
     if (g.longest or 0) >= 2 then
         card.lines[#card.lines+1] = "Best chain x" .. g.longest
     end
+    if g.bestTurn then card.lines[#card.lines + 1] = Addon.Tr("Best move +%s"):format(commas(g.bestTurn)) end
     g.card = card
     showCard(g)
     snd("end")
@@ -956,6 +971,8 @@ local function resolve(swapped, metaKind, forced)
     g.longest = max(g.longest or 0, g.chain)
     local total = ((points or 0) + more) * g.chain
     g.score = g.score + total
+    g.turnScore = (g.turnScore or 0) + total
+    g.bestTurn = max(g.bestTurn or 0, g.turnScore)
     if g.daily and g.day == today() then store().dailyScore = g.score end
     local sx, sy, n = 0, 0, 0
     for _, e in ipairs(gone) do
@@ -993,11 +1010,27 @@ local function trySwap(c1, r1, c2, r2)
     wake()
 end
 
+local function drag(g)
+    local p = g.press
+    if not p or g.state ~= "idle" or g.over then return false end
+    local x, y = JC.Cursor()
+    if not x then return false end
+    local c, r = p[1], p[2]
+    local cx, cy = cellXY(c, r)
+    local dx, dy = x - cx, y - cy
+    if max(abs(dx), abs(dy)) <= CELL * 0.55 then return false end
+    if max(abs(x - p[3]), abs(y - p[4])) < 5 then return false end
+    g.press = nil
+    if abs(dx) > abs(dy) then trySwap(c, r, c + (dx > 0 and 1 or -1), r)
+    else trySwap(c, r, c, r + (dy > 0 and 1 or -1)) end
+    return g.state == "swapping"
+end
+
 local function afterSwap()
     local g = game
     local sw = g.swap
     local a, b = sw.a, sw.b
-    g.chain = 0
+    g.chain, g.turnScore = 0, 0
     local works = false
     if a.sp == "meta" or b.sp == "meta" then
         local meta, other = (a.sp == "meta") and a or b, (a.sp == "meta") and b or a
@@ -1157,18 +1190,7 @@ local function step(dt)
     if g.press and not g.over then
         if IsMouseButtonDown and IsMouseButtonDown("LeftButton") then
             busy = true
-            local x, y = JC.Cursor()
-            if x then
-                local pc, pr = g.press[1], g.press[2]
-                local cx, cy = cellXY(pc, pr)
-                local dx, dy = x - cx, y - cy
-                if abs(dx) > CELL * 0.55 or abs(dy) > CELL * 0.55 then
-                    g.press = nil
-                    if abs(dx) > abs(dy) then trySwap(pc, pr, pc + (dx > 0 and 1 or -1), pr)
-                    else trySwap(pc, pr, pc, pr + (dy > 0 and 1 or -1)) end
-                    return
-                end
-            end
+            if drag(g) then return end
         else
             g.press = nil
         end
@@ -1208,13 +1230,13 @@ local function cellAtCursor()
     if not x then return nil end
     local c, r = floor(x / CELL) + 1, floor(y / CELL) + 1
     if c < 1 or c > N or r < 1 or r > N then return nil end
-    return c, r
+    return c, r, x, y
 end
 
 local function onDown()
     local g = game
     if not g or g.over or g.state ~= "idle" then return end
-    local c, r = cellAtCursor()
+    local c, r, x, y = cellAtCursor()
     if not c then return end
     clearHint()
     if g.sel and abs(g.sel[1] - c) + abs(g.sel[2] - r) == 1 then
@@ -1226,7 +1248,7 @@ local function onDown()
     g.unpick = g.sel and g.sel[1] == c and g.sel[2] == r or nil
     if not g.unpick then select(c, r) end
     g.pressBox = g.pressBox or {}
-    g.pressBox[1], g.pressBox[2] = c, r
+    g.pressBox[1], g.pressBox[2], g.pressBox[3], g.pressBox[4] = c, r, x, y
     g.press = g.pressBox
     wake()
 end
@@ -1335,7 +1357,7 @@ function refreshBoard()
     if not (p and p:IsVisible()) then return end
     local s = store()
     p.big:SetText(commas(s.best or 0))
-    p.mine:SetText(("%s   ·   best ever %s   ·   %d played"):format(s.stars and s.stars > 0 and FDJ.Paint("quest", s.stars .. " / 3 stars") or FDJ.Paint("dim", "no stars yet"), commas(s.bestEver or 0), s.played or 0))
+    p.mine:SetText(Addon.Tr("%s   ·   best ever %s   ·   %d played"):format(s.stars and s.stars > 0 and FDJ.Paint("quest", Addon.Tr("%d / 3 stars"):format(s.stars)) or FDJ.Paint("dim", Addon.Tr("no stars yet")), commas(s.bestEver or 0), s.played or 0))
     local guildName = IsInGuild and IsInGuild() and GetGuildInfo and GetGuildInfo("player")
     local roster = guildName and Games.Roster() or { full = {}, firsts = {} }
     local myName = plain(me()) or "?"
@@ -1360,7 +1382,7 @@ function refreshBoard()
     end
     for i = #list + 1, #p.rows do p.rows[i]:Hide() end
     p.list:SetContentHeight(#list * ROW + 2)
-    p.guild:SetText(("GUILD LEADERBOARD  ·  DAILY #%d"):format(Games.Number(s.day)) .. (guildName and ("  ·  " .. guildName:upper()) or ""))
+    p.guild:SetText(Addon.Tr("GUILD LEADERBOARD  ·  DAILY #%d"):format(Games.Number(s.day)) .. (guildName and ("  ·  " .. guildName:upper()) or ""))
     p.empty:SetText(not guildName and "Join a guild to see its leaderboard." or (#list <= 1 and "No one else in your guild has played today's puzzle yet.") or "")
     p.note:SetText("Today's best scores. New puzzle in " .. nextIn() .. ".")
     pinMe()
@@ -1558,9 +1580,9 @@ local function build()
 
     bd:EnableMouse(true)
     bd:SetScript("OnMouseDown", function(_, button) if button == "LeftButton" then onDown() end end)
-    bd:SetScript("OnMouseUp", function()
+    bd:SetScript("OnMouseUp", function(_, button)
         local g = game
-        if not g then return end
+        if button ~= "LeftButton" or not g or drag(g) then return end
         if g.unpick and g.state == "idle" then deselect() end
         g.press, g.unpick = nil, nil
     end)
@@ -1631,7 +1653,7 @@ local function build()
             resumeBoard()
         end
     end)
-    f.tabs.first:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -38)
+    f.tabs.first:SetPoint("TOPLEFT", f, "TOPLEFT", Kit.TabX(), -38)
     local rule = f:CreateTexture(nil, "ARTWORK")
     rule:SetPoint("TOPLEFT", 12, -70)
     rule:SetPoint("TOPRIGHT", -12, -70)

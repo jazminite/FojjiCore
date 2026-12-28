@@ -80,22 +80,27 @@ local function craftCost(item)
     return total / math.max(1, m.rec.c or 1)
 end
 
--- the cheapest bundle that fills a crate
-local function cheapestFill(crate)
-    local best, bestItem, bestQty, short
+local function stock(id)
+    local PG = Addon.ProfGuide
+    return PG and PG.Have and PG.Have(id) or 0
+end
+
+local function cheapestFill(crate, inStock)
+    local best, bestItem, bestQty, short, ready
     for _, b in ipairs(crate.bundles) do
-        local v, kind = value(b[1])
-        if v then
-            local cost = v * b[2]
-            if not best or cost < best then
+        local owned = stock(b[1]) >= b[2]
+        if not inStock or owned then
+            local v, kind = value(b[1])
+            local cost = v and v * b[2]
+            if not bestItem or (cost and (not best or cost < best)) or (not best and owned and not ready) then
                 local _, up = price(b[1])
-                best, bestItem, bestQty = cost, b[1], b[2]
+                best, bestItem, bestQty, ready = cost, b[1], b[2], owned
                 -- fewer up than the bundle needs: the price for the rest isn't known
-                short = kind ~= "vendor" and up ~= nil and up < b[2]
+                short = not owned and kind ~= "vendor" and up ~= nil and up < b[2]
             end
         end
     end
-    return best, bestItem, bestQty, short
+    return best, bestItem, bestQty, short, ready
 end
 
 local function mySide()
@@ -118,15 +123,14 @@ local function Table(parent, cols)
         t.header:Paint(t.sortCol, t.desc)
         if t.raw then t:Set(t.raw) end
     end)
-    -- opens sorted by the column the table names (Favor, or Rep), biggest first
     if cols.sort then t.sortCol, t.desc = cols.sort, cols[cols.sort].desc and true or false end
     t.header:Paint(t.sortCol, t.desc)
     t.rows = {}
-    local ROW_H = 30
-    -- the column that ranks the rows gets a faint band, so the eye finds it
-    if cols.key then
-        t.band = K.solid(t.scroll.content:CreateTexture(nil, "BACKGROUND", nil, -2), "white", 0.035)
-    end
+    local ROW_H = 32
+    t.empty = K.T(t, 12, "dim", "CENTER", true)
+    t.empty:SetPoint("TOP", 0, -56)
+    t.empty:SetText("Nothing matches.")
+    t.empty:Hide()
     local function row(i)
         local r = t.rows[i]
         if r then return r end
@@ -148,7 +152,7 @@ local function Table(parent, cols)
         r.cols = {}
         for c = 1, #cols do
             r.cols[c] = K.T(r, c == 1 and 12 or 11, "text", c == 1 and "LEFT" or "RIGHT", true)
-            r.cols[c]:SetWordWrap(false)
+            r.cols[c]:SetWordWrap(c == 1 or c == 3)
             if c > 1 then r.cols[c]:SetWidth(cols[c][2] - 8) end
         end
         r:SetScript("OnEnter", function(self)
@@ -172,35 +176,50 @@ local function Table(parent, cols)
         if not w or w < 50 then w = 600 end
         if not force and w == self.laidW and #self.rows == self.laidN then return end
         self.laidW, self.laidN = w, #self.rows
-        local fixed = 0
-        for i = 2, #cols do fixed = fixed + cols[i][2] end
-        local first = math.max(120, w - fixed - 8)
-        local x = first
-        self.header:Place(1, 24, first - 4)
+        local fixed, widths = 0, {}
         for i = 2, #cols do
-            self.header:Place(i, x + 4, x + cols[i][2] + 4)
-            x = x + cols[i][2]
+            widths[i] = math.max(cols[i][2], K.TextWidth(cols[i][1], 10) + 24)
+            fixed = fixed + widths[i]
         end
-        if self.band then
-            local bx = first
-            for i = 2, cols.key - 1 do bx = bx + cols[i][2] end
-            self.band:ClearAllPoints()
-            self.band:SetPoint("TOPLEFT", self.scroll.content, "TOPLEFT", bx + 2, 0)
-            self.band:SetPoint("BOTTOMLEFT", self.scroll.content, "BOTTOMLEFT", bx + 2, 0)
-            self.band:SetWidth(cols[cols.key][2])
+        for _, i in ipairs(cols.hide) do
+            if w - fixed < 230 then fixed, widths[i] = fixed - widths[i], 0 end
         end
-        for _, r in ipairs(self.rows) do
-            r:SetWidth(w)
-            local cx = first
-            r.cols[1]:ClearAllPoints()
-            r.cols[1]:SetPoint("LEFT", 44, 0)
-            r.cols[1]:SetPoint("RIGHT", r, "LEFT", first - 6, 0)
-            for c = 2, #cols do
-                cx = cx + cols[c][2]
-                r.cols[c]:ClearAllPoints()
-                r.cols[c]:SetPoint("RIGHT", r, "LEFT", cx, 0)
+        local first = math.max(100, w - fixed - 8)
+        local x = first
+        self.header:Place(1, 8, first - 4)
+        for i = 2, #cols do
+            self.header.btns[i]:SetShown(widths[i] > 0)
+            if widths[i] > 0 then self.header:Place(i, x + 4, x + widths[i] + 4) end
+            x = x + widths[i]
+        end
+        local y = 0
+        for i, r in ipairs(self.rows) do
+            if self.data and i <= #self.data then
+                r:SetWidth(w)
+                local cx = first
+                r.cols[1]:ClearAllPoints()
+                r.cols[1]:SetPoint("LEFT", 44, 0)
+                r.cols[1]:SetPoint("RIGHT", r, "LEFT", first - 6, 0)
+                local h = math.max(ROW_H, (r.cols[1]:GetStringHeight() or 0) + 10)
+                for c = 2, #cols do
+                    local col = r.cols[c]
+                    col:SetShown(widths[c] > 0)
+                    if widths[c] > 0 then
+                        cx = cx + widths[c]
+                        col:SetWidth(widths[c] - 8)
+                        col:ClearAllPoints()
+                        col:SetPoint("RIGHT", r, "LEFT", cx, 0)
+                        if c == 3 then h = math.max(h, (col:GetStringHeight() or 0) + 10) end
+                    end
+                end
+                r:ClearAllPoints()
+                r:SetPoint("TOPLEFT", 0, -y)
+                r:SetHeight(h)
+                r.top, r.bottom = y, y + h
+                y = y + h
             end
         end
+        self.scroll.content:SetHeight(math.max(1, y))
     end
     function t:Set(data)
         self.raw = data
@@ -218,14 +237,12 @@ local function Table(parent, cols)
             data = sorted
         end
         self.data = data
-        self.scroll.content:SetHeight(math.max(1, #data * ROW_H))
+        self.empty:SetShown(#data == 0)
         for i, d in ipairs(data) do
             local r = row(i)
             r.even = i % 2 == 0
             r.bg:SetVertexColor(1, 1, 1, 0)
             r.div:SetShown(i > 1)
-            r:ClearAllPoints()
-            r:SetPoint("TOPLEFT", 0, -(i - 1) * ROW_H)
             r.icon:SetTexture(d.icon or 134400)
             r.item, r.tip = d.item, d.tip
             for c = 1, #cols do
@@ -236,7 +253,7 @@ local function Table(parent, cols)
             r:Show()
         end
         for i = #data + 1, #self.rows do self.rows[i]:Hide() end
-        self:Layout()
+        self:Layout(true)
         self:Cull()
     end
     -- only the rows in view (and a screen either side) are shown, so the tab opens quickly
@@ -246,8 +263,8 @@ local function Table(parent, cols)
         local h = self.scroll:GetHeight() or 600
         if h < 50 then h = 600 end
         for i = 1, #self.data do
-            local y0 = (i - 1) * ROW_H
-            self.rows[i]:SetShown(y0 + ROW_H >= top - 300 and y0 <= top + h + 300)
+            local r = self.rows[i]
+            if r and r.top then r:SetShown(r.bottom >= top - 120 and r.top <= top + h + 120) end
         end
     end
     t.scroll:HookScript("OnVerticalScroll", function() t:Cull() end)
@@ -255,13 +272,13 @@ local function Table(parent, cols)
     return t
 end
 
-local function crateRows()
+local function crateRows(inStock)
     local out = {}
     for _, c in ipairs(D.crates) do
-        local fill, fillItem, fillQty, short = cheapestFill(c)
+        local fill, fillItem, fillQty, short, ready = cheapestFill(c, inStock)
         local crate = price(c.id)
         local per = fill and c.favor and fill / c.favor
-        out[#out + 1] = { c = c, fill = fill, fillItem = fillItem, fillQty = fillQty, short = short, crate = crate, per = per }
+        out[#out + 1] = { c = c, fill = fill, fillItem = fillItem, fillQty = fillQty, short = short, crate = crate, per = per, ready = ready }
     end
     table.sort(out, function(a, b)
         if (a.per ~= nil) ~= (b.per ~= nil) then return a.per ~= nil end
@@ -271,29 +288,32 @@ local function crateRows()
     local data = {}
     for _, r in ipairs(out) do
         local c = r.c
+        local terms = { c.name }
+        for _, b in ipairs(c.bundles) do terms[#terms + 1] = itemName(b[1]) end
         data[#data + 1] = {
-            icon = itemIcon(c.id), item = c.id,
+            icon = itemIcon(c.id), item = c.id, tier = c.tier, level = c.level, ready = r.ready,
+            words = table.concat(terms, " "):lower(),
             keys = { c.name, c.favor, r.fillItem and itemName(r.fillItem) or nil, r.fill, r.per, r.crate },
             cells = {
-                rarity(c.name, c.id, c.made and 2 or 1) .. DIM .. "  ·  level " .. c.level .. "+|r",
+                rarity(c.name, c.id, c.made and 2 or 1) .. DIM .. "  ·  " .. Addon.Tr("level %d"):format(c.level) .. "+|r",
                 c.favor and tostring(c.favor) or (DIM .. "?|r"),
-                r.fillItem and (r.fillQty .. "x " .. itemName(r.fillItem)) or (DIM .. "no prices|r"),
+                r.fillItem and ((r.ready and kit().InlineTick(10) .. " " or "") .. r.fillQty .. "x " .. itemName(r.fillItem)) or (DIM .. "-|r"),
                 r.fill and ((r.short and DIM or "") .. money(r.fill) .. (r.short and "*|r" or "")) or (DIM .. "-|r"),
                 r.per and money(r.per) or (DIM .. "-|r"),
                 r.crate and money(r.crate) or (DIM .. "none up|r"),
             },
             tip = function(tt)
                 tt:SetText("Waylaid Crate: " .. c.name, 1, 1, 1)
-                tt:AddDoubleLine("Merchant's Favor", c.favor and tostring(c.favor) or "not known yet", 1, 0.82, 0, 1, 1, 1)
+                tt:AddDoubleLine(Addon.TrText("Merchant's Favor"), Addon.TrText(c.favor and tostring(c.favor) or "not known yet"), 1, 0.82, 0, 1, 1, 1)
                 tt:AddLine(" ")
-                tt:AddLine("Fill it with any one of these", 1, 0.82, 0)
+                tt:AddLine(Addon.TrText("Fill it with any one of these"), 1, 0.82, 0)
                 for _, b in ipairs(c.bundles) do
                     local v = value(b[1])
-                    tt:AddDoubleLine(b[2] .. "x " .. itemName(b[1]), v and money(v * b[2]) or "no price", 0.85, 0.87, 0.9, 1, 1, 1)
+                    tt:AddDoubleLine(Addon.TrText(stock(b[1]) .. " / " .. b[2] .. "   " .. itemName(b[1])), Addon.TrText(v and money(v * b[2]) or "no price"), 0.85, 0.87, 0.9, 1, 1, 1)
                 end
                 tt:AddLine(" ")
-                if r.short then tt:AddLine("* Fewer are up than the bundle needs, so the rest may cost more.", 0.6, 0.62, 0.66, true) end
-                tt:AddDoubleLine("If you buy the crate instead", r.crate and money(r.crate) or "none up", 0.85, 0.87, 0.9, 1, 1, 1)
+                if r.short then tt:AddLine(Addon.TrText("* Fewer are up than the bundle needs, so the rest may cost more."), 0.6, 0.62, 0.66, true) end
+                tt:AddDoubleLine(Addon.TrText("If you buy the crate instead"), Addon.TrText(r.crate and money(r.crate) or "none up"), 0.85, 0.87, 0.9, 1, 1, 1)
             end,
         }
     end
@@ -327,7 +347,8 @@ local function writRows(showAll)
         local m = maker(w.item)
         local prof = m and PG and PG.Prof and PG.Prof(m.slug)
         data[#data + 1] = {
-            icon = itemIcon(w.item), item = w.item,
+            icon = itemIcon(w.item), item = w.item, prof = prof and prof.name, how = r.how,
+            words = (itemName(w.item) .. " " .. (prof and Addon.Tr(prof.name) or "")):lower(),
             keys = { itemName(w.item), w.rep, prof and prof.name or nil, r.how, r.item, r.per, r.writ },
             cells = {
                 rarity(itemName(w.item), w.item),
@@ -340,12 +361,12 @@ local function writRows(showAll)
             },
             tip = function(tt)
                 tt:SetText("Craftsman's Writ: " .. itemName(w.item), 1, 1, 1)
-                tt:AddDoubleLine("Reputation", tostring(w.rep) .. (w.side and (" (" .. w.side .. " only)") or ""), 1, 0.82, 0, 1, 1, 1)
+                tt:AddDoubleLine(Addon.TrText("Reputation"), Addon.TrText(tostring(w.rep)) .. (w.side and Addon.Tr(" (%s only)"):format(Addon.Tr(w.side)) or ""), 1, 0.82, 0, 1, 1, 1)
                 tt:AddLine(" ")
-                tt:AddDoubleLine("If you buy the writ", r.writ and money(r.writ) or "none up", 0.85, 0.87, 0.9, 1, 1, 1)
+                tt:AddDoubleLine(Addon.TrText("If you buy the writ"), Addon.TrText(r.writ and money(r.writ) or "none up"), 0.85, 0.87, 0.9, 1, 1, 1)
                 local buy, make = price(w.item), craftCost(w.item)
-                tt:AddDoubleLine("Buying the item", buy and money(buy) or "none up", 0.85, 0.87, 0.9, 1, 1, 1)
-                if make then tt:AddDoubleLine("Making it (materials)", money(make), 0.85, 0.87, 0.9, 1, 1, 1) end
+                tt:AddDoubleLine(Addon.TrText("Buying the item"), Addon.TrText(buy and money(buy) or "none up"), 0.85, 0.87, 0.9, 1, 1, 1)
+                if make then tt:AddDoubleLine(Addon.TrText("Making it (materials)"), money(make), 0.85, 0.87, 0.9, 1, 1, 1) end
             end,
         }
     end
@@ -355,34 +376,99 @@ end
 function Addon.CreateFavorPage(page, UI)
     kit()
     local mode = "crates"
+    local picked, query = {}, { crates = "", writs = "" }
+    local search, filter
     local seg = K.Segmented(page, { "Supply crates", "Craftsman's writs" }, function(v)
         mode = v == 2 and "writs" or "crates"
-        page.refresh()
+        if search then search.box:SetText(query[mode]) end
+        if page.refresh then page.refresh() end
     end)
     seg:SetPoint("TOPLEFT", 0, -56)
     seg:SetWidth(2 * (K.TextWidth("Craftsman's writs", 12) + 30))
     seg:SetHeight(28)
     for _, b in ipairs(seg.buttons or {}) do if b.t then K.setFont(b.t, 12) end end
     seg:SetValue(1)
-    local crates = Table(page, { { "Crate", 0 }, { "Favor", 60, desc = true }, { "Fill it with", 200, soft = true }, { "Cost", 92 }, { "Per favour", 96 }, { "Auction price", 104, soft = true }, key = 5, sort = 2 })
+    local crates = Table(page, { { "Crate", 0 }, { "Favor", 60, desc = true }, { "Fill it with", 200, soft = true }, { "Cost", 92 }, { "Per favour", 96 }, { "Auction price", 104, soft = true }, hide = { 6, 3 }, sort = 5 })
     crates:SetPoint("TOPLEFT", 0, -98)
     crates:SetPoint("BOTTOMRIGHT", -18, 0)
-    local writs = Table(page, { { "Writ for", 0 }, { "Reputation", 88, desc = true }, { "Made by", 144, soft = true }, { "Get it", 56 }, { "Cost", 92 }, { "Per 100 reputation", 132 }, { "Auction price", 104, soft = true }, key = 6, sort = 2 })
+    local writs = Table(page, { { "Writ for", 0 }, { "Reputation", 88, desc = true }, { "Made by", 144, soft = true }, { "Get it", 56 }, { "Cost", 92 }, { "Per 100 reputation", 132 }, { "Auction price", 104, soft = true }, hide = { 7, 3, 4 }, sort = 6 })
     writs:SetPoint("TOPLEFT", 0, -98)
     writs:SetPoint("BOTTOMRIGHT", -18, 0)
-    -- the prices are only worked out while this tab is open, and kept until the auction data
-    -- changes, so opening Professions (or coming back to this tab) costs nothing
-    local stale = { crates = true, writs = true }
+    local cache = {}
+    local function reset()
+        local t = mode == "crates" and crates or writs
+        t.scroll:SetVerticalScroll(0)
+        page.refresh()
+    end
+    local function choices()
+        if mode == "crates" then
+            return { "All tiers", "My level", "Can fill", "Apprentice", "Journeyman", "Expert", "Artisan" }
+        end
+        local seen, profs = {}, {}
+        for _, r in ipairs(cache.writs or {}) do
+            if r.prof and not seen[r.prof] then seen[r.prof] = true profs[#profs + 1] = r.prof end
+        end
+        table.sort(profs)
+        local out = { "All professions", "Make", "Buy" }
+        for _, name in ipairs(profs) do out[#out + 1] = name end
+        return out
+    end
+    filter = K.Dropdown(page, 172, function(self)
+        local menu = {}
+        for i, option in ipairs(choices()) do
+            local value
+            if i > 1 then value = option end
+            menu[i] = { text = option, selected = value == picked[mode], onClick = function()
+                picked[mode] = value
+                reset()
+            end }
+        end
+        K.openMenu(self, menu)
+    end)
+    filter:SetHeight(28)
+    search = K.Search(page, 200, function(text)
+        if text == query[mode] then return end
+        query[mode] = text
+        reset()
+    end)
+    search:SetHeight(28)
+    local function place()
+        local room = (page:GetWidth() or 900) - 18
+        local wrap = room < seg:GetWidth() + filter:GetWidth() + 170
+        local y = wrap and -92 or -56
+        search:ClearAllPoints()
+        search:SetPoint("TOPRIGHT", page, "TOPRIGHT", -18, y)
+        search:SetWidth(math.max(120, math.min(240, room - filter:GetWidth() - (wrap and 8 or seg:GetWidth() + 20))))
+        filter:ClearAllPoints()
+        filter:SetPoint("RIGHT", search, "LEFT", -8, 0)
+        crates:SetPoint("TOPLEFT", 0, y - 40)
+        writs:SetPoint("TOPLEFT", 0, y - 40)
+    end
     page.refresh = function()
         if not page:IsVisible() then return end
-        crates:SetShown(mode == "crates")
-        writs:SetShown(mode == "writs")
-        if mode == "crates" then
-            if stale.crates then crates:Set(crateRows()) stale.crates = false end
-        else
-            if stale.writs then writs:Set(writRows()) stale.writs = false end
+        local isCrate = mode == "crates"
+        crates:SetShown(isCrate)
+        writs:SetShown(not isCrate)
+        local pick = picked[mode]
+        local key = pick == "Can fill" and "stock" or mode
+        if not cache[key] then cache[key] = isCrate and crateRows(key == "stock") or writRows() end
+        local text = pick or (isCrate and "All tiers" or "All professions")
+        filter:SetText(text)
+        filter:SetWidth(math.max(160, K.TextWidth(text, 13) + 40))
+        place()
+        local level = UnitLevel("player") or 0
+        local q = query[mode]:lower():match("^%s*(.-)%s*$")
+        local rows = {}
+        for _, row in ipairs(cache[key]) do
+            local show = not pick or pick == row.tier or pick == row.prof or
+                (pick == "My level" and level >= row.level) or (pick == "Can fill" and row.ready) or
+                (pick == "Make" and row.how == "make") or (pick == "Buy" and row.how == "buy")
+            if show and (q == "" or row.words:find(q, 1, true)) then rows[#rows + 1] = row end
         end
+        local t = isCrate and crates or writs
+        t:Set(rows)
     end
+    page:HookScript("OnSizeChanged", place)
     local queued
     local function later()
         if queued then return end
@@ -390,10 +476,29 @@ function Addon.CreateFavorPage(page, UI)
         C_Timer.After(0, function() queued = false Addon.Perf.Time("Professions: Merchant's Favor", page.refresh) end)
     end
     if AH and AH.OnChange then AH.OnChange(function()
-        stale.crates, stale.writs = true, true
+        wipe(cache)
         if page:IsVisible() and not AH.Scanning() then later() end
     end) end
-    page:HookScript("OnShow", later)
+    local function refreshStock()
+        cache.crates, cache.stock = nil, nil
+        if page:IsVisible() and mode == "crates" then later() end
+    end
+    page:HookScript("OnShow", function()
+        page:RegisterEvent("BAG_UPDATE_DELAYED")
+        page:RegisterEvent("PLAYER_LEVEL_UP")
+        cache.crates, cache.stock = nil, nil
+        later()
+    end)
+    page:HookScript("OnHide", function()
+        page:UnregisterEvent("BAG_UPDATE_DELAYED")
+        page:UnregisterEvent("PLAYER_LEVEL_UP")
+    end)
+    page:HookScript("OnEvent", refreshStock)
+    local PG = Addon.ProfGuide
+    if PG and PG.OnItemInfo then PG.OnItemInfo(function()
+        wipe(cache)
+        if page:IsVisible() then later() end
+    end) end
 end
 
 -- test hook

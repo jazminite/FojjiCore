@@ -37,8 +37,12 @@ end
 local function clickOf(e) return e.onClick or e.fn end
 local function removeOf(e) return e.onRemove or e.onDelete end
 local function noteOf(e) return e.tag or e.right end
+local function iconSpace(e, m) return (e.menuIcon or e.glyph or e.indent) and m.iconSpace or 0 end
+local function sideOf(e)
+    return e.onMore and "icon-chevron-right" or e.onFavorite and "gui-star" or removeOf(e) and "close-cross" or nil
+end
 local function lit(e) return (e.checked or e.on or e.selected) and true or false end
-local function dotted(e) return lit(e) or e.toggle and true or false end
+local function dotted(e) return e.mark ~= false and lit(e) or e.toggle and true or false end
 
 local popup, catcher, track, thumb, measure, wrapMeasure
 local edges = {}
@@ -69,19 +73,43 @@ local function clearTip(button)
     button.tipped = nil
 end
 
+local function shade(t, direction, r, g, b, a, z)
+    t:SetTexture(Addon.UIKit.WHITE)
+    if t.SetGradient and CreateColor then
+        t:SetGradient(direction, CreateColor(r, g, b, a), CreateColor(r, g, b, z))
+    elseif t.SetGradientAlpha then
+        t:SetGradientAlpha(direction, r, g, b, a, r, g, b, z)
+    else
+        t:SetVertexColor(r, g, b, (a + z) / 2)
+    end
+end
+
 local function hoverRow(self)
     local entry = self.entry
     self.hover:Hide()
     clearTip(self)
     if not entry or isHead(entry) then return end
-    if not entry.disabled and (clickOf(entry) or removeOf(entry) or entry.onFavorite) then
-        self.hover:SetColorTexture(1, 1, 1, lit(entry) and 0.06 or 0.085)
-        self.hover:Show()
+    if not entry.disabled and (clickOf(entry) or sideOf(entry)) then
+        if current and current.compact and not (Addon.Native and Addon.Skin) then
+            local r, g, b = Color("accent")
+            if not self.wash then
+                self.wash = self:CreateTexture(nil, "BACKGROUND", nil, 2)
+                self.wash:SetAllPoints()
+            end
+            shade(self.wash, "HORIZONTAL", r, g, b, lit(entry) and 0.08 or 0.21, 0.035)
+            self.wash:Show()
+            self.rail:SetColorTexture(r, g, b, 1)
+            self.rail:Show()
+            if self.glyph then self.glyph:SetColorName("accent", 1) end
+        else
+            self.hover:SetColorTexture(1, 1, 1, lit(entry) and 0.06 or 0.085)
+            self.hover:Show()
+        end
     end
     if entry.tip and GameTooltip then
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:AddLine(Addon.Tr and Addon.Tr(textOf(entry)) or textOf(entry), 1, 1, 1, true)
-        GameTooltip:AddLine(Addon.Tr and Addon.Tr(entry.tip) or entry.tip, 0.75, 0.78, 0.82, true)
+        GameTooltip:AddLine(Addon.TrText(Addon.Tr and Addon.Tr(textOf(entry)) or textOf(entry)), 1, 1, 1, true)
+        GameTooltip:AddLine(Addon.TrText(Addon.Tr and Addon.Tr(entry.tip) or entry.tip), 0.75, 0.78, 0.82, true)
         GameTooltip:Show()
         self.tipped = true
     end
@@ -116,9 +144,7 @@ local function GetRow(index)
     row.dot = row:CreateTexture(nil, "ARTWORK")
     row.dot:SetTexture(DISC, nil, nil, "TRILINEAR")
     row.dot:SetSize(6, 6)
-    row.check = row:CreateTexture(nil, "OVERLAY")
-    row.check:SetTexture(Addon.UIKit.CONTROLS .. "check.tga")
-    Addon.UIKit.SnapTexture(row.check)
+    row.check = Addon.UIKit.Glyph(row, "icon-check", 14, "accent")
     row.check:Hide()
     row.remove = CreateFrame("Button", nil, row)
     row.remove:SetSize(ROW_H, ROW_H)
@@ -135,6 +161,13 @@ local function GetRow(index)
     row:SetScript("OnLeave", function(self)
         self.hot = nil
         self.hover:Hide()
+        if self.wash and self.wash:IsShown() then
+            self.wash:Hide()
+            if not (self.entry and lit(self.entry)) then
+                self.rail:Hide()
+                if self.glyph then self.glyph:SetColorName("dim", 1) end
+            end
+        end
         clearTip(self)
     end)
     row:SetScript("OnClick", function(self)
@@ -157,10 +190,10 @@ local function GetRow(index)
     row.remove:SetScript("OnEnter", function(self)
         local entry = row.entry
         if not entry or entry.disabled then return end
-        self.icon:SetColorName(entry.onFavorite and "accent" or "warning")
+        self.icon:SetColorName((entry.onMore or entry.onFavorite) and "accent" or "warning")
         if entry and entry.deleteTip and GameTooltip then
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:AddLine(Addon.Tr and Addon.Tr(entry.deleteTip) or entry.deleteTip, 1, 1, 1)
+            GameTooltip:AddLine(Addon.TrText(Addon.Tr and Addon.Tr(entry.deleteTip) or entry.deleteTip), 1, 1, 1)
             GameTooltip:Show()
             self.tipped = true
         end
@@ -172,7 +205,10 @@ local function GetRow(index)
     row.remove:SetScript("OnClick", function()
         local entry = row.entry
         if not entry or entry.disabled or isHead(entry) then return end
-        if entry.onFavorite then
+        if entry.onMore then
+            entry.onMore(entry)
+            Menu.Refresh()
+        elseif entry.onFavorite then
             entry.favorite = not entry.favorite
             entry.onFavorite(entry.favorite)
             Render()
@@ -221,7 +257,16 @@ function Render()
     local tr, tg, tb = Color("accent")
     if m.tone then tr, tg, tb = m.tone[1], m.tone[2], m.tone[3] end
     local r, g, b = Color("content")
+    if popup.tint and (classic or not m.compact) then popup.tint:Hide() end
     if classic then popup.bg:SetColorTexture(r, g, b, 0.6)
+    elseif m.compact then
+        popup.bg:SetColorTexture(0.045 + tr * 0.04, 0.045 + tg * 0.04, 0.065 + tb * 0.04, 0.98)
+        if not popup.tint then
+            popup.tint = popup:CreateTexture(nil, "BACKGROUND", nil, 1)
+            popup.tint:SetAllPoints()
+        end
+        shade(popup.tint, "VERTICAL", tr, tg, tb, m.up and 0.09 or 0, m.up and 0 or 0.09)
+        popup.tint:Show()
     else popup.bg:SetColorTexture(r * 0.42 + 0.055, g * 0.42 + 0.055, b * 0.42 + 0.063, 1) end
     for i, edge in ipairs(edges) do
         edge:SetShown(not classic)
@@ -243,6 +288,7 @@ function Render()
         row:SetPoint("TOPLEFT", popup, "TOPLEFT", pad, -y)
         row:SetSize(inner, h)
         row.hover:Hide()
+        if row.wash then row.wash:Hide() end
         y = y + h
 
         local size = head and m.heading or m.type
@@ -256,16 +302,16 @@ function Render()
         end
         row.label:SetText(textOf(entry))
         paintLabel(row, entry, head, active, tr, tg, tb)
-        row.band:SetShown(active or head)
+        row.band:SetShown(active or head and classic)
         row.rail:SetShown(active and not classic)
         row.div:Hide()
         if head then
             row.band:SetColorTexture(tr, tg, tb, classic and 0.10 or 0.075)
-            local start = INSET + m.names[at] + 11
-            if not classic and inner - start - INSET >= 20 then
+            local start = m.inset + m.names[at] + (m.compact and 7 or 11)
+            if not classic and inner - start - m.inset >= 20 then
                 row.div:ClearAllPoints()
                 row.div:SetPoint("LEFT", row, "LEFT", K.Round(start, unit), 0)
-                row.div:SetPoint("RIGHT", row, "RIGHT", -INSET, 0)
+                row.div:SetPoint("RIGHT", row, "RIGHT", -m.inset, 0)
                 row.div:SetColorTexture(tr, tg, tb, 0.26)
                 row.div:Show()
             end
@@ -274,14 +320,15 @@ function Render()
             row.rail:SetColorTexture(tr, tg, tb, 1)
         end
 
-        local remove = not head and (removeOf(entry) ~= nil or entry.onFavorite ~= nil)
-        row.remove:SetShown(remove)
-        if remove then
+        local side = not head and sideOf(entry) or nil
+        row.remove:SetShown(side ~= nil)
+        if side then
             row.remove:SetSize(m.rowH, h)
-            local favorite = entry.onFavorite and true or false
-            if row.favorite ~= favorite then
-                row.favorite = favorite
-                row.remove.icon:SetTexture(K.TEX .. (favorite and "gui-star" or "close-cross"))
+            local arrow = m.compact and 12 or K.Style.icon.small
+            row.remove.icon:SetSize(arrow, arrow)
+            if row.side ~= side then
+                row.side = side
+                row.remove.icon:SetTexture(K.TEX .. side)
             end
             row.remove.icon:SetColorName(entry.favorite and "accent" or "dim", entry.disabled and 0.45 or 1)
         end
@@ -299,24 +346,43 @@ function Render()
             mark:Show()
         end
 
-        local inset = INSET
+        local inset = m.inset
         if entry.menuIcon and not head then
             if not row.menuIcon then
                 row.menuIcon = row:CreateTexture(nil, "ARTWORK")
-                row.menuIcon:SetPoint("LEFT", INSET, 0)
                 K.Crop(row.menuIcon)
             end
-            local side = K.Round(ICON_SIZE, unit)
+            row.menuIcon:ClearAllPoints()
+            row.menuIcon:SetPoint("LEFT", inset, 0)
+            local side = K.Round(m.icon, unit)
             row.menuIcon:SetSize(side, side)
             row.menuIcon:SetTexture(entry.menuIcon)
             row.menuIcon:Show()
-            inset = inset + ICON_SPACE
+            inset = inset + m.iconSpace
         elseif row.menuIcon then row.menuIcon:Hide() end
+        if entry.glyph and not entry.menuIcon and not head then
+            if not row.glyph then
+                row.glyph = K.Glyph(row, entry.glyph, K.Style.icon.normal, "dim")
+                row.glyphName = entry.glyph
+            elseif row.glyphName ~= entry.glyph then
+                row.glyphName = entry.glyph
+                row.glyph:SetTexture(K.TEX .. entry.glyph)
+            end
+            row.glyph:ClearAllPoints()
+            row.glyph:SetPoint("LEFT", inset - 1, 0)
+            row.glyph:SetSize(m.icon, m.icon)
+            row.glyph:SetColorName(active and "accent" or "dim", entry.disabled and 0.45 or 1)
+            row.glyph:Show()
+            inset = inset + m.iconSpace
+        else
+            if row.glyph then row.glyph:Hide() end
+            if entry.indent and not entry.menuIcon and not head then inset = inset + m.iconSpace end
+        end
         row.label:SetWordWrap(not m.singleLine)
         row.tag:SetWordWrap(not m.singleLine)
         local stacked = m.stacked[at]
         local note = not head and noteOf(entry)
-        local tail = head and INSET or m.endX
+        local tail = head and m.inset or m.endX
         row.label:ClearAllPoints()
         row.tag:ClearAllPoints()
         if note then
@@ -475,7 +541,7 @@ local function widthOf(text, size)
         measure.fcMeasureSize = size
         SetFont(measure, size)
     end
-    measure:SetText(Addon.Tr and Addon.Tr(text) or text)
+    measure:SetText(Addon.TrText and Addon.TrText(text) or text)
     return math.ceil(measure:GetStringWidth() or 0)
 end
 
@@ -486,7 +552,7 @@ end
 local function wrappedHeight(text, size, width)
     SetFont(wrapMeasure, size)
     wrapMeasure:SetWidth(math.max(1, width))
-    wrapMeasure:SetText(Addon.Tr and Addon.Tr(text) or text)
+    wrapMeasure:SetText(Addon.TrText and Addon.TrText(text) or text)
     return math.max(size + 3, math.ceil(wrapMeasure:GetStringHeight() or 0))
 end
 
@@ -517,33 +583,34 @@ local function layout(m, opening)
         else
             if dotted(e) then dots = true end
             if not checked and lit(e) then checked = i end
-            if removeOf(e) or e.onFavorite then actions = true end
+            if sideOf(e) then actions = true end
             local note = noteOf(e)
             if note then m.notes[i] = widthOf(note, m.type - 1) + 3 end
-            local icon = e.menuIcon and ICON_SPACE or 0
+            local icon = iconSpace(e, m)
             widest = math.max(widest, icon + name + (note and (m.notes[i] + 12) or 0))
         end
     end
     -- The same right edge for counts, ticks and secondary actions on every row.
-    m.tail = actions and (m.rowH + 2) or INSET
+    m.tail = actions and (m.rowH + 2) or m.inset
     m.endX = m.tail + (dots and CHECK or 0)
     local ownerW = owner.GetWidth and owner:GetWidth() or 0
-    local minimum = math.max(owner.SetMenuOpen and 80 or 128, ownerW, m.minWidth)
-    local natural = math.max(header + 2 * INSET, widest + INSET + m.endX) + 2 * pad
+    local minimum = math.max(owner.SetMenuOpen and 80 or 128, m.compact and 0 or ownerW, m.minWidth)
+    local natural = math.max(header + 2 * m.inset, widest + m.inset + m.endX) + 2 * pad
     local scrolling = #list > m.requested or #list * m.rowH > room
     -- Labels wider than a normal panel wrap instead of spanning the screen.
-    local width = math.max(minimum, math.min(460, natural + (scrolling and m.gutter or 0)))
+    local width = math.max(minimum, math.min(m.compact and 252 or 460, natural + (scrolling and m.gutter or 0)))
     local left = owner.GetLeft and owner:GetLeft()
+    if m.compact then width = math.ceil(width / unit - 0.0001) * unit end
     m.width = K.Round(math.min(limit, width), unit)
     if left and width == ownerW and ownerW <= limit then
         m.width = K.Round(left + ownerW, unit) - K.Round(left, unit)
     end
     local inner = m.width - 2 * pad - (scrolling and m.gutter or 0)
-    local available = inner - INSET - m.endX
+    local available = inner - m.inset - m.endX
     local total, start, maximum = 0, 1, m.requested
     for i, e in ipairs(list) do
         local head = isHead(e)
-        local textRoom = head and (inner - 2 * INSET) or available - (e.menuIcon and ICON_SPACE or 0)
+        local textRoom = head and (inner - 2 * m.inset) or available - iconSpace(e, m)
         local h = head and not scrolling and m.headH or m.rowH
         local note = m.notes[i]
         local stack = not m.singleLine and note and (note + 12 + m.names[i] > textRoom or multiline(noteOf(e)))
@@ -628,13 +695,17 @@ function Menu.Open(owner, entries, opts)
     popup:SetScale(ownerScale / screenScale)
     local K = Addon.UIKit
     local unit = K.PixelUnit(popup)
+    local compact = opts.compact
+    if compact then size = math.min(size, 11) end
     current = {
+        compact = compact, inset = compact and 6 or INSET,
+        icon = compact and 13 or ICON_SIZE, iconSpace = compact and 19 or ICON_SPACE,
         owner = owner, source = entries, entries = list, offset = 0, tone = opts.tone, quiet = opts.quiet, bare = opts.bare,
         singleLine = opts.singleLine,
         minWidth = opts.width or 0, requested = math.max(4, math.floor(opts.maxRows or DEFAULT_ROWS)), openUp = opts.openUp,
-        type = size, heading = math.max(K.Style.type.section, size + 1), unit = unit,
-        pad = K.Round(Addon.Native and 7 or PAD, unit), gutter = K.Round(RAIL, unit),
-        rowH = K.Round(ROW_H, unit), headH = K.Round(30, unit),
+        type = size, heading = Addon.Native and Addon.Skin and math.max(K.Style.type.section, size + 1) or (compact and 10 or size), unit = unit,
+        pad = K.Round(Addon.Native and 7 or compact and 4 or PAD, unit), gutter = K.Round(RAIL, unit),
+        rowH = K.Round(compact and 21 or ROW_H, unit), headH = K.Round(compact and 18 or 30, unit),
         names = {}, notes = {}, heights = {}, stacked = {},
     }
     -- a menu opened from a window that already sits on the top layers goes above it

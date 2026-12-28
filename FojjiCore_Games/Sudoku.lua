@@ -718,14 +718,14 @@ local UNIT_WORD = { row = "row", col = "column", box = "box" }
 local TECH_LEAD = "Nearby numbers rule out the rest. "
 local function hintText(h)
     if h.kind == "wrong" then return "This number is wrong. Take it out and try again." end
-    if h.kind == "deep" then return ("Tricky one. A %d goes here."):format(h.digit) end
-    local lead = h.tech and TECH_LEAD or ""
+    if h.kind == "deep" then return Addon.Tr("Tricky one. A %d goes here."):format(h.digit) end
+    local lead = h.tech and Addon.Tr(TECH_LEAD) or ""
     if h.kind == "last" then
-        return lead .. ("Last gap in this %s. It must be %d."):format(UNIT_WORD[unitKind(h.unit)], h.digit)
+        return lead .. Addon.Tr("Last gap in this %s. It must be %d."):format(Addon.Tr(UNIT_WORD[unitKind(h.unit)]), h.digit)
     elseif h.kind == "only" then
-        return lead .. ("Only a %d fits here."):format(h.digit)
+        return lead .. Addon.Tr("Only a %d fits here."):format(h.digit)
     end
-    return lead .. ("The only spot for a %d in this %s."):format(h.digit, UNIT_WORD[h.kind])
+    return lead .. Addon.Tr("The only spot for a %d in this %s."):format(h.digit, Addon.Tr(UNIT_WORD[h.kind]))
 end
 
 SU._core = { prepare = prepare, count = countSolutions, solve = solve, grade = grade, generate = generate, toGrid = toGrid,
@@ -1000,7 +1000,7 @@ end
 
 local IDLE_HELP = "Click a cell, then a number."
 local function defaultLine(g)
-    if job and job.mode == mode then return LEVELS[job.level].name .. ". " .. LEVELS[job.level].blurb end
+    if job and job.mode == mode then return Addon.Tr(LEVELS[job.level].name) .. ". " .. Addon.Tr(LEVELS[job.level].blurb) end
     if not g then return (mode == "play" and ended) and "Puzzle ended. Press New puzzle for another." or "" end
     if g.rec.state == "won" then
         return mode == "daily" and "Solved! Come back tomorrow for a new one." or "Solved! Press New puzzle for another."
@@ -1028,8 +1028,14 @@ end
 local function paintSide(g)
     local f = win
     local live = g ~= nil and g.rec.state == "play" and not (job and job.mode == mode)
+    local notes = live and g.sel and g.grid[g.sel] == 0 and g.notes[g.sel] or 0
     for d = 1, 9 do
         local key = f.pad[d]
+        local pencilled = notes % (2 * BIT[d]) >= BIT[d]
+        if key.pencilled ~= pencilled then
+            key.pencilled = pencilled
+            key.underline:SetShown(pencilled)
+        end
         local left = g and (9 - g.counts[d]) or 9
         if left < 0 then left = 0 end
         local text = (g and left > 0) and DIG[left] or ""
@@ -1053,7 +1059,7 @@ local function paintSide(g)
         end
     end
     local hintsLeft = g and math.max(0, HINTS - g.rec.hints) or HINTS
-    local label = hintsLeft == 1 and "Hint (1 left)" or ("Hint (%d left)"):format(hintsLeft)
+    local label = hintsLeft == 1 and "Hint (1 left)" or Addon.Tr("Hint (%d left)"):format(hintsLeft)
     if f.hintLabel ~= label then
         f.hintLabel = label
         f.hintBtn:SetLabel(label)
@@ -1105,7 +1111,7 @@ local function paintMode()
         local streak = (st.streakDay and st.streakDay >= Games.Today() - 1) and st.streak or 0
         local text = "One puzzle a day, the same for everyone."
         if g and g.rec.day ~= Games.Today() then text = "This is an older puzzle. Today's is ready."
-        elseif streak and streak > 1 then text = text .. ("\nYou've solved %d days in a row."):format(streak) end
+        elseif streak and streak > 1 then text = Addon.Tr(text) .. "\n" .. Addon.Tr("You've solved %d days in a row."):format(streak) end
         f.dailyNote:SetText(text)
         f.nextShown = nil
     else
@@ -1113,8 +1119,8 @@ local function paintMode()
         local lv = g and g.rec.level or st.level or 1
         local key = LEVELS[lv].key
         local best, n = st.best[key], st.solved[key] or 0
-        f.bestLine:SetText(("Best %s  ·  Solved %d"):format(best and clock(best) or "–", n))
-        local label = "Level: " .. LEVELS[lv].name
+        f.bestLine:SetText(Addon.Tr("Best %s  ·  Solved %d"):format(best and clock(best) or "–", n))
+        local label = Addon.Tr("Level: %s"):format(Addon.Tr(LEVELS[lv].name))
         if f.levelLabel ~= label then
             f.levelLabel = label
             f.levelBtn:SetLabel(label)
@@ -1210,6 +1216,7 @@ local function place(i, d)
             e.peers[#e.peers + 1] = p
         end
     end
+    if e.v ~= 0 and autoNotes() then fillNotes(g) end
     recount(g)
     win.said = nil
     local right = d == g.sol[i]
@@ -1373,7 +1380,7 @@ local function showCard(g)
     if mode == "daily" then
         local streak = st.streak or 0
         if rec.day == Games.Today() then
-            lines[2] = streak > 1 and ("%d days in a row. Come back tomorrow!"):format(streak) or "Come back tomorrow for the next one."
+            lines[2] = streak > 1 and Addon.Tr("%d days in a row. Come back tomorrow!"):format(streak) or "Come back tomorrow for the next one."
             buttons = { { "Free play", function() win.tabs:Select("play") end }, { "Leaderboard", function() win.tabs:Select("board") end } }
         else
             lines[2] = "An older puzzle. It's not on today's board."
@@ -1385,7 +1392,7 @@ local function showCard(g)
         buttons = { { "Look at it", function() end } }
         if rec.level < 4 and starsFor(rec) == 3 then
             local up = rec.level + 1
-            buttons[2] = { "Try " .. LEVELS[up].name, function() SU.New(up) end }
+            buttons[2] = { Addon.Tr("Try %s"):format(Addon.Tr(LEVELS[up].name)), function() SU.New(up) end }
         end
         buttons[#buttons + 1] = { "New puzzle", function() SU.New(rec.level) end }
     end
@@ -1552,18 +1559,20 @@ local HELP = {
     "Fill every row, column and box with 1 to 9.",
     "Click a cell, then click or type a number.",
     "Right-click a cell to pencil in a note.",
+    "Tab and Shift-Tab move between empty cells.",
     "Stuck? Press H for a hint.",
 }
 local KEYS = {
     ["1"] = 1, ["2"] = 2, ["3"] = 3, ["4"] = 4, ["5"] = 5, ["6"] = 6, ["7"] = 7, ["8"] = 8, ["9"] = 9,
     NUMPAD1 = 1, NUMPAD2 = 2, NUMPAD3 = 3, NUMPAD4 = 4, NUMPAD5 = 5, NUMPAD6 = 6, NUMPAD7 = 7, NUMPAD8 = 8, NUMPAD9 = 9,
     UP = "up", DOWN = "down", LEFT = "left", RIGHT = "right",
-    N = "notes", BACKSPACE = "erase", DELETE = "erase", H = "hint", Z = "undo", P = "pause",
+    TAB = "gap", N = "notes", BACKSPACE = "erase", DELETE = "erase", H = "hint", Z = "undo", P = "pause",
 }
 -- Number keys belong to the action bars, so they are only borrowed while a cell is picked and the
 -- cursor is over the window (P, to pause, needs only the cursor). Move the cursor away (or close the window) and they are the bars' again.
 local function wantsKey(key)
     if not KEYS[key] or busy() or not win:IsMouseOver() then return false end
+    if key == "TAB" and ((IsAltKeyDown and IsAltKeyDown()) or (IsControlKeyDown and IsControlKeyDown())) then return false end
     return key == "P" or games[mode].sel ~= nil
 end
 local function onKey(key)
@@ -1575,6 +1584,12 @@ local function onKey(key)
     elseif k == "down" then move(1, 0)
     elseif k == "left" then move(0, -1)
     elseif k == "right" then move(0, 1)
+    elseif k == "gap" and g.sel then
+        local step = IsShiftKeyDown and IsShiftKeyDown() and -1 or 1
+        for n = 1, 80 do
+            local i = (g.sel - 1 + n * step) % 81 + 1
+            if g.grid[i] == 0 then pick(i) break end
+        end
     elseif k == "notes" then setNotesMode(not notesMode)
     elseif k == "erase" then erase(g.sel)
     elseif k == "hint" then hint()
@@ -1673,7 +1688,7 @@ local function levelMenu(anchor)
     local items = { { text = "Pick a level", title = true } }
     for lv, L in ipairs(LEVELS) do
         local best = st.best[L.key]
-        items[#items + 1] = { text = L.name .. (best and ("   best " .. clock(best)) or ""), tip = L.blurb,
+        items[#items + 1] = { text = Addon.Tr(L.name) .. (best and ("   " .. Addon.Tr("best %s"):format(clock(best))) or ""), tip = L.blurb,
             checked = lv == now, onClick = function() askNew(lv) end }
     end
     Kit.Menu(anchor, items, SIDE - 16)
@@ -1834,6 +1849,10 @@ local function buildSide(f, play, slab, accent)
         key.num = Kit.Text(key, 22, C.white, "CENTER")
         key.num:SetPoint("CENTER", 0, 1)
         key.num:SetText(DIG[d])
+        key.underline = line(key, "ARTWORK", LIT[1], LIT[2], LIT[3], 1)
+        key.underline:SetSize(17, 3)
+        key.underline:SetPoint("BOTTOM", 0, 7)
+        key.underline:Hide()
         key.count = Kit.Text(key, 11, NOTE, "RIGHT")
         key.count:SetPoint("BOTTOMRIGHT", -5, 4)
         key.tick = key:CreateTexture(nil, "OVERLAY")
@@ -1886,7 +1905,7 @@ local function buildSide(f, play, slab, accent)
     -- the level is a list button of its own; "New puzzle" deals another at that level straight away
     f.newBtn = Kit.Button(side, "New puzzle", wide, 28, function() askNew(currentLevel()) end, "primary")
     f.newBtn:SetPoint("BOTTOMLEFT", 8, 8)
-    f.levelBtn = Kit.Button(side, "Level: " .. LEVELS[1].name, wide, 26, function(self) levelMenu(self) end, "dropdown")
+    f.levelBtn = Kit.Button(side, Addon.Tr("Level: %s"):format(Addon.Tr(LEVELS[1].name)), wide, 26, function(self) levelMenu(self) end, "dropdown")
     f.levelBtn:SetPoint("BOTTOMLEFT", 8, 42)
     f.levelBtn.tip, f.levelBtn.tipBody = "Level", "Click to pick a level."
     f.bestLine = Kit.Text(side, 11, SOFT, "LEFT")
@@ -2008,7 +2027,7 @@ local function build()
         end
         lastTick = GetTime()
     end)
-    f.tabs.first:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -38)
+    f.tabs.first:SetPoint("TOPLEFT", f, "TOPLEFT", Kit.TabX(), -38)
     local tabRule = f:CreateTexture(nil, "ARTWORK")
     tabRule:SetPoint("TOPLEFT", 12, -70)
     tabRule:SetPoint("TOPRIGHT", -12, -70)
@@ -2081,7 +2100,7 @@ Games.Register({
         if not st then return nil end
         local live = st.live
         if type(live) == "table" and live.state == "play" and LEVELS[live.level or 0] then
-            return { stat = LEVELS[live.level].name .. "  " .. clock(live.t), badge = "live", badgeText = "In progress" }
+            return { stat = Addon.Tr(LEVELS[live.level].name) .. "  " .. clock(live.t), badge = "live", badgeText = "In progress" }
         end
         local n = 0
         if st.solved then for _, v in pairs(st.solved) do n = n + (tonumber(v) or 0) end end
@@ -2102,7 +2121,7 @@ Games.Register({
             if d.done then return { stat = "Solved in " .. clock(d.t), badge = "done" } end
             if type(d.live) == "table" and (tonumber(d.live.t) or 0) > 0 then return { stat = "In progress  " .. clock(d.live.t), badge = "new" } end
         end
-        return { stat = LEVELS[dailyLevel(day)].name .. " today", badge = "new" }
+        return { stat = Addon.Tr("%s today"):format(Addon.Tr(LEVELS[dailyLevel(day)].name)), badge = "new" }
     end,
 })
 

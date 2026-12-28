@@ -22,7 +22,7 @@ for _, d in ipairs(Addon.DJ and Addon.DJ.Raids or {}) do
             if not row.trash and #items > 0 then known = true end
             sections[#sections + 1] = {
                 title = trash and "Trash" or row.n, items = items, odds = odds,
-                face = row.face, icon = row.icon, trash = trash,
+                face = row.face, icon = row.icon, trash = trash, given = row.given,
             }
         end
         Addon.Codex.ForeverRaids[#Addon.Codex.ForeverRaids + 1] = { key = meta[1], name = d.name, zone = meta[2], raid = true, encounter = d, template = not known, icon = d.icon, sections = sections }

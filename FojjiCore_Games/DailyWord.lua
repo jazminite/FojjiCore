@@ -199,17 +199,39 @@ local function guide(row, typed, active)
         local letter = active and i > #typed and win.known[i]
         if letter then t.ghost:SetText(letter) end
         t.ghost:SetShown(not not letter)
-        t.cursor:SetShown(active and i == #typed + 1)
+        t.cursor:SetShown(active and i == (win.editing or #typed + 1))
+        t:EnableMouse(active and i <= #typed or false)
     end
 end
 
 local RANK = { x = 1, y = 2, g = 3 }
+local function traceLetter(letter)
+    if win.traced == letter then return end
+    win.traced = letter
+    for _, row in ipairs(win.rows) do
+        for _, t in ipairs(row.tiles) do
+            if RANK[t.look] then
+                if letter and t.shownLetter == letter then
+                    t.ring:SetVertexColor(1, 1, 1, 1)
+                    t.ring:Show()
+                else
+                    t.ring:Hide()
+                end
+            end
+        end
+    end
+end
 local function paintKey(k)
     local c = k.state == "g" and GREEN or k.state == "y" and YELLOW or k.state == "x" and KEY_USED or KEY
     local m = k.down and 0.70 or (k.hot and 1.20 or 1)
     k.fill:SetVertexColor(math.min(1, c[1] * m), math.min(1, c[2] * m), math.min(1, c[3] * m), 1)
     if k.state == "x" then k.label:SetTextColor(SOFT[1], SOFT[2], SOFT[3]) else k.label:SetTextColor(1, 1, 1) end
     if k.icon then k.icon:SetVertexColor(1, 1, 1) end
+    if k.mark then
+        k.mark:SetShown(k.state == "g" or k.state == "y")
+        if k.state == "g" then k.mark:SetSize(13, 3)
+        elseif k.state == "y" then k.mark:SetSize(4, 4) end
+    end
 end
 local function keyState(k, state)
     if not k then return end
@@ -228,11 +250,11 @@ end
 local TONES = { bad = Games.SoftRed, good = { 0.45, 0.85, 0.48 }, gold = Games.Gold }
 local function idleText(s)
     if s.over then
-        if s.won then return CHEERS[#s.guesses] .. "  Solved in " .. #s.guesses .. (#s.guesses == 1 and " guess." or " guesses."), "good" end
-        return "The word was |cffffffff" .. answerFor(s.day) .. "|r", "bad"
+        if s.won then return Addon.Tr(CHEERS[#s.guesses]) .. "  " .. Addon.Tr(#s.guesses == 1 and "Solved in %d guess." or "Solved in %d guesses."):format(#s.guesses), "good" end
+        return Addon.Tr("The word was") .. " |cffffffff" .. answerFor(s.day) .. "|r", "bad"
     end
     if #s.guesses == 0 then return "Type a five-letter word, then press Enter" end
-    return ("Guess %d of %d"):format(#s.guesses + 1, ROWS)
+    return Addon.Tr("Guess %d of %d"):format(#s.guesses + 1, ROWS)
 end
 local function plateShow(text, tone)
     local p = win.plate
@@ -333,18 +355,21 @@ local function submit()
     local row = win.rows[#s.guesses + 1]
     if #guess < LEN then say("Not enough letters", "bad") shake(row) return end
     for _, prior in ipairs(s.guesses) do
-        if prior == guess then say("Already tried " .. guess, "bad") shake(row) return end
+        if prior == guess then say(Addon.Tr("Already tried %s"):format(guess), "bad") shake(row) return end
     end
     if not valid(guess) then say("Not in the word list", "bad") shake(row) return end
     local answer = answerFor(s.day)
     local res = score(guess, answer)
     s.guesses[#s.guesses + 1] = guess
+    win.editing = nil
+    traceLetter(nil)
+    guide(row, "", false)
     win.typed = ""
     win.box:SetText("")
     win.busy = true
     local won = guess == answer
     local r = #s.guesses
-    if won or r >= ROWS then finish(won) end
+    if won or r >= ROWS then finish(won) win.box:ClearFocus() end
     reveal(r, guess, res, function()
         win.busy = nil
         if s.day ~= win.day then return end
@@ -374,9 +399,14 @@ local function typeLetter(ch)
     if s.over or win.busy or win.lb:IsShown() then return end
     if ch == "ENTER" then submit() return end
     local grew
-    if ch == "BACK" then win.typed = win.typed:sub(1, -2)
+    local i = win.editing
+    if i then
+        win.typed = win.typed:sub(1, i - 1) .. (ch == "BACK" and "" or ch) .. win.typed:sub(i + 1)
+        win.editing = nil
+    elseif ch == "BACK" then win.typed = win.typed:sub(1, -2)
     elseif #win.typed < LEN then win.typed = win.typed .. ch grew = true end
     win.box:SetText(win.typed)
+    if i then win.box:SetCursorPosition(#win.typed) end
     refresh(true)
     if grew then
         local row = win.rows[#s.guesses + 1]
@@ -466,6 +496,7 @@ function refresh(typingOnly)
     local s = store()
     local r = #s.guesses + 1
     if typingOnly then
+        if win.plate.tone == "bad" then say() end
         local row = win.rows[r]
         if row then
             for i = 1, LEN do paintTile(row.tiles[i], win.typed:sub(i, i)) end
@@ -474,7 +505,13 @@ function refresh(typingOnly)
         return
     end
     if win.day ~= s.day then win.typed = "" win.box:SetText("") end
+    if win.editing then
+        win.editing = nil
+        win.box:HighlightText(0, 0)
+        win.box:SetCursorPosition(#win.typed)
+    end
     win.day = s.day
+    traceLetter(nil)
     wipe(win.known)
     win.pending, win.busy = nil, nil
     win.sub:SetText(("#%d"):format(Games.Number(s.day, data().EPOCH)))
@@ -621,22 +658,37 @@ function Word.ShowBoard(on)
     if not win then return end
     if win.pending then win.pending() end
     win.lb:SetShown(on and true or false)
-    if on then win.box:ClearFocus() else win.box:SetFocus() end
+    if on or store().over then win.box:ClearFocus() else win.box:SetFocus() end
     win.lbBtn:SetKind(on and "primary" or nil)
     refresh()
     if on then share() refreshBoard() end
 end
 
 
+local function frameOf(t)
+    local o, sides = {}, Kit.Edge(t, C.white, 1)
+    function o:SetVertexColor(...) for i = 1, 4 do sides[i]:SetVertexColor(...) end end
+    function o:SetShown(on) for i = 1, 4 do sides[i]:SetShown(on) end end
+    function o:Show() self:SetShown(true) end
+    function o:Hide() self:SetShown(false) end
+    return o
+end
+
 local function makeKey(parent, label, w, value)
     local k = CreateFrame("Button", nil, parent)
     k:SetSize(w, 42)
     k.fill = k:CreateTexture(nil, "BACKGROUND")
     k.fill:SetAllPoints()
-    k.fill:SetTexture(MEDIA .. "dw-tile")
+    k.fill:SetColorTexture(1, 1, 1, 1)
+    if #value == 1 then
+        k.mark = k:CreateTexture(nil, "ARTWORK")
+        k.mark:SetPoint("BOTTOM", 0, 5)
+        k.mark:SetColorTexture(1, 1, 1, .95)
+        k.mark:Hide()
+    end
     k.glint = k:CreateTexture(nil, "ARTWORK")
     k.glint:SetAllPoints()
-    k.glint:SetTexture(MEDIA .. "dw-tile")
+    k.glint:SetColorTexture(1, 1, 1, 1)
     k.glint:SetBlendMode("ADD")
     k.glint:SetAlpha(0)
     k.glintFx = k.glint:CreateAnimationGroup()
@@ -648,14 +700,22 @@ local function makeKey(parent, label, w, value)
     k.label:SetPoint("CENTER", 0, 1)
     k.label:SetText(label)
     local function seat() k.label:SetPoint("CENTER", k.labelX or 0, k.down and -1 or 1) end
-    k:SetScript("OnEnter", function(self) self.hot = true paintKey(self) end)
-    k:SetScript("OnLeave", function(self) self.hot = false paintKey(self) end)
+    k:SetScript("OnEnter", function(self)
+        self.hot = true
+        paintKey(self)
+        if self.state and not win.busy then traceLetter(value) end
+    end)
+    k:SetScript("OnLeave", function(self)
+        self.hot = false
+        paintKey(self)
+        if win.traced == value then traceLetter(nil) end
+    end)
     k:SetScript("OnMouseDown", function(self) self.down = true paintKey(self) seat() end)
     k:SetScript("OnMouseUp", function(self) self.down = false paintKey(self) seat() end)
     k:SetScript("OnHide", function(self) self.down, self.hot = false, false seat() end)
     k:SetScript("OnClick", function()
         typeLetter(value)
-        win.box:SetFocus()
+        if not store().over then win.box:SetFocus() end
     end)
     return k
 end
@@ -673,6 +733,7 @@ local function build()
         "Green is the right spot. Gold is the wrong spot.",
         "A bar marks a correct spot. A dot means move the letter.",
         "Faint letters show the spots you've solved.",
+        "Click a letter in your guess to replace it.",
         "Same word for everyone, new every day.",
     } })
     f.lbBtn = Kit.Button(f.head, "Guild", 56, 22, function() Word.ShowBoard(not (f.lb and f.lb:IsShown())) end)
@@ -685,7 +746,6 @@ local function build()
     local gridW = LEN * TILE + (LEN - 1) * GAP
     local x0 = (W - gridW) / 2
     local TOP = 52
-    local font = FDJ.Font and FDJ.Font() or STANDARD_TEXT_FONT
     -- a dark bed under the grid, so the tiles never sit straight on the painting
     local bed = f:CreateTexture(nil, "BACKGROUND", nil, 4)
     bed:SetPoint("TOPLEFT", x0 - 10, -TOP + 10)
@@ -698,17 +758,23 @@ local function build()
         row:SetPoint("TOPLEFT", x0, -TOP - (r - 1) * (TILE + GAP))
         row.tiles = {}
         for i = 1, LEN do
-            local t = CreateFrame("Frame", nil, row)
+            local t = CreateFrame("Button", nil, row)
+            t:SetScript("OnClick", function()
+                local s = store()
+                if f.busy or s.over or f.lb:IsShown() or f.day ~= s.day or r ~= #s.guesses + 1 or i > #f.typed then return end
+                f.editing = i
+                f.box:SetFocus()
+                f.box:HighlightText(i - 1, i)
+                guide(row, f.typed, true)
+            end)
             t:SetSize(TILE, TILE)
             t:SetPoint("LEFT", (i - 1) * (TILE + GAP), 0)
             t.fill = t:CreateTexture(nil, "BACKGROUND")
             t.fill:SetAllPoints()
-            t.fill:SetTexture(MEDIA .. "dw-tile")
-            t.ring = t:CreateTexture(nil, "BORDER")
-            t.ring:SetAllPoints()
-            t.ring:SetTexture(MEDIA .. "dw-ring")
+            t.fill:SetColorTexture(1, 1, 1, 1)
+            t.ring = frameOf(t)
             t.letter = t:CreateFontString(nil, "OVERLAY")
-            if t.letter:SetFont(font, 28, "") == false then t.letter:SetFont(STANDARD_TEXT_FONT, 28, "") end
+            Kit.SetFont(t.letter, 28)
             t.letter:SetPoint("CENTER", 0, 1)
             t.letter:SetTextColor(1, 1, 1)
             t.letter:SetShadowColor(0, 0, 0, 0.8)
@@ -934,9 +1000,10 @@ local function build()
         local s = store()
         if f.day ~= s.day then self:SetText("") f.typed = "" refresh() return end
         if s.over or f.busy or f.lb:IsShown() then self:SetText(f.typed) return end
-        local was = f.typed
-        f.typed = t
+        local was, i = f.typed, f.editing
+        f.typed, f.editing = t, nil
         if self:GetText() ~= t then self:SetText(t) end
+        if i then self:SetCursorPosition(#t) end
         refresh(true)
         if #t > #was then
             glint(f.keys[t:sub(-1)])
@@ -953,7 +1020,7 @@ local function build()
     box:SetScript("OnEscapePressed", function(self) self:ClearFocus() f:Hide() end)
     f.box = box
     f:EnableMouse(true)
-    f:HookScript("OnMouseDown", function() if not lb:IsShown() then box:SetFocus() end end)
+    f:HookScript("OnMouseDown", function() if not lb:IsShown() and not store().over then box:SetFocus() end end)
     -- one clock for the whole window, alive only while it is open
     local function tick()
         local d = store().day
@@ -961,13 +1028,14 @@ local function build()
         if p:IsShown() then setNext(p) end
     end
     f:HookScript("OnShow", function()
-        if not lb:IsShown() then box:SetFocus() end
+        if not lb:IsShown() and not store().over then box:SetFocus() end
         share()
         refresh()
         if not f.clock then f.clock = C_Timer.NewTicker(1, tick) end
     end)
     f:HookScript("OnHide", function()
         if f.clock then f.clock:Cancel() f.clock = nil end
+        traceLetter(nil)
         box:ClearFocus()
         -- a row caught mid-turn is finished off straight away
         if f.pending then f.pending() end
@@ -996,10 +1064,10 @@ local function drawTile(t)
     local sq = t:CreateTexture(nil, "ARTWORK")
     sq:SetSize(30, 30)
     sq:SetPoint("CENTER")
-    sq:SetTexture(MEDIA .. "dw-tile")
+    sq:SetColorTexture(1, 1, 1, 1)
     sq:SetVertexColor(GREEN[1], GREEN[2], GREEN[3], 1)
     local w = t:CreateFontString(nil, "OVERLAY")
-    if w:SetFont(FDJ.Font and FDJ.Font() or STANDARD_TEXT_FONT, 17, "") == false then w:SetFont(STANDARD_TEXT_FONT, 17, "") end
+    Kit.SetFont(w, 17)
     w:SetPoint("CENTER", sq, "CENTER", 0, 1)
     w:SetTextColor(1, 1, 1)
     w:SetShadowColor(0, 0, 0, 0.8)

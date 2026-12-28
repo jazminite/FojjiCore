@@ -53,18 +53,19 @@ Ferry.Learn = learn
 local function phase(i, now)
     local k = known(i, now)
     if not k then return nil end
-    return (now - k.start) % list[i].loop
+    return (math.floor((now - k.start) * 1000 + 0.5) % math.floor(list[i].loop * 1000 + 0.5)) / 1000
 end
 -- at a stop: "here" with seconds until it leaves, or "coming" with seconds until it arrives
-function Ferry.At(i, s, now)
-    local p = phase(i, now)
-    if not p then return nil end
-    local stop = list[i].stops[s]
-    local loop = list[i].loop
+local function timeAt(stop, loop, p)
     local come, go = stop[6], stop[7]
     local into = (p - come) % loop
     if into < go - come then return "here", (go - come) - into end
     return "coming", (come - p) % loop
+end
+function Ferry.At(i, s, now)
+    local p = phase(i, now)
+    if not p then return nil end
+    return timeAt(list[i].stops[s], list[i].loop, p)
 end
 -- the next stop after this one, for "To <place>"
 function Ferry.Next(i, s)
@@ -265,14 +266,12 @@ local function clock(sec)
     sec = math.max(0, math.floor(sec + 0.5))
     return ("%d:%02d"):format(math.floor(sec / 60), sec % 60)
 end
-local function markItems(items, i, s)
+local function markItems(items, i, s, label)
     local stop = list[i].stops[s]
-    items[#items + 1] = { text = list[i].name, title = true }
+    items[#items + 1] = { text = label or list[i].name, title = true }
     items[#items + 1] = { text = "It's arriving now", onClick = function() learn(i, GetServerTime() - stop[6], "seen") end }
     items[#items + 1] = { text = "It's leaving now", onClick = function() learn(i, GetServerTime() - stop[7], "seen") end }
-    return items
 end
-local function markMenu(row) Kit.Menu(row, markItems({}, row.i, row.s), 170) end
 
 -- a dock is one pier or tower: stops of the same kind that sit side by side share one
 local NEAR, JOIN, FAR = 45, 80, 400
@@ -329,10 +328,6 @@ Ferry.Soonest = soonest
 -- our own boat and airship shapes, on a dark disc
 local ICON = { boat = "fc:icon-boat", zeppelin = "fc:icon-zeppelin" }
 local TINT = { boat = { 0.45, 0.78, 1 }, zeppelin = { 1, 0.72, 0.3 } }
-local function setIcon(tex, kind)
-    tex:SetTexture(FDJ.Glyph(ICON[kind] or ICON.boat), nil, nil, "TRILINEAR")
-    tex:SetVertexColor(RGB(TINT[kind] or TINT.boat))
-end
 -- the drawn ships for map pins
 local SPRITE = { boat = "fc:map-ship", zeppelin = "fc:map-airship" }
 local function setSprite(pin, kind)
@@ -346,7 +341,7 @@ local function tip(pin)
     if not dock then return end
     local now = GetServerTime()
     GameTooltip:SetOwner(pin, pin.tipSide or "ANCHOR_LEFT")
-    GameTooltip:SetText(dock.place, 1, 1, 1)
+    GameTooltip:SetText(Addon.TrText(dock.place), 1, 1, 1)
     for _, e in ipairs(dock.stops) do
         local state, sec = Ferry.At(e.i, e.s, now)
         local text, c = "–", C.dim
@@ -354,7 +349,7 @@ local function tip(pin)
         elseif state == "coming" then text, c = clock(sec), C.amber end
         local r, g, b = RGB(C.text)
         local wr, wg, wb = RGB(c)
-        GameTooltip:AddDoubleLine("To " .. Ferry.Next(e.i, e.s), text, r, g, b, wr, wg, wb)
+        GameTooltip:AddDoubleLine(Addon.Tr("To %s"):format(Ferry.Next(e.i, e.s)), Addon.TrText(text), r, g, b, wr, wg, wb)
     end
     GameTooltip:Show()
 end
@@ -614,27 +609,40 @@ local function place()
 end
 Ferry._place = function() place() return shown, rideTicker ~= nil end
 
-local driver
+local driver, look
 local function start()
     readZone()
     stale = "zone"
     if not driver then
         driver = CreateFrame("Frame")
+        driver:Hide()
         local acc, text, shape = 1, 1, 0
-        driver:SetScript("OnUpdate", function(_, dt)
+        driver:SetScript("OnUpdate", function(self, dt)
             acc, text, shape = acc + dt, text + dt, shape + dt
-            -- icons on the minimap follow you closely; with none up, one look a second is plenty
-            if acc < (shown > 0 and 0.1 or 1) then return end
+            if acc < 0.1 then return end
             acc = 0
             if shape > 2 then shape, stale = 0, stale or true end
             local ok, fresh = pcall(place)
-            if shown > 0 and (text >= 0.5 or (ok and fresh)) then
+            if shown == 0 then self:Hide() return end
+            if text >= 0.5 or (ok and fresh) then
                 text = 0
                 pcall(paint)
             end
         end)
     end
-    driver:SetShown(on())
+    local want = on() and not IsInInstance()
+    if want and not look then
+        look = C_Timer.NewTicker(1, function()
+            if driver:IsShown() then return end
+            stale = stale or true
+            pcall(place)
+            if shown > 0 then pcall(paint) driver:Show() end
+        end)
+    elseif look and not want then
+        look:Cancel()
+        look = nil
+    end
+    if not want then driver:Hide() end
     if FDJ.WorldLayer and FDJ.WorldLayer.Refresh and WorldMapFrame and WorldMapFrame:IsVisible() then pcall(FDJ.WorldLayer.Refresh) end
     if not on() then
         shown = 0
@@ -644,6 +652,7 @@ local function start()
     end
     pcall(place)
     pcall(paint)
+    if want and shown > 0 then driver:Show() end
     -- in a zone with a dock, ask the guild, group and anyone nearby who has a time
     if docksHere() then
         if IsInGuild() then ask("GUILD") end
@@ -677,92 +686,133 @@ function Addon.CreateFerryPage(page)
     view:SetPoint("BOTTOMRIGHT", 0, 0)
     local times = Kit.Check(view, "Show boats and zeppelins on the map and minimap", function() return FDJ:Option("ferryTimes") and true or false end,
         function(v) FDJ:SetOption("ferryTimes", v and true or false) end)
-    times:SetPoint("TOPLEFT", 4, -4)
+    times:SetPoint("TOPLEFT", 4, -3)
     local shareBox = Kit.Check(view, "Share times with my guild and group", function() return FDJ:Option("ferryShare") and true or false end,
         function(v) FDJ:SetOption("ferryShare", v and true or false) end)
-    shareBox:SetPoint("TOPLEFT", times, "BOTTOMLEFT", 0, -6)
     if Addon.Search then
         Addon.Search.Note(times, "Show boats and zeppelins on the map and minimap")
         Addon.Search.Note(shareBox, "Share times with my guild and group")
     end
-    local head = Kit.Text(view, "tiny", C.muted)
-    head:SetPoint("TOPLEFT", shareBox, "BOTTOMLEFT", 4, -18)
-    head:SetText("ALL ROUTES")
+    local head = CreateFrame("Frame", nil, view)
+    head:SetPoint("RIGHT", -10, 0)
+    head:SetHeight(30)
+    Kit.Fill(head, C.panel, 0.86)
+    Kit.Line(head, "BOTTOM", C.borderDim, 0.75)
+    local routeTitle = Kit.Text(head, "tiny", C.muted)
+    routeTitle:SetPoint("LEFT", 44, 0)
+    routeTitle:SetText("Route")
+    local stopTitle = Kit.Text(head, "tiny", C.muted)
+    stopTitle:SetText("Location")
+    local stateTitle = Kit.Text(head, "tiny", C.muted, "RIGHT")
+    stateTitle:SetText("Status")
+    local timeTitle = Kit.Text(head, "tiny", C.muted, "RIGHT")
+    timeTitle:SetPoint("RIGHT", -38, 0)
+    timeTitle:SetText("Time")
+    local scroll = Kit.Scroller(view)
+    scroll:SetPoint("TOPLEFT", head, "BOTTOMLEFT")
+    scroll:SetPoint("BOTTOMRIGHT")
     local rows = {}
-    local function row(n)
-        local r = rows[n]
-        if r then return r end
-        r = CreateFrame("Button", nil, view)
-        r:SetHeight(26)
-        r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-        r.zebra = Kit.Fill(r, C.white, n % 2 == 0 and 0.025 or 0, "BACKGROUND", 0)
-        r.icon = r:CreateTexture(nil, "ARTWORK")
-        r.icon:SetSize(18, 18)
-        r.icon:SetPoint("LEFT", 6, 0)
-        r.ship = Kit.Text(r, "small", C.white)
-        r.ship:SetPoint("LEFT", r.icon, "RIGHT", 8, 0)
-        r.ship:SetWidth(200)
-        r.ship:SetWordWrap(false)
-        r.route = Kit.Text(r, "small", C.text)
-        r.route:SetPoint("LEFT", r.ship, "RIGHT", 8, 0)
-        r.route:SetWidth(260)
-        r.route:SetWordWrap(false)
-        r.state = Kit.Text(r, "small", C.muted, "RIGHT")
-        r.state:SetPoint("RIGHT", -8, 0)
-        r.route:SetPoint("RIGHT", r.state, "LEFT", -12, 0)
-        r:SetScript("OnEnter", function(self) self.zebra:SetColorTexture(1, 1, 1, 0.05) end)
-        r:SetScript("OnLeave", function(self) self.zebra:SetColorTexture(1, 1, 1, n % 2 == 0 and 0.025 or 0) end)
-        r:SetScript("OnClick", function(self) markMenu(self) end)
-        rows[n] = r
-        return r
+    local function chooseDock(self)
+        local items = {}
+        for s, stop in ipairs(self.ship.stops) do markItems(items, self.i, s, Addon.Tr(stop[1])) end
+        Kit.Menu(self, items, 208)
+    end
+    local function makeRow(i, ship)
+        local row = Kit.Row(scroll.content, 52)
+        row.i, row.ship = i, ship
+        row.icon = Kit.Glyph(row, ICON[ship.kind] or ICON.boat, 20, TINT[ship.kind] or TINT.boat)
+        row.icon:SetPoint("LEFT", 12, 0)
+        row.name = Kit.Text(row, "normal", C.white)
+        row.name:SetWordWrap(true)
+        row.name:SetText(ship.name)
+        row.route = Kit.Text(row, "tiny", C.muted)
+        row.route:SetWordWrap(true)
+        row.route:SetPoint("TOPLEFT", row.name, "BOTTOMLEFT", 0, -5)
+        local places = {}
+        for n, st in ipairs(ship.stops) do places[n] = Addon.Tr(st[1]) end
+        row.route:SetText(table.concat(places, FDJ.Paint("dim", "   ·   ")))
+        row.place = Kit.Text(row, "small", C.text)
+        row.place:SetWordWrap(true)
+        row.state = Kit.Text(row, "small", C.muted, "RIGHT")
+        row.time = Kit.Text(row, 14, C.white, "RIGHT")
+        row.time:SetPoint("RIGHT", -38, 0)
+        row.menu = Kit.Glyph(row, "fc:icon-chevron-down", 12, C.muted)
+        row.menu:SetPoint("RIGHT", -10, 0)
+        row:SetScript("OnClick", chooseDock)
+        return row
+    end
+    local side = myFaction()
+    for i, ship in ipairs(list) do
+        if ship.side == "both" or ship.side == side then rows[#rows + 1] = makeRow(i, ship) end
+    end
+    local function layout()
+        local width = math.max(420, view:GetWidth() - 10)
+        shareBox:ClearAllPoints()
+        local wrap = times:GetWidth() + shareBox:GetWidth() + 40 > width
+        if wrap then shareBox:SetPoint("TOPLEFT", times, "BOTTOMLEFT", 0, -6)
+        else shareBox:SetPoint("LEFT", times, "RIGHT", 32, 0) end
+        head:SetPoint("TOPLEFT", 0, wrap and -66 or -38)
+        local stateW = math.max(88, Addon.UIKit.TextWidth("Departs", 12), Addon.UIKit.TextWidth("Arrives", 12), Addon.UIKit.TextWidth("Not timed", 12))
+        local left = math.max(190, math.min(math.floor(width * 0.51), width - 122 - stateW - 142))
+        stopTitle:SetPoint("LEFT", left, 0)
+        stateTitle:SetPoint("RIGHT", -122, 0)
+        local y = 0
+        for n, r in ipairs(rows) do
+            r:SetPoint("TOPLEFT", 0, -y)
+            r:SetWidth(width)
+            r.name:SetWidth(left - 56)
+            r.route:SetWidth(left - 56)
+            local lines = math.ceil(r.name:GetStringHeight() + r.route:GetStringHeight()) + 5
+            local h = math.max(54, lines + 20)
+            r:SetHeight(h)
+            r.name:SetPoint("TOPLEFT", 44, -math.floor((h - lines) / 2))
+            r.place:SetPoint("LEFT", left, 0)
+            r.place:SetWidth(math.max(80, width - left - 140 - stateW))
+            r.state:SetPoint("RIGHT", -122, 0)
+            y = y + h
+        end
+        scroll:SetContentHeight(y)
+    end
+    local function timing(r, now)
+        local p = phase(r.i, now)
+        if not p then return nil end
+        local best, which
+        for n, stop in ipairs(r.ship.stops) do
+            local state, sec = timeAt(stop, r.ship.loop, p)
+            if state == "here" then return n, true, sec end
+            if not best or sec < best then best, which = sec, n end
+        end
+        return which, false, best
+    end
+    local function tick()
+        local now = GetServerTime()
+        for _, r in ipairs(rows) do
+            local stop, here, sec = timing(r, now)
+            if r.stop ~= stop or r.here ~= here or not r.ready then
+                r.stop, r.here, r.ready = stop, here, true
+                r.place:SetText(stop and Addon.Tr(r.ship.stops[stop][1]) or "")
+                r.state:SetText(stop and (here and "Departs" or "Arrives") or "Not timed")
+                r.time:SetTone(stop and (here and C.good or C.amber) or C.dim)
+            end
+            r.time:SetText(sec and clock(sec) or "-")
+        end
     end
     local function paintList()
         if not view:IsVisible() then return end
         times:Sync()
         shareBox:Sync()
-        local now, side, n = GetServerTime(), myFaction(), 0
-        for i, ship in ipairs(list) do
-            if ship.side == "both" or ship.side == side then
-                n = n + 1
-                local r = row(n)
-                r.i, r.s = i, 1
-                r:ClearAllPoints()
-                r:SetPoint("TOPLEFT", head, "BOTTOMLEFT", -4, -6 - (n - 1) * 26)
-                r:SetPoint("RIGHT", view, "RIGHT", -8, 0)
-                setIcon(r.icon, ship.kind)
-                r.ship:SetText(ship.name)
-                local places = {}
-                for _, st in ipairs(ship.stops) do places[#places + 1] = st[1] end
-                r.route:SetText(table.concat(places, FDJ.Paint(C.dim, "  ·  ")))
-                -- where it is now: docked at a stop, or on its way to the next
-                local text = FDJ.Paint(C.dim, "Not timed")
-                if known(i, now) then
-                    for s = 1, #ship.stops do
-                        local state, sec = Ferry.At(i, s, now)
-                        if state == "here" then text = FDJ.Paint(C.good, ("At %s, leaves %s"):format(ship.stops[s][1], clock(sec))) break end
-                    end
-                    if text == FDJ.Paint(C.dim, "Not timed") then
-                        local best, where
-                        for s = 1, #ship.stops do
-                            local _, sec = Ferry.At(i, s, now)
-                            if not best or sec < best then best, where = sec, ship.stops[s][1] end
-                        end
-                        text = FDJ.Paint(C.amber, ("To %s, arrives %s"):format(where, clock(best)))
-                    end
-                end
-                r.state:SetText(text)
-                r:Show()
-            end
-        end
-        for k = n + 1, #rows do rows[k]:Hide() end
+        layout()
+        tick()
     end
     local t = 0
     view:SetScript("OnUpdate", function(_, dt)
         t = t + dt
         if t < 1 then return end
         t = 0
-        paintList()
+        tick()
     end)
     view:SetScript("OnShow", paintList)
+    view:SetScript("OnSizeChanged", paintList)
+    Kit.OnRepaint(paintList)
     paintList()
 end

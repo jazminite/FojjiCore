@@ -101,20 +101,29 @@ local function step(s, df, dr)
     return sq(f, r)
 end
 
-local function attacked(b, s, by)
+local function attacked(b, s, by, seen)
     local foe = by
     for _, d in ipairs(KNIGHT) do
         local t = step(s, d[1], d[2])
-        if t and b[t] == foe .. "N" then return true end
+        if t and b[t] == foe .. "N" then
+            if not seen then return true end
+            seen[#seen + 1] = { to = t, side = foe }
+        end
     end
     for _, d in ipairs(KING) do
         local t = step(s, d[1], d[2])
-        if t and b[t] == foe .. "K" then return true end
+        if t and b[t] == foe .. "K" then
+            if not seen then return true end
+            seen[#seen + 1] = { to = t, side = foe }
+        end
     end
     local pr = foe == "w" and -1 or 1
     for _, df in ipairs({ -1, 1 }) do
         local t = step(s, df, pr)
-        if t and b[t] == foe .. "P" then return true end
+        if t and b[t] == foe .. "P" then
+            if not seen then return true end
+            seen[#seen + 1] = { to = t, side = foe }
+        end
     end
     for _, set in ipairs({ { ROOK, "R" }, { BISHOP, "B" } }) do
         for _, d in ipairs(set[1]) do
@@ -122,7 +131,10 @@ local function attacked(b, s, by)
             while t do
                 local p = b[t]
                 if p then
-                    if p == foe .. set[2] or p == foe .. "Q" then return true end
+                    if p == foe .. set[2] or p == foe .. "Q" then
+                        if not seen then return true end
+                        seen[#seen + 1] = { to = t, side = foe }
+                    end
                     break
                 end
                 t = step(t, d[1], d[2])
@@ -446,7 +458,7 @@ local function finish(s, result, why)
     escapable(true)
     rate(s)
     if s.bot and Chess.BotDone then Chess.BotDone(s) end
-    if myColour(s) then C_Timer.After(0.25, function() sound("end") end) end
+    if myColour(s) then C_Timer.After(0.25, function() if game == s then sound("end") end end) end
     if s.view then
         s.view.premoves, s.view.sel, s.view.moves, s.view.promo = nil, nil, nil, nil
         paintView()
@@ -544,7 +556,9 @@ local function startClock(s)
     end)
 end
 
+local accepted = {}
 local function begin(s)
+    for id in pairs(accepted) do accepted[id] = nil end
     game = s
     s.st = newState()
     s.st.keys[posKey(s.st)] = 1
@@ -694,7 +708,9 @@ local function sendMove(g, m)
         local left = clockLeft(g, c) + (g.inc or 0)
         tail = "~" .. math.max(0, math.floor(left * 10 + 0.5))
     end
-    tell(g, "M", ("%s~%d~%s%s"):format(g.id, g.st.ply, encode(m), tail))
+    local text = ("%s~%d~%s%s"):format(g.id, g.st.ply, encode(m), tail)
+    if g.startedAt and g.st.ply == 0 then g.opening = text end
+    tell(g, "M", text)
     play(g, m)
 end
 
@@ -1064,7 +1080,7 @@ local function card(parent)
     f.pill.hot:SetPoint("BOTTOMRIGHT", -1, 1)
     f.pill.hot:SetColorTexture(1, 0.30, 0.24, 1)
     f.clock = f.pill:CreateFontString(nil, "OVERLAY")
-    f.clock:SetFont(FDJ.Font and FDJ.Font() or STANDARD_TEXT_FONT, 24, "")
+    Kit.SetFont(f.clock, 24)
     f.clock:SetPoint("RIGHT", -12, 0)
     return f
 end
@@ -1099,6 +1115,27 @@ function UI.peek(cell)
     if v.peek then
         for _, m in ipairs(v.peek) do v.cells[m.to].dot:Hide() end
         v.peek = nil
+    end
+    local s = v.session
+    if cell and s and s.over and not v.anim and not v.result:IsOpen() then
+        local pos = v.look and s.states[v.look] or s.st
+        local own = pos.b[cell.sq] and pos.b[cell.sq]:sub(1, 1) or pos.turn
+        v.peek = {}
+        attacked(pos.b, cell.sq, "w", v.peek)
+        attacked(pos.b, cell.sq, "b", v.peek)
+        for _, m in ipairs(v.peek) do
+            local dot = v.cells[m.to].dot
+            dot:SetSize(SQUARE - 3, SQUARE - 3)
+            if m.side == own then
+                dot:SetTexture(UI.ring, nil, nil, "TRILINEAR")
+                dot:SetVertexColor(.12, .91, 1, .95)
+            else
+                dot:SetTexture(Games.Media .. "board-reticle", nil, nil, "TRILINEAR")
+                dot:SetVertexColor(1, .18, .07, .98)
+            end
+            dot:Show()
+        end
+        return
     end
     if not cell or not g or v.session ~= g or g.over or g.paused or v.look or v.anim or v.drag
         or v.sel or v.promo or #queue(v) > 0 or not myTurn(g) or not mineAt(g, cell.sq) then return end
@@ -1195,10 +1232,10 @@ local function build()
         cell.piece:Hide()
         -- coordinates sit inside the edge squares, under the pieces
         cell.file = cell:CreateFontString(nil, "ARTWORK")
-        cell.file:SetFont(FDJ.Font and FDJ.Font() or STANDARD_TEXT_FONT, 11, "")
+        Kit.SetFont(cell.file, 11)
         cell.file:SetPoint("BOTTOMRIGHT", -3, 2)
         cell.rank = cell:CreateFontString(nil, "ARTWORK")
-        cell.rank:SetFont(FDJ.Font and FDJ.Font() or STANDARD_TEXT_FONT, 11, "")
+        Kit.SetFont(cell.rank, 11)
         cell.rank:SetPoint("TOPLEFT", 3, -2)
         cell.sq = s
         cell:SetScript("OnEnter", UI.peek)
@@ -1483,7 +1520,7 @@ local function showResult(v, s)
         local won = s.result == mine
         title, tone = won and "You won" or "You lost", won and "win" or "lose"
     else
-        title = (s.result == "w" and "White" or "Black") .. " wins"
+        title = s.result == "w" and "White wins" or "Black wins"
     end
     local lines = { WHY[s.why] or s.why or "" }
     local best
@@ -1491,15 +1528,15 @@ local function showResult(v, s)
         local boss = Chess.Boss(s.boss)
         local n = Chess.Beaten(boss.id)
         if s.firstWin then
-            lines[2] = FDJ.Paint("quest", Chess.BossName(boss) .. " defeated!")
+            lines[2] = FDJ.Paint("quest", Addon.Tr("%s defeated!"):format(Chess.BossName(boss)))
             best = "First win!"
         else
-            lines[2] = ("%s defeated %d times"):format(Chess.BossName(boss), n)
+            lines[2] = Addon.Tr("%s defeated %d times"):format(Chess.BossName(boss), n)
         end
     elseif s.delta then
         local d = s.delta
         local sign = d > 0 and FDJ.Paint("good", "+" .. d) or d < 0 and FDJ.Paint("bad", tostring(d)) or FDJ.Paint("dim", "±0")
-        lines[2] = ("Rating %d  %s"):format(s.newRating, sign)
+        lines[2] = Addon.Tr("Rating %d  %s"):format(s.newRating, sign)
     end
     local buttons = { { "See the board" } }
     if mine then buttons[2] = { "Rematch", function() Chess.Rematch() end } end
@@ -1560,23 +1597,34 @@ local function paintCard(f, s, c)
         f.king:Show()
     end
     local running = not s.over and s.st.turn == c
-    local side = c == "w" and "White" or "Black"
-    local sub = c == myColour(s) and ("You  ·  " .. side) or side
-    if boss then sub = sub .. "  ·  Level " .. boss.level
+    local side = Addon.TrAs(c == "w" and "White" or "Black", "side")
+    local mine = c == myColour(s)
+    local sub = mine and not running and (Addon.Tr("You") .. "  ·  " .. side) or side
+    if boss then sub = sub .. "  ·  " .. Addon.Tr("Level %d"):format(boss.level)
     elseif c ~= myColour(s) and s.foeRating then sub = sub .. "  ·  " .. s.foeRating end
     -- the side to move is never shown by colour alone: it gets the words as well as the gold edge
-    if running then sub = sub .. "  ·  |cffffd133" .. (s.paused and "paused" or "to move") .. "|r" end
+    if running then sub = sub .. "  ·  |cffffd133" .. Addon.Tr(s.paused and "Paused" or mine and "Your turn" or "Their turn") .. "|r" end
     f.sub:SetText(sub)
+    local clock = s.mins > 0 and CLOCK_W or 0
+    local subWidth = f.sub:GetStringWidth()
+    local below = PORTRAIT + 16 + f.name:GetStringWidth() + 8 + subWidth > CARD_W - clock - 12
+    if f.below ~= below then
+        f.below = below
+        f.sub:ClearAllPoints()
+        if below then f.sub:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", PORTRAIT + 16, 7)
+        else f.sub:SetPoint("LEFT", f.name, "RIGHT", 8, 0) end
+    end
     Kit.EdgeColor(f, running and UI.gold or C.borderDim, 1)
     f.bar:SetShown(running)
     f.plate:SetColorTexture(UI.plate[1], UI.plate[2], UI.plate[3], running and 0.82 or 0.55)
-    local took, score = captured(s.st.b)
+    local shown = view.look and s.states and s.states[view.look] or s.st
+    local took, score = captured(shown.b)
     local list = took[c]
     local foe = c == "w" and "b" or "w"
     local lead = score[c] - score[foe]
     local same, step = 8, 15
-    local x0 = PORTRAIT + 16
-    local room = CARD_W - CLOCK_W - x0 - 21 - 18 - (lead > 0 and 26 or 0)
+    local x0 = PORTRAIT + 16 + (below and subWidth + 8 or 0)
+    local room = CARD_W - clock - x0 - 21 - 18 - (lead > 0 and 26 or 0)
     local need = 0
     for i = 2, #list do need = need + (list[i - 1]:sub(2, 2) == list[i]:sub(2, 2) and same or step) end
     if need > room and need > 0 then
@@ -1791,24 +1839,24 @@ function paintView(clocksOnly)
     end
     local text
     if s.over then
-        if s.result == "d" then text = FDJ.Paint("quest", "Draw") .. "  ·  " .. s.why
-        else text = paint(nameOf(s, s.result)) .. FDJ.Paint("quest", " wins") .. "  ·  " .. s.why end
+        if s.result == "d" then text = FDJ.Paint("quest", Addon.Tr("Draw")) .. "  ·  " .. Addon.Tr(s.why)
+        else text = (Addon.Translated and Addon.Tr("%s wins"):format(paint(nameOf(s, s.result))) or paint(nameOf(s, s.result)) .. FDJ.Paint("quest", " wins")) .. "  ·  " .. Addon.Tr(s.why) end
     elseif s.paused then
         text = FDJ.Paint("quest", "Paused.") .. "  Press P or click the board to carry on."
     elseif s.drawOffer and not same(s.drawOffer, me()) then
-        text = paint(s.drawOffer) .. " offers a draw."
+        text = Addon.Tr("%s offers a draw."):format(paint(s.drawOffer))
     elseif s.drawOffer then
         text = "Draw offered."
     elseif s.declined and myTurn(s) then
-        text = paint(foeOf(s)) .. " declines the draw.  " .. FDJ.Paint("accent", "Your move")
+        text = Addon.Tr("%s declines the draw."):format(paint(foeOf(s))) .. "  " .. FDJ.Paint("accent", Addon.Tr("Your move"))
     elseif myTurn(s) then
         text = inCheck(st) and FDJ.Paint("bad", "Check!") .. "  " .. FDJ.Paint("accent", "Your move") or FDJ.Paint("accent", "Your move")
     else
-        text = (inCheck(st) and FDJ.Paint("bad", "Check.") .. "  " or "") .. paint(nameOf(s, st.turn)) .. " is thinking…"
-            .. (pm and ("  " .. FDJ.Paint("dim", #v.premoves == 1 and "(1 premove)" or ("(" .. #v.premoves .. " premoves)"))) or "")
+        text = (inCheck(st) and FDJ.Paint("bad", Addon.Tr("Check.")) .. "  " or "") .. Addon.Tr("%s is thinking…"):format(paint(nameOf(s, st.turn)))
+            .. (pm and ("  " .. FDJ.Paint("dim", Addon.Tr(#v.premoves == 1 and "(1 premove)" or "(%d premoves)"):format(#v.premoves))) or "")
     end
     if looked and not s.over then
-        text = FDJ.Paint("dim", ("Looking back at move %d.  "):format(math.ceil(math.max(1, v.look) / 2))) .. FDJ.Paint("accent", "Click the board to return")
+        text = FDJ.Paint("dim", Addon.Tr("Looking back at move %d.  "):format(math.ceil(math.max(1, v.look) / 2))) .. FDJ.Paint("accent", "Click the board to return")
     end
     v.status:SetText(text)
     if s.over then
@@ -1837,7 +1885,7 @@ function paintView(clocksOnly)
         b:SetSize(bw, 28)
         b:SetPoint("BOTTOMLEFT", v, "BOTTOMLEFT", v.px + (i - 1) * (bw + 6), v.actionY)
     end
-    v.boardBtn:SetLabel("Board: " .. Chess.BoardStyle()[2])
+    v.boardBtn:SetLabel(Addon.Tr("Board: %s"):format(Addon.Tr(Chess.BoardStyle()[2])))
     v.pauseBtn:SetLabel(s.paused and "Carry on" or "Pause")
     local tools = v.tools
     if tools then
@@ -2112,7 +2160,7 @@ function Chess.Resign()
     local s = game
     if not s or s.over or not myColour(s) then return end
     tell(s, "R", s.id)
-    finish(s, myColour(s) == "w" and "b" or "w", short(me()) .. " resigned")
+    finish(s, myColour(s) == "w" and "b" or "w", Addon.Tr("%s resigned"):format(short(me())))
 end
 
 function Chess.OfferDraw()
@@ -2152,6 +2200,7 @@ function Chess.Challenge(target, mins, colour, inc)
     if not inCircle(target) then FDJ.Print("Chess: you can only challenge guild or group members.") return end
     local wait = AGAIN - (GetTime() - (lastAsked[plain(target)] or -AGAIN))
     if wait > 0 then FDJ.Print(("Chess: %s said no. Try again in %d seconds."):format(short(target), math.ceil(wait))) return end
+    for id in pairs(accepted) do accepted[id] = nil end
     if invite then send("X", invite.id, "WHISPER", invite.b) invite = nil end
     if game and not game.over and game.bot then Chess.End() end
     invite = { id = tostring(math.random(100000, 999999)), a = me(), b = target, mins = mins or 0, inc = inc or 0, colour = colour or "r", t = GetTime() }
@@ -2160,7 +2209,7 @@ function Chess.Challenge(target, mins, colour, inc)
     C_Timer.After(CHALLENGE_TIME, function()
         if invite == mine then
             invite = nil
-            FDJ.Print(("Chess: %s didn't answer."):format(short(target)))
+            FDJ.Print(Addon.Tr("Chess: %s didn't answer."):format(short(target)))
         end
     end)
 end
@@ -2169,7 +2218,6 @@ local function clockName(mins, inc) return timeText(mins, inc) end
 
 local incoming = {}
 function Chess.Fighting() return Games.Fighting() end
-local accepted = {}
 local refreshIncoming
 function Chess.Incoming() return incoming end
 
@@ -2178,38 +2226,43 @@ local function answer(key, yes)
     if not c then return end
     incoming[key] = nil
     if yes and game and not game.over then
-        FDJ.Print(("Chess: you left your game with %s to play %s."):format(short(game.foe or "the computer"), short(c.from)))
+        FDJ.Print(Addon.Tr("Chess: you left your game with %s to play %s."):format(short(game.foe or "the computer"), short(c.from)))
         Chess.End()
     end
     send(yes and "A" or "D", c.id, "WHISPER", c.from)
-    if yes then accepted[c.id] = { from = c.from, mins = c.mins, inc = c.inc or 0, colour = c.colour, t = GetTime() } end
+    if yes then
+        c.t = GetTime()
+        Games.Duel.AwaitStart(accepted, c.id, c, function() send("A", c.id, "WHISPER", c.from) end)
+    end
     if refreshIncoming then refreshIncoming() end
 end
 Chess.Answer = answer
 
-local function askAccept(from, id, mins, colour, inc)
-    if not inCircle(from) then return end
+local function askAccept(from, id, mins, colour, inc, received)
+    if not (FDJ.Comm.GuildMember(from) or FDJ.Comm.InGroup(from)) then return end
     if not (mins and mins >= 0 and mins <= 180 and (inc or 0) >= 0 and (inc or 0) <= 60) then return end
     local key = plain(from)
-    local c = { from = from, id = id, mins = mins, colour = colour, inc = inc, t = GetTime() }
+    if incoming[key] and incoming[key].id == id then return end
+    local c = { from = from, id = id, mins = mins, colour = colour, inc = inc, t = received or GetTime() }
     incoming[key] = c
-    C_Timer.After(CHALLENGE_TIME, function()
+    C_Timer.After(CHALLENGE_TIME - (GetTime() - c.t), function()
         if incoming[key] == c then incoming[key] = nil if refreshIncoming then refreshIncoming() end end
     end)
     local yours = colour == "w" and "black" or colour == "b" and "white" or "a random colour"
-    FDJ.Print(("%s challenges you to chess (%s, you play %s). Type |cffffffff/fc chess|r to answer."):format(paint(from), clockName(mins, inc), yours))
+    FDJ.Print(Addon.Tr("%s challenges you to chess (%s, you play %s). Type %s to answer."):format(paint(from), Addon.Tr(clockName(mins, inc)), Addon.Tr(yours), "|cffffffff/fc chess|r"), true)
     if refreshIncoming then refreshIncoming() end
     Chess.AutoPop()
 end
 
 function Chess.AutoPop()
+    if FDJ.Quiet() then return end
     local open = (setup and setup:IsShown()) or (view and view:IsShown()) or (fly and fly:IsShown())
     if not (Chess.PopupsOn() or open) or not Chess.ShowChallenge then return end
     if Games.Fighting() then Games.AfterCombat(Chess.AutoPop) return end
     Chess.ShowChallenge()
 end
 
-FDJ:On("FDJ_COMM", function(kind, payload, who, channel)
+FDJ:On("FDJ_COMM", function(kind, payload, who, channel, bulk, received)
     if kind ~= "CH" or type(payload) ~= "string" then return end
     local op, rest = payload:match("^(%a)~(.*)$")
     if not op then return end
@@ -2227,11 +2280,13 @@ FDJ:On("FDJ_COMM", function(kind, payload, who, channel)
         if refreshBoard then refreshBoard() end
         return
     end
+    if channel ~= "WHISPER" then return end
     if op == "C" then
         local id, mins, colour, inc = rest:match("^(%d+)~(%d+)~([wbr])~?(%d*)$")
-        if id then askAccept(who, id, tonumber(mins), colour, tonumber(inc) or 0) end
+        if id then askAccept(who, id, tonumber(mins), colour, tonumber(inc) or 0, received) end
         return
     elseif op == "X" then
+        if accepted[rest] and same(who, accepted[rest].from) then accepted[rest] = nil end
         local key = plain(who)
         if incoming[key] and incoming[key].id == rest then
             incoming[key] = nil
@@ -2247,13 +2302,19 @@ FDJ:On("FDJ_COMM", function(kind, payload, who, channel)
             return
         end
         if op == "D" then
-            FDJ.Print(("Chess: %s declined."):format(short(who)))
+            FDJ.Print(Addon.Tr("Chess: %s declined."):format(short(who)))
             return
         end
         local mine = s.colour == "r" and (math.random(2) == 1 and "w" or "b") or s.colour
         local g = { id = s.id, mins = s.mins, inc = s.inc, w = mine == "w" and s.a or who, b = mine == "w" and who or s.a, foe = who }
-        send("S", ("%s~%s~%s~%d~%d"):format(g.id, Games.Wire(g.w), Games.Wire(g.b), g.mins, g.inc or 0), "WHISPER", who)
+        g.startedAt = GetTime()
+        g.startText = ("%s~%s~%s~%d~%d"):format(g.id, Games.Wire(g.w), Games.Wire(g.b), g.mins, g.inc or 0)
+        send("S", g.startText, "WHISPER", who)
         begin(g)
+        return
+    elseif op == "A" and Games.Duel.RepeatStart(game, rest, who) then
+        send("S", game.startText, "WHISPER", who)
+        if game.st.ply == 1 and game.opening then tell(game, "M", game.opening) end
         return
     elseif op == "S" then
         local id, w, b, mins, inc = rest:match("^(%d+)~([^~]+)~([^~]+)~(%d+)~?(%d*)$")
@@ -2293,20 +2354,21 @@ FDJ:On("FDJ_COMM", function(kind, payload, who, channel)
             end
         end
     elseif op == "R" then
-        finish(s, myColour(s), short(who) .. " resigned")
+        finish(s, myColour(s), Addon.Tr("%s resigned"):format(short(who)))
     elseif op == "O" then
+        if s.drawOffer and same(s.drawOffer, who) then return end
         s.drawOffer = who
         paintView()
-        if PlaySound and view and view:IsVisible() then pcall(PlaySound, (SOUNDKIT and SOUNDKIT.TELL_MESSAGE) or 3081, "Master") end
+        if Chess.SoundsOn() and PlaySound and view and view:IsVisible() then pcall(PlaySound, (SOUNDKIT and SOUNDKIT.TELL_MESSAGE) or 3081, "Master") end
     elseif op == "Y" then
         if s.drawOffer and same(s.drawOffer, me()) then finish(s, "d", "agreed") end
     elseif op == "F" then
         if s.mins > 0 then flag(s, myColour(s) == "w" and "b" or "w") end
     elseif op == "E" then
-        if s.st.ply >= 2 then finish(s, myColour(s), short(who) .. " left") stop() return end
+        if s.st.ply >= 2 then finish(s, myColour(s), Addon.TrAs("%s left", "gone"):format(short(who))) stop() return end
         stop()
-        s.over, s.result, s.why = true, "d", short(who) .. " left"
-        FDJ.Print(("Chess: %s ended the game."):format(short(who)))
+        s.over, s.result, s.why = true, "d", Addon.TrAs("%s left", "gone"):format(short(who))
+        FDJ.Print(Addon.Tr("Chess: %s ended the game."):format(short(who)))
         if s.view then paintView() end
     end
 end)
@@ -2333,7 +2395,7 @@ local refreshSetup
 
 local BOARD_ROW = 26
 local board
-local COLS = { { 6, 24, "RIGHT", "#" }, { 40, 150, "LEFT", "Player" }, { 192, 60, "RIGHT", "Rating" }, { 258, 46, "RIGHT", "Games" }, { 310, 66, "RIGHT", "Vs you" } }
+local COLS = { { 6, 24, "RIGHT", "#" }, { 40, 150, "LEFT", "Player" }, { 192, 60, "RIGHT", "Rating" }, { 258, 46, "RIGHT", Addon.TrAs("Games", "played") }, { 310, 66, "RIGHT", "Vs you" } }
 
 local function boardCol(parent, x, w, justify, size, color)
     local t = Kit.Text(parent, size or "small", color or C.text, justify)
@@ -2458,7 +2520,7 @@ function refreshBoard()
     local myName = plain(me()) or "?"
     fitIcon(p.icon, 2, 40, p)
     p.big:SetText(tostring(mine.r))
-    p.record:SetText(mine.g > 0 and ("%d games  ·  %s %d  %s %d  %s %d"):format(mine.g, FDJ.Paint("good", "W"), mine.w, FDJ.Paint("dim", "D"), mine.d, FDJ.Paint("bad", "L"), mine.l) or FDJ.Paint("dim", "No rated games yet"))
+    p.record:SetText(mine.g > 0 and Addon.Tr("%d games  ·  %s %d  %s %d  %s %d"):format(mine.g, FDJ.Paint("good", "W"), mine.w, FDJ.Paint("dim", "D"), mine.d, FDJ.Paint("bad", "L"), mine.l) or FDJ.Paint("dim", "No rated games yet"))
     local guildName = IsInGuild and IsInGuild() and GetGuildInfo and GetGuildInfo("player")
     local roster = guildName and Games.Roster() or { full = {}, firsts = {} }
     local store = ratingStore()
@@ -2492,7 +2554,7 @@ function refreshBoard()
     for i = #list + 1, #p.rows do p.rows[i]:Hide() end
     p.list:SetContentHeight(#list * BOARD_ROW + 2)
     local ranked = mine.g > 0 and p.myIndex
-    p.rank:SetText(ranked and guildName and ("#%d in the guild"):format(p.myIndex) or "")
+    p.rank:SetText(ranked and guildName and Addon.Tr("#%d in the guild"):format(p.myIndex) or "")
     p.guild:SetText(guildName and ("GUILD LEADERBOARD  ·  " .. guildName:upper()) or "GUILD LEADERBOARD")
     if not guildName then
         p.empty:SetText("Join a guild to see its leaderboard.")
@@ -2552,7 +2614,7 @@ local function colourTiles(win, page, y, h)
     local list = {}
     h = h or 62
     local size = h >= 80 and 46 or 36
-    for i, def in ipairs({ { "w", "White" }, { "r", "Random" }, { "b", "Black" } }) do
+    for i, def in ipairs({ { "w", Addon.TrAs("White", "side") }, { "r", "Random" }, { "b", Addon.TrAs("Black", "side") } }) do
         local b = tile(page, 124, h, function() P.colour = def[1] refreshSetup() end)
         b:SetPoint("TOPLEFT", 18 + (i - 1) * 130, y)
         b.label:ClearAllPoints()
@@ -2574,7 +2636,6 @@ local function colourTiles(win, page, y, h)
     return list
 end
 
-local CHECK = "Interface\\AddOns\\FojjiCore\\textures\\Speedrun\\check"
 function UI.bossPips(boss) return math.max(1, math.min(5, boss.pips or math.ceil((boss.level or 1) * 5 / math.max(1, #BOSSES)))) end
 Chess.BossPips = UI.bossPips
 -- five small squares, the first n filled gold: how hard an opponent is, readable at a glance
@@ -2624,18 +2685,15 @@ local function buildSingle(win, f)
         b.level = Kit.Text(b, 11, UI.second, "LEFT")
         b.level:SetPoint("TOPLEFT", 6, -5)
         b.level:SetText(tostring(i))
-        b.check = b:CreateTexture(nil, "OVERLAY")
-        b.check:SetSize(16, 16)
+        b.check = Kit.Glyph(b, "fc:icon-check", 14, C.good, "OVERLAY")
         b.check:SetPoint("TOPRIGHT", -4, -4)
-        b.check:SetTexture(CHECK)
-        b.check:SetVertexColor(C.good[1], C.good[2], C.good[3])
         b:HookScript("OnEnter", function(self)
             if not self.locked then return end
             self.hot = nil
             self:Paint()
             GameTooltip:SetOwner(self, "ANCHOR_TOP")
-            GameTooltip:SetText("Beat " .. bossName(BOSSES[i - 1]) .. " to unlock", 1, 1, 1)
-            GameTooltip:AddLine("Est. " .. boss.target .. "  ·  " .. UI.difficulty[UI.bossPips(boss)] .. ". " .. (boss.flavour or ""), 0.78, 0.80, 0.84, true)
+            GameTooltip:SetText(Addon.Tr("Beat %s to unlock"):format(bossName(BOSSES[i - 1])), 1, 1, 1)
+            GameTooltip:AddLine(Addon.TrText("Est. " .. boss.target .. "  ·  " .. UI.difficulty[UI.bossPips(boss)] .. ". " .. (boss.flavour or "")), 0.78, 0.80, 0.84, true)
             GameTooltip:Show()
         end)
         b:HookScript("OnLeave", function() GameTooltip:Hide() end)
@@ -2696,20 +2754,11 @@ end
 local function buildMulti(win, f)
     local P = prefs()
     heading(f, "Opponent", -14)
-    f.target = Kit.Input(f, 300, 32, "Player name")
+    f.target = Games.NameBox(f, 384, 34, "Player name", nil, nil, quickPicks)
     f.target:SetPoint("TOPLEFT", 18, -32)
     f.target:HookScript("OnTextChanged", function() refreshSetup() end)
-    local tgt = Kit.Button(f, "Target", 78, 32, function()
-        if UnitExists("target") and UnitIsPlayer("target") and not UnitIsUnit("target", "player") then
-            f.target:SetText(Games.UnitFullName("target") or "")
-            refreshSetup()
-        end
-    end)
-    tgt:SetPoint("LEFT", f.target, "RIGHT", 6, 0)
-    f.people = Games.PeopleRow(f, function(n) f.target:SetText(n or "") refreshSetup() end, quickPicks)
-    f.people:SetPoint("TOPLEFT", 18, -72)
 
-    heading(f, "Time control", -120)
+    heading(f, "Time control", -88)
     local speeds = {}
     for _, group in ipairs(TIME) do speeds[#speeds + 1] = { group[1], group[1] } end
     speeds[#speeds + 1] = { "Casual", "Casual" }
@@ -2725,47 +2774,41 @@ local function buildMulti(win, f)
         refreshSetup()
     end)
     f.speed:SetSize(384, 30)
-    f.speed:SetPoint("TOPLEFT", 18, -138)
+    f.speed:SetPoint("TOPLEFT", 18, -106)
     if f.speed.Layout then f.speed:Layout() end
     f.times = {}
     for i = 1, 4 do
         local b = tile(f, 90, 44, function(self) P.mins, P.inc = self.mins, self.inc refreshSetup() end)
-        b:SetPoint("TOPLEFT", 18 + (i - 1) * 98, -178)
+        b:SetPoint("TOPLEFT", 18 + (i - 1) * 98, -144)
         Kit.SetFont(b.label, "large")
         f.times[i] = b
     end
 
-    heading(f, "Your colour", -466)
-    colourTiles(win, f, -484, 80)
+    heading(f, "Your colour", -212)
+    colourTiles(win, f, -230, 80)
 
-    local sum = CreateFrame("Frame", nil, f)
-    sum:SetPoint("TOPLEFT", 18, -258)
-    sum:SetSize(384, 84)
-    Kit.Fill(sum, C.field, 0.95)
-    Kit.Edge(sum, C.borderDim)
-    local bar = sum:CreateTexture(nil, "ARTWORK")
-    bar:SetPoint("TOPLEFT", 1, -1)
-    bar:SetPoint("BOTTOMLEFT", 1, 1)
-    bar:SetWidth(3)
-    Kit.Paint(bar, C.accent)
-    f.sumTitle = Kit.Text(sum, "normal", C.white, "LEFT")
-    f.sumTitle:SetPoint("TOPLEFT", 16, -14)
-    f.sumSub = Kit.Text(sum, "small", C.muted, "LEFT")
-    f.sumSub:SetPoint("TOPLEFT", f.sumTitle, "BOTTOMLEFT", 0, -6)
-    f.sumVs = Kit.Text(sum, "small", C.text, "LEFT")
-    f.sumVs:SetPoint("TOPLEFT", f.sumSub, "BOTTOMLEFT", 0, -6)
-    f.sumMe = Kit.Text(sum, 22, C.white, "CENTER")
-    f.sumMe:SetPoint("TOPRIGHT", -86, -18)
-    f.sumMe:SetWidth(60)
-    local you = Kit.Text(sum, 11, UI.second, "CENTER")
-    you:SetPoint("TOP", f.sumMe, "BOTTOM", 0, -3)
-    you:SetText("YOU")
-    f.sumThem = Kit.Text(sum, 22, C.white, "CENTER")
-    f.sumThem:SetPoint("TOPRIGHT", -14, -18)
-    f.sumThem:SetWidth(60)
-    f.sumThemCap = Kit.Text(sum, 11, UI.second, "CENTER")
-    f.sumThemCap:SetPoint("TOP", f.sumThem, "BOTTOM", 0, -3)
-    f.sumThemCap:SetText("THEM")
+    local card = CreateFrame("Frame", nil, f)
+    card:SetPoint("TOPLEFT", 18, -334)
+    card:SetPoint("BOTTOMRIGHT", -18, 70)
+    Kit.Fill(card, C.field, 0.95)
+    Kit.Edge(card, C.borderDim)
+    local function seat(x)
+        local s = { face = Games.Stage.Tiles(card, 1, 1, 78, 0) }
+        s.face:SetPoint("TOP", card, "TOP", x, -20)
+        s.name = Kit.Text(card, 14, C.white, "CENTER")
+        s.name:SetPoint("TOP", s.face, "BOTTOM", 0, -9)
+        s.rating = Kit.Text(card, 24, C.white, "CENTER")
+        s.rating:SetPoint("TOP", s.face, "BOTTOM", 0, -30)
+        return s
+    end
+    f.me, f.them = seat(-104), seat(104)
+    f.versus = Kit.Text(card, 18, C.dim, "CENTER")
+    f.versus:SetPoint("TOP", 0, -50)
+    f.versus:SetText("vs")
+    f.record = Kit.Text(card, 12, C.text, "CENTER")
+    f.record:SetPoint("BOTTOM", 0, 36)
+    f.terms = Kit.Text(card, 12, C.muted, "CENTER")
+    f.terms:SetPoint("BOTTOM", 0, 16)
 
     f.go = Kit.Button(f, "", 384, 38, function()
         local name = f.target:GetText()
@@ -2815,7 +2858,7 @@ local function buildSetup()
         prefs().tab = key
         if key == "board" then refreshBoard() end
     end)
-    win.tabs.first:SetPoint("TOPLEFT", win, "TOPLEFT", 12, -38)
+    win.tabs.first:SetPoint("TOPLEFT", win, "TOPLEFT", Kit.TabX(), -38)
     local rule = win:CreateTexture(nil, "ARTWORK")
     rule:SetPoint("TOPLEFT", 12, -70)
     rule:SetPoint("TOPRIGHT", -12, -70)
@@ -2850,7 +2893,7 @@ function refreshSetup()
         b.pips:SetAlpha(locked and 0.4 or 1)
         b:Select(b.boss.id == P.boss)
     end
-    sp.count:SetText(("%d / %d defeated"):format(wins, #BOSSES))
+    sp.count:SetText(Addon.Tr("%d / %d defeated"):format(wins, #BOSSES))
     local boss = Chess.Boss(P.boss)
     sp.name:SetText(boss.name)
     sp.where:SetText(("Level %d  ·  Est. %d  ·  %s"):format(boss.level, boss.target, boss.where))
@@ -2859,9 +2902,9 @@ function refreshSetup()
     sp.hard:SetText(UI.difficulty[UI.bossPips(boss)] or "")
     sp.flavour:SetText(boss.flavour or "")
     local n = Chess.Beaten(boss.id)
-    sp.record:SetText(n > 0 and FDJ.Paint("good", n == 1 and "Defeated once" or ("Defeated %d times"):format(n)) or "Not defeated yet")
+    sp.record:SetText(n > 0 and FDJ.Paint("good", n == 1 and "Defeated once" or Addon.Tr("Defeated %d times"):format(n)) or "Not defeated yet")
     for _, b in ipairs(sp.times) do b:Select(b.mins == P.botMins and b.inc == P.botInc) end
-    sp.go:SetLabel("Fight " .. bossName(boss))
+    sp.go:SetLabel(Addon.Tr("Fight %s"):format(bossName(boss)))
     local mp = f.multi
     local kind = P.mins > 0 and timeKind(P.mins, P.inc) or "Casual"
     if mp.speed.value ~= kind then mp.speed.value = kind if mp.speed.Paint then mp.speed:Paint() end end
@@ -2880,18 +2923,21 @@ function refreshSetup()
         end
     end
     local name = Games.Name((mp.target:GetText() or ""):gsub("^%s+", ""):gsub("%s+$", "")) or ""
-    mp.go:SetLabel(name ~= "" and ("Challenge " .. name) or "Challenge")
+    mp.go:SetLabel(name ~= "" and Addon.Tr("Challenge %s"):format(name) or "Challenge")
     local colour = P.colour == "w" and "you play White" or P.colour == "b" and "you play Black" or "random colours"
-    mp.sumTitle:SetText(name ~= "" and ("vs " .. paint(name)) or FDJ.Paint("dim", "Pick an opponent"))
-    mp.sumSub:SetText(timeText(P.mins, P.inc) .. "  ·  " .. colour .. "  ·  rated")
+    mp.terms:SetText(timeText(P.mins, P.inc) .. "  ·  " .. colour .. "  ·  rated")
     local store = ratingStore()
     local k = name ~= "" and plain(name)
     local vs = k and Games.Find(store.board, name)
     local seen = k and (Games.Find(store.guild, name) or vs)
-    mp.sumMe:SetText(tostring(myRating().r))
-    mp.sumThem:SetText(seen and seen.r and tostring(seen.r) or FDJ.Paint("dim", "?"))
-    mp.sumVs:SetText(vs and ("Your record  %s %d  %s %d  %s %d"):format(FDJ.Paint("good", "W"), vs.w or 0, FDJ.Paint("dim", "D"), vs.d or 0, FDJ.Paint("bad", "L"), vs.l or 0)
-        or FDJ.Paint("dim", name ~= "" and "You haven't played them yet." or ""))
+    local Stage = Games.Stage
+    mp.me.face:Fill({ { name = me() } })
+    Stage.Fit(mp.me.name, paint(me()), 14, 166, 9)
+    mp.me.rating:SetText(tostring(myRating().r))
+    mp.them.face:Fill(k and { { name = name } } or {})
+    Stage.Fit(mp.them.name, k and paint(name) or "", 14, 166, 9)
+    mp.them.rating:SetText(seen and seen.r and tostring(seen.r) or FDJ.Paint("dim", "?"))
+    mp.record:SetText(vs and Addon.Tr("%d won  ·  %d drawn  ·  %d lost"):format(vs.w or 0, vs.d or 0, vs.l or 0) or "")
 end
 
 local function fillFromTarget()
@@ -2997,7 +3043,7 @@ local function showPop(force)
     themeBoard()
     pop.key = key
     fitIcon(pop.icon, 0, 40, pop)
-    pop.who:SetText(paint(c.from) .. " challenges you to chess")
+    pop.who:SetText(Addon.Tr("%s challenges you to chess"):format(paint(c.from)))
     local yours = c.colour == "w" and "you're Black" or c.colour == "b" and "you're White" or "random colours"
     pop.what:SetText(("%s  ·  %s"):format(clockName(c.mins, c.inc), yours))
     pop:Show()
@@ -3048,16 +3094,16 @@ Games.Register({
         local s = game
         if s and not s.over and myColour(s) then
             local foe = short(foeOf(s)) or "?"
-            if s.paused then return { stat = "Paused vs " .. foe, badge = "live", badgeText = "Paused" } end
-            if myTurn(s) then return { stat = "Your move vs " .. foe, badge = "turn" } end
-            return { stat = "Playing " .. foe, badge = "live" }
+            if s.paused then return { stat = Addon.Tr("Paused vs %s"):format(foe), badge = "live", badgeText = "Paused" } end
+            if myTurn(s) then return { stat = Addon.Tr("Your move vs %s"):format(foe), badge = "turn" } end
+            return { stat = Addon.Tr("Playing %s"):format(foe), badge = "live" }
         end
         if not FojjiCoreDB then return nil end
         local mine = Games.Find(ratingStore().mine, me())
         if mine and (mine.g or 0) > 0 then return { stat = "Rating " .. (mine.r or START_ELO) } end
         local wins = 0
         for _, b in ipairs(BOSSES) do if Chess.Beaten(b.id) > 0 then wins = wins + 1 end end
-        if wins > 0 then return { stat = ("%d of %d beaten"):format(wins, #BOSSES) } end
+        if wins > 0 then return { stat = Addon.Tr("%d of %d beaten"):format(wins, #BOSSES) } end
         return { stat = "Rating " .. START_ELO }
     end,
 })

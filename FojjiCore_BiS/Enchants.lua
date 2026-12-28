@@ -264,11 +264,11 @@ function Ench.Text(row)
         local v = s[st.id]
         if st.id == "SP" and v and s.HEAL then
             for _, heal in ipairs(Measure.LIST) do
-                if heal.id == "HEAL" then parts[#parts + 1] = amount(v + s.HEAL) .. " " .. heal.label end
+                if heal.id == "HEAL" then parts[#parts + 1] = amount(v + s.HEAL) .. " " .. Addon.Tr(heal.label) end
             end
             used.HEAL = true
         end
-        if v and not used[st.id] then parts[#parts + 1] = amount(v, st.pct) .. " " .. st.label end
+        if v and not used[st.id] then parts[#parts + 1] = amount(v, st.pct) .. " " .. Addon.Tr(st.label) end
     end
     for _, id in ipairs({ "HEALTH", "MANA", "WDMG" }) do
         if s[id] then parts[#parts + 1] = amount(s[id]) .. " " .. L[EXTRA_LABEL[id]] end
@@ -433,7 +433,7 @@ function Ench.Route(row)
                 if raid then steps[#steps + 1] = { L.PLAN_SRC_RECIPE, raid } end
                 local skill = rec and rec.k and rec.k[1]
                 local what = (prof or src.a or "?") .. (skill and (" (" .. skill .. ")") or "")
-                steps[#steps + 1] = { L.PLAN_SRC_CRAFT:format(what), "" }
+                steps[#steps + 1] = { L.PLAN_SRC_CRAFT:format(Addon.TrText(what)), "" }
             else
                 add(steps, src)
             end
@@ -465,12 +465,22 @@ function Ench.SourceText(row)
     return first and first[1] or ""
 end
 
+local function activeList(charKey)
+    local all, at = Gear.Lists(charKey)
+    return all and all[at]
+end
+
 -- the picks of the Wowhead Forever class guides, per class and spec
 function Ench.GuidePick(group, charKey)
     local class, spec = Gear.ClassOf(charKey) or myClass(), Gear.SpecOf(charKey)
-    local picks = Gear.EnchantGuide and Gear.EnchantGuide[tostring(class) .. ":" .. tostring(spec)]
-    -- a weapon pick is for either hand
-    local pick = picks and group and (picks[group.key] or (group.key == "offhand" and picks.mainhand))
+    local key = tostring(class) .. ":" .. tostring(spec)
+    local picks = Gear.EnchantGuide and Gear.EnchantGuide[key]
+    local plan = activeList(charKey)
+    local raid = plan and plan.raidTemplate and Gear.RaidEnchantGuide and Gear.RaidEnchantGuide[key]
+    local pick = group and ((raid and raid[group.key]) or (picks and picks[group.key]))
+    if not pick and group and group.key == "offhand" then
+        pick = (raid and raid.mainhand) or (picks and picks.mainhand)
+    end
     if type(pick) ~= "table" then pick = { pick } end
     return pick
 end
@@ -489,7 +499,8 @@ function Ench.SimPick(group, charKey, item)
     local set = Gear.SimsSets and Gear.SimsSets[key]
     local raid = Gear.SimsRaidSets and Gear.SimsRaidSets[key]
     local ids = raid and group and raid.items[group.key]
-    if ids and item and (ids[1] == item or Gear.FactionTwin[ids[1]] == item) then set = raid end
+    local plan = activeList(charKey)
+    if ids and item and (not plan or plan.raidTemplate ~= false) and (ids[1] == item or Gear.FactionTwin[ids[1]] == item) then set = raid end
     local effect = set and set.enchants and group and set.enchants[group.key]
     local rows = effect and BY_EFFECT[effect]
     for _, row in ipairs(rows or {}) do
@@ -503,10 +514,6 @@ end
 
 local function slotKey(group, index)
     return group.key .. ((index or 1) > 1 and tostring(index) or "")
-end
-local function activeList(charKey)
-    local all, at = Gear.Lists(charKey)
-    return all and all[at]
 end
 
 function Ench.PlannedSpell(group, index, charKey)
@@ -678,13 +685,13 @@ function Ench.Tip(owner, row, anchor)
         if known then shown = pcall(GameTooltip.SetSpellByID, GameTooltip, row.spell) end
     end
     if not shown or GameTooltip:NumLines() == 0 then
-        GameTooltip:SetText(Ench.Name(row), 1, 1, 1)
-        GameTooltip:AddLine(Ench.Text(row), 0.1, 1, 0.1, true)
+        GameTooltip:SetText(Addon.TrText(Ench.Name(row)), 1, 1, 1)
+        GameTooltip:AddLine(Addon.TrText(Ench.Text(row)), 0.1, 1, 0.1, true)
     end
     GameTooltip:AddLine(" ")
     for _, st in ipairs(Ench.Route(row)) do
-        GameTooltip:AddLine(st[1], 1, 0.82, 0, true)
-        if st[2] and st[2] ~= "" then GameTooltip:AddLine(st[2], 0.8, 0.8, 0.8, true) end
+        GameTooltip:AddLine(Addon.TrText(st[1]), 1, 0.82, 0, true)
+        if st[2] and st[2] ~= "" then GameTooltip:AddLine(Addon.TrText(st[2]), 0.8, 0.8, 0.8, true) end
     end
     if row.later then GameTooltip:AddLine(L.ENCH_LATER, 0.6, 0.6, 0.6, true) end
     if not Ench.Scored(row) then GameTooltip:AddLine(L.ENCH_NOT_SCORED, 0.6, 0.6, 0.6, true) end

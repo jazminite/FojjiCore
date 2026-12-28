@@ -8,6 +8,9 @@ local L = FDJ.L
 local RGB = Kit.RGB
 local Routes = FDJ.Routes
 
+local worldRow = { icon = Addon.UIKit.Style.icon.normal, title = "small", left = 39, top = 9, gap = 5, height = 50 }
+local chartRow = { icon = 18, title = "normal", left = 42, top = 10, gap = 6, height = 54 }
+
 local RouteList = {}
 RouteList.__index = RouteList
 FDJ.RouteList = RouteList
@@ -36,6 +39,36 @@ function RouteList.Rename(route)
     Kit.Prompt(L.RENAME_ROUTE, route.name, function(text) Routes.Rename(route, text) end)
 end
 
+local function confirmDelete(route)
+    if Routes.Get(route.id) ~= route then return end
+    Kit.Confirm(L.DELETE_ROUTE:format(route.name), function() Routes.Delete(route) end)
+end
+
+function RouteList.OpenPicker(anchor, button, dungeon, shown, choose, actions)
+    Addon.UIKit.DropTip(anchor)
+    if button == "RightButton" and shown then
+        RouteList.Rename(shown)
+        return
+    end
+    local items = {
+        { text = dungeon and L.ROUTES or L.ROUTES_WORLD, title = true },
+        { text = L.NO_ROUTE, checked = not shown, onClick = function() choose(nil) end },
+    }
+    for _, route in ipairs(dungeon and Routes.ForChart(dungeon) or Routes.World()) do
+        items[#items + 1] = {
+            text = route.name, checked = shown == route, color = Routes.Color(route),
+            tag = not dungeon and Routes.Where(route) or nil,
+            onClick = function() if Routes.Get(route.id) == route then choose(route) end end,
+            deleteTip = L.DELETE, onDelete = function() confirmDelete(route) end,
+        }
+    end
+    if shown then
+        items[#items + 1] = { text = L.RENAME_DOTS, color = C.accent, onClick = function() RouteList.Rename(shown) end }
+    end
+    for _, action in ipairs(actions) do items[#items + 1] = action end
+    Addon.OptionsMenu.Open(anchor, items, { width = dungeon and 220 or 240, compact = true, maxRows = 16, bare = true })
+end
+
 function RouteList.Menu(anchor, route, onOpen)
     local items = {
         { text = route.name, title = true },
@@ -46,12 +79,13 @@ function RouteList.Menu(anchor, route, onOpen)
         { text = L.REVERSE, onClick = function() Routes.Reverse(route) end },
         { text = L.EXPORT, onClick = function() RouteList.Export(route) end },
         { text = L.SHARE_PARTY, onClick = function() Routes.Share(route) end },
-        { text = L.DELETE, color = C.bad, onClick = function()
-            Kit.Confirm(L.DELETE_ROUTE:format(route.name), function() Routes.Delete(route) end)
-        end },
+        { text = L.DELETE, color = C.bad, onClick = function() confirmDelete(route) end },
     }
     if route.scope ~= "chart" and #route.points > 0 then
-        table.insert(items, #items, { text = L.FOLLOW_ROUTE, onClick = function() Routes.Follow(route, 1) end })
+        local active = Routes.Following() == route
+        table.insert(items, #items, { text = active and "Stop" or L.FOLLOW_ROUTE, onClick = function()
+            if active then Routes.Unfollow() else Routes.Follow(route, 1) end
+        end })
     end
     Kit.Menu(anchor, items)
 end
@@ -69,6 +103,8 @@ function RouteList.New(parent, compact, scopes)
     bar:SetHeight(30)
     self.bar = bar
     self.single = #self.scopes == 1
+    self.worldList = self.single and self.scopes[1] == "world"
+    self.rowStyle = self.worldList and worldRow or chartRow
     if self.single then
         bar:SetHeight(1)
     else
@@ -112,19 +148,26 @@ function RouteList:MakeSection(scope)
     local head = CreateFrame("Frame", nil, self.scroll.content)
     head:SetHeight(36)
     local isChart = scope == "chart"
-    head.title = Kit.Text(head, "tiny", C.accent)
-    head.title:SetPoint("LEFT", 4, 2)
-    head.title:SetText((isChart and L.ROUTES_DUNGEON or L.ROUTES_WORLD):upper())
-    head.add = Kit.Button(head, isChart and L.NEW_DUNGEON_ROUTE or L.NEW_WORLD_ROUTE, nil, 24, function()
+    local toolbar = self.worldList
+    local action = toolbar and "flat" or nil
+    local height = toolbar and Addon.UIKit.Style.height.button or Addon.UIKit.Style.height.compact
+    head.title = Kit.Text(head, toolbar and "small" or "normal", toolbar and C.text or C.accent)
+    head.title:SetText(self.single and L.TAB_ROUTES or isChart and L.ROUTES_DUNGEON or L.ROUTES_WORLD)
+    head.title:SetPoint("LEFT", toolbar and 8 or 0, 2)
+    head.add = Kit.Button(head, isChart and L.NEW_DUNGEON_ROUTE or L.NEW_WORLD_ROUTE, nil, height, function()
         if self.onCreate then self.onCreate(scope) end
-    end, self.single and "primary" or nil, isChart and "ui-layers" or "ui-waypoint")
+    end, action or (self.single and "primary" or nil), "fc:icon-plus")
     head.add:SetPoint("RIGHT", 0, 2)
     head.add.tip = isChart and L.NEW_DUNGEON_TIP or L.NEW_WORLD_TIP
     if self.single then
-        head.import = Kit.Button(head, L.IMPORT, nil, 24, function()
+        head.import = Kit.Button(head, L.IMPORT, nil, height, function()
             RouteList.ImportDialog(function(route) if self.onOpen then self.onOpen(route, false) end end)
-        end)
-        head.import:SetPoint("RIGHT", head.add, "LEFT", -6, 0)
+        end, action, toolbar and "fc:icon-import" or nil)
+        head.import:SetPoint("RIGHT", head.add, "LEFT", toolbar and -2 or -6, 0)
+        if toolbar then
+            head.add.ink = C.accent
+            head.add:Paint()
+        end
         head.import.tip = L.IMPORT_TIP
     end
     head.rule = head:CreateTexture(nil, "ARTWORK")
@@ -132,54 +175,48 @@ function RouteList:MakeSection(scope)
     head.rule:SetPoint("BOTTOMRIGHT", 0, 0)
     Addon.UIKit.PixelLine(head.rule)
     head.rule:SetColorTexture(RGB(C.borderDim))
-    head.none = Kit.Text(head, "small", C.muted)
+    head.none = Kit.Text(head, self.single and "normal" or "small", C.muted, self.single and "CENTER" or nil)
     head.none:SetText(isChart and L.ROUTES_DUNGEON_NONE or L.ROUTES_WORLD_NONE)
     return head
 end
 
-local ROW_H = 88
-
 function RouteList:MakeRow()
-    local row = Kit.Row(self.scroll.content, ROW_H)
+    local style = self.rowStyle
+    local row = Kit.Row(self.scroll.content, style.height)
+    row.rule:Hide()
+    row.bg = Kit.Fill(row, C.white, 0.035)
+    row.edge = Kit.Line(row, "LEFT", C.accent, 0, 0, 2)
     row.swatch = CreateFrame("Button", nil, row)
-    row.swatch:SetWidth(4)
-    row.swatch:SetPoint("TOPLEFT", 8, -9)
-    row.swatch:SetPoint("BOTTOMLEFT", 8, 9)
-    row.swatch.tex = Kit.Fill(row.swatch, C.accent, 1, "ARTWORK")
+    row.swatch:SetSize(30, 30)
+    row.swatch:SetPoint("TOPLEFT", 6, (row.swatch:GetHeight() - style.height) / 2)
+    row.swatch.tex = Kit.Glyph(row.swatch, "ui-route", style.icon)
+    row.swatch.tex:SetPoint("CENTER")
     row.swatch:SetScript("OnClick", function() Routes.CycleColor(row.route) end)
     row.swatch:SetScript("OnEnter", function(b) Kit.Tip(b, L.RECOLOR) end)
     row.swatch:SetScript("OnLeave", Kit.HideTip)
-    row.name = Kit.Text(row, "normal", C.white)
-    row.name:SetPoint("TOPLEFT", 24, -9)
-    row.name:SetPoint("RIGHT", -8, 0)
-    -- a long name or line of details wraps and the row grows; nothing is cut off
-    row.name:SetWordWrap(true)
-    row.name:SetText("Xg")
-    row.nameLine = row.name:GetStringHeight() or 14
-    row.sub = Kit.Text(row, "small", C.muted)
-    row.sub:SetPoint("TOPLEFT", row.name, "BOTTOMLEFT", 0, -7)
-
-    local function icon(path, tip, fn)
-        local b = Kit.IconButton(row, path, 28, tip, function() fn(row.route) end)
-        return b
+    row.name = Kit.Text(row, style.title, C.white)
+    row.name:SetPoint("TOPLEFT", style.left, -style.top)
+    row.sub = Kit.Text(row, "tiny", C.muted)
+    row.sub:SetPoint("TOPLEFT", row.name, "BOTTOMLEFT", 0, -style.gap)
+    row.detail = Kit.Text(row, "tiny", C.muted)
+    row.detail:SetPoint("TOPLEFT", row.sub, "BOTTOMLEFT", 0, -6)
+    for _, fs in ipairs({ row.name, row.sub, row.detail }) do
+        fs:SetWordWrap(true)
+        fs:SetNonSpaceWrap(true)
     end
-    row.sub:SetPoint("RIGHT", -8, 0)
-    row.sub:SetWordWrap(true)
-    row.sub:SetText("Xg")
-    row.subLine = row.sub:GetStringHeight() or 13
-    row.bRename = icon("ri-text", L.RENAME, RouteList.Rename)
-    row.bRename:SetPoint("BOTTOMLEFT", 18, 6)
-    row.bEdit = icon("ri-edit", L.EDIT, function(r) if self.onOpen then self.onOpen(r, true) end end)
-    row.bEdit:SetPoint("LEFT", row.bRename, "RIGHT", 4, 0)
-    row.bExport = icon("ri-export", L.EXPORT, RouteList.Export)
-    row.bExport:SetPoint("LEFT", row.bEdit, "RIGHT", 4, 0)
-    row.bShare = icon("ri-party", L.SHARE_PARTY, function(r) Routes.Share(r) end)
-    row.bShare:SetPoint("LEFT", row.bExport, "RIGHT", 4, 0)
-    row.bFollow = icon("ri-follow", L.FOLLOW_ROUTE_TIP, function(r)
-        local current = Routes.Following()
-        if current == r then Routes.Unfollow() else Routes.Follow(r, 1) end
+    row.more = Kit.IconButton(row, "fc:icon-chevron-down", 24, "More", function(b)
+        RouteList.Menu(b, row.route, self.onOpen)
     end)
-    row.bFollow:SetPoint("LEFT", row.bShare, "RIGHT", 4, 0)
+    row.more:SetPoint("TOPRIGHT", -5, -5)
+    row.bFollow = Kit.IconButton(row, "ri-follow", 24, L.FOLLOW_ROUTE, function()
+        local r = row.route
+        if Routes.Following() == r then Routes.Unfollow() else Routes.Follow(r, 1) end
+    end)
+    row.bFollow:SetPoint("RIGHT", row.more, "LEFT", -2, 0)
+    row.bEdit = Kit.IconButton(row, "ri-edit", 24, L.EDIT, function()
+        if self.onOpen then self.onOpen(row.route, true) end
+    end)
+    row.bEdit:SetPoint("BOTTOMRIGHT", -5, 6)
     row:SetScript("OnDoubleClick", function() RouteList.Rename(row.route) end)
 
     row:SetScript("OnClick", function(_, button)
@@ -229,56 +266,55 @@ function RouteList:Refresh()
         head.none:ClearAllPoints()
         head.none:SetShown(#routes == 0)
         if #routes == 0 then
-            head.none:SetPoint("TOPLEFT", self.scroll.content, "TOPLEFT", 6, -y - 4)
-            y = y + 26
+            if self.single then
+                head.none:SetPoint("TOP", self.scroll.content, "TOP", 0, -y - 22)
+                y = y + 44
+            else
+                head.none:SetPoint("TOPLEFT", self.scroll.content, "TOPLEFT", 6, -y - 4)
+                y = y + 26
+            end
         end
         for _, route in ipairs(routes) do
             local row = self.rows:Get()
             row.route = route
             row:SetPoint("TOPLEFT", 0, -y)
             row:SetPoint("RIGHT", self.scroll.content, "RIGHT")
-            row.swatch.tex:SetColorTexture(RGB(Routes.Color(route)))
+            row.swatch.tex:SetVertexColor(RGB(Routes.Color(route)))
             local picked = self.selected == route
-            row.pick = row.pick or Kit.Fill(row, C.accent, 0, "BACKGROUND", 2)
-            Kit.Paint(row.pick, C.accent, picked and 0.14 or 0)
-            row.name:SetTextColor(RGB(picked and C.accent or C.white))
+            local follows = route.scope ~= "chart" and #route.points > 0
+            local active, stop = Routes.Following()
+            local width = math.max(180, self.scroll.content:GetWidth())
+            Kit.Paint(row.bg, picked and C.accent or C.white, picked and 0.12 or 0.035)
+            Kit.Paint(row.edge, C.accent, picked and 1 or 0)
+            local textWidth = width - (follows and 100 or 76)
+            row.name:SetWidth(textWidth)
+            if self.worldList then row.name:SetTone(picked and C.white or C.text) end
             row.name:SetText(route.name)
-            local bits = { Routes.Where(route), Routes.Summary(route) }
-            local yards = Routes.Yards(route)
-            if yards and yards > 0 then bits[#bits + 1] = L.YARDS_N:format(math.floor(yards + 0.5)) end
-            if route.author and route.author ~= FDJ.PlayerName() then bits[#bits + 1] = L.BY_AUTHOR:format(route.author) end
-            -- the details flow onto as many lines as they need, breaking only between them
-            local room = (self.scroll.content:GetWidth() or 0) - 24 - 8
-            -- not laid out yet: one line for now, the width change lays it out again
-            if room < 120 then room = math.huge end
-            local ruler = self.ruler
-            if not ruler then
-                ruler = Kit.Text(self.scroll.content, "small", C.muted)
-                ruler:Hide()
-                self.ruler = ruler
-            end
-            local lines, cur, used = {}, {}, 0
-            local SEP = "   ·   "
-            for _, bit in ipairs(bits) do
-                ruler:SetText((#cur > 0 and SEP or "") .. bit)
-                local w = ruler:GetStringWidth() or 0
-                if #cur > 0 and used + w > room then
-                    lines[#lines + 1] = table.concat(cur, FDJ.Paint("dim", SEP))
-                    cur, used = {}, 0
-                    ruler:SetText(bit)
-                    w = ruler:GetStringWidth() or 0
+            row.bFollow:SetShown(follows)
+            row.bFollow:SetActive(active == route)
+            row.bFollow.tip = active == route and "Stop" or L.FOLLOW_ROUTE
+            row.bEdit:SetShown(picked)
+            row.sub:SetWidth(self.worldList and textWidth or width - (picked and 76 or 54))
+            local summary = active == route and FDJ.Paint("accent", L.ROUTE_STOP:format(stop, #route.points)) or Routes.Summary(route)
+            local sep = FDJ.Paint("dim", "  ·  ")
+            row.sub:SetText(Routes.Where(route) .. sep .. summary)
+            local style = self.rowStyle
+            local textHeight = math.ceil(row.name:GetStringHeight() + row.sub:GetStringHeight())
+            local h = math.max(style.height, style.top * 2 + style.gap + 2 + textHeight)
+            row.detail:SetText("")
+            if picked then
+                local bits, yards = {}, Routes.Yards(route)
+                if yards and yards > 0 then bits[#bits + 1] = L.YARDS_N:format(math.floor(yards + 0.5)) end
+                if route.author and route.author ~= FDJ.PlayerName() then bits[#bits + 1] = L.BY_AUTHOR:format(route.author) end
+                if #bits > 0 then
+                    row.detail:SetWidth(width - 76)
+                    row.detail:SetText(table.concat(bits, sep))
+                    h = h + 6 + math.ceil(row.detail:GetStringHeight())
                 end
-                cur[#cur + 1] = bit
-                used = used + w
+                h = math.max(h, 64)
             end
-            if #cur > 0 then lines[#lines + 1] = table.concat(cur, FDJ.Paint("dim", SEP)) end
-            row.sub:SetText(table.concat(lines, "\n"))
-            row.bFollow:SetShown(route.scope ~= "chart" and #route.points > 0)
-            if row.bFollow.SetActive then row.bFollow:SetActive(Routes.Following() == route) end
-            local extra = math.max(0, math.ceil((row.name:GetStringHeight() or 0) - row.nameLine))
-                + math.ceil((#lines - 1) * (row.subLine + 2))
-            row:SetHeight(ROW_H + extra)
-            y = y + ROW_H + extra
+            row:SetHeight(h)
+            y = y + h + 6
         end
         y = y + 8
     end
@@ -360,15 +396,16 @@ function Addon.CreateWorldRoutesPage(page)
     actions:SetPoint("BOTTOMLEFT")
     actions:SetPoint("BOTTOMRIGHT")
     actions:SetHeight(66)
-    local label = Kit.Text(actions, "tiny", C.accent)
-    label:SetPoint("TOPLEFT", 4, -4)
+    Kit.Line(actions, "TOP", C.borderDim, 0.7)
+    local label = Kit.Text(actions, "small", C.accent)
+    label:SetPoint("TOPLEFT", 0, -11)
     local paste = Kit.Button(actions, L.WAY_PASTE_SHORT, 146, 28, function() if FDJ.Way then FDJ.Way.Paste() end end)
     paste:SetPoint("BOTTOMLEFT")
     local clear = Kit.Button(actions, L.WP_CLEAR_SHORT, 146, 28, function() if FDJ.WP then FDJ.WP.Clear() end end)
     clear:SetPoint("BOTTOMRIGHT")
     local function waypoints()
         local count = FDJ.WP and #FDJ.WP.List() or 0
-        label:SetText(("WAYPOINTS  ·  %d"):format(count))
+        label:SetText(Addon.Tr("Waypoints: %d"):format(count))
         clear:SetEnabled(count > 0)
     end
     FDJ:On("FDJ_WAYPOINTS", function() if view:IsVisible() then waypoints() end end)
@@ -389,14 +426,8 @@ function Addon.CreateWorldRoutesPage(page)
     chart.brush = FDJ.opt.brush or 2
     holder:SetScript("OnSizeChanged", function(_, w, h) chart:Resize(w, h) end)
 
-    local zone = Kit.Button(bar, L.WORLD_MAP, 170, 28)
+    local zone = Kit.Button(bar, L.WORLD_MAP, 170, 28, nil, "dropdown")
     zone:SetPoint("LEFT")
-    zone.label:ClearAllPoints()
-    zone.label:SetPoint("LEFT", 10, 0)
-    zone.label:SetPoint("RIGHT", -22, 0)
-    zone.label:SetJustifyH("LEFT")
-    local caret = Kit.Glyph(zone, "fc:icon-chevron-down", 12, C.muted)
-    caret:SetPoint("RIGHT", -8, 0)
     zone.tip = L.PICK_ZONE
 
     local palette

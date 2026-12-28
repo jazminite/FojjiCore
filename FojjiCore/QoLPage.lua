@@ -74,7 +74,7 @@ end
 local function playersOf(e)
     local p = tostring(e.players or "1")
     if p == "1" then return nil end
-    return p .. " players"
+    return Addon.Tr("%s players"):format(p)
 end
 -- the line under a game's name: what's going on in it if anything is, otherwise what it is
 local function gameLine(e, st)
@@ -207,7 +207,7 @@ local function gameRow(r, def, env)
     local function tip()
         local now = r.entry
         local word = now.slash and now.slash[1]
-        env.tip(r, now.name, (now.desc or "") .. (word and (" Type /fc " .. word .. ".") or ""))
+        env.tip(r, now.name, Addon.Tr(now.desc or "") .. (word and (" " .. Addon.Tr("Type /fc %s."):format(word)) or ""))
     end
     r:SetScript("OnClick", open)
     r:SetScript("OnEnter", function() hover(true) tip() end)
@@ -448,7 +448,7 @@ function Page.Build(page, ctx)
                     local path = LSM and LSM:Fetch("font", n, true)
                     if not path then return end
                     DB.combatFont, DB.combatFontPath = n, path
-                    Addon.Print("Combat text font set to " .. n .. ". Log out and back in to see it.")
+                    Addon.Print(Addon.Tr("Combat text font set to %s. Log out and back in to see it."):format(n))
                 end, "Takes effect after you log out and back in.", 180 },
             } },
             { "Windows", {
@@ -816,8 +816,8 @@ function Page.Build(page, ctx)
     local function showTip(owner, title, text)
         if not (text and text ~= "" and GameTooltip) then return end
         GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
-        GameTooltip:AddLine(Addon.Tr and Addon.Tr(title) or title, 1, 1, 1)
-        GameTooltip:AddLine(Addon.Tr and Addon.Tr(text) or text, 0.75, 0.78, 0.82, true)
+        GameTooltip:AddLine(Addon.TrText(title), 1, 1, 1)
+        GameTooltip:AddLine(Addon.TrText(text), 0.75, 0.78, 0.82, true)
         GameTooltip:Show()
     end
 
@@ -986,7 +986,7 @@ function Page.Build(page, ctx)
             local box = K.Input(holder, function() end)
             box:SetPoint("LEFT", 0, 0)
             box:SetSize(108, 26)
-            local play = K.Button(holder, "Play", 82, 26, nil, "icon-play")
+            local play = K.Button(holder, Addon.TrAs("Play", "sound"), 82, 26, nil, "icon-play")
             play:SetPoint("LEFT", box, "RIGHT", 6, 0)
             play:SetScript("OnClick", function() Q.TestSound(box.box:GetText()) end)
             place(holder, 196)

@@ -110,6 +110,7 @@ function Kit.Text(parent, size, color, justify, layer)
     fs:SetTextColor(rgb(color))
     texts[fs] = color
     fs:SetJustifyH(justify or "LEFT")
+    fs:SetSpacing(Style.leading)
     fs:SetWordWrap(false)
     function fs:SetTone(c)
         texts[self] = c
@@ -139,7 +140,12 @@ local function crispApply(tex)
     end
     local l, r = c.slot / CRISP_COUNT, (c.slot + 1) / CRISP_COUNT
     if c.flip then l, r = r, l end
-    tex:SetTexCoord(l, r, 0, 1)
+    tex:SetTexCoord(l, r, c.upside and 1 or 0, c.upside and 0 or 1)
+end
+function Kit.FlipGlyph(tex, on)
+    if not tex.crisp then return end
+    tex.crisp.upside, tex.crisp.ppu = on and true or nil, nil
+    crispApply(tex)
 end
 function Kit.Crisp(tex, name, size, flip)
     local e = lineIcon(name)
@@ -183,6 +189,23 @@ function Kit.Glyph(parent, name, size, color, layer)
     tex:SetVertexColor(rgb(color or C.text))
     return tex
 end
+
+function Kit.Mark(parent, size, glyph, color, sub)
+    sub = sub or 5
+    local plate = parent:CreateTexture(nil, "OVERLAY", nil, sub)
+    plate:SetColorTexture(0.03, 0.03, 0.04, 0.88)
+    plate:SetSize(size, size)
+    local mark = Kit.Glyph(parent, glyph, size - 2, color, "OVERLAY")
+    mark:SetDrawLayer("OVERLAY", sub + 1)
+    mark:SetPoint("CENTER", plate)
+    local show, hide = plate.Show, plate.Hide
+    function plate:Show() show(self) mark:Show() end
+    function plate:Hide() hide(self) mark:Hide() end
+    function plate:SetShown(on) if on then self:Show() else self:Hide() end end
+    plate.mark = mark
+    return plate
+end
+function Kit.Tick(parent, size, sub) return Kit.Mark(parent, size, "fc:icon-check", C.good, sub) end
 
 local LOGO = "Interface\\AddOns\\FojjiCore\\textures\\UI\\"
 function Kit.Logo(tex)
@@ -277,9 +300,11 @@ end
 
 local function paintSpot(b) Kit.ShowCancel(b, b.isSet) end
 
-local function syncSpot(b)
+local function syncSpot(b, changed)
     local ok, m, x, y = pcall(b.getSpot)
     if not ok then m = nil end
+    if not changed and m == b.spotM and x == b.spotX and y == b.spotY then return end
+    b.spotM, b.spotX, b.spotY = m, x, y
     local on = spotIsSet(b.kind, m, x, y) and true or false
     if on ~= b.isSet then
         b.isSet = on
@@ -313,7 +338,7 @@ end
 
 function Kit.SyncSpotButtons()
     for b in pairs(spotButtons) do
-        if b:IsVisible() then syncSpot(b) end
+        if b:IsVisible() then syncSpot(b, true) end
     end
 end
 FDJ:On("FDJ_WAYPOINTS", function() Kit.SyncSpotButtons() end)
@@ -345,11 +370,11 @@ local function spotButton(parent, size, kind, getSpot)
         end
         local _, _, _, label = getSpot()
         if self.isSet then
-            Kit.Tip(self, kind == "pin" and "Remove the map pin" or (label and ("Remove the Fojji waypoint for " .. label) or "Remove this Fojji waypoint"))
+            Kit.Tip(self, kind == "pin" and "Remove the map pin" or (label and (Addon.Tr("Remove the Fojji waypoint for %s"):format(label)) or "Remove this Fojji waypoint"))
         elseif kind == "pin" then
-            Kit.Tip(self, self.tipTitle or (label and ("Set the map pin on " .. label) or "Set the map pin here"), self.tipBody)
+            Kit.Tip(self, self.tipTitle or (label and (Addon.Tr("Set the map pin on %s"):format(label)) or "Set the map pin here"), self.tipBody)
         else
-            Kit.Tip(self, self.tipTitle or (label and ("Add a Fojji waypoint for " .. label) or "Add a Fojji waypoint here"), self.tipBody)
+            Kit.Tip(self, self.tipTitle or (label and (Addon.Tr("Add a Fojji waypoint for %s"):format(label)) or "Add a Fojji waypoint here"), self.tipBody)
         end
     end)
     b:SetScript("OnLeave", function(self)
@@ -376,11 +401,11 @@ local function spotButton(parent, size, kind, getSpot)
         elseif FDJ.WP then
             FDJ.WP.Add(m, x, y, label, { focus = true })
         end
-        syncSpot(self)
+        syncSpot(self, true)
         if self.hover then self:GetScript("OnEnter")(self) end
     end)
     b:HookScript("OnShow", function(self)
-        syncSpot(self)
+        syncSpot(self, true)
         wakeSpots()
     end)
     spotButtons[b] = true
@@ -423,16 +448,16 @@ function Kit.Tip(owner, title, body, anchor)
 end
 tipShow = function(owner, title, body, anchor)
     GameTooltip:SetOwner(owner, anchor or "ANCHOR_RIGHT")
-    GameTooltip:SetText(Addon.Tr(title), 1, 1, 1)
+    GameTooltip:SetText(Addon.TrText(title), 1, 1, 1)
     if type(body) == "string" then
-        GameTooltip:AddLine(Addon.Tr(body), C.muted[1], C.muted[2], C.muted[3], true)
+        GameTooltip:AddLine(Addon.TrText(body), C.muted[1], C.muted[2], C.muted[3], true)
     elseif type(body) == "table" then
         for _, line in ipairs(body) do
             if type(line) == "table" then
                 local tint = line[3] or C.muted
-                GameTooltip:AddDoubleLine(line[1], line[2], 0.9, 0.91, 0.93, tint[1], tint[2], tint[3])
+                GameTooltip:AddDoubleLine(Addon.TrText(line[1]), Addon.TrText(line[2]), 0.9, 0.91, 0.93, tint[1], tint[2], tint[3])
             else
-                GameTooltip:AddLine(line, C.muted[1], C.muted[2], C.muted[3], true)
+                GameTooltip:AddLine(Addon.TrText(line), C.muted[1], C.muted[2], C.muted[3], true)
             end
         end
     end
@@ -480,14 +505,14 @@ end
 -- a /reload with it paused: put it back
 FDJ:On("PLAYER_LOGOUT", restoreCompare)
 
-local function hideTip()
+local function hideTip(left)
     -- stop putting a tooltip back (UIKit.KeepTip) once we've been asked to hide it
     local UK = Addon.UIKit
     if UK and UK.CancelTip then UK.CancelTip() end
     -- another frame's tooltip that's still under the mouse is left alone: a window of ours closing
     -- or redrawing elsewhere shouldn't take away a tooltip the player is reading
     local owner = GameTooltip:GetOwner()
-    if owner and owner ~= UIParent and owner.IsVisible and owner:IsVisible() and owner.IsMouseOver and owner:IsMouseOver() and not owner.fdjTip then
+    if owner and owner ~= UIParent and owner ~= left and not owner.fdjTip and UIStyle.MouseOn(owner) then
         restoreCompare()
         return
     end
@@ -535,29 +560,28 @@ local function buttonPaint(self)
         self.bg:SetColorTexture(k[1] + (c[1] - k[1]) * t, k[2] + (c[2] - k[2]) * t, k[3] + (c[3] - k[3]) * t, k.a or 1)
         Kit.EdgeColor(self, C.accent, 0.85)
     elseif kind == "primary" and enabled then
-        local c, lift = C.accent, hot and 0.2 or 0
-        self.bg:SetColorTexture(c[1] + (1 - c[1]) * lift, c[2] + (1 - c[2]) * lift, c[3] + (1 - c[3]) * lift, 1)
-        Kit.EdgeColor(self, C.accent, 1)
+        self.bg:SetColorTexture(UIStyle.ActionFill(hot))
+        Kit.EdgeColor(self, C.accent, hot and 1 or 0.62)
     elseif kind == "flat" then
         self.bg:SetColorTexture(rgb(C.buttonHover, hot and 1 or 0))
         Kit.EdgeColor(self, C.border, 0)
     else
         local base = self.menuArrow and (hot and C.button or C.field) or (hot and C.buttonHover or C.button)
         self.bg:SetColorTexture(rgb(base, enabled and 1 or 0.55))
-        Kit.EdgeColor(self, hot and C.accent or C.border, hot and 0.8 or 1)
+        Kit.EdgeColor(self, hot and C.muted or C.border, hot and 0.6 or 1)
     end
-    local solid = kind == "primary" and enabled and not self.active and not self.showy
+    local primary = kind == "primary" and enabled
     if self.label then
-        local tone = not enabled and C.dim or (solid and Kit.InkOn(C.accent)) or ((self.active or hot or kind == "primary") and C.white) or self.ink or C.text
+        local tone = not enabled and C.dim or ((self.active or self.fcOpen or hot or primary) and C.white) or self.ink or C.text
         self.label:SetTone(tone)
-        self.label:SetShadowColor(0, 0, 0, solid and 0 or Style.shadow)
+        self.label:SetShadowColor(0, 0, 0, primary and 0 or Style.shadow)
     end
     if self.glyph then
         if self.game then
             self.glyph:SetDesaturated(not enabled)
             self.glyph:SetVertexColor(1, 1, 1, enabled and 1 or 0.5)
         elseif not self.keepColor then
-            local tint = not enabled and C.dim or (solid and Kit.InkOn(C.accent)) or ((self.active or hot) and C.accent) or self.ink or C.tab
+            local tint = not enabled and C.dim or (primary and C.white) or ((self.active or self.fcOpen) and C.accent) or (hot and C.white) or self.ink or C.tab
             self.glyph:SetVertexColor(rgb(tint, enabled and 1 or 0.55))
         end
     end
@@ -620,14 +644,10 @@ function Kit.Button(parent, text, width, height, onClick, kind, glyph)
     else
         b.bg, b.fcRim = UIStyle.ControlPlate(b)
     end
-    if glyph then
-        b.glyph = Kit.Glyph(b, glyph, Style.icon.small, C.tab)
-        b.glyph:SetPoint("LEFT", Style.gap.control, 0)
-    end
     b.label = Kit.Text(b, "small", C.text, "CENTER")
     if glyph then
-        b.label:SetPoint("LEFT", b.glyph, "RIGHT", 6, 0)
-        b.label:SetPoint("RIGHT", -10, 0)
+        b.glyph = Kit.Glyph(b, glyph, Style.icon.small, C.tab)
+        UIStyle.Pair(b, b.glyph, b.label)
     else
         b.label:SetPoint("CENTER")
     end
@@ -1196,14 +1216,14 @@ function Kit.Resizable(f, minW, minH, onResized)
     grip:SetSize(18, 18)
     grip:SetPoint("BOTTOMRIGHT", -2, 2)
     grip:SetFrameLevel(f:GetFrameLevel() + 50)
-    grip.tex = Kit.Glyph(grip, "ui-grip", 12, C.dim)
+    grip.tex = Kit.Glyph(grip, "ui-grip", 12, C.muted)
     grip.tex:SetPoint("CENTER")
-    grip:SetScript("OnEnter", function() grip.tex:SetVertexColor(rgb(C.accent)) end)
-    grip:SetScript("OnLeave", function() if not grip:GetScript("OnUpdate") then grip.tex:SetVertexColor(rgb(C.dim)) end end)
+    grip:SetScript("OnEnter", function() grip.tex:SetVertexColor(rgb(C.white)) end)
+    grip:SetScript("OnLeave", function() if not grip:GetScript("OnUpdate") then grip.tex:SetVertexColor(rgb(C.muted)) end end)
     local function stop()
         if not grip:GetScript("OnUpdate") then return end
         grip:SetScript("OnUpdate", nil)
-        grip.tex:SetVertexColor(rgb(C.dim))
+        grip.tex:SetVertexColor(rgb(C.muted))
         if onResized then onResized(f) end
     end
     if f.SetUserPlaced then pcall(f.SetUserPlaced, f, false) end
@@ -1373,7 +1393,7 @@ Kit.TextSizes = TEXT_SIZES
 local lastTextSize = 2
 
 local function setMarkFont(fs, px)
-    if fs:SetFont(FDJ.Font(), px, "OUTLINE") == false then fs:SetFont(STANDARD_TEXT_FONT, px, "OUTLINE") end
+    UIStyle.Type(fs, px, nil, nil, "OUTLINE")
 end
 
 function Kit.TextEditor(spec, onAccept, onDelete)
@@ -1500,6 +1520,23 @@ local function layoutToasts()
     end
 end
 
+function Kit.PopCard(f)
+    Kit.Fill(f, C.frame, 0.94)
+    Kit.Edge(f, C.border)
+    local line = f:CreateTexture(nil, "ARTWORK")
+    line:SetPoint("TOPLEFT")
+    line:SetPoint("TOPRIGHT")
+    UIStyle.PixelLine(line, false, 2)
+    Kit.Paint(line, C.accent)
+end
+function Kit.PopIcon(b)
+    b.icon = b:CreateTexture(nil, "ARTWORK")
+    b.icon:SetPoint("TOPLEFT", 1, -1)
+    b.icon:SetPoint("BOTTOMRIGHT", -1, 1)
+    Addon.UIKit.Crop(b.icon)
+    Kit.Edge(b, C.accent, 0.85)
+end
+
 function Kit.Toast(text, actions, lifetime)
     local t = FDJ.NewFrame("Frame", nil, UIParent)
     t:SetFrameStrata("FULLSCREEN_DIALOG")
@@ -1517,10 +1554,12 @@ function Kit.Toast(text, actions, lifetime)
     Kit.Logo(icon)
     local msg = Kit.Text(t, "small", C.text)
     msg:SetPoint("TOPLEFT", icon, "TOPRIGHT", 10, -2)
-    msg:SetPoint("RIGHT", -30, 0)
+    msg:SetWidth(298)
     msg:SetWordWrap(true)
     msg:SetJustifyV("TOP")
     msg:SetText(text)
+    local tall = math.ceil(msg:GetStringHeight() or 14)
+    t:SetHeight(actions and actions[1] and math.max(74, tall + 60) or math.max(50, tall + 28))
     local function dismiss()
         t:Hide()
         for i, other in ipairs(toasts) do
@@ -1550,19 +1589,21 @@ function Kit.Toast(text, actions, lifetime)
     return t
 end
 
-function Kit.Tabs(parent, defs, onSelect)
+function Kit.TabX() return native() and 12 or 3 end
+function Kit.Tabs(parent, defs, onSelect, compact)
+    local glyphSize, gap, pad = compact and 12 or 14, compact and 6 or 7, compact and 22 or 28
+    local extra = glyphSize + gap
     local bar = { buttons = {}, current = nil }
     local prev
     for _, def in ipairs(defs) do
         local b = FDJ.NewFrame("Button", nil, parent)
         b:SetHeight(Style.height.tab)
-        b.label = Kit.Text(b, "normal", C.tab, "CENTER")
+        b.label = Kit.Text(b, compact and "small" or "normal", C.tab, "CENTER")
         b.label:SetPoint("CENTER", 0, 1)
         b.label:SetText(def[2])
-        b:SetWidth(b.label:GetStringWidth() + 28)
+        b:SetWidth(math.ceil(b.label:GetStringWidth()) + pad)
         b.bar = b:CreateTexture(nil, "ARTWORK")
-        b.bar:SetPoint("BOTTOMLEFT", 8, 0)
-        b.bar:SetPoint("BOTTOMRIGHT", -8, 0)
+        b.bar:SetPoint("BOTTOM")
         UIStyle.PixelLine(b.bar, false, 2)
         b.key = def[1]
         local skinned = native() and Skin.Tab(b)
@@ -1573,13 +1614,13 @@ function Kit.Tabs(parent, defs, onSelect)
         end
         b.plain = b:GetWidth()
         if def[3] then
-            b.glyph = Kit.Glyph(b, def[3], 14, C.muted)
-            b.glyph:SetPoint("RIGHT", b.label, "LEFT", -7, 0)
+            b.glyph = Kit.Glyph(b, def[3], glyphSize, C.muted)
+            b.glyph:SetPoint("RIGHT", b.label, "LEFT", -gap, 0)
             b.glyph:Hide()
         end
         function b:Paint()
             local on = bar.current == self.key
-            if self.glyph then self.glyph:SetVertexColor(rgb(on and C.accent or (self.hot and C.text or C.muted))) end
+            if self.glyph then self.glyph:SetVertexColor(rgb(on and C.accent or (self.hot and C.white or C.muted))) end
             if skinned then
                 self.active = on
                 self:NativeState(false)
@@ -1587,8 +1628,9 @@ function Kit.Tabs(parent, defs, onSelect)
                 Skin.ButtonText(self.label, true, on or self.hot)
                 return
             end
+            self.bar:SetWidth(math.max(1, math.ceil(self.label:GetStringWidth()) + (self.extra or self.glyph and self.glyph:IsShown() and extra or 0)))
             self.bar:SetColorTexture(rgb(C.accent, on and 1 or 0))
-            self.label:SetTone(on and C.white or (self.hot and C.text or C.muted))
+            self.label:SetTone((on or self.hot) and C.white or C.muted)
         end
         b:SetScript("OnEnter", function(self) self.hot = true self:Paint() end)
         b:SetScript("OnLeave", function(self) self.hot = false self:Paint() end)
@@ -1598,6 +1640,15 @@ function Kit.Tabs(parent, defs, onSelect)
         bar.first = bar.first or b
         prev = b
     end
+    local over, count = 30 - (parent:GetWidth() or 0), 0
+    for _, b in pairs(bar.buttons) do over, count = over + b.plain + 2, count + 1 end
+    if over > 0 and (parent:GetWidth() or 0) > 200 then
+        local less = math.min(20, math.ceil(over / count))
+        for _, b in pairs(bar.buttons) do
+            b.plain = b.plain - less
+            b:SetWidth(b.plain)
+        end
+    end
     function bar:Select(key)
         self.current = key
         for _, b in pairs(self.buttons) do b:Paint() end
@@ -1605,14 +1656,15 @@ function Kit.Tabs(parent, defs, onSelect)
     end
     function bar:Icons(room)
         local wide = 0
-        for _, b in pairs(self.buttons) do if b:IsShown() then wide = wide + b.plain + 2 + (b.glyph and 21 or 0) end end
+        for _, b in pairs(self.buttons) do if b:IsShown() then wide = wide + b.plain + 2 + (b.glyph and extra or 0) end end
         local on = wide <= room
         for _, b in pairs(self.buttons) do
             if b.glyph then
                 b.glyph:SetShown(on)
-                b:SetWidth(b.plain + (on and 21 or 0))
+                b:SetWidth(b.plain + (on and extra or 0))
                 local _, _, _, _, y = b.label:GetPoint(1)
-                b.label:SetPoint("CENTER", on and 10 or 0, y or 1)
+                b.label:SetPoint("CENTER", on and math.floor(extra / 2) or 0, y or 1)
+                b:Paint()
             end
         end
     end
@@ -1623,20 +1675,13 @@ end
 function Kit.Segmented(parent, defs, onSelect)
     local g = FDJ.NewFrame("Frame", nil, parent)
     g:SetHeight(Style.height.button)
-    local fill = Kit.Fill(g, C.field)
-    Kit.Edge(g, C.borderDim)
-    -- option rows stay flat in every look (the game's red buttons are for actions, not picks)
-    local skinned = false
-    if skinned then
-        fill:Hide()
-        for _, t in ipairs(g.edges or {}) do t:Hide() end
-    end
+    Kit.Fill(g, C.field)
+    Kit.Edge(g, C.border)
     g.buttons = {}
     for i, def in ipairs(defs) do
         local b = FDJ.NewFrame("Button", nil, g)
         b.bg = b:CreateTexture(nil, "ARTWORK")
         b.bg:SetAllPoints()
-        if skinned then Skin.Button(b) end
         b.t = Kit.Text(b, "small", C.muted, "CENTER")
         b.t:SetPoint("CENTER")
         b.t:SetText(def[2])
@@ -1644,7 +1689,6 @@ function Kit.Segmented(parent, defs, onSelect)
         b:SetScript("OnClick", function() g:Select(def[1]) end)
         b:SetScript("OnEnter", function(self) if g.value ~= self.key then self.t:SetTone(C.white) end end)
         b:SetScript("OnLeave", function() g:Paint() end)
-        if skinned then b:HookScript("OnMouseUp", function() g:Paint() end) end
         UIStyle.Feedback(b)
         g.buttons[i] = b
     end
@@ -1653,15 +1697,8 @@ function Kit.Segmented(parent, defs, onSelect)
     function g:Paint()
         for _, b in ipairs(self.buttons) do
             local on = b.key == self.value
-            if b.nativeArt then
-                b.active = on
-                b:NativeState(false)
-                b.bg:SetColorTexture(0, 0, 0, 0)
-                Skin.ButtonText(b.t, true, on)
-            else
-                b.bg:SetColorTexture(rgb(C.accent, on and 0.3 or 0))
-                b.t:SetTone(on and C.white or (native() and C.tab or C.muted))
-            end
+            b.bg:SetColorTexture(rgb(C.accent, on and 0.3 or 0))
+            b.t:SetTone(on and C.white or (native() and C.tab or C.muted))
         end
     end
     function g:Select(key, quiet)

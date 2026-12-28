@@ -12,6 +12,165 @@ local BossList = {}
 BossList.__index = BossList
 FDJ.BossList = BossList
 
+local Shelf = { ORDER = { "Weapons", Addon.TrAs("Armor", "pieces"), "Jewellery", "Tier tokens", "Recipes", "Other" },
+    ROW = 46, LABEL = 27, GAP = 14, COL = 18, WIDE = 244, ICON = 34, TEXT = 48,
+    NAME = 13, KIND = 11, TOP = 7, UNDER = 25 }
+Shelf.LIST = { ROW = 46, ICON = 34, TEXT = 55, NAME = 13, KIND = 11, TOP = 7, UNDER = 25, single = true }
+local STAGE_H = 112
+local UI = "Interface\\AddOns\\FojjiCore\\textures\\UI\\"
+FDJ.Shelf = Shelf
+local ACCESSORY = { INVTYPE_NECK = true, INVTYPE_FINGER = true, INVTYPE_TRINKET = true }
+local SLOT_ORDER = { INVTYPE_HEAD = 1, INVTYPE_SHOULDER = 2, INVTYPE_CLOAK = 3, INVTYPE_CHEST = 4, INVTYPE_ROBE = 4, INVTYPE_WRIST = 5,
+    INVTYPE_HAND = 6, INVTYPE_WAIST = 7, INVTYPE_LEGS = 8, INVTYPE_FEET = 9, INVTYPE_NECK = 10, INVTYPE_FINGER = 11, INVTYPE_TRINKET = 12 }
+Shelf.SLOT_ORDER = SLOT_ORDER
+function Shelf.Kind(id)
+    if FDJ.TierTokens[id] then return 4 end
+    local _, _, _, loc, _, class = C_Item.GetItemInfoInstant(id)
+    return class == 9 and 5 or ACCESSORY[loc] and 3 or (class == 2 or loc == "INVTYPE_HOLDABLE" or loc == "INVTYPE_SHIELD") and 1 or class == 4 and 2 or 6, loc
+end
+function Shelf.Split(list, idOf)
+    local groups, out = {}, {}
+    for i, name in ipairs(Shelf.ORDER) do groups[i] = { name = name, at = i } end
+    local armour
+    for _, e in ipairs(list) do
+        local kind, loc = Shelf.Kind(idOf(e))
+        local g = groups[kind]
+        if kind == 2 then
+            local at = SLOT_ORDER[loc] or 10
+            armour = armour or {}
+            armour[at] = armour[at] or {}
+            g = armour[at]
+        end
+        g[#g + 1] = e
+    end
+    if armour then
+        local g = groups[2]
+        for i = 1, 10 do
+            local bucket = armour[i]
+            if bucket then
+                for _, e in ipairs(bucket) do g[#g + 1] = e end
+            end
+        end
+    end
+    for _, g in ipairs(groups) do if #g > 0 then out[#out + 1] = g end end
+    return out
+end
+local function flatten(parts)
+    local out = {}
+    for _, g in ipairs(parts) do for _, e in ipairs(g) do out[#out + 1] = e end end
+    return out
+end
+function Shelf.Sorted(list, idOf)
+    return flatten(Shelf.Split(list, idOf))
+end
+function Shelf.Columns(width, least)
+    local most = math.max(1, math.floor((width + Shelf.COL) / (least + Shelf.COL)))
+    return math.min(most, math.max(math.ceil(width / 430), 2)), most
+end
+function Shelf.ColumnWidth(width, cols) return math.floor((width - (cols - 1) * Shelf.COL) / cols) end
+function Shelf.FitName(fs, name, size, room, height)
+    local wide = Addon.UIKit.TextWidth(name, size, fs)
+    local one = wide <= room
+    fs:SetWordWrap(not one)
+    fs:SetSpacing(1)
+    fs:SetWidth(one and 0 or room)
+    fs:SetText(name)
+    while true do
+        if fs.fitted ~= size then Kit.SetFont(fs, size) fs.fitted = size end
+        if one or size <= 9 or fs:GetStringHeight() <= height then break end
+        size = size - 1
+    end
+    return one
+end
+function Shelf.NameColour(q)
+    if not q then return C.text end
+    local mix = q.b > 0.8 and q.g < 0.6 and 0.22 or 0
+    return { q.r + (1 - q.r) * mix, q.g + (1 - q.g) * mix, q.b + (1 - q.b) * mix }
+end
+local rowOf = Shelf.ROW
+local function pileHeight(pile)
+    local h = -Shelf.GAP
+    for _, p in ipairs(pile) do h = h + Shelf.GAP + Shelf.LABEL + math.ceil(#p / pile.span) * rowOf end
+    return h
+end
+local function byPlace(a, b) return a.at < b.at end
+local function pack(parts, cols)
+    local order, piles = {}, {}
+    for i, p in ipairs(parts) do order[i] = p end
+    table.sort(order, function(a, b)
+        if #a ~= #b then return #a > #b end
+        return a.at < b.at
+    end)
+    for c = 1, math.min(cols, #parts) do piles[c] = { span = 1 } end
+    for _, p in ipairs(order) do
+        local low
+        for _, pile in ipairs(piles) do if not low or pileHeight(pile) < pileHeight(low) then low = pile end end
+        low[#low + 1] = p
+    end
+    return piles
+end
+local function arrange(parts, cols)
+    local big, rest, whole = parts[1], {}, { span = cols }
+    for i, p in ipairs(parts) do
+        if #p > #big then big = p end
+        whole[i] = p
+    end
+    for _, p in ipairs(parts) do if p ~= big then rest[#rest + 1] = p end end
+    local best, least
+    local function try(piles)
+        local tallest = 0
+        for _, pile in ipairs(piles) do tallest = math.max(tallest, pileHeight(pile)) end
+        if not least or tallest < least then best, least = piles, tallest end
+    end
+    try(pack(parts, cols))
+    for span = 2, cols - 1 do
+        local piles = pack(rest, cols - span)
+        piles[#piles + 1] = { span = span, big }
+        try(piles)
+    end
+    try({ whole })
+    for _, pile in ipairs(best) do table.sort(pile, byPlace) end
+    table.sort(best, function(a, b) return a[1].at < b[1].at end)
+    return best, least
+end
+function Shelf.Lay(list, idOf, width, room, at)
+    at = at or Shelf
+    rowOf = at.ROW
+    local parts = Shelf.Split(list, idOf)
+    local cols, most = Shelf.Columns(width, at.WIDE)
+    local plain = #list < 10 or #parts == 1
+    if not plain then cols = math.min(most, math.max(cols, 3)) end
+    local piles, tallest
+    while true do
+        if plain then tallest = math.ceil(#list / cols) * rowOf else piles, tallest = arrange(parts, cols) end
+        if cols >= most or tallest <= room then break end
+        cols = cols + 1
+    end
+    local w = Shelf.ColumnWidth(width, cols)
+    local out = { w = w, height = tallest, labels = {}, rows = {} }
+    local function put(entries, at, span, y)
+        local rows = math.ceil(#entries / span)
+        for i, e in ipairs(entries) do
+            out.rows[#out.rows + 1] = { e = e, x = (at + math.floor((i - 1) / rows)) * (w + Shelf.COL), y = y + (i - 1) % rows * rowOf }
+        end
+        return y + rows * rowOf
+    end
+    if plain then
+        put(flatten(parts), 0, cols, 0)
+        return out
+    end
+    local at = 0
+    for _, pile in ipairs(piles) do
+        local y = 0
+        for _, p in ipairs(pile) do
+            out.labels[#out.labels + 1] = { text = p.name, count = #p, x = at * (w + Shelf.COL), y = y }
+            y = put(p, at, pile.span, y + Shelf.LABEL) + Shelf.GAP
+        end
+        at = at + pile.span
+    end
+    return out
+end
+
 local ICON = 26
 local GAP = 4
 local DOT = "   ·   "
@@ -107,11 +266,8 @@ end
 local function lootIcon(parent)
     local b = Kit.ItemIcon(parent, ICON)
     b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-    b.star = b:CreateTexture(nil, "OVERLAY", nil, 7)
-    b.star:SetSize(12, 12)
+    b.star = Kit.Mark(b, 13, "gui-star", C.amber, 6)
     b.star:SetPoint("TOPRIGHT", 3, 3)
-    b.star:SetTexture(FDJ.Glyph("mark-star"))
-    b.star:SetVertexColor(RGB(C.amber))
     b.oddsBack = b:CreateTexture(nil, "OVERLAY", nil, 5)
     b.oddsBack:SetPoint("BOTTOMLEFT", 1, 1)
     b.oddsBack:SetPoint("BOTTOMRIGHT", -1, 1)
@@ -162,10 +318,8 @@ function BossList:MakeRow()
     row.portrait = Kit.Portrait(head, 28)
     row.portrait:SetPoint("LEFT", 6, 0)
     row.portrait:EnableMouse(false)
-    row.check = head:CreateTexture(nil, "OVERLAY")
-    row.check:SetSize(14, 14)
+    row.check = Kit.Tick(head, 13)
     row.check:SetPoint("BOTTOMRIGHT", row.portrait, "BOTTOMRIGHT", 3, -2)
-    row.check:SetTexture("Interface\\RaidFrame\\ReadyCheck-Ready")
     row.chev = Kit.Glyph(head, "fc:icon-chevron-down", 12, C.dim)
     row.chev:SetPoint("RIGHT", -10, 0)
     row.name = Kit.Text(head, "small", C.white)
@@ -378,7 +532,7 @@ local Overview = {}
 Overview.__index = Overview
 FDJ.BossOverview = Overview
 
-local SIDE_W, ROW_H, CARD_H, CARD_GAP = 292, 48, 52, 8
+local SIDE_W, ROW_H, CARD_H, CARD_GAP, CHIP_H, BAND_H = 264, 48, 52, 8, 32, 28
 local function panel(parent)
     local f = CreateFrame("Frame", nil, parent)
     Kit.Fill(f, C.panel, 0.55)
@@ -387,10 +541,10 @@ local function panel(parent)
 end
 local function fitText(fs, text, size, least, width)
     local plain = tostring(text):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
-    while size > least and Addon.UIKit.TextWidth(plain, size) > width do size = size - 1 end
+    while size > least and Addon.UIKit.TextWidth(plain, size, fs) > width do size = size - 1 end
     Kit.SetFont(fs, size)
     fs:SetText(text)
-    return Addon.UIKit.TextWidth(plain, size) <= width
+    return Addon.UIKit.TextWidth(plain, size, fs) <= width
 end
 local function levelDot(parent, portrait, size)
     local f = CreateFrame("Frame", nil, parent)
@@ -426,10 +580,8 @@ local function tickOn(portrait, size)
     veil:SetPoint("BOTTOMRIGHT", -2, 2)
     veil:SetTexture(FDJ.Glyph("ui-dot"))
     veil:SetVertexColor(0, 0, 0, 0.5)
-    local tick = mark:CreateTexture(nil, "OVERLAY")
-    tick:SetSize(size, size)
+    local tick = Kit.Glyph(mark, "fc:icon-check", size, C.good, "OVERLAY")
     tick:SetPoint("CENTER")
-    tick:SetTexture("Interface\\RaidFrame\\ReadyCheck-Ready")
     return mark
 end
 local function note(boss, d)
@@ -462,13 +614,10 @@ function Overview:MakeBoss()
     row.face:EnableMouse(false)
     row.level = levelDot(row, row.face, 20)
     row.tick = tickOn(row.face, 18)
-    row.name = Kit.Text(row, 13, C.white)
+    row.name = Kit.Text(row, 12, C.tab)
     row.meta = Kit.Text(row, 11, C.muted)
-    row.star = row:CreateTexture(nil, "OVERLAY")
-    row.star:SetSize(12, 12)
+    row.star = Kit.Glyph(row, "gui-star", 12, C.amber, "OVERLAY")
     row.star:SetPoint("RIGHT", -10, 0)
-    row.star:SetTexture(FDJ.Glyph("mark-star"))
-    row.star:SetVertexColor(RGB(C.amber))
     row.name:SetPoint("TOPLEFT", 60, -9)
     row.meta:SetPoint("TOPLEFT", row.name, "BOTTOMLEFT", 0, -5)
     row:SetScript("OnEnter", function(self) self.bg:SetColorTexture(1, 1, 1, 0.045) end)
@@ -482,32 +631,37 @@ end
 
 function Overview:MakeCard()
     local card = CreateFrame("Button", nil, self.loot.content)
-    card:SetHeight(CARD_H)
     card:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-    Kit.Fill(card, C.field, 0.75)
-    Kit.Edge(card, C.borderDim)
     card.hl = Kit.Fill(card, C.white, 0, "BACKGROUND", 1)
-    card.icon = Kit.ItemIcon(card, 38)
-    card.icon:SetPoint("LEFT", 7, 0)
+    card.icon = Kit.ItemIcon(card, Shelf.ICON)
+    card.icon:SetPoint("LEFT", 4, 0)
+    card.rule = Kit.Line(card, "BOTTOM", C.borderDim, 0.7)
+    card.chance = Kit.Text(card, 12, C.white, "RIGHT")
+    card.chance:SetPoint("RIGHT", -14, 0)
+    card.track = card:CreateTexture(nil, "ARTWORK")
+    card.track:SetSize(70, 3)
+    card.track:SetPoint("RIGHT", -66, 0)
+    Kit.Paint(card.track, C.white, 0.09)
+    card.fill = card:CreateTexture(nil, "ARTWORK", nil, 1)
+    card.fill:SetPoint("LEFT", card.track)
+    card.fill:SetHeight(3)
+    Kit.Paint(card.fill, C.accent, 0.9)
     card.icon:EnableMouse(false)
-    card.star = card.icon:CreateTexture(nil, "OVERLAY", nil, 7)
-    card.star:SetSize(14, 14)
-    card.star:SetPoint("TOPLEFT", card.icon, "TOPLEFT", -5, 5)
-    card.star:SetTexture(FDJ.Glyph("mark-star"))
-    card.name = Kit.Text(card, 13, C.text)
+    card.star = Kit.Mark(card.icon, 14, "gui-star", C.amber, 6)
+    card.star:SetPoint("TOPLEFT", card.icon, "TOPLEFT", -3, 3)
+    card.name = Kit.Text(card, 12, C.text)
+    card.name:SetSpacing(1)
     card.kind = Kit.Text(card, 11, C.muted)
-    card.odds = Kit.Text(card, 12, C.muted, "RIGHT")
-    card.odds:SetPoint("BOTTOMRIGHT", -10, 9)
     card:SetScript("OnEnter", function(self)
-        self.hl:SetColorTexture(1, 1, 1, 0.05)
+        self.hl:SetColorTexture(1, 1, 1, 0.06)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         FDJ.ItemTip(self.itemID)
-        GameTooltip:AddLine(FDJ.WishHint(self.itemID), 1, 0.72, 0.3)
+        GameTooltip:AddLine(Addon.TrText(FDJ.WishHint(self.itemID)), 1, 0.72, 0.3)
         GameTooltip:Show()
     end)
     card:SetScript("OnLeave", function(self)
         self.hl:SetColorTexture(1, 1, 1, 0)
-        Kit.HideTip()
+        Kit.HideTip(self)
     end)
     card:SetScript("OnClick", function(self, button)
         if button == "RightButton" then
@@ -524,11 +678,10 @@ end
 
 function Overview:MakeMove()
     local card = CreateFrame("Frame", nil, self.loot.content)
-    Kit.Fill(card, C.field, 0.75)
-    Kit.Edge(card, C.borderDim)
+    Kit.Fill(card, C.field, 0.45)
     card.icon = Kit.SpellIcon(card, 38)
     card.icon:SetPoint("TOPLEFT", 7, -7)
-    card.name = Kit.Text(card, 14, C.white)
+    card.name = Kit.Text(card, 13, C.white)
     card.name:SetWordWrap(true)
     card.name:SetPoint("TOPLEFT", 56, -9)
     card.desc = Kit.Text(card, 12, C.muted)
@@ -554,61 +707,142 @@ local function dressMove(card, spell, width)
     return math.max(CARD_H, h)
 end
 
-local function dressCard(card, itemID, odds, width)
+function Overview:MakeChip()
+    local chip = CreateFrame("Button", nil, self.loot.content)
+    chip:SetHeight(CHIP_H)
+    chip.icon = Kit.SpellIcon(chip, 28)
+    chip.icon:SetPoint("LEFT", 4, 0)
+    chip.name = Kit.Text(chip, 12, C.text)
+    chip.name:SetPoint("LEFT", chip.icon, "RIGHT", 9, 0)
+    chip.icon:EnableMouse(false)
+    chip.mark = Kit.Line(chip, "BOTTOM", C.accent, 1, 4, 2)
+    chip.hover = Kit.Fill(chip, C.white, 0.06)
+    chip:SetScript("OnEnter", function(b)
+        b.hover:Show()
+        b.name:SetTone(C.white)
+        b.icon:GetScript("OnEnter")(b.icon)
+    end)
+    chip:SetScript("OnLeave", function(b)
+        b.hover:Hide()
+        b.name:SetTone(b.mark:IsShown() and C.accent or C.text)
+        b.icon:GetScript("OnLeave")(b.icon)
+    end)
+    chip:SetScript("OnHide", function(b)
+        if GameTooltip:IsOwned(b.icon) then GameTooltip:Hide() end
+        Kit.EdgeColor(b.icon, C.shadow, 0.9)
+    end)
+    chip:SetScript("OnClick", function(b)
+        if IsModifiedClick("CHATLINK") then return b.icon:GetScript("OnClick")(b.icon) end
+        self.focusSpell = self.focusSpell ~= b.icon.spell and b.icon.spell or nil
+        self:Detail(self.boss)
+    end)
+    return chip
+end
+function Overview:MakeBand()
+    local band = CreateFrame("Button", nil, self.loot.content)
+    band:SetHeight(BAND_H)
+    band.title = Kit.Text(band, 14, C.white)
+    band.title:SetPoint("LEFT", 4, 0)
+    band.count = Kit.Text(band, 12, C.muted)
+    band.count:SetPoint("LEFT", band.title, "RIGHT", 9, 0)
+    band.chev = Kit.Glyph(band, "fc:icon-chevron-down", 13, C.muted)
+    band.chev:SetPoint("LEFT", band.count, "RIGHT", 7, 0)
+    local function leave(b)
+        b.chev:SetVertexColor(RGB(C.muted))
+        b.title:SetTone(C.white)
+        if GameTooltip:IsOwned(b) then Kit.HideTip(b) end
+    end
+    band:SetScript("OnEnter", function(b)
+        if b.open == nil then return end
+        b.title:SetTone(C.accent)
+        b.chev:SetVertexColor(RGB(C.accent))
+        Kit.Tip(b, b.open and "Collapse all" or "Expand all")
+    end)
+    band:SetScript("OnLeave", leave)
+    band:SetScript("OnHide", leave)
+    band:SetScript("OnClick", function(b)
+        if b.open == nil then return end
+        self.focusSpell = nil
+        FDJ.db.window.moves = not FDJ.db.window.moves or nil
+        self:Detail(self.boss)
+    end)
+    return band
+end
+function Overview:Band(text, count, y, width, open)
+    local band = self.bands:Get()
+    band:SetPoint("TOPLEFT", 0, -y)
+    band.open = open
+    band.title:SetText(Addon.Tr(text))
+    band.count:SetText(count > 0 and count or "")
+    band:EnableMouse(open ~= nil)
+    band.chev:SetShown(open ~= nil)
+    if open ~= nil then
+        Kit.SetGlyph(band.chev, open and "fc:icon-chevron-up" or "fc:icon-chevron-down")
+        width = math.min(width, 44 + math.ceil(band.title:GetStringWidth() + band.count:GetStringWidth()))
+    end
+    band:SetWidth(width)
+    return y + BAND_H + 4
+end
+
+local function classNames(files)
+    local out = {}
+    for i, file in ipairs(files) do out[i] = LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[file] or file end
+    return table.concat(out, ", ")
+end
+local function dressCard(card, itemID, odds, width, size, given, at, last)
     card.itemID = itemID
+    card:SetHeight(at.ROW)
+    card.icon:SetSize(at.ICON, at.ICON)
+    card.icon:SetPoint("LEFT", at.single and 10 or 4, 0)
+    local bar = at.single and odds and true or false
+    card.rule:SetShown(at.single and not last or false)
+    card.chance:SetShown(bar)
+    card.track:SetShown(bar)
+    card.fill:SetShown(bar)
+    if bar then
+        card.chance:SetText(FDJ.DropPercent(odds) .. "%")
+        card.fill:SetWidth(math.max(2, 70 * math.min(1, odds / 100)))
+        odds = nil
+    end
     card.icon:SetItem(itemID)
     local name, _, quality, _, _, kind, subKind, _, slot, _, _, class, subClass = C_Item.GetItemInfo(itemID)
     if not name then name, quality = FDJ.ItemLabel(itemID) end
     local qc = quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality]
-    local chance = odds and FDJ.DropPercent(odds) or ""
-    card.odds:SetText(chance ~= "" and chance .. "%" or "")
-    local room = width - 54 - 10
-    local one = fitText(card.name, name, 13, 11, room)
-    card.name:SetWordWrap(not one)
-    card.name:SetWidth(one and 0 or room)
-    if not one then
-        for size = 11, 8, -1 do
-            Kit.SetFont(card.name, size)
-            card.name:SetText(name)
-            if card.name:GetStringHeight() <= size * 2.8 then break end
-        end
-    end
+    Kit.EdgeColor(card.icon, qc and { qc.r, qc.g, qc.b } or C.borderDim, 0.9)
+    local room = width - at.TEXT - (bar and 150 or 6)
+    local one = Shelf.FitName(card.name, name or "", size, room, 30)
     card.name:ClearAllPoints()
-    card.name:SetPoint("TOPLEFT", card, "TOPLEFT", 54, one and -11 or -5)
-    if qc then card.name:SetTextColor(qc.r, qc.g, qc.b) else card.name:SetTextColor(RGB(C.text)) end
+    card.name:SetPoint("TOPLEFT", at.TEXT, one and -at.TOP or -2)
+    card.name:SetTextColor(RGB(Shelf.NameColour(qc)))
     local bits = {}
-    local slotName = slot and slot ~= "" and _G[slot]
-    if slotName == "" then slotName = nil end
-    if class == 2 and slot ~= "INVTYPE_WEAPONMAINHAND" and slot ~= "INVTYPE_WEAPONOFFHAND" and subKind and subKind ~= "" then slotName = nil
-    elseif not slotName and kind ~= subKind then slotName = kind end
-    if slotName then bits[1] = slotName end
-    if subKind and subKind ~= "" and subKind ~= slotName and not (class == 4 and subClass == 0 and slotName) then bits[#bits + 1] = subKind end
+    local token = FDJ.TierTokens[itemID]
+    if token then
+        bits[1] = classNames(token.classes)
+    else
+        local slotName = slot and slot ~= "" and _G[slot]
+        if slotName == "" then slotName = nil end
+        if class == 2 and slot ~= "INVTYPE_WEAPONMAINHAND" and slot ~= "INVTYPE_WEAPONOFFHAND" and subKind and subKind ~= "" then slotName = nil
+        elseif not slotName and kind ~= subKind and class ~= 9 then slotName = kind end
+        if slotName then bits[1] = slotName end
+        if subKind and subKind ~= "" and subKind ~= slotName and not (class == 4 and subClass == 0 and slotName) then bits[#bits + 1] = subKind end
+    end
+    if given then bits[#bits + 1] = FDJ.Paint("quest", Addon.Tr("Quest reward")) end
     local owner = FDJ.EquipmentClass and FDJ.EquipmentClass[itemID]
     local cc = owner and RAID_CLASS_COLORS and RAID_CLASS_COLORS[owner]
     if cc then bits[#bits + 1] = ("|cff%02x%02x%02x%s|r"):format(cc.r * 255, cc.g * 255, cc.b * 255, LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[owner] or owner) end
     if FDJ.QuestNeeds[itemID] then bits[#bits + 1] = FDJ.Paint("quest", L.QUEST_ITEM) end
-    local left = room - (chance ~= "" and Addon.UIKit.TextWidth(chance .. "%", 12) + 8 or 0)
+    if FDJ.TagOf[itemID] == "added" then bits[#bits + 1] = FDJ.Paint("good", Addon.TrAs("New", "badge")) end
     local dot = FDJ.Paint("dim", "  ·  ")
-    local line = table.concat(bits, dot)
-    if FDJ.TagOf[itemID] == "added" then
-        for _, tag in ipairs({ L.TAG_ADDED, Addon.Tr("New") }) do
-            local more = line .. (line ~= "" and dot or "") .. FDJ.Paint("good", tag)
-            if fitText(card.kind, more, 11, 11, left) then line = more break end
-        end
+    local function line()
+        local text = table.concat(bits, dot)
+        if not odds then return text end
+        return text .. (text ~= "" and dot or "") .. FDJ.Paint(odds >= 15 and C.white or C.text, FDJ.DropPercent(odds) .. "%")
     end
-    if not fitText(card.kind, line, 11, 10, left) then
-        if class == 9 and #bits > 1 then table.remove(bits, 1) end
-        fitText(card.kind, table.concat(bits, " "), 10, 8, left)
-    end
+    while #bits > 1 and not fitText(card.kind, line(), at.KIND, 10, room) do table.remove(bits) end
+    if #bits <= 1 then fitText(card.kind, line(), at.KIND, 8, room) end
     card.kind:ClearAllPoints()
-    card.kind:SetPoint("BOTTOMLEFT", card, "BOTTOMLEFT", 54, one and 10 or 5)
+    card.kind:SetPoint("TOPLEFT", at.TEXT, one and -at.UNDER or -32)
     Runs.PaintMark(card.star, itemID)
-end
-
-local GROUPS = { "Gear", "Recipes", "Other" }
-local function groupOf(itemID)
-    local class = C_Item.GetItemInfoInstant and select(6, C_Item.GetItemInfoInstant(itemID))
-    return (class == 2 or class == 4) and 1 or class == 9 and 2 or 3
 end
 
 function Overview.New(parent)
@@ -654,40 +888,33 @@ function Overview.New(parent)
     self.wash = Kit.Gradient(main, "HORIZONTAL", C.accent, 0.13, 0, "BACKGROUND", 1)
     self.wash:SetPoint("TOPLEFT", 1, -1)
     self.wash:SetPoint("TOPRIGHT", -1, -1)
-    self.wash:SetHeight(86)
-    self.face = Kit.Portrait(main, 62)
-    self.face:SetPoint("TOPLEFT", 16, -13)
-    self.level = levelDot(main, self.face, 26)
-    self.tick = tickOn(self.face, 28)
-    self.name = Kit.Text(main, 21, C.white)
-    self.name:SetPoint("LEFT", main, "TOPLEFT", 94, -34)
-    self.meta = Kit.Text(main, 12, C.muted)
-    self.meta:SetPoint("LEFT", main, "TOPLEFT", 95, -58)
-    self.mode = "items"
-    self.modes = Kit.Segmented(main, { { "items", "Items" }, { "abilities", L.ABILITIES } }, function(mode)
-        if self.mode == mode then return end
-        self.mode = mode
-        self.loot:To(0)
-        self:Refresh()
-    end)
-    self.modes:SetSize(198, 28)
-    self.modes:SetPoint("RIGHT", main, "TOPRIGHT", -16, -44)
-    self.modes:Select("items", true)
+    self.wash:SetHeight(68)
+    self.face = Kit.Portrait(main, 48)
+    self.face:SetPoint("LEFT", self.wash, "LEFT", 13, 0)
+    self.level = levelDot(main, self.face, 22)
+    self.tick = tickOn(self.face, 24)
+    self.name = Kit.Text(main, 17, C.white)
+    self.meta = Kit.Text(main, 11, C.muted)
+    self.meta:SetPoint("LEFT", self.face, "RIGHT", 14, -11)
     self.loot = Kit.Scroller(main)
     self.cards = Kit.Pool(function() return self:MakeCard() end)
     self.moves = Kit.Pool(function() return self:MakeMove() end)
+    self.chips = Kit.Pool(function() return self:MakeChip() end)
+    self.bands = Kit.Pool(function() return self:MakeBand() end)
     self.plan = CreateFrame("Frame", nil, self.loot.content)
     self.plan:SetPoint("TOPLEFT")
-    Kit.Fill(self.plan, C.accent, 0.09)
-    self.plan.strip = self.plan:CreateTexture(nil, "ARTWORK")
-    self.plan.strip:SetPoint("TOPLEFT")
-    self.plan.strip:SetPoint("BOTTOMLEFT")
-    self.plan.strip:SetWidth(3)
-    Kit.Paint(self.plan.strip, C.accent)
-    self.tip = Kit.Text(self.plan, 13, C.text)
+    Kit.Fill(self.plan, C.field, 0.45)
+    self.explanation = Kit.Text(self.plan, 12, C.muted)
+    self.explanation:SetWordWrap(true)
+    self.explanation:SetSpacing(3)
+    self.board = CreateFrame("Frame", nil, self.loot.content)
+    Kit.Fill(self.board, C.field, 0.45)
+    Kit.Edge(self.board, C.borderDim)
+    self:MakeStage(main)
+    self.tip = Kit.Text(self.plan, 12, C.text)
     self.tip:SetWordWrap(true)
     self.tip:SetSpacing(4)
-    self.tip:SetPoint("TOPLEFT", 15, -11)
+    self.tip:SetPoint("TOPLEFT", 11, -10)
     self.heads = Kit.Pool(function()
         local t = Kit.Text(self.loot.content, 12, C.accent)
         return t
@@ -740,8 +967,6 @@ end
 function Overview:SetDungeon(d)
     if self.dungeon ~= d then
         self.dungeon, self.boss, self.auto = d, nil, true
-        self.mode = "items"
-        self.modes:Select("items", true)
         self.list:To(0)
         self.loot:To(0)
     end
@@ -798,8 +1023,8 @@ function Overview:Refresh()
         local wished = false
         for _, item in ipairs(boss.loot) do if Runs.IsWished(item) then wished = true break end end
         row.star:SetShown(wished)
-        fitText(row.name, boss.n, 13, 10, SIDE_W - 60 - 42)
-        row.name:SetTone(dead and not on and C.muted or C.white)
+        fitText(row.name, boss.n, 12, 10, SIDE_W - 60 - 42)
+        row.name:SetTone(on and C.white or dead and C.muted or C.tab)
         local bits = {}
         if dead then bits[#bits + 1] = FDJ.Paint("good", "Killed") end
         if boss.rare then bits[#bits + 1] = FDJ.Paint(TAG_RARE, L.RARE) end
@@ -826,18 +1051,23 @@ function Overview:Refresh()
 end
 
 function Overview:Detail(boss)
+    if self.detailBoss ~= boss then self.detailBoss, self.focusSpell = boss, nil end
+    self.explanation:Hide()
     self.cards:Reset()
     self.moves:Reset()
+    self.chips:Reset()
+    self.bands:Reset()
     self.heads:Reset()
+    self.board:Hide()
     self.plan:Hide()
     self.reading = false
     wipe(self.pending)
     local d = self.dungeon
     for _, w in ipairs({ self.face, self.name, self.meta, self.wash }) do w:SetShown(boss ~= nil) end
     if not boss then
+        self.stage:Hide()
         self.level:Hide()
         self.tick:Hide()
-        self.modes:Hide()
         self.none:SetText("")
         return
     end
@@ -850,93 +1080,224 @@ function Overview:Detail(boss)
     self.tick:SetShown(dead)
     local spells = boss.spells or {}
     local tip = advice(boss)
-    local fights = #spells > 0 or tip ~= nil
-    local both = fights and #boss.loot > 0
-    self.modes:SetShown(both)
-    self.reading = fights and (not both or self.mode == "abilities")
-    local room = wide - 94 - 16 - (both and self.modes:GetWidth() + 14 or 0)
-    local one = fitText(self.name, boss.n, 21, 14, room)
+    self.reading = #spells > 0
+    local staged = self.stage.model and boss.face ~= nil and not boss.trash and wide >= 600
+    local stageW = math.min(290, math.floor(wide * 0.35))
+    local room = wide - 92 - (staged and stageW or 0)
+    local one = fitText(self.name, boss.n, 17, 13, room)
     self.name:SetWordWrap(not one)
     self.name:SetWidth(one and 0 or room)
     local bits = {}
     if dead then bits[#bits + 1] = FDJ.Paint("good", L.KILLED_THIS_RUN) end
-    bits[#bits + 1] = note(boss, d) or L.TAG_BOSS
-    if #boss.loot > 0 then bits[#bits + 1] = itemsText(boss) end
-    if #spells > 0 then bits[#bits + 1] = #spells == 1 and "1 ability" or L.ABILITIES_N:format(#spells) end
-    self.meta:SetText(table.concat(bits, FDJ.Paint("dim", "  ·  ")))
+    bits[#bits + 1] = note(boss, d)
+    self.name:ClearAllPoints()
+    self.name:SetPoint("LEFT", self.face, "RIGHT", 14, #bits > 0 and 10 or 0)
+    fitText(self.meta, table.concat(bits, FDJ.Paint("dim", "  ·  ")), 11, 10, room)
+    local headH = staged and STAGE_H or 68
+    self.wash:SetHeight(headH)
+    if staged then self:ShowStage(boss, d, stageW) else self.stage:Hide() end
     self.loot:ClearAllPoints()
-    self.loot:SetPoint("TOPLEFT", 14, -99)
+    self.loot:SetPoint("TOPLEFT", 14, -headH - 10)
     self.loot:SetPoint("BOTTOMRIGHT", -6, 10)
-    self.none:SetText(not self.reading and #boss.loot == 0 and "Loot not known yet" or "")
-    local width = wide - 14 - 16
-    if self.reading then
-        local y = 0
-        if tip then
-            self.plan:SetWidth(width)
-            self.tip:SetWidth(width - 30)
-            self.tip:SetText(tip)
-            local h = math.ceil(self.tip:GetStringHeight()) + 22
-            self.plan:SetHeight(h)
-            self.plan:Show()
-            y = h + CARD_GAP
-        end
-        local cols = width >= 560 and 2 or 1
-        local cardW = math.floor((width - (cols - 1) * CARD_GAP) / cols)
-        for i = 1, #spells, cols do
-            local line, tall = {}, 0
-            for k = 0, cols - 1 do
-                local spell = spells[i + k]
-                if spell then
-                    local card = self.moves:Get()
-                    line[#line + 1] = card
-                    card:SetPoint("TOPLEFT", k * (cardW + CARD_GAP), -y)
-                    tall = math.max(tall, dressMove(card, spell, cardW))
-                end
-            end
-            for _, card in ipairs(line) do card:SetHeight(tall) end
-            y = y + tall + CARD_GAP
-        end
-        self.loot:SetContentHeight(math.max(1, y - CARD_GAP))
-        return
-    end
-    local groups, kinds = { {}, {}, {} }, 0
+    local list = {}
     for i, itemID in ipairs(boss.loot) do
-        local g = groups[groupOf(itemID)]
-        if #g == 0 then kinds = kinds + 1 end
-        g[#g + 1] = { itemID, boss.odds and boss.odds[i] or nil }
+        list[i] = { itemID, boss.odds and boss.odds[i] or nil }
         if C_Item.GetItemInfo(itemID) == nil and not FDJ.ItemMissing(itemID) then
             self.pending[itemID] = true
             FDJ.RequestItem(itemID, true)
         end
     end
-    local high = math.max(100, (self.main:GetHeight() or 0) - 99 - 10)
-    local function tall(cols)
-        local h = 0
-        for _, g in ipairs(groups) do
-            if #g > 0 then h = h + (kinds > 1 and 24 or 0) + math.ceil(#g / cols) * (CARD_H + CARD_GAP) end
-        end
-        return h
+    local function idOf(e) return e[1] end
+    local tall = math.max(100, (self.main:GetHeight() or 0) - headH - 20)
+    local width, y, at, lay = wide - 30, 0
+    if #spells > 0 or tip then y = self:Fight(spells, tip, width, #list > 0) end
+    if y > 0 and #list > 0 then y = self:Band("Items", #list, y + 6, width) end
+    if #list * Shelf.LIST.ROW + y <= tall or #list < 9 then at = Shelf.LIST
+    else at, lay = Shelf, Shelf.Lay(list, idOf, width - 20, tall - y - 16) end
+    self.none:SetText(y == 0 and #list == 0 and "Loot not known yet" or "")
+    if #list == 0 then self.loot:SetContentHeight(math.max(1, y)) return end
+    self.board:ClearAllPoints()
+    self.board:SetPoint("TOPLEFT", 0, -y)
+    self.board:SetSize(width, at.single and #list * at.ROW or lay.height + 16)
+    self.board:Show()
+    local left = at.single and 0 or 10
+    if at.single then
+        lay = { w = width, height = #list * at.ROW, labels = {}, rows = {} }
+        for i, e in ipairs(Shelf.Sorted(list, idOf)) do lay.rows[i] = { e = e, x = 0, y = (i - 1) * at.ROW } end
     end
-    local cols = width < 460 and 1 or 2
-    if cols == 2 and width >= 640 and tall(2) - CARD_GAP > high then cols = 3 end
-    local cardW = math.floor((width - (cols - 1) * CARD_GAP) / cols)
+    if left > 0 then y = y + 8 end
+    for _, l in ipairs(lay.labels) do
+        local h = self.heads:Get()
+        h:SetParent(self.board)
+        h:SetPoint("BOTTOMLEFT", self.loot.content, "TOPLEFT", left + l.x + 4, -(y + l.y + Shelf.LABEL - 7))
+        h:SetText(Addon.Tr(l.text) .. FDJ.Paint("muted", "  " .. l.count))
+    end
+    local size = at.NAME
+    for i, r in ipairs(lay.rows) do
+        local card = self.cards:Get()
+        card:SetPoint("TOPLEFT", left + r.x, -(y + r.y))
+        card:SetWidth(lay.w)
+        card:SetFrameLevel(self.board:GetFrameLevel() + 2)
+        dressCard(card, r.e[1], r.e[2], lay.w, size, boss.given and boss.given[r.e[1]], at, i == #lay.rows)
+    end
+    self.loot:SetContentHeight(math.max(1, y + lay.height + left + 2))
+end
+
+local function frameBoss(m)
+    if m.SetPortraitZoom then pcall(m.SetPortraitZoom, m, 0) end
+    if m.SetPosition then pcall(m.SetPosition, m, 0, 0, -0.08) end
+    if m.SetCamDistanceScale then pcall(m.SetCamDistanceScale, m, 1.24) end
+    if m.SetFacing then pcall(m.SetFacing, m, m.turn) end
+end
+function Overview:MakeStage(main)
+    local s = CreateFrame("Frame", nil, main)
+    s:SetPoint("TOPRIGHT", -1, -1)
+    s:SetSize(220, STAGE_H - 1)
+    s:SetClipsChildren(true)
+    s.art = s:CreateTexture(nil, "BACKGROUND", nil, -2)
+    s.art:SetAllPoints()
+    if s.art.SetGradient and CreateColor then
+        s.art:SetGradient("HORIZONTAL", CreateColor(1, 1, 1, 0), CreateColor(1, 1, 1, 0.75))
+    else
+        s.art:SetAlpha(0.3)
+    end
+    s.light = s:CreateTexture(nil, "BORDER", nil, 1)
+    s.light:SetTexture(UI .. "glow-soft")
+    s.light:SetBlendMode("ADD")
+    s.floor = s:CreateTexture(nil, "BORDER", nil, 2)
+    s.floor:SetTexture(UI .. "glow-soft")
+    s.floor:SetBlendMode("ADD")
+    local ok, m = pcall(CreateFrame, "PlayerModel", nil, s)
+    if ok and m then
+        m:EnableMouse(true)
+        m.turn = 0
+        local keep = m.SetKeepModelOnHide and pcall(m.SetKeepModelOnHide, m, true)
+        m:SetScript("OnModelLoaded", frameBoss)
+        m:SetScript("OnShow", function(model)
+            if not s.face then return end
+            if not keep then pcall(model.SetDisplayInfo, model, s.face) end
+            frameBoss(model)
+        end)
+        m:SetScript("OnMouseDown", function(self)
+            local from, start = GetCursorPosition(), self.turn
+            self:SetScript("OnUpdate", function()
+                self.turn = start + (GetCursorPosition() - from) / 90
+                self:SetFacing(self.turn)
+            end)
+        end)
+        local function drop(self) self:SetScript("OnUpdate", nil) end
+        m:SetScript("OnMouseUp", drop)
+        m:SetScript("OnHide", drop)
+        s.model = m
+    end
+    s:Hide()
+    self.stage = s
+end
+function Overview:ShowStage(boss, d, width)
+    local s = self.stage
+    s:SetWidth(width)
+    s:Show()
+    local tall = s:GetHeight()
+    FDJ.Journal.PaintTallArt(s.art, d, width, tall)
+    local a = C.accent
+    s.light:SetVertexColor(a[1], a[2], a[3], 0.34)
+    s.light:SetSize(tall * 1.6, tall * 1.2)
+    s.floor:SetVertexColor(a[1], a[2], a[3], 0.45)
+    s.floor:SetSize(tall * 1.15, tall * 0.27)
+    local m = s.model
+    local x = math.floor(width * 0.08)
+    s.light:SetPoint("CENTER", s, "BOTTOM", x, tall * 0.5)
+    s.floor:SetPoint("CENTER", s, "BOTTOM", x, tall * 0.075)
+    if not m then return end
+    m:ClearAllPoints()
+    m:SetPoint("TOP", s, "TOP", x, -6)
+    m:SetSize(width - 2 * x - 2, tall)
+    if s.face == boss.face then return end
+    m.turn = 0
+    if m.ClearModel then pcall(m.ClearModel, m) end
+    if pcall(m.SetDisplayInfo, m, boss.face) then
+        s.face = boss.face
+        frameBoss(m)
+    else
+        s.face = nil
+        s:Hide()
+    end
+end
+
+function Overview:Fight(spells, tip, width, folds)
+    local open = not folds or FDJ.db.window.moves == true
     local y = 0
-    for k, g in ipairs(groups) do
-        if #g > 0 then
-            if kinds > 1 then
-                local h = self.heads:Get()
-                h:SetPoint("TOPLEFT", 1, -(y + 2))
-                h:SetText(GROUPS[k])
-                y = y + 22
-            end
-            for i, e in ipairs(g) do
-                local card = self.cards:Get()
-                card:SetPoint("TOPLEFT", ((i - 1) % cols) * (cardW + CARD_GAP), -(y + math.floor((i - 1) / cols) * (CARD_H + CARD_GAP)))
-                card:SetWidth(cardW)
-                dressCard(card, e[1], e[2], cardW)
-            end
-            y = y + math.ceil(#g / cols) * (CARD_H + CARD_GAP) + 4
-        end
+    if #spells > 0 then
+        if folds then y = self:Band(L.ABILITIES, #spells, y, width, open) else y = self:Band(L.ABILITIES, #spells, y, width) end
     end
-    self.loot:SetContentHeight(math.max(1, y - CARD_GAP))
+    local card, inset = y, 0
+    self.tip:SetText(tip or "")
+    if tip then
+        self.tip:SetWidth(width - 22)
+        inset = 10 + math.ceil(self.tip:GetStringHeight())
+    end
+    local function frame(h)
+        self.plan:ClearAllPoints()
+        self.plan:SetPoint("TOPLEFT", 0, -card)
+        self.plan:SetSize(width, h)
+        self.plan:Show()
+        return card + h
+    end
+    if not open then
+        local x, room, selected = 0, width - 14
+        local function endRow()
+            y = y + CHIP_H + 4
+            if selected then
+                local text = C_Spell.GetSpellDescription and C_Spell.GetSpellDescription(selected)
+                local desc = self.explanation
+                desc:SetWidth(room - 8)
+                desc:SetText(type(text) == "string" and text ~= "" and text or Addon.Tr("No description available."))
+                desc:ClearAllPoints()
+                desc:SetPoint("TOPLEFT", 11, card - y - 4)
+                desc:Show()
+                y = y + 12 + math.ceil(desc:GetStringHeight())
+            end
+            x, selected = 0, nil
+        end
+        y = y + inset + 9
+        for _, spell in ipairs(spells) do
+            local chip = self.chips:Get()
+            warmSpell(spell)
+            chip.icon:SetSpell(spell)
+            chip.name:SetWidth(0)
+            chip.name:SetText(C_Spell.GetSpellName(spell) or ("#" .. spell))
+            local w = math.min(room, 51 + math.ceil(Addon.UIKit.FullWidth(chip.name)))
+            if x > 0 and x + w > room then endRow() end
+            local focused = spell == self.focusSpell
+            if focused then selected = spell end
+            chip.name:SetWidth(w - 47)
+            chip.name:SetTone(focused and C.accent or C.text)
+            chip.mark:SetShown(focused)
+            chip.hover:Hide()
+            chip:SetWidth(w)
+            chip:SetPoint("TOPLEFT", x + 7, -y)
+            chip:SetFrameLevel(self.plan:GetFrameLevel() + 2)
+            x = x + w + 4
+        end
+        if x > 0 then endRow() end
+        return frame(y + (#spells > 0 and 5 or 1) - card) + 6
+    end
+    if tip then y = frame(inset + 10) + CARD_GAP end
+    local cols = width >= 520 and 2 or 1
+    local cardW = math.floor((width - (cols - 1) * CARD_GAP) / cols)
+    for i = 1, #spells, cols do
+        local line, tall = {}, 0
+        for k = 0, cols - 1 do
+            local spell = spells[i + k]
+            if spell then
+                local card = self.moves:Get()
+                line[#line + 1] = card
+                card:SetPoint("TOPLEFT", k * (cardW + CARD_GAP), -y)
+                tall = math.max(tall, dressMove(card, spell, cardW))
+            end
+        end
+        for _, card in ipairs(line) do card:SetHeight(tall) end
+        y = y + tall + CARD_GAP
+    end
+    return y
 end

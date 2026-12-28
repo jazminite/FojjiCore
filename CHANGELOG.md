@@ -1,5 +1,111 @@
 # Changelog
 ## Versions
+## 4.1.39
+**Speedrun Timer**
+- Barrow Deeps now runs through Sonya Darkhallow and finishes when Umbrinoth dies
+- Earlier runs that ended at Sonya stay in history and no longer count as personal bests
+
+## 4.1.38
+**One-time reset**
+- Updating clears speedrun personal bests, active timers, run history, pins, imported times and the guild dungeon leaderboard
+- Settings and boss order are preserved. Everyone needs to update to share new records
+
+**Speedrun Timer**
+- Open Comparison to name a benchmark and enter boss pull and kill times for Barrow Deeps or Mount Hyjal
+- Ticks mark kills in this run. Best and Target show the times to beat
+- Time the remaining fights in a partly cleared raid without setting a full-clear record
+
+**Maps and routes**
+- All 22 bosses are marked across Barrow Deeps and Mount Hyjal
+- Hover over a floor arrow to see where it leads
+- Delete a saved route directly from the dropdown
+
+**Professions**
+- Choose Full scan for live auctions or Import prices for Auctionator’s saved prices
+- Large scans process faster and show progress and cooldowns
+
+**World buffs**
+- Might of Stormwind and Onyxia countdowns follow your boss timer anchor
+- Preview both with /fc worldbuffs
+
+**Trackers**
+- See your most rested alt and crafting cooldowns on the Characters tab
+
+## 4.1.36
+**Class Brawl**
+- Move faster, jump over low shots and duck under high ones
+- Jab on the ground or in the air. Holding guard too long leaves you open
+- Practise against the computer without affecting your record
+- Both players need 4.1.36 to duel
+
+**Games**
+- Wyrm has three animated arenas, smoother turns and new hazards
+- Line up bank shots on a larger Ember Pool table
+- Deathroll sounds now use the Master channel and respect the game’s mute setting
+- Challenges appear in chat during combat
+
+**Dungeons & raids**
+- Keep your speedrun timer and splits when you die and run back
+- Codex and the Dungeon Journal sort boss armor from helm to boots
+- More loot fits on screen in Codex, with smaller menus for dungeons and raids
+- The raid button opens a more compact menu
+
+**BiS Manager**
+- Find five new Phase 1 sets, eight refreshed sets and updated enchants under Templates
+
+## 4.1.35
+**Guides**
+- Follow the Onyxia attunement and track dungeon keys and shortcuts
+- Find Dawn Waker, the Hyjal Postal Satchel, the Cozy Sleeping Bag and more under Secrets
+- Start a Library Books route from your location and hide books you’ve found
+
+**Dungeon Journal, Codex & BiS Manager**
+- See boss abilities and loot together. Click a spell for details or the arrow beside Abilities to open them all
+- Page through raid members’ quest progress while keeping your own column in view
+- Filter Merchant’s Favor by profession, sort by price and fold away PvP gear groups
+- Check equipped and missing gear below your character in BiS Manager. Existing plans are saved
+
+**Professions & characters**
+- Filter My Recipes by return on cost or by what you can make with materials in your bags and bank
+- Find guildmates who know the recipe and hold enough soulbound materials. Libram turn-ins have their own section
+- Scan one profession or the whole guild from Professions > Guild
+- See crafting timers for each character. Linked accounts wait for fresh data before sending alerts
+
+**Interface, Speedrun & Class Brawl**
+- Appearance and Profiles now share one page
+- The timer lists bosses in kill order, marks rares and shows attempts beside each name
+- Class Brawl has smoother movement, new class balance and a cooldown for each move
+
+## 4.1.34
+**Class Brawl (new)**
+- A side-on duel with all nine classes. Each class has four moves and a finisher
+- Fight a friend, or the computer on three levels. Type /fc brawl
+
+**Raid**
+- Raid Note (new page) – the raid leader's note on your screen, with a personal note, timers and phases. Uses the same tags as MRT and shares notes with it. Type /fc note
+- New raid button menu with world markers, pull and break timers, ready check, invite lists and loot posting
+- Ready check window showing who has food, flask and buffs. Type /fc ready
+
+**Your other WoW account**
+- Link two licences on the same Battle.net account to see all your characters, gold, rested XP and profession cooldowns in one place
+- Trackers > Characters > Link other account, or type /fc link Name, then accept on the other one
+
+**Games**
+- Tavern Tables – War Table, Light and Shadow and Four Totems are now one game. Type /fc tables
+- Siegebreaker has a new first level and a gentler start
+- Pick a friend from a list in every game that asks for a name
+
+**Dungeon Journal, Codex & BiS Manager**
+- Codex has a new look, one search for everything, and details beside the list
+- BiS Manager shows missing enchants, your hit against the cap, and which dungeons hold most of your plan
+- Updated raid drop chances, all Council of Thorns items, and new Phase 1 sets for Retribution, Enhancement and Shadow
+- Passages between floors on dungeon maps are now named buttons
+
+**Performance & languages**
+- Pages are built when you first open them, so logging in does less work
+- The download is about a quarter smaller
+- Most of the addon is now available in French, Korean, Russian and Chinese
+
 ## 4.1.33
 **Deathroll side bets**
 - Spectators can now bet against each other on a 1v1 Deathroll

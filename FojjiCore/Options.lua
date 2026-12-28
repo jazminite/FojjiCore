@@ -121,7 +121,7 @@ local SOUND_CHANNELS = {
 }
 
 local DB
-local frame
+local frame, loggedIn
 
 local pages = {}
 function defaultTab()
@@ -169,6 +169,10 @@ function Addon.BrandName()
     return "|cffffffffFojji|r|cff" .. hex(b) .. "Core|r"
 end
 local THEME_TEX = "Interface\\AddOns\\FojjiCore\\textures\\Themes\\"
+local function syncJournal()
+    local DJ = Addon.DJ
+    if DJ and DJ.SyncTheme and DJ.Kit and DJ.SyncTheme() then DJ.Kit.Repaint() end
+end
 local applyTheme
 -- a modern theme's colours, written into P (the live COLORS table, or a preview's own)
 local function themePalette(theme, COLORS)
@@ -236,8 +240,7 @@ function applyTheme(key)
     if Addon.TintNodes then Addon.TintNodes() end
     if Addon.SpeedrunRefreshTheme then Addon.SpeedrunRefreshTheme() end
     if Addon.UIKit then Addon.UIKit.repaint() end
-    local DJ = Addon.DJ
-    if DJ and DJ.SyncTheme and DJ.Kit and DJ.SyncTheme() then DJ.Kit.Repaint() end
+    syncJournal()
     if Addon.ApplyThemeFX then Addon.ApplyThemeFX(theme) end
 end
 
@@ -644,7 +647,7 @@ local function createDropdownMenu(button, entries)
         }
     end
     Addon.OptionsMenu.Open(button, items, {
-        width = math.max(button.fcDivider and 0 or 220, button:GetWidth()), maxRows = LAYOUT.menuMaxRows, openUp = button.openUp,
+        width = math.max(button.fcList and 0 or 220, button:GetWidth()), maxRows = LAYOUT.menuMaxRows, openUp = button.openUp,
     })
 end
 
@@ -886,12 +889,17 @@ local HEAD_H = 68
 -- the WoW Classic look keeps its own spacing (its heading sits in the game's title bar)
 local function headH() return Addon.Native and 56 or HEAD_H end
 local PAGE_MIN = { dungeonjournal = { 1180, 780 }, codex = { 1100, 740 }, professions = { 1160, 760 }, exploration = { 1060, 720 }, guides = { 1060, 720 }, bis = { 1160, 760 },
-    speedrun = { 980, 640 }, raidlead = { 980, 640 }, raidpacks = { 1100, 700 } }
+    speedrun = { 980, 640 }, raidlead = { 980, 640 }, raidnote = { 1080, 700 }, raidpacks = { 1100, 700 } }
 local MIN_W, MIN_H = 980, 640
 local function pageFloor(name)
     local need = PAGE_MIN[name]
     if not need then return MIN_W, MIN_H end
     return math.max(MIN_W, need[1] + LAYOUT.contentLeft - LAYOUT.contentPadding), math.max(MIN_H, need[2])
+end
+local function readyPage(name, view)
+    local K, sub = Addon.UIKit, pageSubs[name]
+    K.Ready(pages[name])
+    if sub then K.Ready(sub.views[view or sub.current]) end
 end
 local function selectTabRaw(name)
     hideDropdown()
@@ -917,8 +925,8 @@ local function selectTabRaw(name)
                 frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
             end
             if DB then DB.windowWidth, DB.windowHeight = w, h end
-            if frame.FitScreen then frame.FitScreen() end
         end
+        if frame.FitScreen then frame.FitScreen() end
     end
     if frame and frame.pageTitle and page then
         frame.pageTitle:SetText(page.titleText or "")
@@ -926,6 +934,10 @@ local function selectTabRaw(name)
         if frame.FitHeader then frame.FitHeader() end
     end
 
+    readyPage(name, subTab)
+    local subs = subTab and pageSubs[name]
+    local early = subs and page and not page:IsVisible()
+    if early then subs:Select(subTab) end
     for pageName,page in pairs(pages) do
         if pageName == name then
             if not page:IsShown() then
@@ -939,15 +951,24 @@ local function selectTabRaw(name)
     for tabName,button in pairs(tabs) do
         local active = tabName == name
 
+        local entering = active and not button.indicator:IsShown()
         button.indicator:SetShown(active)
-        button.selected:SetShown(active)
+        button.jewel:SetShown(active)
+        button.topLine:SetShown(active)
+        button.baseLine:SetShown(active)
+        button.topLine.inner:SetShown(active)
+        button.baseLine.inner:SetShown(active)
         button.glow:SetShown(active)
-        if active then button.glow:SetVertexColor(color("accent",0.14)) end
+        button.selected:SetShown(active)
+        if active then
+            button.glow:SetVertexColor(color("accent", 0.21))
+            if entering then fadeIn(button.selected, 0.15, 0.23) end
+        end
         button.label:SetColorName(active and "white" or "tab")
         if button.icon then button.icon:SetColorName(active and "accent" or "dim") end
     end
     if frame and frame.ShowDestination and page then frame.ShowDestination(name) end
-    if subTab and pageSubs[name] then T("  tab " .. subTab, pageSubs[name].Select, pageSubs[name], subTab) end
+    if subs and not early then T("  tab " .. subTab, subs.Select, subs, subTab) end
 end
 -- timed when /fc perf trace is on
 local function selectTab(name)
@@ -1054,7 +1075,7 @@ local function createMinimapButton()
                 if C_Timer then C_Timer.After(0, function() if tooltip:IsShown() then pcall(dress, tooltip) end end) end
             end
             tooltip:AddLine(Addon.BrandName())
-            tooltip:AddLine((FojjiCore_Version or "Unknown"):gsub("%-forever%.","."),0.60,0.62,0.66)
+            tooltip:AddLine(Addon.TrText((FojjiCore_Version or "Unknown"):gsub("%-forever%.",".")),0.60,0.62,0.66)
             local CDs = Addon.ProfCooldowns
             if CDs and CDs.Summary then
                 local ok, ready, nextIn = pcall(CDs.Summary)
@@ -1065,17 +1086,17 @@ local function createMinimapButton()
                         local d, h, m = math.floor(nextIn / 86400), math.floor(nextIn % 86400 / 3600), math.floor(nextIn % 3600 / 60)
                         right = "next in " .. (d > 0 and (d .. "d " .. h .. "h") or h > 0 and (h .. "h " .. m .. "m") or (math.max(1, m) .. "m"))
                     end
-                    tooltip:AddDoubleLine("Profession cooldowns", right, 0.65, 0.67, 0.71, ready > 0 and 0.4 or 1, ready > 0 and 0.87 or 0.82, ready > 0 and 0.47 or 0.3)
+                    tooltip:AddDoubleLine(Addon.TrText("Profession cooldowns"), Addon.TrText(right), 0.65, 0.67, 0.71, ready > 0 and 0.4 or 1, ready > 0 and 0.87 or 0.82, ready > 0 and 0.47 or 0.3)
                 end
             end
             tooltip:AddLine(" ")
-            tooltip:AddLine("Left-click to open settings",1,1,1)
-            if Addon.Games and Addon.Games.Slash then tooltip:AddLine("Middle-click for games",1,1,1) end
+            tooltip:AddLine(Addon.TrText("Left-click to open settings"),1,1,1)
+            if Addon.Games and Addon.Games.Slash then tooltip:AddLine(Addon.TrText("Middle-click for games"),1,1,1) end
             if Addon.Codex and Addon.Codex.Toggle then
-                tooltip:AddLine("Right-click for the Codex",1,1,1)
-                tooltip:AddLine("Shift-right-click for a quick menu",1,1,1)
+                tooltip:AddLine(Addon.TrText("Right-click for the Codex"),1,1,1)
+                tooltip:AddLine(Addon.TrText("Shift-right-click for a quick menu"),1,1,1)
             else
-                tooltip:AddLine("Right-click for a quick menu",1,1,1)
+                tooltip:AddLine(Addon.TrText("Right-click for a quick menu"),1,1,1)
             end
             local cmds = {}
             local function add(cmd, what) cmds[#cmds + 1] = { cmd, what } end
@@ -1088,12 +1109,12 @@ local function createMinimapButton()
             if Addon.OpenGuild then add("/fc guild", "Guild professions") end
             if #cmds > 0 then
                 tooltip:AddLine(" ")
-                for _, c in ipairs(cmds) do tooltip:AddDoubleLine(c[1], c[2], 1, 0.82, 0, 0.65, 0.67, 0.71) end
+                for _, c in ipairs(cmds) do tooltip:AddDoubleLine(Addon.TrText(c[1]), Addon.TrText(c[2]), 1, 0.82, 0, 0.65, 0.67, 0.71) end
             end
             tooltip:AddLine(" ")
-            tooltip:AddDoubleLine("/fc position reset", "Lost a window? Brings them all back", 1, 0.82, 0, 0.65, 0.67, 0.71)
+            tooltip:AddDoubleLine(Addon.TrText("/fc position reset"), Addon.TrText("Lost a window? Brings them all back"), 1, 0.82, 0, 0.65, 0.67, 0.71)
             tooltip:AddLine(" ")
-            tooltip:AddLine("For more commands, see About in the settings.", 0.6, 0.62, 0.66)
+            tooltip:AddLine(Addon.TrText("For more commands, see About in the settings."), 0.6, 0.62, 0.66)
         end,
     })
 
@@ -1128,7 +1149,6 @@ local function windowScale()
     local _, ph = GetPhysicalScreenSize()
     if not (ui and ui > 0 and ph and ph > 0) then return (DB.optionsScale or 1)*getAutoScale() end
     local base = (ph >= 1800 and 2 or 1)*768/ph/ui
-    -- 100% here is a tenth up from the screen's pixel size, which reads well at common sizes
     return base*1.1*(DB.optionsScale or 1)
 end
 Addon.WindowScale = windowScale
@@ -1160,12 +1180,12 @@ local function displayControls(panel, sidebar, body, divider)
     if Addon.Native then return end
     local K, mv = Addon.UIKit, frame.moveBtn
     local label = Addon.Tr("Display")
-    local full = math.max(100, K.TextWidth(label, 12) + 44)
-    local btn = K.Button(frame, label, full, 30, nil, "qol-window")
+    local height, gap = 26, 5
+    local btn = K.Button(frame, label, 82, height, nil, "qol-window")
     btn:SetFrameLevel(frame:GetFrameLevel()+30)
-    local side = K.Button(frame, "", 30, 30, nil, "icon-layout")
+    local side = K.Button(frame, "", height, height, nil, "icon-layout")
     side:SetFrameLevel(btn:GetFrameLevel())
-    side:SetPoint("RIGHT", btn, "LEFT", -6, 0)
+    side:SetPoint("RIGHT", btn, "LEFT", -gap, 0)
     side:HookScript("OnEnter", function()
         GameTooltip:SetOwner(side, "ANCHOR_BOTTOM")
         GameTooltip:SetText(Addon.Tr(sidebar:IsShown() and "Hide sidebar" or "Show sidebar"))
@@ -1242,33 +1262,34 @@ local function displayControls(panel, sidebar, body, divider)
     local function compactTip(self)
         if not self.small then return end
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-        GameTooltip:SetText(self.label:GetText())
+        GameTooltip:SetText(Addon.TrText(self.label:GetText()))
         GameTooltip:Show()
     end
     btn:HookScript("OnEnter", compactTip)
     btn:HookScript("OnLeave", function() if btn.small then GameTooltip:Hide() end end)
     mv:HookScript("OnEnter", compactTip)
-    local moveW = math.max(132, K.TextWidth(Addon.Tr("Move elements"), 12)+44)
-    -- The compact button is narrower than the two label insets combined.
-    for _, b in ipairs({btn, mv}) do
-        b.label:ClearAllPoints()
-        b.label:SetPoint("CENTER", b, "CENTER", 11, 0)
+    local function buttonWidth(b)
+        return math.ceil(K.FullWidth(b.label)) + K.Style.icon.small + gap + 20
     end
     local function size(b, width, small)
         b.small = small
-        b:SetWidth(small and 32 or width)
+        b:SetSize(small and height or width, height)
         b.label:SetShown(not small)
-        b.icon:ClearAllPoints()
-        if small then b.icon:SetPoint("CENTER") else b.icon:SetPoint("LEFT", 10, 0) end
+        K.Pair(b, b.icon, b.label, gap)
+        if small then
+            b.icon:ClearAllPoints()
+            b.icon:SetPoint("CENTER")
+        end
     end
     function frame.FitHeader()
         local room = (panel:GetWidth() or 0) - (frame.pageTitle:GetStringWidth() or 0) - LAYOUT.contentLeft - 196
         local withMove = mv:IsShown()
-        local need = withMove and moveW + 8 or 0
+        local full, moveW = buttonWidth(btn), buttonWidth(mv)
+        local need = withMove and moveW + gap or 0
         size(btn, full, room < full + need)
-        size(mv, moveW, room < 32 + need)
+        size(mv, moveW, room < height + need)
         btn:ClearAllPoints()
-        btn:SetPoint("RIGHT", withMove and mv or frame.minBtn, "LEFT", withMove and -8 or -14, 0)
+        btn:SetPoint("RIGHT", withMove and mv or frame.minBtn, "LEFT", withMove and -gap or -9, 0)
     end
     mv:HookScript("OnShow", frame.FitHeader)
     mv:HookScript("OnHide", frame.FitHeader)
@@ -1332,7 +1353,7 @@ local function navigation(sidebar, scroll, body, footer, title, section, groups)
                         if y > 0 then y = y + 9 end
                         head:ClearAllPoints()
                         head:SetPoint("TOPLEFT", 10, -y)
-                        head.arrow:SetTexture(K.CONTROLS .. (closed and "right.tga" or "down.tga"))
+                        head.arrow:SetTexture(K.TEX .. (closed and "icon-chevron-right" or "icon-chevron-down"))
                         y = y + head:GetHeight()
                         show = true
                     end
@@ -1384,15 +1405,16 @@ local function navigation(sidebar, scroll, body, footer, title, section, groups)
     local star = CreateFrame("Button", nil, title:GetParent())
     star:SetSize(28, 28)
     star:SetPoint("LEFT", title, "RIGHT", 5, 0)
-    star.icon = K.Glyph(star, "gui-star", 16, "dim")
+    star.icon = K.Glyph(star, "icon-star", 16, "dim")
     star.icon:SetPoint("CENTER")
     local function paintStar()
         local on = current and favourites[current.key]
-        star.icon:SetColorName(on and "accent" or "dim", on and 1 or 0.62)
+        star.icon:SetTexture(K.TEX .. (on and "gui-star" or "icon-star"))
+        star.icon:SetColorName(on and "accent" or "dim")
     end
     star:SetScript("OnEnter", function()
         if not current then return end
-        star.icon:SetColorName("accent", 1)
+        star.icon:SetColorName("white")
         GameTooltip:SetOwner(star, "ANCHOR_BOTTOM")
         GameTooltip:SetText(Addon.Tr(favourites[current.key] and "Remove from favourites" or "Add to favourites"))
         GameTooltip:Show()
@@ -1427,7 +1449,7 @@ local function navigation(sidebar, scroll, body, footer, title, section, groups)
             b.icon:SetColorName("accent") b.text:SetColorName("white")
             if not b.text:IsShown() then
                 GameTooltip:SetOwner(b,"ANCHOR_TOP")
-                GameTooltip:SetText(b.text:GetText())
+                GameTooltip:SetText(Addon.TrText(b.text:GetText()))
                 GameTooltip:Show()
             end
         end)
@@ -1489,7 +1511,7 @@ local function navigation(sidebar, scroll, body, footer, title, section, groups)
         end
     end)
     K.paint(function()
-        if current then current.glow:SetVertexColor(color("accent",0.14)) end
+        if current then current.glow:SetVertexColor(color("accent",0.21)) end
     end)
     K.resnapHooks[#K.resnapHooks + 1] = function()
         for _, tab in pairs(tabs) do tab.fitLabel() end
@@ -1503,10 +1525,13 @@ local function navigation(sidebar, scroll, body, footer, title, section, groups)
     layout()
 end
 
-local function createOptions()
+local function prepareFont()
     FONT = Addon.ResolveUIFont()
     if Addon.UIKit and Addon.UIKit.SetFontPath then Addon.UIKit.SetFontPath(FONT) end
     Addon.UIFont = FONT
+end
+
+local function createOptions()
     frame = CreateFrame("Frame","FojjiCoreOptionsFrame",UIParent)
     frame.fcScale = windowScale()
     frame:SetScale(frame.fcScale)
@@ -1538,9 +1563,8 @@ local function createOptions()
     local grip = CreateFrame("Button",nil,frame)
     grip:SetSize(22,22)
     grip:SetFrameLevel(frame:GetFrameLevel()+20)
-    grip:SetPoint("BOTTOMRIGHT",-3,3)
-    grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
-    grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
+    grip:SetPoint("BOTTOMRIGHT",-2,2)
+    Addon.UIKit.Grip(grip)
     local stopSizing
     local function screenSize()
         local k,u = frame:GetEffectiveScale(),UIParent:GetEffectiveScale()
@@ -1564,19 +1588,33 @@ local function createOptions()
             frame:SetSize(math.floor(w+0.5),math.floor(h+0.5))
         end)
     end)
+    local wantW, wantH, fittedW, fittedH
     function frame.FitScreen()
         local left,top = frame:GetLeft(),frame:GetTop()
         if not left then return end
         local sw,sh = screenSize()
-        local w,h = math.min(frame:GetWidth(),sw),math.min(frame:GetHeight(),sh)
-        -- the game's title bar sits above the window in the Classic look
-        -- the same keep-a-strip-on-screen rule as dragging, so showing the window never makes it jump
         local roof = frame.nativeRoof or 0
-        local x,y = math.max(60-w,math.min(sw-60,left)),math.max(40,math.min(sh-roof,top))
+        local old = frame:GetScale()
+        local scale = math.min(windowScale(), sw * old / frame.minW, sh * old / (frame.minH + roof))
+        local changed = math.abs(scale - old) > .0001
+        if changed then
+            frame:SetScale(scale)
+            frame.fcScale = scale
+            left, top = left * old / scale, top * old / scale
+            sw, sh = screenSize()
+            Addon.UIKit.RefreshScale()
+        end
         local unit = Addon.UIKit.PixelUnit(frame)
-        w, h = Addon.UIKit.Round(w, unit), Addon.UIKit.Round(h, unit)
-        x, y = Addon.UIKit.Round(x, unit), Addon.UIKit.Round(y, unit)
-        if math.abs(w - frame:GetWidth()) + math.abs(h - frame:GetHeight()) + math.abs(x - left) + math.abs(y - top) < 0.0001 then return end
+        sw = math.floor(sw / unit + .0001) * unit
+        sh = math.floor((sh - roof) / unit + .0001) * unit
+        if not fittedW or math.abs(frame:GetWidth() - fittedW) > 1 then wantW = frame:GetWidth() end
+        if not fittedH or math.abs(frame:GetHeight() - fittedH) > 1 then wantH = frame:GetHeight() end
+        local w = math.min(Addon.UIKit.Round(math.max(frame.minW, wantW), unit), sw)
+        local h = math.min(Addon.UIKit.Round(math.max(frame.minH, wantH), unit), sh)
+        fittedW, fittedH = w, h
+        local x = math.max(0, math.min(sw - w, Addon.UIKit.Round(left, unit)))
+        local y = math.max(h, math.min(sh, Addon.UIKit.Round(top, unit)))
+        if not changed and math.abs(w - frame:GetWidth()) + math.abs(h - frame:GetHeight()) + math.abs(x - left) + math.abs(y - top) < 0.0001 then return end
         frame:SetSize(w,h)
         frame:ClearAllPoints()
         frame:SetPoint("TOPLEFT",UIParent,"BOTTOMLEFT",x,y)
@@ -1585,6 +1623,7 @@ local function createOptions()
     stopSizing = function()
         if not grip:GetScript("OnUpdate") then return end
         grip:SetScript("OnUpdate",nil)
+        fittedW, fittedH = nil, nil
         frame.FitScreen()
         DB.windowWidth,DB.windowHeight = frame:GetWidth(),frame:GetHeight()
     end
@@ -1727,22 +1766,19 @@ local function createOptions()
     chrome:SetAllPoints()
     chrome:SetFrameLevel(frame:GetFrameLevel()+40)
     chrome:EnableMouse(false)
-    local function bracket(point, sx, sy)
-        local h = chrome:CreateTexture(nil,"OVERLAY",nil,6)
-        local v = chrome:CreateTexture(nil,"OVERLAY",nil,6)
-        h:SetTexture("Interface\\Buttons\\WHITE8X8"); v:SetTexture("Interface\\Buttons\\WHITE8X8")
-        h:SetSize(22,2); v:SetSize(2,22)
-        h:SetPoint(point,frame,point,0,0); v:SetPoint(point,frame,point,0,0)
-        local g = chrome:CreateTexture(nil,"OVERLAY",nil,5)
-        g:SetTexture("Interface\\AddOns\\FojjiCore\\textures\\Themes\\glow-radial")
-        g:SetBlendMode("ADD")
-        g:SetSize(48,48)
-        g:SetPoint(point,frame,point,0,0)
-        local tc = CORNER_TC[point:lower()]
-        g:SetTexCoord(tc[2],tc[3],tc[4],tc[5])
-        corners[#corners+1] = { h = h, v = v, g = g, horiz = sx, vert = sy }
+    local function bracket(point)
+        local function arm(vertical, reverse)
+            local t = chrome:CreateTexture(nil, "OVERLAY", nil, 6)
+            t:SetTexture("Interface\\Buttons\\WHITE8X8")
+            if vertical then t:SetHeight(26) else t:SetWidth(26) end
+            Addon.UIKit.PixelLine(t, vertical, 2)
+            t:SetPoint(point, frame, point)
+            corners[#corners+1] = { tex = t, dir = vertical and "VERTICAL" or "HORIZONTAL", reverse = reverse }
+        end
+        arm(false, point:find("RIGHT") ~= nil)
+        arm(true, point:find("TOP") ~= nil)
     end
-    bracket("TOPLEFT",1,-1); bracket("TOPRIGHT",-1,-1); bracket("BOTTOMLEFT",1,1); bracket("BOTTOMRIGHT",-1,1)
+    bracket("TOPLEFT"); bracket("TOPRIGHT"); bracket("BOTTOMLEFT"); bracket("BOTTOMRIGHT")
 
     local function themeChrome()
         if Addon.Native then
@@ -1762,18 +1798,26 @@ local function createOptions()
         sweep:SetVertexColor(a1[1],a1[2],a1[3],0.16)
         crown:SetVertexColor(a2[1],a2[2],a2[3],0.10)
         paintRule(headRule, a1, 0.9)
+        local solid = CreateColor and CreateColor(a1[1], a1[2], a1[3], 1)
+        local clear = CreateColor and CreateColor(a1[1], a1[2], a1[3], 0)
         for _, c in ipairs(corners) do
-            c.h:SetVertexColor(a1[1],a1[2],a1[3],0.85)
-            c.v:SetVertexColor(a1[1],a1[2],a1[3],0.85)
-            c.g:SetVertexColor(a1[1],a1[2],a1[3],0.14)
+            local t = c.tex
+            if solid and t.SetGradient then
+                t:SetGradient(c.dir, c.reverse and clear or solid, c.reverse and solid or clear)
+            elseif t.SetGradientAlpha then
+                t:SetGradientAlpha(c.dir, a1[1], a1[2], a1[3], c.reverse and 0 or 1,
+                    a1[1], a1[2], a1[3], c.reverse and 1 or 0)
+            else
+                t:SetVertexColor(a1[1], a1[2], a1[3], 0.85)
+            end
         end
         if frame.paintChrome then frame.paintChrome(a1, a2) end
     end
     if Addon.UIKit then Addon.UIKit.paint(themeChrome) else themeChrome() end
     frame.themeChrome = themeChrome
 
-    local close = Addon.Native and CreateFrame("Button", nil, frame) or Addon.UIKit.Button(frame, "", 30, 30, "danger", "close-cross")
-    close:SetPoint("TOPRIGHT",-16,Addon.Native and -16 or -(HEAD_H-30)/2)
+    local close = Addon.Native and CreateFrame("Button", nil, frame) or Addon.UIKit.WindowControl(frame, "close-cross")
+    close:SetPoint("TOPRIGHT",-16,Addon.Native and -16 or -(HEAD_H-26)/2)
     close:SetFrameLevel(frame:GetFrameLevel()+30)
     if Addon.Native then
         close:SetSize(24,24)
@@ -1794,11 +1838,11 @@ local function createOptions()
     end)
 
     do
-        local minBtn = Addon.Native and CreateFrame("Button", nil, frame) or Addon.UIKit.Button(frame, "", 30, 30, nil, "icon-minus")
-        minBtn:SetPoint("RIGHT",close,"LEFT",-6,0)
+        local minBtn = Addon.Native and CreateFrame("Button", nil, frame) or Addon.UIKit.WindowControl(frame, "icon-minus")
+        minBtn:SetPoint("RIGHT",close,"LEFT",-2,0)
         minBtn:SetFrameLevel(frame:GetFrameLevel()+30)
         minBtn:HookScript("OnEnter",function(self)
-            GameTooltip:SetOwner(self,"ANCHOR_BOTTOM");GameTooltip:SetText("Minimize");GameTooltip:Show()
+            GameTooltip:SetOwner(self,"ANCHOR_BOTTOM");GameTooltip:SetText(Addon.TrText("Minimize"));GameTooltip:Show()
         end)
         minBtn:HookScript("OnLeave",function() GameTooltip:Hide() end)
         if Addon.Native and Addon.Skin then
@@ -1837,12 +1881,8 @@ local function createOptions()
         mini.title:SetPoint("LEFT",mini.logo,"RIGHT",8,0)
         mini.hint = createText(mini,"click to open",11,"dim")
         mini.hint:SetPoint("LEFT",mini.title,"RIGHT",8,-1)
-        local x = CreateFrame("Button",nil,mini)
-        x:SetSize(22,22);x:SetPoint("RIGHT",-7,0)
-        x.icon = createArtwork(x,"close-cross","ARTWORK")
-        x.icon:SetSize(16,16);x.icon:SetPoint("CENTER");x.icon:SetVertexColor(.75,.45,.43)
-        x:SetScript("OnEnter",function(self) self.icon:SetVertexColor(1,.8,.75) end)
-        x:SetScript("OnLeave",function(self) self.icon:SetVertexColor(.75,.45,.43) end)
+        local x = Addon.UIKit.WindowControl(mini, "close-cross", 24)
+        x:SetPoint("RIGHT", -5, 0)
         x:SetScript("OnClick",function() mini:Hide() end)
         mini:SetScript("OnEnter",function(self) setBorderColor(self.border,"accent",0.8) end)
         mini:SetScript("OnLeave",function(self) setBorderColor(self.border,"border",0.8) end)
@@ -1897,7 +1937,7 @@ local function createOptions()
             mv.icon = createArtwork(mv,"icon-unlock","ARTWORK")
             mv.icon:SetSize(16,16)
             mv.icon:SetPoint("LEFT",10,0)
-            mv.label = mv:CreateFontString(nil,"OVERLAY")
+            mv.label = Addon.Localize(mv:CreateFontString(nil,"OVERLAY"))
             Addon.UIKit.Type(mv.label, 12, Addon.UIKit.Style.shadow)
             mv.label:SetPoint("LEFT",mv.icon,"RIGHT",7,0)
             mv.label:SetText("Move elements")
@@ -1906,12 +1946,12 @@ local function createOptions()
             mv.icon:SetVertexColor(.8,.82,.86)
             mv.label:SetTextColor(.85,.87,.9)
         else
-            mv = Addon.UIKit.Button(frame, "Move elements", 132, 30, nil, "icon-unlock")
+            mv = Addon.UIKit.Button(frame, "Move elements", 116, 26, nil, "icon-unlock")
         end
         if frame.nativeChrome then
             mv:SetPoint("TOPRIGHT",frame,"TOPRIGHT",-18,-16)
         else
-            mv:SetPoint("RIGHT",frame.minBtn,"LEFT",Addon.Native and -6 or -14,0)
+            mv:SetPoint("RIGHT",frame.minBtn,"LEFT",Addon.Native and -6 or -9,0)
         end
         mv:SetFrameLevel(frame:GetFrameLevel()+30)
         mv:SetScript("OnClick",function()
@@ -2078,7 +2118,7 @@ local function createOptions()
     if Addon.UIKit then
         local K = Addon.UIKit
         local closeBtn = K.Button(footer,"Close",120,30)
-        closeBtn:SetPoint("RIGHT",-LAYOUT.contentPadding,0)
+        closeBtn:SetPoint("RIGHT",-LAYOUT.contentPadding-4,0)
         closeBtn:SetScript("OnClick",function() hideDropdown(); frame:Hide() end)
         local reloadBtn = K.Button(footer,"Reload UI",120,30)
         reloadBtn:SetPoint("RIGHT",closeBtn,"LEFT",-8,0)
@@ -2112,9 +2152,9 @@ local function createOptions()
                 g:SetAlpha(1)
                 g:SetSize(23,23)
                 GameTooltip:SetOwner(self,"ANCHOR_TOP")
-                GameTooltip:SetText(def[2],1,1,1)
-                GameTooltip:AddLine(def[4],0.8,0.8,0.8,true)
-                GameTooltip:AddLine(def[3],0.5,0.5,0.5,true)
+                GameTooltip:SetText(Addon.TrText(def[2]),1,1,1)
+                GameTooltip:AddLine(Addon.TrText(def[4]),0.8,0.8,0.8,true)
+                GameTooltip:AddLine(Addon.TrText(def[3]),0.5,0.5,0.5,true)
                 GameTooltip:Show()
             end)
             b:SetScript("OnLeave",function()
@@ -2146,6 +2186,7 @@ local function createOptions()
         groupsetups = "Setups and builder",
         assignments = "Assignments, cooldowns, maps and roster for the raid",
         raidlead = "Versions, invites, roles, attendance and loot",
+        raidnote = "One note for the whole raid, with timers and personal parts",
         speedrun = "Splits, best times and history",
         battlegrounds = "Maps, timers, the enemy team and match history",
         dungeonjournal = "Bosses, loot, maps, quests and routes",
@@ -2157,8 +2198,8 @@ local function createOptions()
         professions = "Any profession: recipes, trainers, levelling cost and profit",
         guild = "Your guild's professions, and who can make what",
         worldroutes = "Routes, map pins and /way waypoints",
-        guide = "Hidden quest chain with a step-by-step route",
-        guide_sleepingbag = "Hidden quest chain with a step-by-step route",
+        guide_keys = "What opens each raid and dungeon, step by step",
+        guide_secrets = "Hidden chains for weapons, bags, toys and pets",
         tooltips = "Everything FojjiCore adds to tooltips",
         keybinds = "Keys that open FojjiCore's windows and tools",
         recipes = "What your recipes cost to make and sell for",
@@ -2170,7 +2211,6 @@ local function createOptions()
         general = "Theme, font, window and minimap",
         modules = "Turn FojjiCore's parts on or off",
         about = "Version, links and commands",
-        profiles = "Switch, share and import profiles",
     }
     local function createPage(name,titleText)
         local page = CreateFrame("Frame",nil,content)
@@ -2180,6 +2220,13 @@ local function createOptions()
         page.titleText, page.subText = titleText, SUBTITLES[name] or ""
         pages[name] = page
         return page
+    end
+    local function lazy(target, label, fn, ...)
+        local args, n = { ... }, select("#", ...)
+        Addon.UIKit.Later(target, function()
+            local ok, err = pcall(fn, unpack(args, 1, n))
+            if not ok then Addon.Print(label.." failed to build: "..tostring(err)) end
+        end)
     end
 
     local sideScroll = CreateFrame("ScrollFrame",nil,sidebar)
@@ -2277,30 +2324,54 @@ local function createOptions()
     do
     local K = Addon.UIKit
     local groups = {}
-    local NAV_SLOT = { ["nav-worldroutes"] = 0, ["nav-dungeonjournal"] = 1, ["nav-djsettings"] = 2, ["nav-guide"] = 3, ["nav-spellranks"] = 4, ["nav-plan"] = 5, ["icon-raid"] = 6, ["icon-export"] = 7, ["icon-palette"] = 8, ["nav-raidlead"] = 9, ["nav-speedrun"] = 11, ["nav-tts"] = 12, ["nav-font"] = 13, ["nav-scale"] = 14, ["icon-spark"] = 15, ["nav-general"] = 16, ["nav-about"] = 17, ["nav-modules"] = 18, ["nav-levelling"] = 19, ["nav-professions"] = 20, ["nav-tweaks"] = 21 }
-    local NAV_COUNT = 22
-    local TAB_ICONS = { worldroutes = "nav-worldroutes", dungeonjournal = "nav-dungeonjournal", djsettings = "nav-djsettings", guide = "nav-guide", spellranks = "nav-spellranks", bis = "nav-plan", raidpacks = "icon-raid", groupsetups = "icon-export", assignments = "icon-layout", raidlead = "nav-raidlead", speedrun = "nav-speedrun", tts = "nav-tts",
+    local NAV_SLOT = { ["icon-flag"] = 22, ["nav-worldroutes"] = 0, ["nav-dungeonjournal"] = 1, ["nav-djsettings"] = 2, ["nav-guide"] = 3, ["nav-spellranks"] = 4, ["nav-plan"] = 5, ["icon-raid"] = 6, ["icon-export"] = 7, ["icon-palette"] = 8, ["nav-raidlead"] = 9, ["nav-speedrun"] = 11, ["nav-tts"] = 12, ["nav-font"] = 13, ["nav-scale"] = 14, ["icon-spark"] = 15, ["nav-general"] = 16, ["nav-about"] = 17, ["nav-modules"] = 18, ["nav-levelling"] = 19, ["nav-professions"] = 20, ["nav-tweaks"] = 21 }
+    local NAV_COUNT = 23
+    local TAB_ICONS = { worldroutes = "nav-worldroutes", dungeonjournal = "nav-dungeonjournal", djsettings = "nav-djsettings", guide = "nav-guide", spellranks = "nav-spellranks", bis = "nav-plan", raidpacks = "icon-raid", groupsetups = "icon-export", assignments = "icon-layout", raidlead = "nav-raidlead", raidnote = "icon-gossip", speedrun = "nav-speedrun", tts = "nav-tts",
         font = "nav-font", scale = "nav-scale", qol = "nav-tweaks", games = "qol-dice", general = "nav-general", about = "nav-about", profiles = "icon-export", modules = "nav-modules", levelling = "nav-levelling",
-        guide_sleepingbag = "nav-guide", guide_books = "nav-dungeonjournal", tooltips = "nav-about",
+        guide_keys = "icon-key", guide_secrets = "icon-search", guide_books = "nav-dungeonjournal", tooltips = "nav-about",
         auctions = "nav-plan", recipes = "icon-spark", exploration = "nav-worldroutes", guides = "nav-guide", codex = "ui-layers", professions = "nav-professions", keybinds = "icon-gear",
-        battlegrounds = "icon-raid" }
+        battlegrounds = "icon-flag" }
     local function createTab(name,text,group)
         local button = CreateFrame("Button",nil,sideBody)
         button.key, button.group = name, group
         group.rows[#group.rows+1] = button
         button:SetSize(LAYOUT.sidebarWidth-16,31)
-        button.selected = createTexture(button,"BACKGROUND","accent",0.085)
-        button.selected:SetAllPoints()
+        local function wash(edge)
+            local t = createArtwork(button, "grad-h", "BACKGROUND", true)
+            t:SetPoint(edge .. "LEFT", 2, edge == "TOP" and -1 or 1)
+            t:SetPoint(edge .. "RIGHT", -4, edge == "TOP" and -1 or 1)
+            K.PixelLine(t)
+            t:SetAlpha(0.065)
+            t:Hide()
+            local inner = createArtwork(button, "grad-h", "BACKGROUND", true)
+            local join = edge == "TOP" and "BOTTOM" or "TOP"
+            inner:SetPoint(edge .. "LEFT", t, join .. "LEFT")
+            inner:SetPoint(edge .. "RIGHT", t, join .. "RIGHT")
+            K.PixelLine(inner)
+            inner:SetAlpha(0.16)
+            inner:Hide()
+            t.inner = inner
+            return t
+        end
+        button.topLine, button.baseLine = wash("TOP"), wash("BOTTOM")
+        button.selected = createArtwork(button, "grad-h", "BACKGROUND", true)
+        button.selected:SetPoint("TOPLEFT", button.topLine.inner, "BOTTOMLEFT")
+        button.selected:SetPoint("BOTTOMRIGHT", button.baseLine.inner, "TOPRIGHT")
         button.selected:Hide()
-        button.glow = button:CreateTexture(nil,"BACKGROUND",nil,1)
-        button.glow:SetTexture("Interface\\AddOns\\FojjiCore\\textures\\UI\\grad-h")
-        button.glow:SetAllPoints()
+        button.glow = button:CreateTexture(nil, "BACKGROUND", nil, 2)
+        button.glow:SetTexture("Interface\\AddOns\\FojjiCore\\textures\\Themes\\glow-radial")
+        button.glow:SetSize(48, 30)
+        button.glow:SetPoint("LEFT", -3, 0)
         button.glow:Hide()
-        button.indicator = createTexture(button,"ARTWORK","accent")
-        button.indicator:SetPoint("TOPLEFT",0,-3)
-        button.indicator:SetPoint("BOTTOMLEFT",0,3)
-        K.PixelLine(button.indicator, true, 2)
+        button.indicator = createTexture(button, "ARTWORK", "accent")
+        button.indicator:SetPoint("LEFT", 2, 0)
+        button.indicator:SetHeight(18)
+        K.PixelLine(button.indicator, true)
         button.indicator:Hide()
+        button.jewel = createArtwork(button, "ornament-diamond", "OVERLAY", true)
+        button.jewel:SetSize(14, 14)
+        button.jewel:SetPoint("CENTER", button.indicator)
+        button.jewel:Hide()
 
         if Addon.UIKit then
             button.label = Addon.UIKit.T(button,12,"tab",nil,true)
@@ -2344,7 +2415,7 @@ local function createOptions()
 
         button:SetScript("OnEnter",function(self)
             if not self.indicator:IsShown() then
-                self.glow:SetVertexColor(1,1,1,0.06)
+                self.glow:SetVertexColor(color("accent",0.13))
                 self.glow:Show()
                 self.label:SetColorName("tabHover")
                 if self.icon then self.icon:SetColorName("text") end
@@ -2357,7 +2428,7 @@ local function createOptions()
                 self.label:SetColorName("tab")
                 if self.icon then self.icon:SetColorName("dim") end
             else
-                self.glow:SetVertexColor(color("accent",0.14))
+                self.glow:SetVertexColor(color("accent",0.21))
             end
         end)
 
@@ -2382,13 +2453,12 @@ local function createOptions()
         end
         if Addon.CreateAssignmentsPage and not Addon.Hidden.raiddata then addTab("assignments","Raid Data") end
         if Addon.CreateRaidLeadPage then addTab("raidlead","Raid Management") end
+        if Addon.CreateRaidNotePage then addTab("raidnote","Raid Note") end
         if Addon.CreateSpeedrunPage then
             addTab("speedrun","Speedrun Timer")
         end
     end
-    local guides = Addon.CreateGuidePage and Addon.DJ and Addon.DJ.Guides or {}
     local hasExploration = Addon.CreateWorldRoutesPage or Addon.CreateFerryPage
-    local hasGuides = Addon.CreateTier05Page or #guides > 0
     local hasProfessions = Addon.CreateProfessionsPage or Addon.CreateAuctionPage or Addon.CreateRecipesPage or Addon.CreateGuildPage
     if Addon.CreateDungeonJournalPage then
         addSidebarHeader("Forever Tools")
@@ -2397,7 +2467,7 @@ local function createOptions()
         if Addon.CreateGearPage then addTab("bis","BiS Manager") end
         if Addon.CreateSpellRanksPage then addTab("spellranks","Spells & Talents") end
         if hasExploration then addTab("exploration","Exploration") end
-        if hasGuides then addTab("guides","Guides") end
+        if Addon.CreateGuideRail then addTab("guides","Guides") end
         if hasProfessions then addTab("professions","Professions") end
         if Addon.Levelling then addTab("levelling","Trackers") end
         if Addon.CreateBattlegroundsPage then addTab("battlegrounds","Battlegrounds") end
@@ -2421,9 +2491,9 @@ local function createOptions()
     addSidebarHeader("Settings")
     if not qolListed then addTab("qol","Tweaks") end
     if Addon.Keybinds then addTab("keybinds","Keybindings") end
-    addTab("general","Appearance")
+    addTab("general","Appearance & Profiles")
     if Addon.IsForever then addTab("modules","Modules") end
-    addTab("profiles","Profiles")
+    SUBPAGE.profiles = { "general" }
     addTab("about","About")
     for _, group in ipairs(groups) do
         table.sort(group.rows, function(a, b) return a.label:GetText():lower() < b.label:GetText():lower() end)
@@ -2439,7 +2509,7 @@ local function createOptions()
 
     if Addon.CreateSpeedrunPage then
         local speedrunPage = createPage("speedrun","Speedrun Timer")
-        local built, buildError = pcall(Addon.CreateSpeedrunPage, speedrunPage, {
+        lazy(speedrunPage, "Speedrun settings page", Addon.CreateSpeedrunPage, speedrunPage, {
             Button = createButton, Text = createText, Texture = createTexture, Font = FONT,
             Checkbox = createCheckbox, Scroll = createScrollFrame,
             Menu = createDropdownMenu, DropdownButton = createDropdownButton,
@@ -2449,7 +2519,6 @@ local function createOptions()
                 createBorder(parent,"borderDim")
             end,
         })
-        if not built then Addon.Print("Speedrun settings page failed to build: "..tostring(buildError)) end
     end
 
     if Addon.CreateRaidPackPage then
@@ -2464,20 +2533,22 @@ local function createOptions()
             end,
         }
         local raidPage = createPage("raidpacks","Raid Packs")
-        local built, buildError = pcall(Addon.CreateRaidPackPage, raidPage, uiKit)
-        if not built then Addon.Print("Raid Packs page failed to build: "..tostring(buildError)) end
+        lazy(raidPage, "Raid Packs page", Addon.CreateRaidPackPage, raidPage, uiKit)
     end
 
     if Addon.CreateAssignmentsPage then
         local assignPage = createPage("assignments","Raid Data")
-        local built, buildError = pcall(Addon.CreateAssignmentsPage, assignPage, { Scroll = createScrollFrame })
-        if not built then Addon.Print("Assignments page failed to build: "..tostring(buildError)) end
+        lazy(assignPage, "Assignments page", Addon.CreateAssignmentsPage, assignPage, { Scroll = createScrollFrame })
     end
 
     if Addon.CreateRaidLeadPage then
         local leadPage = createPage("raidlead","Raid Management")
-        local built, buildError = pcall(Addon.CreateRaidLeadPage, leadPage, { Scroll = createScrollFrame })
-        if not built then Addon.Print("Raid Management page failed to build: "..tostring(buildError)) end
+        lazy(leadPage, "Raid Management page", Addon.CreateRaidLeadPage, leadPage, { Scroll = createScrollFrame })
+    end
+
+    if Addon.CreateRaidNotePage then
+        local notePage = createPage("raidnote","Raid Note")
+        lazy(notePage, "Raid Note page", Addon.CreateRaidNotePage, notePage, { Scroll = createScrollFrame })
     end
 
     local K = Addon.UIKit
@@ -2490,13 +2561,11 @@ local function createOptions()
 
     if Addon.CreateCodexPage then
         local codexPage = createPage("codex","Codex")
-        local built, buildError = pcall(Addon.CreateCodexPage, codexPage)
-        if not built then Addon.Print("Codex page failed to build: "..tostring(buildError)) end
+        lazy(codexPage, "Codex page", Addon.CreateCodexPage, codexPage)
     end
     if Addon.CreateBattlegroundsPage then
         local bgPage = createPage("battlegrounds","Battlegrounds")
-        local built, buildError = pcall(Addon.CreateBattlegroundsPage, bgPage, cardKit)
-        if not built then Addon.Print("Battlegrounds page failed to build: "..tostring(buildError)) end
+        lazy(bgPage, "Battlegrounds page", Addon.CreateBattlegroundsPage, bgPage, cardKit)
     end
     local function popoutButton(strip, open)
         local b = K.Button(strip, "", 28, 24, nil, "icon-popout")
@@ -2519,6 +2588,7 @@ local function createOptions()
             w = CreateFrame("Frame", "FojjiCore" .. title:gsub("%W", "") .. "Window", UIParent)
             DB.popWin = DB.popWin or {}
             local saved = DB.popWin[name] or {}
+            w:SetScale(windowScale())
             w:SetSize(saved.w or math.max(1040, frame:GetWidth() or 1040), saved.h or math.max(720, frame:GetHeight() or 720))
             if saved.x then w:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", saved.x, saved.y) else w:SetPoint("CENTER") end
             w:SetFrameStrata("HIGH")
@@ -2569,10 +2639,6 @@ local function createOptions()
                 inner:SetPoint("TOPLEFT", 1, -3); inner:SetPoint("TOPRIGHT", -1, -3)
                 K.PixelLine(inner)
                 -- the accent along the top edge, with a soft glow under it
-                local top = grad(w:CreateTexture(nil, "BORDER", nil, 2), "HORIZONTAL", "accent", 0.95, 0.25)
-                top:SetPoint("TOPLEFT", 1, -1); top:SetPoint("TOPRIGHT", -1, -1); top:SetHeight(2)
-                local glow = grad(w:CreateTexture(nil, "BACKGROUND", nil, 2), "VERTICAL", "accent", 0, 0.08)
-                glow:SetPoint("TOPLEFT", 1, -1); glow:SetPoint("TOPRIGHT", -1, -1); glow:SetHeight(56)
                 -- depth: darker towards the bottom and the sides
                 local v = black(w:CreateTexture(nil, "BACKGROUND", nil, 1), "VERTICAL", 0.22, 0)
                 v:SetPoint("BOTTOMLEFT", 1, 1); v:SetPoint("BOTTOMRIGHT", -1, 1); v:SetHeight(90)
@@ -2588,14 +2654,14 @@ local function createOptions()
             end
             local bar = CreateFrame("Frame", nil, w)
             bar:SetPoint("TOPLEFT"); bar:SetPoint("TOPRIGHT")
-            bar:SetHeight(48)
+            bar:SetHeight(38)
             bar:EnableMouse(true)
             bar:RegisterForDrag("LeftButton")
             bar:SetScript("OnDragStart", function() w:StartMoving() end)
             bar:SetScript("OnDragStop", function() w:StopMovingOrSizing() remember() end)
             local LOGO = "Interface\\AddOns\\FojjiCore\\textures\\UI\\"
             local logo = bar:CreateTexture(nil, "ARTWORK")
-            logo:SetSize(26, 26)
+            logo:SetSize(20, 20)
             logo:SetPoint("LEFT", 16, 0)
             logo:SetTexture(LOGO .. "logo-small-base")
             local arc = bar:CreateTexture(nil, "ARTWORK", nil, 1)
@@ -2604,29 +2670,22 @@ local function createOptions()
             K.paint(function() arc:SetVertexColor(K.C("accent")) end)
             local spin = K.SpinOnce and K.SpinOnce(arc)
             if spin then w:HookScript("OnShow", function() spin:Stop() spin:Play() end) end
-            local sep = K.solid(bar:CreateTexture(nil, "ARTWORK"), "border", 1)
-            sep:SetSize(1, 22)
-            sep:SetPoint("LEFT", logo, "RIGHT", 10, 0)
-            K.PixelLine(sep, true)
-            local brand = K.T(bar, 10, "accent", nil, true)
-            brand:SetPoint("LEFT", logo, "RIGHT", 21, 8)
-            brand:SetText("FOJJICORE")
-            local t = K.T(bar, 17, "white", nil, true)
-            t:SetPoint("LEFT", logo, "RIGHT", 21, -6)
+            local t = K.T(bar, K.Style.type.heading, "white", nil, true)
+            t:SetPoint("LEFT", logo, "RIGHT", 10, 0)
             t:SetText(title)
-            local x = K.Button(bar, "", 30, 30, "danger", "close-cross")
-            x:SetPoint("RIGHT", -10, 0)
+            local x = K.WindowControl(bar, "close-cross")
+            x:SetPoint("RIGHT", -6, 0)
             x:SetScript("OnClick", function() w:Hide() end)
-            local back = K.Button(bar, "", 30, 30, nil, "icon-popout")
-            back:SetPoint("RIGHT", x, "LEFT", -6, 0)
-            K.Tip(back, "Back to the FojjiCore window", "Puts this page back in the FojjiCore window.")
-            back:SetScript("OnClick", function() w:Hide() FojjiCore:ToggleOptions(name) end)
-            local mini = K.Button(bar, "", 30, 30, nil, "icon-minus")
-            mini:SetPoint("RIGHT", back, "LEFT", -6, 0)
+            local mini = K.WindowControl(bar, "icon-minus")
+            mini:SetPoint("RIGHT", x, "LEFT", -2, 0)
             K.Tip(mini, "Minimise")
-            mini:SetScript("OnClick", Addon.MiniBar(w, title))
+            local back = K.WindowControl(bar, "icon-popout")
+            back:SetPoint("RIGHT", mini, "LEFT", -2, 0)
+            K.Tip(back, "Back to the FojjiCore window")
+            back:SetScript("OnClick", function() w:Hide() FojjiCore:ToggleOptions(name) end)
+            mini:SetScript("OnClick", Addon.MiniBar(w, title, function() popPage(name, title) end))
             local rule = K.solid(w:CreateTexture(nil, "ARTWORK"), "borderDim", 1)
-            rule:SetPoint("TOPLEFT", 1, -48); rule:SetPoint("TOPRIGHT", -1, -48)
+            rule:SetPoint("TOPLEFT", 1, -38); rule:SetPoint("TOPRIGHT", -1, -38)
             K.PixelLine(rule)
             local fade = w:CreateTexture(nil, "ARTWORK", nil, 1)
             fade:SetTexture("Interface\\Buttons\\WHITE8x8")
@@ -2634,10 +2693,10 @@ local function createOptions()
                 local r, g, b = K.C("accent")
                 if CreateColor and fade.SetGradient then fade:SetGradient("HORIZONTAL", CreateColor(r, g, b, 0.8), CreateColor(r, g, b, 0)) else fade:SetVertexColor(r, g, b, 0.4) end
             end)
-            fade:SetPoint("TOPLEFT", 1, -48); fade:SetWidth(240)
+            fade:SetPoint("TOPLEFT", 1, -38); fade:SetWidth(240)
             K.PixelLine(fade)
             w.body = CreateFrame("Frame", nil, w)
-            w.body:SetPoint("TOPLEFT", 16, -60)
+            w.body:SetPoint("TOPLEFT", 16, -50)
             w.body:SetPoint("BOTTOMRIGHT", -16, 32)
             -- a footer with the brand and version
             local foot = CreateFrame("Frame", nil, w)
@@ -2653,30 +2712,11 @@ local function createOptions()
             local footR = K.T(foot, 11, "dim", "RIGHT")
             footR:SetPoint("RIGHT", -30, 0)
             footR:SetText((FojjiCore_Version or ""):gsub("%-forever%.", "."))
-            -- the resize grip: a small triangle of dots that lights up on hover
             local grip = CreateFrame("Button", nil, w)
             grip:SetSize(20, 20)
-            grip:SetPoint("BOTTOMRIGHT", -3, 3)
+            grip:SetPoint("BOTTOMRIGHT", -2, 2)
             grip:SetFrameLevel(foot:GetFrameLevel() + 2)
-            grip.dots = {}
-            for row = 0, 2 do
-                for col = 0, 2 - row do
-                    local d = grip:CreateTexture(nil, "OVERLAY")
-                    d:SetTexture("Interface\\Buttons\\WHITE8x8")
-                    d:SetSize(2, 2)
-                    d:SetPoint("BOTTOMRIGHT", -3 - col * 4, 3 + row * 4)
-                    grip.dots[#grip.dots + 1] = d
-                end
-            end
-            local function paintGrip(on)
-                for _, d in ipairs(grip.dots) do
-                    if on then d:SetVertexColor(K.C("accent")) d:SetAlpha(1)
-                    else d:SetVertexColor(K.C("dim")) d:SetAlpha(0.55) end
-                end
-            end
-            paintGrip(false)
-            grip:SetScript("OnEnter", function() paintGrip(true) end)
-            grip:SetScript("OnLeave", function() paintGrip(false) end)
+            K.Grip(grip)
             grip:SetScript("OnMouseDown", function() w:StartSizing("BOTTOMRIGHT") end)
             grip:SetScript("OnMouseUp", function() w:StopMovingOrSizing() remember() end)
             w:SetScript("OnHide", function()
@@ -2689,21 +2729,21 @@ local function createOptions()
                 if page.popBtn then page.popBtn:Show() end
             end)
             Addon.EscapeCloses(w:GetName())
+            w.fitDisplay = K.FollowDisplay(w, 980, 600)
             popWins[name] = w
         end
-        local rescaled = w.fcScale ~= frame.fcScale
-        w.fcScale = frame.fcScale
-        w:SetScale(frame.fcScale or frame:GetScale())
+        w.fitDisplay()
         page:SetParent(w.body)
         page:ClearAllPoints()
         page:SetPoint("TOPLEFT", w.body, "TOPLEFT", 0, 50)
         page:SetPoint("BOTTOMRIGHT", w.body, "BOTTOMRIGHT", 0, 0)
         page.popped = w
         if page.popBtn then page.popBtn:Hide() end
+        readyPage(name)
         w:Show()
         page:Hide()
         page:Show()
-        if rescaled then K.RefreshScale() end
+        K.RefreshScale()
     end
     Addon.TogglePagePopout = function(name, title)
         local w = popWins[name]
@@ -2712,7 +2752,6 @@ local function createOptions()
         if frame:IsShown() then frame:Hide() end
         popPage(name, title)
     end
-    Addon.PagePopped = function(name) local w = popWins[name] return w and w:IsShown() end
 
     local function tabbedPage(name, title, items)
         local page = createPage(name, title)
@@ -2733,8 +2772,7 @@ local function createOptions()
         if DJm and DJm.Journal and DJm.Journal.WishlistPage then
             DJm.Journal.ShowJournalTab = function() djSub:Select("journal") end
             DJm.Journal.ShowWishlistTab = function() djSub:Select("wishlist") end
-            local ok, err = pcall(DJm.Journal.WishlistPage, djSub.views.wishlist)
-            if not ok then Addon.Print("Wishlist failed to build: "..tostring(err)) end
+            lazy(djSub.views.wishlist, "Wishlist", DJm.Journal.WishlistPage, djSub.views.wishlist)
         end
         if DJm and DJm.Journal and DJm.Journal.Toggle then popoutButton(djSub.strip, function() DJm.Journal.Toggle() end) end
         if Addon.EmbedDungeonJournal then
@@ -2755,10 +2793,8 @@ local function createOptions()
                 end
             end)
         end
-        local built, buildError = pcall(Addon.CreateDungeonJournalPage, djSub.views.settings, DJ_UI)
-        if not built then Addon.Print("Journal settings failed to build: "..tostring(buildError)) end
+        lazy(djSub.views.settings, "Journal settings", Addon.CreateDungeonJournalPage, djSub.views.settings, DJ_UI)
 
-        local guides = Addon.CreateGuidePage and Addon.DJ and Addon.DJ.Guides or {}
         local sky = Addon.CreateSkybornePage and Addon.DJ and Addon.DJ.Sky and Addon.DJ.Sky.IsSkyborne()
         if Addon.CreateWorldRoutesPage or Addon.CreateFerryPage then
             local items = {}
@@ -2769,47 +2805,34 @@ local function createOptions()
             local _, ex = tabbedPage("exploration", "Exploration", items)
             pages.exploration.popBtn = popoutButton(ex.strip, function() Addon.TogglePagePopout("exploration", "Exploration") end)
             if ex.views.routes then
-                local made, makeError = pcall(Addon.CreateWorldRoutesPage, ex.views.routes)
-                if not made then Addon.Print("Routes page failed to build: "..tostring(makeError)) end
+                lazy(ex.views.routes, "Routes page", Addon.CreateWorldRoutesPage, ex.views.routes)
             end
             if ex.views.settings then
-                local ok, err = pcall(Addon.CreateExplorationSettings, ex.views.settings, DJ_UI)
-                if not ok then Addon.Print("Exploration settings failed to build: "..tostring(err)) end
+                lazy(ex.views.settings, "Exploration settings", Addon.CreateExplorationSettings, ex.views.settings, DJ_UI)
             end
             if ex.views.ferry then
-                local ok, ferryError = pcall(Addon.CreateFerryPage, ex.views.ferry)
-                if not ok then Addon.Print("Boats page failed to build: "..tostring(ferryError)) end
+                lazy(ex.views.ferry, "Boats page", Addon.CreateFerryPage, ex.views.ferry)
             end
             if ex.views.sky then
-                local ok, skyError = pcall(Addon.CreateSkybornePage, ex.views.sky)
-                if not ok then Addon.Print("Leylines page failed to build: "..tostring(skyError)) end
+                lazy(ex.views.sky, "Leylines page", Addon.CreateSkybornePage, ex.views.sky)
             end
         end
         -- questlines and collections: their own page, apart from getting around
-        if Addon.CreateTier05Page or #guides > 0 then
-            local items = {}
-            if Addon.CreateTier05Page then items[#items + 1] = { "tier05", "Tier 0.5" } end
-            for _, g in ipairs(guides) do items[#items + 1] = { "guide_" .. g.key, g.name } end
-            local _, gd = tabbedPage("guides", "Guides", items)
+        if Addon.CreateGuideRail then
+            local _, gd = tabbedPage("guides", "Guides", { { "tier05", "Tier 0.5" }, { "keys", "Keys", "guide_keys" }, { "secrets", "Secrets", "guide_secrets" }, { "guide_books", "Library Books" } })
             pages.guides.popBtn = popoutButton(gd.strip, function() Addon.TogglePagePopout("guides", "Guides") end)
-            if gd.views.tier05 then
-                local ok, t05Error = pcall(Addon.CreateTier05Page, gd.views.tier05)
-                if not ok then Addon.Print("Tier 0.5 page failed to build: "..tostring(t05Error)) end
-            end
-            for _, g in ipairs(guides) do
-                local ok, guideError = pcall(Addon.CreateGuidePage, gd.views["guide_" .. g.key], g)
-                if not ok then Addon.Print(g.name .. " page failed to build: "..tostring(guideError)) end
-            end
+            lazy(gd.views.tier05, "Tier 0.5 page", Addon.CreateTier05Page, gd.views.tier05)
+            lazy(gd.views.keys, "Keys page", Addon.CreateGuideRail, gd.views.keys, "keys")
+            lazy(gd.views.secrets, "Secrets page", Addon.CreateGuideRail, gd.views.secrets, "secrets")
+            lazy(gd.views.guide_books, "Library Books page", Addon.CreateGuidePage, gd.views.guide_books, Addon.DJ.BookGuide)
         end
         if Addon.CreateSpellRanksPage then
             local ranksPage = createPage("spellranks","Spells & Talents")
-            local made, makeError = pcall(Addon.CreateSpellRanksPage, ranksPage, DJ_UI)
-            if not made then Addon.Print("Spell ranks page failed to build: "..tostring(makeError)) end
+            lazy(ranksPage, "Spell ranks page", Addon.CreateSpellRanksPage, ranksPage, DJ_UI)
         end
         if Addon.CreateGearPage then
             local bisPage = createPage("bis","BiS Manager")
-            local made, makeError = pcall(Addon.CreateGearPage, bisPage)
-            if not made then Addon.Print("BiS Manager page failed to build: "..tostring(makeError)) end
+            lazy(bisPage, "BiS Manager page", Addon.CreateGearPage, bisPage)
         end
     end
 
@@ -2875,8 +2898,7 @@ local function createOptions()
             end,
         }
         for key, view in pairs(pr.views) do
-            local ok, e = pcall(build[key], view)
-            if not ok then Addon.Print("Professions (" .. key .. ") failed to build: "..tostring(e)) end
+            if key == "guild" then build.guild(view) else lazy(view, "Professions (" .. key .. ")", build[key], view) end
         end
         -- auction prices used to have a tab of their own: anything still pointing at it lands on Browse
         if pr.views.browse then SUBPAGE.auctions = { "professions", "browse" } end
@@ -2903,14 +2925,14 @@ local function createOptions()
                 local k = KB.Get(e)
                 if capturing == self then
                     key.label:SetText("|cffffffffPress a key...|r")
-                    self.label:SetText(e.label .. "  |cff8a8f98Esc cancels|r")
+                    self.label:SetText(Addon.Tr(e.label) .. "  |cff8a8f98" .. Addon.Tr("Esc cancels") .. "|r")
                     return
                 end
                 key.label:SetText(k ~= "" and ("|cffffffff" .. KB.Text(k) .. "|r") or "|cff8a8f98Not set|r")
                 local game = k ~= "" and GetBindingAction and GetBindingAction(k) or ""
                 local note = ""
                 if type(game) == "string" and game ~= "" and not game:find("^CLICK FojjiCore") then
-                    note = "  |cff8a8f98replaces " .. (_G["BINDING_NAME_" .. game] or game) .. "|r"
+                    note = "  |cff8a8f98" .. Addon.Tr("replaces %s"):format(_G["BINDING_NAME_" .. game] or game) .. "|r"
                 end
                 self.label:SetText(e.label .. note)
                 clear:SetShown(k ~= "")
@@ -2962,210 +2984,299 @@ local function createOptions()
         end)
     end
 
-    local generalPage = createPage("general","Appearance")
-    local gStack = K.CardStack(generalPage, -54, cardKit)
-
-    do
-        local themeCard = gStack:Add(K.Card(generalPage, "Theme"))
-        themeCard.wide = true
-        local palette = CreateFrame("Frame")
-        local tools = CreateFrame("Frame")
-        local art = K.SwitchRow(tools, "Background art", function(v)
-            DB.themeArt = v
-            applyTheme(DB.theme)
-        end)
-        art:SetPoint("LEFT")
-        art:SetWidth(275)
-        art:SetValue(DB.themeArt == true)
-        local classic = K.Button(tools, "WoW Classic", 136, 26)
-        classic:SetPoint("RIGHT")
-        local tiles = {}
-        local function mark()
-            for _, tile in ipairs(tiles) do
-                local selected = tile.key == DB.theme
-                tile.bd:Set(selected and "accent" or (tile.hot and "text" or "borderDim"), 1)
-                tile.tick:SetShown(selected)
-                tile.name:SetColorName((tile.hot or selected) and "white" or "text")
-            end
-            classic.fcOpen = DB.theme == "wow"
-            classic:Paint(false)
-            art:SetShown(THEMES[DB.theme] and THEMES[DB.theme].bg ~= nil)
-        end
-        local previous = Addon.OnThemePicked
-        Addon.OnThemePicked = function()
-            mark()
-            if previous then previous() end
-        end
-        local function choose(key)
-            if DB.theme == key then return end
-            hideDropdown()
-            applyTheme(key)
-            Addon.OnThemePicked()
-            if (key == "wow") ~= (Addon.Native == true) then
-                Addon.Print(Addon.Tr("Reload the UI to finish switching themes."))
-            end
-        end
-        classic:SetScript("OnClick", function() choose("wow") end)
-        local function swatch(key)
-            local th = THEMES[key]
-            local tile = CreateFrame("Button", nil, palette)
-            tile.key = key
-            tile:SetHeight(38)
-            K.Surface(tile, "field", 1, "borderDim")
-            local band = tile:CreateTexture(nil, "ARTWORK")
-            band:SetPoint("TOPLEFT", 1, -1)
-            band:SetPoint("BOTTOMLEFT", 1, 1)
-            band:SetWidth(5)
-            local light = tile:CreateTexture(nil, "BACKGROUND", nil, 2)
-            light:SetPoint("TOPLEFT", 1, -1)
-            light:SetPoint("BOTTOMRIGHT", -1, 1)
-            local r,g,b = unpack(th.rgb)
-            local u,v,w = unpack(th.rgb2 or th.rgb)
-            band:SetColorTexture(1,1,1)
-            light:SetColorTexture(1,1,1)
-            if band.SetGradient and CreateColor then
-                band:SetGradient("VERTICAL", CreateColor(u,v,w,1), CreateColor(r,g,b,1))
-                light:SetGradient("HORIZONTAL", CreateColor(r,g,b,0.25), CreateColor(u,v,w,0.04))
-            else
-                band:SetVertexColor(r,g,b)
-                light:SetVertexColor(r,g,b,0.13)
-            end
-            tile.name = K.T(tile,12,"text",nil,true)
-            tile.name:SetPoint("LEFT",13,0)
-            tile.name:SetPoint("RIGHT",-21,0)
-            tile.name:SetWordWrap(true)
-            tile.name:SetText(th.name)
-            tile.tick = K.Glyph(tile,"icon-check",14,"accent")
-            tile.tick:SetPoint("RIGHT",-5,0)
-            tile:SetScript("OnClick", function() choose(key) end)
-            tile:SetScript("OnEnter", function(self)
-                self.hot = true
-                self.bd:Set("text",1)
-                self.name:SetColorName("white")
-            end)
-            tile:SetScript("OnLeave", function(self) self.hot = nil mark() end)
-            tiles[#tiles+1] = tile
-        end
-        local columns = 6
-        local function arrange()
-            local width = palette:GetWidth() or 0
-            if width < 60 then return end
-            local gap = 6
-            for i, tile in ipairs(tiles) do
-                local col = (i-1)%columns
-                local left = math.floor((width+gap)*col/columns)
-                local right = math.floor((width+gap)*(col+1)/columns)
-                tile:ClearAllPoints()
-                tile:SetPoint("TOPLEFT", left, -math.floor((i-1)/columns)*44)
-                tile:SetWidth(math.max(1, right-left-gap))
-            end
-        end
-        palette:SetScript("OnSizeChanged", arrange)
-        generalPage:HookScript("OnShow", function()
-            if #tiles == 0 then
-                for _, key in ipairs(THEME_ORDER) do if not THEMES[key].blizzard then swatch(key) end end
-            end
-            gStack:Layout()
-            mark()
-        end)
-        themeCard:Add(palette, 126, 10)
-        themeCard:Add(tools, 28, 6)
-        local restack = themeCard.Restack
-        function themeCard:Restack()
-            local width = self:GetWidth()-32
-            local target = 108
-            for _, tile in ipairs(tiles) do
-                target = math.max(target, K.TextWidth(tile.name:GetText(),12)+42)
-            end
-            columns = width >= target*6 and 6 or 3
-            local height = math.ceil(18/columns)*44-6
-            self.items[1].h = height
-            if palette:GetHeight() ~= height then palette:SetHeight(height) end
-            restack(self)
-            arrange()
-        end
+    local generalPage = createPage("general","Appearance & Profiles")
+    if frame.nativeChrome and frame.opacityRow and frame.scaleRow then
+        frame.opacityRow:Hide()
+        frame.scaleRow:Hide()
     end
-
-    local windowCard = gStack:Add(K.Card(generalPage, "Window"))
-    local scaleRow = CreateFrame("Frame")
-    local scaleDD = K.Dropdown(scaleRow, 150, nil)
-    scaleDD:SetPoint("TOPLEFT", 0, -17)
-    local scaleCap = K.Caption(scaleRow, "Scale")
-    scaleCap:SetPoint("TOPLEFT", 0, 0)
-    local scaleReset = K.Button(scaleRow, "Reset", 70, 28)
-    scaleReset:SetPoint("LEFT", scaleDD, "RIGHT", 8, 0)
-    local scaleInfo = K.T(scaleRow, 12, "dim")
-    scaleInfo:SetPoint("LEFT", scaleReset, "RIGHT", 12, 0)
-    scaleInfo:SetPoint("RIGHT", 0, 0)
+    local scaleDD, scaleInfo
     local function setOptionsScale(value)
         DB.optionsScale = value
-        scaleDD:SetText(("%d%%"):format(math.floor(value*100+0.5)))
-        scaleInfo:SetText(DB.pixelPerfect and "" or ("Auto-adjusted for your UI scale: x%.2f"):format(getAutoScale()))
+        if scaleDD then
+            scaleDD:SetText(("%d%%"):format(math.floor(value*100+0.5)))
+            scaleInfo:SetText(DB.pixelPerfect and "" or Addon.Tr("Auto-adjusted for your UI scale: x%.2f"):format(getAutoScale()))
+        end
         applyOptionsScale()
         if frame.scaleSlider then frame.scaleSlider:SetValue(value*100) end
     end
     frame.SetOptionsScale = setOptionsScale
-    scaleDD:SetScript("OnClick",function(self)
-        local entries = {}
-        for percent = 70,160,10 do
-            local value = percent/100
-            entries[#entries+1] = { text = percent.."%", selected = math.abs(DB.optionsScale-value)<0.001, onClick = function() setOptionsScale(value) end }
-        end
-        createDropdownMenu(self,entries)
-    end)
-    scaleReset:SetScript("OnClick",function() hideDropdown(); setOptionsScale(1) end)
     setOptionsScale(DB.optionsScale or 1)
-    windowCard:Add(scaleRow, 45)
-    local winRow = CreateFrame("Frame")
-    local resetWindow = K.Button(winRow, "Reset window", 130, 28)
-    resetWindow:SetPoint("LEFT", 0, 0)
-    resetWindow:SetScript("OnClick",function()
-        frame:ClearAllPoints(); frame:SetPoint("CENTER")
-        frame:SetSize(LAYOUT.width,LAYOUT.height)
-        DB.windowWidth,DB.windowHeight = LAYOUT.width,LAYOUT.height
-    end)
-    windowCard:Add(winRow, 28)
-    controls.pixelPerfect = switch("Pixel-perfect scale (sharper text)", function(checked)
-        DB.pixelPerfect = checked and true or false
-        if frame.SetOptionsScale then frame.SetOptionsScale(DB.optionsScale or 1) else applyOptionsScale() end
-    end)
-    windowCard:Add(controls.pixelPerfect, 24)
-    controls.pixelPerfect:SetChecked(DB.pixelPerfect == true)
-    if frame.nativeChrome and frame.opacityRow and frame.scaleRow then
-        -- the Classic look keeps the window header clean: opacity and scale live here instead
-        frame.opacityRow:Hide()
-        frame.scaleRow:Hide()
-        local op = K.Slider(nil, "Window opacity", 30, 100, 5, function(v)
-            DB.winAlpha = v / 100
-            if frame.fcFade then frame.fcFade:Stop() end
-            frame:SetAlpha(DB.winAlpha)
-        end, function(v) return math.floor(v + 0.5) .. "%" end)
-        op:SetValue(math.floor((DB.winAlpha or 1) * 100 + 0.5))
-        windowCard:Add(op, 46, 6)
-    end
+    lazy(generalPage, "Appearance page", function()
+        local gStack = K.CardStack(generalPage, -54, cardKit)
+        do
+            local profCard = gStack:Add(K.Card(generalPage, "Profiles"))
+            profCard.wide = true
+            local P = Addon.Profile
+            local pickRow = CreateFrame("Frame")
+            local refresh
 
-    local fontCard = gStack:Add(K.Card(generalPage, "Interface font", "The font FojjiCore's windows use. Needs a /reload."))
-    local uiFontDD = K.Dropdown(UIParent, 200, function(self)
-        local entries = { { text = "Auto (Expressway if available)", selected = (DB.uiFont or "auto") == "auto",
-            onClick = function() DB.uiFont = "auto"; self:SetText("Auto"); Addon.Print("Interface font changes after a /reload.") end } }
-        for _, name in ipairs(getFonts()) do
-            local n = name
-            entries[#entries + 1] = { text = n, selected = DB.uiFont == n,
-                onClick = function() DB.uiFont = n; self:SetText(n); Addon.Print("Interface font changes after a /reload.") end }
+            -- a menu of every profile but the one in use
+            local function others(owner, onPick)
+                local entries, active = {}, P.Active()
+                for _, name in ipairs(P.List()) do
+                    local n = name
+                    if n ~= active then entries[#entries + 1] = { text = n, onClick = function() onPick(n) end } end
+                end
+                if #entries > 0 then createDropdownMenu(owner, entries) end
+            end
+
+            local pickDD = K.Dropdown(pickRow, 160, function(self)
+                local entries, active = {}, P.Active()
+                for _, name in ipairs(P.List()) do
+                    local n = name
+                    entries[#entries + 1] = { text = n, selected = n == active, onClick = function()
+                        if n ~= P.Active() and P.Switch(n) then self:SetText(n) end
+                    end }
+                end
+                createDropdownMenu(self, entries)
+            end)
+            local newBtn = K.Button(pickRow, "New", 79, 28, "primary", "icon-plus")
+            newBtn:SetScript("OnClick", function()
+                K.NameBox("New profile", P.FreeName("New profile"), "Create", function(name) return P.New(name) end)
+            end)
+            local copyBtn = K.Button(pickRow, "Copy", 64, 28)
+            copyBtn:SetScript("OnClick", function(self)
+                others(self, function(name)
+                    K.AskBox("Copy profile", Addon.Tr("Copy the settings of %s over %s?"):format(name, P.Active()), "Copy", function() P.CopyFrom(name) end)
+                end)
+            end)
+            local renameBtn = K.Button(pickRow, "Rename", 76, 28)
+            renameBtn:SetScript("OnClick", function()
+                local was = P.Active()
+                K.NameBox("Rename profile", was, "Rename", function(name) return P.Rename(was, name) end)
+            end)
+            local deleteBtn = K.Button(pickRow, "Delete", 78, 28, "danger")
+            deleteBtn:SetScript("OnClick", function(self)
+                others(self, function(name)
+                    K.AskBox("Delete profile", Addon.Tr("Delete the profile %s?"):format(name), "Delete", function() P.Delete(name) end)
+                end)
+            end)
+
+            local exportBtn = K.Button(pickRow, "Export", 88, 28, nil, "icon-export")
+            exportBtn:SetScript("OnClick", function() P.ShowExport() end)
+            local importBtn = K.Button(pickRow, "Import", 88, 28, nil, "icon-import")
+            importBtn:SetScript("OnClick", function() P.ShowImport() end)
+
+            -- copying and deleting need a second profile to work on
+            function refresh()
+                pickDD:SetText(P.Active())
+                local more = #P.List() > 1
+                for _, b in ipairs({ copyBtn, deleteBtn }) do
+                    b:SetEnabled(more)
+                    b:SetAlpha(more and 1 or 0.4)
+                end
+            end
+            P.Changed = refresh
+            pickRow.flow = { pickDD, newBtn, renameBtn, copyBtn, deleteBtn, importBtn, exportBtn }
+            for _, b in ipairs(pickRow.flow) do
+                if b.label and b ~= pickDD then
+                    b:SetWidth(math.max(b:GetWidth(), math.ceil(K.FullWidth(b.label)) + (b.glyph and 42 or 24)))
+                end
+            end
+            local transfer = CreateFrame("Frame", nil, pickRow)
+            transfer:SetSize(importBtn:GetWidth() + exportBtn:GetWidth() + 8, 28)
+            importBtn:SetParent(transfer)
+            exportBtn:SetParent(transfer)
+            importBtn:SetPoint("LEFT")
+            exportBtn:SetPoint("RIGHT")
+            pickRow.flow = { pickDD, newBtn, renameBtn, copyBtn, deleteBtn, transfer }
+            profCard:Add(pickRow, 28, 4)
+            generalPage:HookScript("OnShow", function() refresh() gStack:Layout() end)
+            refresh()
         end
-        createDropdownMenu(self, entries)
-    end)
-    uiFontDD:SetText((DB.uiFont and DB.uiFont ~= "auto") and DB.uiFont or "Auto")
-    fontCard:Add(field("Font", uiFontDD), 45, 6)
+        do
+            local themeCard = gStack:Add(K.Card(generalPage, "Theme"))
+            themeCard.wide = true
+            local palette = CreateFrame("Frame")
+            local tools = CreateFrame("Frame")
+            local art = K.SwitchRow(tools, "Background art", function(v)
+                DB.themeArt = v
+                applyTheme(DB.theme)
+            end)
+            art:SetPoint("LEFT")
+            art:SetWidth(275)
+            art:SetValue(DB.themeArt == true)
+            local classic = K.Button(tools, "WoW Classic", 136, 26)
+            classic:SetPoint("RIGHT")
+            local tiles = {}
+            local function mark()
+                for _, tile in ipairs(tiles) do
+                    local selected = tile.key == DB.theme
+                    tile.bd:Set(selected and "accent" or (tile.hot and "text" or "borderDim"), 1)
+                    tile.tick:SetShown(selected)
+                    tile.name:SetColorName((tile.hot or selected) and "white" or "text")
+                end
+                classic.fcOpen = DB.theme == "wow"
+                classic:Paint(false)
+                art:SetShown(THEMES[DB.theme] and THEMES[DB.theme].bg ~= nil)
+            end
+            local previous = Addon.OnThemePicked
+            Addon.OnThemePicked = function()
+                mark()
+                if previous then previous() end
+            end
+            local function choose(key)
+                if DB.theme == key then return end
+                hideDropdown()
+                applyTheme(key)
+                Addon.OnThemePicked()
+                if (key == "wow") ~= (Addon.Native == true) then
+                    Addon.Print(Addon.Tr("Reload the UI to finish switching themes."))
+                end
+            end
+            classic:SetScript("OnClick", function() choose("wow") end)
+            local function swatch(key)
+                local th = THEMES[key]
+                local tile = CreateFrame("Button", nil, palette)
+                tile.key = key
+                tile:SetHeight(38)
+                K.Surface(tile, "field", 1, "borderDim")
+                local band = tile:CreateTexture(nil, "ARTWORK")
+                band:SetPoint("TOPLEFT", 1, -1)
+                band:SetPoint("BOTTOMLEFT", 1, 1)
+                band:SetWidth(5)
+                local light = tile:CreateTexture(nil, "BACKGROUND", nil, 2)
+                light:SetPoint("TOPLEFT", 1, -1)
+                light:SetPoint("BOTTOMRIGHT", -1, 1)
+                local r,g,b = unpack(th.rgb)
+                local u,v,w = unpack(th.rgb2 or th.rgb)
+                band:SetColorTexture(1,1,1)
+                light:SetColorTexture(1,1,1)
+                if band.SetGradient and CreateColor then
+                    band:SetGradient("VERTICAL", CreateColor(u,v,w,1), CreateColor(r,g,b,1))
+                    light:SetGradient("HORIZONTAL", CreateColor(r,g,b,0.25), CreateColor(u,v,w,0.04))
+                else
+                    band:SetVertexColor(r,g,b)
+                    light:SetVertexColor(r,g,b,0.13)
+                end
+                tile.name = K.T(tile,12,"text",nil,true)
+                tile.name:SetPoint("LEFT",13,0)
+                tile.name:SetPoint("RIGHT",-21,0)
+                tile.name:SetWordWrap(true)
+                tile.name:SetText(th.name)
+                tile.tick = K.Glyph(tile,"icon-check",14,"accent")
+                tile.tick:SetPoint("RIGHT",-5,0)
+                tile:SetScript("OnClick", function() choose(key) end)
+                tile:SetScript("OnEnter", function(self)
+                    self.hot = true
+                    self.bd:Set("text",1)
+                    self.name:SetColorName("white")
+                end)
+                tile:SetScript("OnLeave", function(self) self.hot = nil mark() end)
+                tiles[#tiles+1] = tile
+            end
+            local columns = 6
+            local function arrange()
+                local width = palette:GetWidth() or 0
+                if width < 60 then return end
+                local gap = 6
+                for i, tile in ipairs(tiles) do
+                    local col = (i-1)%columns
+                    local left = math.floor((width+gap)*col/columns)
+                    local right = math.floor((width+gap)*(col+1)/columns)
+                    tile:ClearAllPoints()
+                    tile:SetPoint("TOPLEFT", left, -math.floor((i-1)/columns)*44)
+                    tile:SetWidth(math.max(1, right-left-gap))
+                end
+            end
+            palette:SetScript("OnSizeChanged", arrange)
+            generalPage:HookScript("OnShow", function()
+                if #tiles == 0 then
+                    for _, key in ipairs(THEME_ORDER) do if not THEMES[key].blizzard then swatch(key) end end
+                end
+                gStack:Layout()
+                mark()
+            end)
+            themeCard:Add(palette, 126, 10)
+            themeCard:Add(tools, 28, 6)
+            local restack = themeCard.Restack
+            function themeCard:Restack()
+                local width = self:GetWidth()-32
+                local target = 108
+                for _, tile in ipairs(tiles) do
+                    target = math.max(target, K.TextWidth(tile.name:GetText(),12)+42)
+                end
+                columns = width >= target*6 and 6 or 3
+                local height = math.ceil(18/columns)*44-6
+                self.items[1].h = height
+                if palette:GetHeight() ~= height then palette:SetHeight(height) end
+                restack(self)
+                arrange()
+            end
+        end
 
-    local miniCard = gStack:Add(K.Card(generalPage, "Minimap"))
-    controls.minimap = switch("Show the minimap button", function(checked)
-        DB.minimap.hide = not checked
-        updateMinimapVisibility()
+        local windowCard = gStack:Add(K.Card(generalPage, "Window"))
+        local scaleRow = CreateFrame("Frame")
+        scaleDD = K.Dropdown(scaleRow, 150, nil)
+        scaleDD:SetPoint("TOPLEFT", 0, -17)
+        local scaleCap = K.Caption(scaleRow, "Scale")
+        scaleCap:SetPoint("TOPLEFT", 0, 0)
+        local scaleReset = K.Button(scaleRow, "Reset", 70, 28)
+        scaleReset:SetPoint("LEFT", scaleDD, "RIGHT", 8, 0)
+        scaleInfo = K.T(scaleRow, 12, "dim")
+        scaleInfo:SetPoint("LEFT", scaleReset, "RIGHT", 12, 0)
+        scaleInfo:SetPoint("RIGHT", 0, 0)
+        scaleDD:SetScript("OnClick",function(self)
+            local entries = {}
+            for percent = 70,160,10 do
+                local value = percent/100
+                entries[#entries+1] = { text = percent.."%", selected = math.abs(DB.optionsScale-value)<0.001, onClick = function() setOptionsScale(value) end }
+            end
+            createDropdownMenu(self,entries)
+        end)
+        scaleReset:SetScript("OnClick",function() hideDropdown(); setOptionsScale(1) end)
+        setOptionsScale(DB.optionsScale or 1)
+        windowCard:Add(scaleRow, 45)
+        local winRow = CreateFrame("Frame")
+        local resetWindow = K.Button(winRow, "Reset window", 130, 28)
+        resetWindow:SetPoint("LEFT", 0, 0)
+        resetWindow:SetScript("OnClick",function()
+            frame:ClearAllPoints(); frame:SetPoint("CENTER")
+            frame:SetSize(LAYOUT.width,LAYOUT.height)
+            DB.windowWidth,DB.windowHeight = LAYOUT.width,LAYOUT.height
+            fittedW, fittedH = nil, nil
+            frame.FitScreen()
+        end)
+        windowCard:Add(winRow, 28)
+        controls.pixelPerfect = switch("Pixel-perfect scale (sharper text)", function(checked)
+            DB.pixelPerfect = checked and true or false
+            if frame.SetOptionsScale then frame.SetOptionsScale(DB.optionsScale or 1) else applyOptionsScale() end
+        end)
+        windowCard:Add(controls.pixelPerfect, 24)
+        controls.pixelPerfect:SetChecked(DB.pixelPerfect == true)
+        if frame.nativeChrome and frame.opacityRow and frame.scaleRow then
+            local op = K.Slider(nil, "Window opacity", 30, 100, 5, function(v)
+                DB.winAlpha = v / 100
+                if frame.fcFade then frame.fcFade:Stop() end
+                frame:SetAlpha(DB.winAlpha)
+            end, function(v) return math.floor(v + 0.5) .. "%" end)
+            op:SetValue(math.floor((DB.winAlpha or 1) * 100 + 0.5))
+            windowCard:Add(op, 46, 6)
+        end
+
+        local fontCard = gStack:Add(K.Card(generalPage, "Interface font", "The font FojjiCore's windows use. Needs a /reload."))
+        local uiFontDD = K.Dropdown(UIParent, 200, function(self)
+            local entries = { { text = "Auto", selected = (DB.uiFont or "auto") == "auto",
+                onClick = function() DB.uiFont = "auto"; self:SetText("Auto"); Addon.Print("Interface font changes after a /reload.") end } }
+            for _, name in ipairs(getFonts()) do
+                local n = name
+                entries[#entries + 1] = { text = n, selected = DB.uiFont == n,
+                    onClick = function() DB.uiFont = n; self:SetText(n); Addon.Print("Interface font changes after a /reload.") end }
+            end
+            createDropdownMenu(self, entries)
+        end)
+        uiFontDD:SetText((DB.uiFont and DB.uiFont ~= "auto") and DB.uiFont or "Auto")
+        fontCard:Add(field("Font", uiFontDD), 45, 6)
+
+        local miniCard = gStack:Add(K.Card(generalPage, "Minimap"))
+        controls.minimap = switch("Show the minimap button", function(checked)
+            DB.minimap.hide = not checked
+            updateMinimapVisibility()
+        end)
+        miniCard:Add(controls.minimap, 24)
+        controls.minimap:SetChecked(not DB.minimap.hide)
+        gStack:Layout()
     end)
-    miniCard:Add(controls.minimap, 24)
-    controls.minimap:SetChecked(not DB.minimap.hide)
-    gStack:Layout()
 
     if Addon.Levelling then
         local LV = Addon.Levelling
@@ -3181,129 +3292,130 @@ local function createOptions()
         else
             lPage = createPage("levelling","Trackers")
         end
-        local lGrid = K.Grid(lPage, -54, cardKit)
-        local lRefresh = lGrid.refresh
+        lazy(lPage, "Trackers page", function()
+            local lGrid = K.Grid(lPage, -54, cardKit)
+            local lRefresh = lGrid.refresh
 
-
-        local function heading(title, panel)
-            local row = lGrid:Section(title)
-            local icon
-            if panel and panel ~= "invite" and LV.PanelIcon then
-                icon = row:CreateTexture(nil, "ARTWORK")
-                icon:SetSize(16, 16)
-                LV.PanelIcon(icon, panel)
-            else
-                icon = K.Glyph(row, panel and "icon-plus" or "icon-layout", 16, "accent")
+            local function heading(title, panel)
+                local row = lGrid:Section(title)
+                local icon
+                if panel and panel ~= "invite" and LV.PanelIcon then
+                    icon = row:CreateTexture(nil, "ARTWORK")
+                    icon:SetSize(16, 16)
+                    LV.PanelIcon(icon, panel)
+                else
+                    icon = K.Glyph(row, panel and "icon-plus" or "icon-layout", 16, "accent")
+                end
+                icon:SetPoint("BOTTOMLEFT", 2, 8)
+                row.t:ClearAllPoints()
+                row.t:SetPoint("LEFT", icon, "RIGHT", 8, 0)
+                return row
             end
-            icon:SetPoint("BOTTOMLEFT", 2, 8)
-            row.t:ClearAllPoints()
-            row.t:SetPoint("LEFT", icon, "RIGHT", 8, 0)
-            return row
-        end
-        local function eyeOn(row, isShown, toggle, tip)
-            local eye = K.Button(row, "", 28, 24, "ghost", "icon-eye")
-            eye:SetPoint("BOTTOMRIGHT", -14, 5)
-            local function paint() eye:SetKind(isShown() and "primary" or "ghost") end
-            eye:SetScript("OnClick", function() toggle() C_Timer.After(0.05, paint) end)
-            K.Tip(eye, tip)
-            lRefresh[#lRefresh + 1] = paint
-        end
-        local function visibility(items, get, set, tip)
-            local r = lGrid:Choice("Visibility", items, get, function(v) set(v) lGrid:Refresh() end, 176, tip)
-            r.get = function() return get() ~= "never" end
-            lGrid:Gate()
-        end
-
-        local win = heading("Tracker window")
-        if LV.ShowMode then
-            lGrid:Choice("Open tracker", { { "always", "Always" }, { "group", "In a group" }, { "manual", "Manually" } },
-                LV.ShowMode, function(v) LV.SetShowMode(v) lGrid:Refresh() end, 176, "Group XP, campfires and gold per hour share this window.")
-            if LV.Toggle then eyeOn(win, LV.IsOpen, function() LV.Toggle("XP") end, "Show or hide the tracker window") end
-        end
-        if LV.RaidOn then lGrid:Toggle("Show in raids", LV.RaidOn, LV.SetRaid) end
-        if V then
-            lGrid:Column()
-            lGrid:Toggle("Screenshot at max level", V.ShotOn, function(on) if on then FojjiCoreDB.capScreenshot = nil else FojjiCoreDB.capScreenshot = false end end)
-        end
-
-        if LV.SetXPShow then
-            heading("Group XP", "XP")
-            visibility({ { "level", "While levelling" }, { "never", "Never" } },
-                function() return LV.XPShow() and "level" or "never" end, function(v) LV.SetXPShow(v == "level") end,
-                "Show levels and XP for your group and guild.")
-            lGrid:Toggle("XP per hour", LV.XPRateOn, LV.SetXPRate, "Shows your XP per hour and time to the next level.")
-            lGrid:Toggle("Party only", function() return LV.On("levPartyOnly") end, function(v) LV.Set("levPartyOnly", v) end, "Hide guild members and stop sharing XP with your guild.")
-            lGrid:Column()
-            if LV.GuildAround then
-                lGrid:Choice("Guild list", { { false, "Highest levels" }, { true, "Near my level" } }, LV.GuildAround, LV.SetGuildAround, 176)
+            local function eyeOn(row, isShown, toggle, tip)
+                local eye = K.Button(row, "", 28, 24, "ghost", "icon-eye")
+                eye:SetPoint("BOTTOMRIGHT", -14, 5)
+                local function paint() eye:SetKind(isShown() and "primary" or "ghost") end
+                eye:SetScript("OnClick", function() toggle() C_Timer.After(0.05, paint) end)
+                K.Tip(eye, tip)
+                lRefresh[#lRefresh + 1] = paint
             end
-            if LV.GuildMax then
-                lGrid:Choice("Guild members", { { 5, "Up to 5" }, { 10, "Up to 10" }, { 20, "Up to 20" }, { 30, "Up to 30" } }, LV.GuildMax, LV.SetGuildMax, 176)
+            local function visibility(items, get, set, tip)
+                local r = lGrid:Choice("Visibility", items, get, function(v) set(v) lGrid:Refresh() end, 176, tip)
+                r.get = function() return get() ~= "never" end
+                lGrid:Gate()
             end
-            if LV.SortMode then
-                lGrid:Choice("Sort by", { { "high", "Highest level first" }, { "low", "Lowest level first" }, { "name", "Name" } }, LV.SortMode, LV.SetSortMode, 176)
+
+            local win = heading("Tracker window")
+            if LV.ShowMode then
+                lGrid:Choice("Open tracker", { { "always", "Always" }, { "group", "In a group" }, { "manual", "Manually" } },
+                    LV.ShowMode, function(v) LV.SetShowMode(v) lGrid:Refresh() end, 176, "Group XP, campfires and gold per hour share this window.")
+                if LV.Toggle then eyeOn(win, LV.IsOpen, function() LV.Toggle("XP") end, "Show or hide the tracker window") end
             end
-        end
-
-        if LV.SetCampWhen then
-            heading("Campfires", "Camp")
-            visibility({ { "always", "Always" }, { "level", "While levelling" }, { "never", "Never" } },
-                LV.CampWhen, LV.SetCampWhen, "Track campfire buffs, cooldowns and items for your group.")
-            lGrid:Column()
-            lGrid:Toggle("Separate panel while levelling", LV.CampOutOn, LV.SetCampOut, "Show campfires beside the tracker window. When off, use the flame button in the title bar.")
-        end
-
-        local GR = Addon.GoldRate
-        if GR and GR.SetMode and not (Addon.DJ and Addon.DJ.off) then
-            local gold = heading("Gold per hour", "Gph")
-            visibility({ { "always", "Always" }, { "cap", "At max level" }, { "never", "Never" } },
-                GR.Mode, GR.SetMode, "Show gold earned per hour in the tracker window.")
-            if LV.ToggleGold then eyeOn(gold, LV.GoldShown, LV.ToggleGold, "Show or hide gold per hour") end
-            lGrid:Toggle("Keep totals between logins", function() return Addon.DJ:Option("goldKeep") and true or false end,
-                function(on) Addon.DJ:SetOption("goldKeep", on and true or false) end)
-            lGrid:Button("Session totals", "Reset", function() GR.Reset() end, 176, nil, "icon-reset")
-            lGrid:Column()
-            lGrid:Toggle("Include vendor value of loot", GR.VendorOn, function(on) GR.SetItems("goldVendor", on) end)
-            if Addon.Auctions then
-                lGrid:Toggle("Use auction prices for loot", GR.AHOn, function(on) GR.SetItems("goldAH", on) end,
-                    "Uses your last auction scan. Items without a price use vendor value if enabled.")
+            if LV.RaidOn then lGrid:Toggle("Show in raids", LV.RaidOn, LV.SetRaid) end
+            if V then
+                lGrid:Column()
+                lGrid:Toggle("Screenshot at max level", V.ShotOn, function(on) if on then FojjiCoreDB.capScreenshot = nil else FojjiCoreDB.capScreenshot = false end end)
             end
-        end
 
-        if V then
-            heading("Group invites", "invite")
-            -- rows that stand down while Raid Management's invites are in charge
-            local groupRows = {}
-            local function lockRows()
-                local on = V.UseRaidInvites and V.UseRaidInvites() and true or false
-                for _, r in ipairs(groupRows) do
-                    r:SetAlpha(on and 0.35 or 1)
-                    if not r.block then
-                        r.block = CreateFrame("Button", nil, r)
-                        r.block:SetAllPoints()
-                        r.block:SetFrameLevel(r:GetFrameLevel() + 20)
-                    end
-                    r.block:SetShown(on)
+            if LV.SetXPShow then
+                heading("Group XP", "XP")
+                visibility({ { "level", "While levelling" }, { "never", "Never" } },
+                    function() return LV.XPShow() and "level" or "never" end, function(v) LV.SetXPShow(v == "level") end,
+                    "Show levels and XP for your group and guild.")
+                lGrid:Toggle("XP per hour", LV.XPRateOn, LV.SetXPRate, "Shows your XP per hour and time to the next level.")
+                lGrid:Toggle("Party only", function() return LV.On("levPartyOnly") end, function(v) LV.Set("levPartyOnly", v) end, "Hide guild members and stop sharing XP with your guild.")
+                lGrid:Column()
+                if LV.GuildAround then
+                    lGrid:Choice("Guild list", { { false, "Highest levels" }, { true, "Near my level" } }, LV.GuildAround, LV.SetGuildAround, 176)
+                end
+                if LV.GuildMax then
+                    lGrid:Choice("Guild members", { { 5, "Up to 5" }, { 10, "Up to 10" }, { 20, "Up to 20" }, { 30, "Up to 30" } }, LV.GuildMax, LV.SetGuildMax, 176)
+                end
+                if LV.SortMode then
+                    lGrid:Choice("Sort by", { { "high", "Highest level first" }, { "low", "Lowest level first" }, { "name", "Name" } }, LV.SortMode, LV.SetSortMode, 176)
                 end
             end
-            if Addon.RaidLead and V.SetUseRaidInvites then
-                lGrid:Toggle("Use Raid Management for invites", V.UseRaidInvites, function(on)
-                    V.SetUseRaidInvites(on)
-                    lockRows()
-                end, "Raid Management handles whispers and invite requests.")
-            end
-            groupRows[#groupRows + 1] = lGrid:Toggle("Auto-accept invites from guild members", V.GuildInviteOn, function(on) FojjiCoreDB.guildAccept = on and true or nil end)
-            lGrid:Toggle("Show invite and disband button", V.PartyOn, V.SetParty)
-            lGrid:Input("Invite list", function() return FojjiCoreDB.partyNames end, function(v) V.SetPartyNames(v) end, 220)
-            if V.SetKeyword then
+
+            if LV.SetCampWhen then
+                heading("Campfires", "Camp")
+                visibility({ { "always", "Always" }, { "level", "While levelling" }, { "never", "Never" } },
+                    LV.CampWhen, LV.SetCampWhen, "Track campfire buffs, cooldowns and items for your group.")
                 lGrid:Column()
-                groupRows[#groupRows + 1] = lGrid:Toggle("Invite by whisper", V.KeywordOn, V.SetKeyword)
-                groupRows[#groupRows + 1] = lGrid:Input("Keywords", V.KeywordWords, function(v) V.SetKeywordWords(v) end, 180)
-                groupRows[#groupRows + 1] = lGrid:Toggle("Guild members only", V.KeywordGuildOnly, V.SetKeywordGuildOnly)
+                lGrid:Toggle("Separate panel while levelling", LV.CampOutOn, LV.SetCampOut, "Show campfires beside the tracker window. When off, use the flame button in the title bar.")
             end
-            lRefresh[#lRefresh + 1] = lockRows
-        end
-        lPage:HookScript("OnShow", function() lGrid:Refresh() end)
+
+            local GR = Addon.GoldRate
+            if GR and GR.SetMode and not (Addon.DJ and Addon.DJ.off) then
+                local gold = heading("Gold per hour", "Gph")
+                visibility({ { "always", "Always" }, { "cap", "At max level" }, { "never", "Never" } },
+                    GR.Mode, GR.SetMode, "Show gold earned per hour in the tracker window.")
+                if LV.ToggleGold then eyeOn(gold, LV.GoldShown, LV.ToggleGold, "Show or hide gold per hour") end
+                lGrid:Toggle("Keep totals between logins", function() return Addon.DJ:Option("goldKeep") and true or false end,
+                    function(on) Addon.DJ:SetOption("goldKeep", on and true or false) end)
+                lGrid:Button("Session totals", "Reset", function() GR.Reset() end, 176, nil, "icon-reset")
+                lGrid:Column()
+                lGrid:Toggle("Include vendor value of loot", GR.VendorOn, function(on) GR.SetItems("goldVendor", on) end)
+                if Addon.Auctions then
+                    lGrid:Toggle("Use auction prices for loot", GR.AHOn, function(on) GR.SetItems("goldAH", on) end,
+                        "Uses your last auction scan. Items without a price use vendor value if enabled.")
+                end
+            end
+
+            if V then
+                heading("Group invites", "invite")
+                -- rows that stand down while Raid Management's invites are in charge
+                local groupRows = {}
+                local function lockRows()
+                    local on = V.UseRaidInvites and V.UseRaidInvites() and true or false
+                    for _, r in ipairs(groupRows) do
+                        r:SetAlpha(on and 0.35 or 1)
+                        if not r.block then
+                            r.block = CreateFrame("Button", nil, r)
+                            r.block:SetAllPoints()
+                            r.block:SetFrameLevel(r:GetFrameLevel() + 20)
+                        end
+                        r.block:SetShown(on)
+                    end
+                end
+                if Addon.RaidLead and V.SetUseRaidInvites then
+                    lGrid:Toggle("Use Raid Management for invites", V.UseRaidInvites, function(on)
+                        V.SetUseRaidInvites(on)
+                        lockRows()
+                    end, "Raid Management handles whispers and invite requests.")
+                end
+                groupRows[#groupRows + 1] = lGrid:Toggle("Auto-accept invites from guild members", V.GuildInviteOn, function(on) FojjiCoreDB.guildAccept = on and true or nil end)
+                lGrid:Toggle("Show invite and disband button", V.PartyOn, V.SetParty)
+                lGrid:Input("Invite list", function() return FojjiCoreDB.partyNames end, function(v) V.SetPartyNames(v) end, 220)
+                if V.SetKeyword then
+                    lGrid:Column()
+                    groupRows[#groupRows + 1] = lGrid:Toggle("Invite by whisper", V.KeywordOn, V.SetKeyword)
+                    groupRows[#groupRows + 1] = lGrid:Input("Keywords", V.KeywordWords, function(v) V.SetKeywordWords(v) end, 180)
+                    groupRows[#groupRows + 1] = lGrid:Toggle("Guild members only", V.KeywordGuildOnly, V.SetKeywordGuildOnly)
+                end
+                lRefresh[#lRefresh + 1] = lockRows
+            end
+            lPage:HookScript("OnShow", function() lGrid:Refresh() end)
+        end)
     end
 
     local qolPage = createPage("qol","Tweaks")
@@ -3348,7 +3460,7 @@ local function createOptions()
     end
 
     local ttsPage = createPage("tts","Audio & Voices")
-    do
+    lazy(ttsPage, "Audio & Voices page", function()
         local page = ttsPage
         local stack = K.CardStack(page, -54, cardKit)
         local dialog = FojjiCore.TTSUsesDialog and FojjiCore.TTSUsesDialog()
@@ -3465,7 +3577,7 @@ local function createOptions()
             elseif random and fav == 0 then warning = "Star a voice pack to use Random Favourites."
             elseif missing then warning = "The selected voice pack is unavailable."
             elseif GetCVar("Sound_EnableAllSound") == "0" or tonumber(GetCVar("Sound_MasterVolume")) == 0 then warning = "Game sound is muted."
-            elseif (off and not temporary) or volumeValue() == 0 then warning = (output and getSoundChannelName(output) or "Voice") .. " is muted." end
+            elseif (off and not temporary) or volumeValue() == 0 then warning = Addon.Tr("%s is muted."):format(Addon.Tr(output and getSoundChannelName(output) or "Voice")) end
             enable:SetValue(not DB.disableTTS)
             selectVoice:SetText(random and "Random Favourites" or (pack and DB.ttsVoicePack) or getSystemVoiceName(DB.ttsVoiceID))
             status:SetText((pack and "Voice pack" or "System voice") .. "    •    " .. fav .. (fav == 1 and " favourite" or " favourites"))
@@ -3484,7 +3596,7 @@ local function createOptions()
             controls.testButton:SetAlpha(DB.disableTTS and 0.4 or 1)
             info.t:SetColorName(warning and "warning" or "dim")
             info.t:SetText(warning or (temporary and off and "Dialogue turns on briefly for voice alerts.")
-                or (output and ("Plays through " .. getSoundChannelName(output) .. ".") or "Uses the system voice."))
+                or (output and Addon.Tr("Plays through %s."):format(Addon.Tr(getSoundChannelName(output))) or "Uses the system voice."))
             stack:Layout()
         end
         controls.refreshAudio, controls.channelVolumeSync = refresh, refresh
@@ -3501,10 +3613,10 @@ local function createOptions()
                 C_Timer.After(0, syncSound)
             end
         end)
-    end
+    end)
 
     local fontPage = createPage("font","Aura Fonts")
-    do
+    lazy(fontPage, "Aura Fonts page", function()
         local stack = K.CardStack(fontPage, -54, cardKit)
         local card = stack:Add(K.Card(fontPage, "Font preview"))
         local packs = stack:Add(K.Card(fontPage, "Installed packs"))
@@ -3616,7 +3728,7 @@ local function createOptions()
             r.title:SetText(name)
             r.count:SetText(n and (n .. (n == 1 and " pack" or " packs")) or "")
             r.arrow:SetShown(group ~= nil)
-            if group then r.arrow:SetTexture(K.CONTROLS .. (open and "down.tga" or "right.tga")) end
+            if group then r.arrow:SetTexture(K.TEX .. (open and "icon-chevron-down" or "icon-chevron-right")) end
             paintRow(r)
             r:Show()
             local h = math.max(group and 32 or 26, math.ceil(r.title:GetStringHeight() or 0) + 10)
@@ -3715,483 +3827,413 @@ local function createOptions()
         fontPage:HookScript("OnShow", refresh)
         fontPage:HookScript("OnHide", cancel)
         stack:Layout()
-    end
+    end)
 
     local scalePage
     if FojjiCore.SetGroupScale then
         scalePage = createPage("scale","Aura Scale")
-        local sStack = K.CardStack(scalePage, -54, cardKit)
-        local function num(v)
-            return (string.format("%.2f", tonumber(v) or 1):gsub("0+$", ""):gsub("%.$", ".0"))
-        end
-        local refreshScale
-
-        local quick = sStack:Add(K.Card(scalePage, "Scale for your screen"))
-        quick.col = 1
-        local function screenHeight()
-            if GetPhysicalScreenSize then
-                local _, h = GetPhysicalScreenSize()
-                if tonumber(h) and tonumber(h) > 0 then return tonumber(h) end
+        lazy(scalePage, "Aura Scale page", function()
+            local sStack = K.CardStack(scalePage, -54, cardKit)
+            local function num(v)
+                return (string.format("%.2f", tonumber(v) or 1):gsub("0+$", ""):gsub("%.$", ".0"))
             end
-            local res = GetCVar and (GetCVar("gxFullscreenResolution") or GetCVar("gxWindowedResolution"))
-            local h = res and tonumber(res:match("%d+x(%d+)"))
-            return h or 1080
-        end
-        local quickRow = CreateFrame("Frame")
-        local hiRes = K.Button(quickRow, "1440p / 4K  -  1.2", 170, 28)
-        hiRes:SetPoint("LEFT", 0, 0)
-        local loRes = K.Button(quickRow, "1080p  -  1.0", 150, 28)
-        loRes:SetPoint("LEFT", hiRes, "RIGHT", 8, 0)
-        local suggest = K.T(UIParent, 12, "dim")
-        hiRes:SetScript("OnClick", function() DB.auraScale = 1.2; FojjiCore:SetScaleForAll(1.2); refreshScale() end)
-        loRes:SetScript("OnClick", function() DB.auraScale = 1; FojjiCore:SetScaleForAll(1); refreshScale() end)
-        K.Tip(hiRes, "1440p / 4K", "Sets every installed Fojji ForeverAuras pack to scale 1.2. Class UIs and raid packs follow when \"Match anchor scale\" is on.")
-        K.Tip(loRes, "1080p", "Sets every installed Fojji ForeverAuras pack to scale 1.0. Class UIs and raid packs follow when \"Match anchor scale\" is on.")
-        quickRow.flow = { hiRes, loRes }
-        quick:Add(quickRow, 28, 8)
-        local suggestRow = CreateFrame("Frame")
-        suggest:SetParent(suggestRow); suggest:ClearAllPoints(); suggest:SetPoint("LEFT", 0, 0)
-        quick:Add(suggestRow, 16, 6)
+            local refreshScale
 
-        if FojjiCore.SyncAnchorSizes then
-            local anchorCard = sStack:Add(K.Card(scalePage, "Anchors"))
-            anchorCard.col = 1
-            controls.anchorSizeSync = switch("Match anchor size", function(v)
-                DB.anchorSizeSync = v and true or false
-                DB.anchorAutoFit = v and true or false
-                if v then FojjiCore:SyncAnchorSizes() end
-            end)
-            K.Tip(controls.anchorSizeSync, "Match anchor size", "Icons and bars match the anchor they sit on.")
-            anchorCard:Add(controls.anchorSizeSync, 28, 8)
-            controls.anchorScaleSync = switch("Match anchor scale", function(v)
-                DB.anchorScaleSync = v and true or false
-                if v then FojjiCore:SyncAnchorSizes() end
-            end)
-            K.Tip(controls.anchorScaleSync, "Match anchor scale", "Scaling the anchors pack scales the class UI and raid packs on it too.")
-            anchorCard:Add(controls.anchorScaleSync, 28, 8)
-            local syncRow = CreateFrame("Frame")
-            local syncNow = K.Button(syncRow, "Sync aura sizes", 170, 28)
-            syncNow:SetPoint("LEFT", 0, 0)
-            syncNow:SetScript("OnClick", function()
-                if FojjiCore:SyncAnchorSizes(true, true) == 0 then
-                    Addon.Print("Aura sizes already match your anchors.")
-                else
-                    Addon.Print("Aura sizes matched to your anchors.")
+            local quick = sStack:Add(K.Card(scalePage, "Scale for your screen"))
+            quick.col = 1
+            local function screenHeight()
+                if GetPhysicalScreenSize then
+                    local _, h = GetPhysicalScreenSize()
+                    if tonumber(h) and tonumber(h) > 0 then return tonumber(h) end
                 end
-            end)
-            K.Tip(syncNow, "Sync aura sizes", "Match all auras to their anchors.")
-            anchorCard:Add(syncRow, 28)
-            local layout = FojjiCore.RaidPacks
-            local posRow, classPos, raidPos
-            if layout and layout.EnterLayout and layout.HasAnchors then
-                posRow = CreateFrame("Frame")
-                local caption = CreateFrame("Frame", nil, posRow)
-                caption:SetSize(122, 28)
-                local icon = K.Glyph(caption, "icon-layout", 16, "dim")
-                icon:SetPoint("LEFT")
-                local title = K.T(caption, 12, "text")
-                title:SetPoint("LEFT", icon, "RIGHT", 8, 0)
-                title:SetText("Edit positions")
-                classPos = K.Button(posRow, "Class UI", 104, 28)
-                raidPos = K.Button(posRow, "Raid packs", 104, 28)
-                K.Tip(classPos, "Edit class positions")
-                K.Tip(raidPos, "Edit raid positions")
-                classPos:SetScript("OnClick", function() layout:EnterLayout(nil, "class", "scale") end)
-                raidPos:SetScript("OnClick", function()
-                    local packs = layout:GetPacks()
-                    if packs[1] then layout:EnterLayout(packs[1].key, "raid", "scale") end
+                local res = GetCVar and (GetCVar("gxFullscreenResolution") or GetCVar("gxWindowedResolution"))
+                local h = res and tonumber(res:match("%d+x(%d+)"))
+                return h or 1080
+            end
+            local quickRow = CreateFrame("Frame")
+            local hiRes = K.Button(quickRow, "1440p / 4K  -  1.2", 170, 28)
+            hiRes:SetPoint("LEFT", 0, 0)
+            local loRes = K.Button(quickRow, "1080p  -  1.0", 150, 28)
+            loRes:SetPoint("LEFT", hiRes, "RIGHT", 8, 0)
+            local suggest = K.T(UIParent, 12, "dim")
+            hiRes:SetScript("OnClick", function() DB.auraScale = 1.2; FojjiCore:SetScaleForAll(1.2); refreshScale() end)
+            loRes:SetScript("OnClick", function() DB.auraScale = 1; FojjiCore:SetScaleForAll(1); refreshScale() end)
+            K.Tip(hiRes, "1440p / 4K", "Sets every installed Fojji ForeverAuras pack to scale 1.2. Class UIs and raid packs follow when \"Match anchor scale\" is on.")
+            K.Tip(loRes, "1080p", "Sets every installed Fojji ForeverAuras pack to scale 1.0. Class UIs and raid packs follow when \"Match anchor scale\" is on.")
+            quickRow.flow = { hiRes, loRes }
+            quick:Add(quickRow, 28, 8)
+            local suggestRow = CreateFrame("Frame")
+            suggest:SetParent(suggestRow); suggest:ClearAllPoints(); suggest:SetPoint("LEFT", 0, 0)
+            quick:Add(suggestRow, 16, 6)
+
+            if FojjiCore.SyncAnchorSizes then
+                local anchorCard = sStack:Add(K.Card(scalePage, "Anchors"))
+                anchorCard.col = 1
+                controls.anchorSizeSync = switch("Match anchor size", function(v)
+                    DB.anchorSizeSync = v and true or false
+                    DB.anchorAutoFit = v and true or false
+                    if v then FojjiCore:SyncAnchorSizes() end
                 end)
-                posRow.flow = { caption, classPos, raidPos }
-                anchorCard:Add(posRow, 28)
-            end
-            scalePage:HookScript("OnShow", function()
-                controls.anchorSizeSync:SetChecked(DB.anchorSizeSync ~= false)
-                controls.anchorScaleSync:SetChecked(DB.anchorScaleSync == true)
-                if posRow then
-                    local class = layout:HasAnchors("class")
-                    local raid = layout:HasAnchors("raid") and #layout:GetPacks() > 0
-                    classPos:SetShown(class)
-                    raidPos:SetShown(raid)
-                    posRow:SetShown(class or raid)
-                    anchorCard:Restack()
-                    sStack:Layout()
+                K.Tip(controls.anchorSizeSync, "Match anchor size", "Icons and bars match the anchor they sit on.")
+                anchorCard:Add(controls.anchorSizeSync, 28, 8)
+                controls.anchorScaleSync = switch("Match anchor scale", function(v)
+                    DB.anchorScaleSync = v and true or false
+                    if v then FojjiCore:SyncAnchorSizes() end
+                end)
+                K.Tip(controls.anchorScaleSync, "Match anchor scale", "Scaling the anchors pack scales the class UI and raid packs on it too.")
+                anchorCard:Add(controls.anchorScaleSync, 28, 8)
+                local syncRow = CreateFrame("Frame")
+                local syncNow = K.Button(syncRow, "Sync aura sizes", 170, 28)
+                syncNow:SetPoint("LEFT", 0, 0)
+                syncNow:SetScript("OnClick", function()
+                    if FojjiCore:SyncAnchorSizes(true, true) == 0 then
+                        Addon.Print("Aura sizes already match your anchors.")
+                    else
+                        Addon.Print("Aura sizes matched to your anchors.")
+                    end
+                end)
+                K.Tip(syncNow, "Sync aura sizes", "Match all auras to their anchors.")
+                anchorCard:Add(syncRow, 28)
+                local layout = FojjiCore.RaidPacks
+                local posRow, classPos, raidPos
+                if layout and layout.EnterLayout and layout.HasAnchors then
+                    posRow = CreateFrame("Frame")
+                    local caption = CreateFrame("Frame", nil, posRow)
+                    caption:SetSize(122, 28)
+                    local icon = K.Glyph(caption, "icon-layout", 16, "dim")
+                    icon:SetPoint("LEFT")
+                    local title = K.T(caption, 12, "text")
+                    title:SetPoint("LEFT", icon, "RIGHT", 8, 0)
+                    title:SetText("Edit positions")
+                    classPos = K.Button(posRow, "Class UI", 104, 28)
+                    raidPos = K.Button(posRow, "Raid packs", 104, 28)
+                    K.Tip(classPos, "Edit class positions")
+                    K.Tip(raidPos, "Edit raid positions")
+                    classPos:SetScript("OnClick", function() layout:EnterLayout(nil, "class", "scale") end)
+                    raidPos:SetScript("OnClick", function()
+                        local packs = layout:GetPacks()
+                        if packs[1] then layout:EnterLayout(packs[1].key, "raid", "scale") end
+                    end)
+                    posRow.flow = { caption, classPos, raidPos }
+                    anchorCard:Add(posRow, 28)
                 end
+                scalePage:HookScript("OnShow", function()
+                    controls.anchorSizeSync:SetChecked(DB.anchorSizeSync ~= false)
+                    controls.anchorScaleSync:SetChecked(DB.anchorScaleSync == true)
+                    if posRow then
+                        local class = layout:HasAnchors("class")
+                        local raid = layout:HasAnchors("raid") and #layout:GetPacks() > 0
+                        classPos:SetShown(class)
+                        raidPos:SetShown(raid)
+                        posRow:SetShown(class or raid)
+                        anchorCard:Restack()
+                        sStack:Layout()
+                    end
+                end)
+            end
+
+            local scaleCard = sStack:Add(K.Card(scalePage, "Pack scale"))
+            scaleCard.col = 1
+            controls.auraScale = K.Slider(UIParent, "Scale", FojjiCore.SCALE_MIN, FojjiCore.SCALE_MAX, 0.01, function(value)
+                DB.auraScale = math.floor(value*100+0.5)/100
+            end, num)
+            scaleCard:Add(controls.auraScale, 46, 12)
+            local function targetText()
+                return DB.scaleTarget == "ALL" and "All installed packs" or DB.scaleTarget
+            end
+            controls.scaleTarget = dropdown(function(self)
+                if Addon.OptionsMenu.IsOpen(self) then hideDropdown() return end
+                local entries = {
+                    { text = "All installed packs", selected = DB.scaleTarget == "ALL", onClick = function()
+                        DB.scaleTarget = "ALL"
+                        controls.scaleTarget.text:SetText(targetText())
+                        sStack:Layout()
+                    end },
+                }
+                for _,groupName in ipairs(FojjiCore:GetInstalledPackGroups()) do
+                    entries[#entries+1] = { text = groupName.."  |cff8a8f98"..num(FojjiCore:GetGroupScale(groupName)).."|r", selected = DB.scaleTarget == groupName, onClick = function()
+                        DB.scaleTarget = groupName
+                        controls.scaleTarget.text:SetText(targetText())
+                        DB.auraScale = FojjiCore:GetGroupScale(groupName) or 1
+                        controls.auraScale:SetValue(DB.auraScale)
+                        sStack:Layout()
+                    end }
+                end
+                createDropdownMenu(self,entries)
             end)
-        end
+            scaleCard:Add(field("Apply to", controls.scaleTarget), 45, 14)
+            fitSelectors(scaleCard)
+            local scaleRow = CreateFrame("Frame")
+            local applyScale = K.Button(scaleRow, "Apply scale", 130, 28, "primary")
+            applyScale:SetPoint("LEFT", 0, 0)
+            scaleCard:Add(scaleRow, 28, 10)
+            local listCard = sStack:Add(K.Card(scalePage, "Installed packs"))
+            listCard.col = 2
+            local listHolder = CreateFrame("Frame")
+            listHolder.rows = {}
+            listCard:Add(listHolder, 20, 4)
 
-        local scaleCard = sStack:Add(K.Card(scalePage, "Pack scale"))
-        scaleCard.col = 1
-        controls.auraScale = K.Slider(UIParent, "Scale", FojjiCore.SCALE_MIN, FojjiCore.SCALE_MAX, 0.01, function(value)
-            DB.auraScale = math.floor(value*100+0.5)/100
-        end, num)
-        scaleCard:Add(controls.auraScale, 46, 12)
-        local function targetText()
-            return DB.scaleTarget == "ALL" and "All installed packs" or DB.scaleTarget
-        end
-        controls.scaleTarget = dropdown(function(self)
-            if Addon.OptionsMenu.IsOpen(self) then hideDropdown() return end
-            local entries = {
-                { text = "All installed packs", selected = DB.scaleTarget == "ALL", onClick = function()
-                    DB.scaleTarget = "ALL"
-                    controls.scaleTarget.text:SetText(targetText())
-                    sStack:Layout()
-                end },
-            }
-            for _,groupName in ipairs(FojjiCore:GetInstalledPackGroups()) do
-                entries[#entries+1] = { text = groupName.."  |cff8a8f98"..num(FojjiCore:GetGroupScale(groupName)).."|r", selected = DB.scaleTarget == groupName, onClick = function()
-                    DB.scaleTarget = groupName
-                    controls.scaleTarget.text:SetText(targetText())
-                    DB.auraScale = FojjiCore:GetGroupScale(groupName) or 1
-                    controls.auraScale:SetValue(DB.auraScale)
-                    sStack:Layout()
-                end }
-            end
-            createDropdownMenu(self,entries)
-        end)
-        scaleCard:Add(field("Apply to", controls.scaleTarget), 45, 14)
-        fitSelectors(scaleCard)
-        local scaleRow = CreateFrame("Frame")
-        local applyScale = K.Button(scaleRow, "Apply scale", 130, 28, "primary")
-        applyScale:SetPoint("LEFT", 0, 0)
-        scaleCard:Add(scaleRow, 28, 10)
-        local listCard = sStack:Add(K.Card(scalePage, "Installed packs"))
-        listCard.col = 2
-        local listHolder = CreateFrame("Frame")
-        listHolder.rows = {}
-        listCard:Add(listHolder, 20, 4)
-
-        refreshScale = function()
-            if DB.scaleTarget ~= "ALL" then
-                local ok = false
-                for _, g in ipairs(FojjiCore:GetInstalledPackGroups()) do if g == DB.scaleTarget then ok = true end end
-                if not ok then DB.scaleTarget = "ALL" end
-            end
-            controls.scaleTarget.text:SetText(targetText())
-            controls.auraScale:SetValue(DB.auraScale or 1)
-            local h = screenHeight()
-            suggest:SetText("Your screen: "..h.."p  -  suggested "..(h >= 1440 and "1.2" or "1.0"))
-            local list = FojjiCore:GetInstalledPackGroups()
-            for i, groupName in ipairs(list) do
-                local row = listHolder.rows[i]
-                if not row then
-                    row = CreateFrame("Frame", nil, listHolder)
-                    row:SetHeight(20)
-                    row.name = K.T(row, 12, "text")
-                    row.name:SetPoint("LEFT", 0, 0)
-                    row.name:SetPoint("RIGHT", -60, 0)
-                    row.name:SetJustifyH("LEFT")
-                    row.value = K.T(row, 12, "white", "RIGHT")
-                    row.value:SetPoint("RIGHT", 0, 0)
-                    row.value:SetWidth(56)
-                    listHolder.rows[i] = row
+            refreshScale = function()
+                if DB.scaleTarget ~= "ALL" then
+                    local ok = false
+                    for _, g in ipairs(FojjiCore:GetInstalledPackGroups()) do if g == DB.scaleTarget then ok = true end end
+                    if not ok then DB.scaleTarget = "ALL" end
                 end
-                row:ClearAllPoints()
-                row:SetPoint("TOPLEFT", 0, -(i - 1) * 20)
-                row:SetPoint("RIGHT", 0, 0)
-                row.name:SetText(groupName)
-                row.value:SetText(num(FojjiCore:GetGroupScale(groupName)))
-                row:Show()
+                controls.scaleTarget.text:SetText(targetText())
+                controls.auraScale:SetValue(DB.auraScale or 1)
+                local h = screenHeight()
+                suggest:SetText("Your screen: "..h.."p  -  suggested "..(h >= 1440 and "1.2" or "1.0"))
+                local list = FojjiCore:GetInstalledPackGroups()
+                for i, groupName in ipairs(list) do
+                    local row = listHolder.rows[i]
+                    if not row then
+                        row = CreateFrame("Frame", nil, listHolder)
+                        row:SetHeight(20)
+                        row.name = K.T(row, 12, "text")
+                        row.name:SetPoint("LEFT", 0, 0)
+                        row.name:SetPoint("RIGHT", -60, 0)
+                        row.name:SetJustifyH("LEFT")
+                        row.value = K.T(row, 12, "white", "RIGHT")
+                        row.value:SetPoint("RIGHT", 0, 0)
+                        row.value:SetWidth(56)
+                        listHolder.rows[i] = row
+                    end
+                    row:ClearAllPoints()
+                    row:SetPoint("TOPLEFT", 0, -(i - 1) * 20)
+                    row:SetPoint("RIGHT", 0, 0)
+                    row.name:SetText(groupName)
+                    row.value:SetText(num(FojjiCore:GetGroupScale(groupName)))
+                    row:Show()
+                end
+                for i = #list + 1, #listHolder.rows do listHolder.rows[i]:Hide() end
+                if not listHolder.empty then
+                    listHolder.empty = K.T(listHolder, 12, "dim")
+                    listHolder.empty:SetPoint("TOPLEFT", 0, 0)
+                    listHolder.empty:SetText("No Fojji ForeverAuras packs installed.")
+                end
+                listHolder.empty:SetShown(#list == 0)
+                local height = math.max(20, #list * 20)
+                listHolder:SetHeight(height)
+                for _, it in ipairs(listCard.items) do if it.w == listHolder then it.h = height end end
+                sStack:Layout()
             end
-            for i = #list + 1, #listHolder.rows do listHolder.rows[i]:Hide() end
-            if not listHolder.empty then
-                listHolder.empty = K.T(listHolder, 12, "dim")
-                listHolder.empty:SetPoint("TOPLEFT", 0, 0)
-                listHolder.empty:SetText("No Fojji ForeverAuras packs installed.")
-            end
-            listHolder.empty:SetShown(#list == 0)
-            local height = math.max(20, #list * 20)
-            listHolder:SetHeight(height)
-            for _, it in ipairs(listCard.items) do if it.w == listHolder then it.h = height end end
-            sStack:Layout()
-        end
-        applyScale:SetScript("OnClick", function()
-            if DB.scaleTarget == "ALL" then
-                FojjiCore:SetScaleForAll(DB.auraScale or 1)
-            else
-                FojjiCore:SetGroupScale(DB.scaleTarget, DB.auraScale or 1)
-            end
-            refreshScale()
+            applyScale:SetScript("OnClick", function()
+                if DB.scaleTarget == "ALL" then
+                    FojjiCore:SetScaleForAll(DB.auraScale or 1)
+                else
+                    FojjiCore:SetGroupScale(DB.scaleTarget, DB.auraScale or 1)
+                end
+                refreshScale()
+            end)
+            scalePage:HookScript("OnShow", refreshScale)
         end)
-        scalePage:HookScript("OnShow", refreshScale)
     end
 
     local aboutPage = createPage("about","About")
-    local aStack = K.CardStack(aboutPage, -54, cardKit)
-    local idCard = aStack:Add(K.Card(aboutPage, "FojjiCore"))
-    local idRow = CreateFrame("Frame")
-    local aboutLogo = idRow:CreateTexture(nil,"ARTWORK")
-    aboutLogo:SetSize(64,64)
-    aboutLogo:SetPoint("LEFT",0,0)
-    aboutLogo:SetTexture(ICON)
-    local interfaceVersion = select(4,GetBuildInfo())
-    local aboutTitle = K.T(idRow, 18, "white")
-    aboutTitle:SetPoint("TOPLEFT", aboutLogo, "TOPRIGHT", 16, -6)
-    aboutTitle:SetText(Addon.BrandName())
-    idRow:SetScript("OnShow", function() aboutTitle:SetText(Addon.BrandName()) end)
-    local info = K.T(idRow, 12, "dim")
-    info:SetPoint("TOPLEFT", aboutTitle, "BOTTOMLEFT", 0, -8)
-    info:SetText("Version  |cffffffff"..(FojjiCore_Version or "Unknown").."|r      Interface  |cffffffff"..tostring(interfaceVersion or "Unknown").."|r")
-    idCard:Add(idRow, 64, 6)
 
-    do
-        local profilesPage = createPage("profiles","Profiles")
-        local pStack = K.CardStack(profilesPage, -54, cardKit)
-        local profCard = pStack:Add(K.Card(profilesPage, "Profile"))
-        profCard.wide = true
-        local P = Addon.Profile
-        local pickRow, shareRow = CreateFrame("Frame"), CreateFrame("Frame")
-        local refresh
+    lazy(aboutPage, "About page", function()
+        local aStack = K.CardStack(aboutPage, -54, cardKit)
+        local idCard = aStack:Add(K.Card(aboutPage, "FojjiCore"))
+        local idRow = CreateFrame("Frame")
+        local aboutLogo = idRow:CreateTexture(nil,"ARTWORK")
+        aboutLogo:SetSize(64,64)
+        aboutLogo:SetPoint("LEFT",0,0)
+        aboutLogo:SetTexture(ICON)
+        local interfaceVersion = select(4,GetBuildInfo())
+        local aboutTitle = K.T(idRow, 18, "white")
+        aboutTitle:SetPoint("TOPLEFT", aboutLogo, "TOPRIGHT", 16, -6)
+        aboutTitle:SetText(Addon.BrandName())
+        idRow:SetScript("OnShow", function() aboutTitle:SetText(Addon.BrandName()) end)
+        local info = K.T(idRow, 12, "dim")
+        info:SetPoint("TOPLEFT", aboutTitle, "BOTTOMLEFT", 0, -8)
+        info:SetText("Version  |cffffffff"..(FojjiCore_Version or "Unknown").."|r      Interface  |cffffffff"..tostring(interfaceVersion or "Unknown").."|r")
+        idCard:Add(idRow, 64, 6)
 
-        -- a menu of every profile but the one in use
-        local function others(owner, onPick)
-            local entries, active = {}, P.Active()
-            for _, name in ipairs(P.List()) do
-                local n = name
-                if n ~= active then entries[#entries + 1] = { text = n, onClick = function() onPick(n) end } end
-            end
-            if #entries > 0 then createDropdownMenu(owner, entries) end
+        local thanksCard = aStack:Add(K.Card(aboutPage, "Thanks"))
+        thanksCard.wide = true
+        local THANKS = {
+            { "Design inspiration", "|cffffffffEllesmereUI|r, for showing how good an addon can look." },
+            { "Dungeon maps", "|cffffffffSantiago Reyes|r (@SR433_20 on X), who drew the original dungeon maps." },
+            { "Minimap herbs & ore", "|cffffffffKrelock|r, whose NodeSight first found that the minimap's tracking dots can be read." },
+            { "Boat and zeppelin times", "|cffffffffNauticusClassic|r (MIT licence), whose timings of each ship's round trip the boat and zeppelin times are worked out from." },
+            { "Quest & loot data", "|cffffffffThe Questie team|r, whose QuestieDB gives the quest starters, drop sources, quest XP and boss loot." },
+            { "Chess pieces", "|cffffffffColin M.L. Burnett|r, whose \"cburnett\" piece set (BSD licence) the chess board uses." },
+            { "Daily Word list", "|cffffffffKevin Atkinson|r's SCOWL / Hunspell en_US dictionary, where Daily Word's guessable words come from." },
+            { "Chess engine", "|cffffffffChess Craft|r and its contributors, whose engine (MIT licence) the chess bosses think with." },
+            { "Skyborne leylines", "|cfffffffftr0tsky|r, whose Skyborne Leyline & Convergence Marker (MIT licence) gives the leyline and convergence spots." },
+            { "The team", "|cff8788eeJazminite|r, |cffffffffEnoriya|r, |cffc41e3aLedski|r, |cff0070ddMyri|r and |cffc69b6dSnickels|r" },
+        }
+        for i, t in ipairs(THANKS) do
+            local row = CreateFrame("Frame")
+            local head = K.T(row, 13, "text")
+            head:SetPoint("TOPLEFT", 0, 0)
+            head:SetText(t[1])
+            local body = K.T(row, 12, "dim")
+            body:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -4)
+            body:SetPoint("RIGHT", row, "RIGHT", 0, 0)
+            body:SetJustifyH("LEFT")
+            body:SetWordWrap(true)
+            body:SetText(t[2])
+            thanksCard:Add(row, 36, i < #THANKS and 12 or 6)
         end
 
-        local pickDD = K.Dropdown(pickRow, 200, function(self)
-            local entries, active = {}, P.Active()
-            for _, name in ipairs(P.List()) do
-                local n = name
-                entries[#entries + 1] = { text = n, selected = n == active, onClick = function()
-                    if n ~= P.Active() and P.Switch(n) then self:SetText(n) end
-                end }
-            end
-            createDropdownMenu(self, entries)
-        end)
-        pickDD:SetPoint("LEFT", 0, 0)
-        local newBtn = K.Button(pickRow, "New", 64, 28)
-        newBtn:SetPoint("LEFT", pickDD, "RIGHT", 8, 0)
-        newBtn:SetScript("OnClick", function()
-            K.NameBox("New profile", P.FreeName("New profile"), "Create", function(name) return P.New(name) end)
-        end)
-        local copyBtn = K.Button(pickRow, "Copy", 64, 28)
-        copyBtn:SetPoint("LEFT", newBtn, "RIGHT", 8, 0)
-        copyBtn:SetScript("OnClick", function(self)
-            others(self, function(name)
-                K.AskBox("Copy profile", ("Copy the settings of %s over %s?"):format(name, P.Active()), "Copy", function() P.CopyFrom(name) end)
-            end)
-        end)
-        local renameBtn = K.Button(pickRow, "Rename", 76, 28)
-        renameBtn:SetPoint("LEFT", copyBtn, "RIGHT", 8, 0)
-        renameBtn:SetScript("OnClick", function()
-            local was = P.Active()
-            K.NameBox("Rename profile", was, "Rename", function(name) return P.Rename(was, name) end)
-        end)
-        local deleteBtn = K.Button(pickRow, "Delete", 68, 28)
-        deleteBtn:SetPoint("LEFT", renameBtn, "RIGHT", 8, 0)
-        deleteBtn:SetScript("OnClick", function(self)
-            others(self, function(name)
-                K.AskBox("Delete profile", ("Delete the profile %s?"):format(name), "Delete", function() P.Delete(name) end)
-            end)
-        end)
-
-        local exportBtn = K.Button(shareRow, "Export", 110, 28, "primary")
-        exportBtn:SetPoint("LEFT", 0, 0)
-        exportBtn:SetScript("OnClick", function() P.ShowExport() end)
-        local importBtn = K.Button(shareRow, "Import", 110, 28)
-        importBtn:SetPoint("LEFT", exportBtn, "RIGHT", 8, 0)
-        importBtn:SetScript("OnClick", function() P.ShowImport() end)
-
-        -- copying and deleting need a second profile to work on
-        function refresh()
-            pickDD:SetText(P.Active())
-            local more = #P.List() > 1
-            for _, b in ipairs({ copyBtn, deleteBtn }) do
-                b:SetEnabled(more)
-                b:SetAlpha(more and 1 or 0.4)
-            end
+        local cmdCard = aStack:Add(K.Card(aboutPage, "Commands", "Type these in chat."))
+        cmdCard.wide = true
+        local CMDS = {}
+        local function group(title) CMDS[#CMDS+1] = { header = title } end
+        local function cmd(c, d) CMDS[#CMDS+1] = { c, d } end
+        local DJ = Addon.CreateDungeonJournalPage
+        local G = Addon.Games
+        group("Windows")
+        cmd("/fc", "Open this window")
+        if G and G.Slash then cmd("/fc games", "Games") end
+        if pages.exploration then cmd("/fc explore", "Exploration") end
+        if pages.guides then cmd("/fc guides", "Guides") end
+        if DJ then cmd("/fc dj", "Dungeon Journal") end
+        if DJ then cmd("/fc gold", "Gold per hour") end
+        if Addon.Codex then cmd("/fc codex", "Codex") end
+        if Addon.DJ and Addon.DJ.SpellRanks and Addon.DJ.SpellRanks.Talents and Addon.DJ.SpellRanks.Talents.Panel then cmd("/fc talents", "Talent templates") end
+        if Addon.CreateGearPage then cmd("/fc bis", "BiS Manager") end
+        if pages.professions then cmd("/fc prof", "Professions") end
+        if SUBPAGE.alts then cmd("/fc alts", "Characters and rested XP") end
+        if Addon.Linked and SUBPAGE.alts then cmd("/fc link", "Characters and cooldowns of your other WoW account") end
+        if Addon.OpenGuild then cmd("/fc guild", "Guild professions") end
+        if Addon.CreateSpeedrunPage then cmd("/fc speedrun", "Speedrun timer (start, stop, reset, lock, unlock)") end
+        if Addon.CreateBattlegroundsPage then cmd("/fc bg", "Battlegrounds (history, preview, move)") end
+        local MAIN = CMDS
+        CMDS = {}
+        if DJ then
+            group("Dungeon Journal")
+            cmd("/fc dj map", "Open the map at the dungeon for your level")
+            cmd("/fc dj quests", "Quests for your level or current dungeon")
+            cmd("/fc dj xp", "Group XP window")
+            cmd("/fc dj camp", "Campfires window")
+            cmd("/fc dj bar", "Show or hide the popout bar")
+            cmd("/fc dj sharepin", "Post your map pin to your group")
+            cmd("/fc dj sync", "Ask your group for their routes")
+            cmd("/fc dj reset", "Clear boss kills for this run")
+            cmd("/fc dj import", "Import a route")
+            cmd("/fc dj backup", "Export your routes and notes")
+            cmd("/fc dj restore", "Import a backup")
+            cmd("/fc dj settings", "Journal settings")
+            if Addon.DJ and Addon.DJ.SpellRanks then cmd("/fc dj spells", "Turn spell rank tracking on or off") end
+            cmd("/way [zone] x y [name]", "Put a waypoint on the map (/way clear removes it)")
+            cmd("/waypaste", "Paste a list of /way lines")
         end
-        P.Changed = refresh
-        profCard:Add(pickRow, 28, 6)
-        profCard:Add(shareRow, 28, 10)
-        pStack:Layout()
-        profilesPage:HookScript("OnShow", function() refresh() pStack:Layout() end)
-        refresh()
-    end
-
-    local thanksCard = aStack:Add(K.Card(aboutPage, "Thanks"))
-    thanksCard.wide = true
-    local THANKS = {
-        { "Design inspiration", "|cffffffffEllesmereUI|r, for showing how good an addon can look." },
-        { "Dungeon maps", "|cffffffffSantiago Reyes|r (@SR433_20 on X), who drew the original dungeon maps." },
-        { "Minimap herbs & ore", "|cffffffffKrelock|r, whose NodeSight first found that the minimap's tracking dots can be read." },
-        { "Boat and zeppelin times", "|cffffffffNauticusClassic|r (MIT licence), whose timings of each ship's round trip the boat and zeppelin times are worked out from." },
-        { "Quest & loot data", "|cffffffffThe Questie team|r, whose QuestieDB gives the quest starters, drop sources, quest XP and boss loot." },
-        { "Chess pieces", "|cffffffffColin M.L. Burnett|r, whose \"cburnett\" piece set (BSD licence) the chess board uses." },
-        { "Daily Word list", "|cffffffffKevin Atkinson|r's SCOWL / Hunspell en_US dictionary, where Daily Word's guessable words come from." },
-        { "Chess engine", "|cffffffffChess Craft|r and its contributors, whose engine (MIT licence) the chess bosses think with." },
-        { "Skyborne leylines", "|cfffffffftr0tsky|r, whose Skyborne Leyline & Convergence Marker (MIT licence) gives the leyline and convergence spots." },
-        { "The team", "|cff8788eeJazminite|r, |cffffffffEnoriya|r, |cffc41e3aLedski|r, |cff0070ddMyri|r and |cffc69b6dSnickels|r" },
-    }
-    for i, t in ipairs(THANKS) do
-        local row = CreateFrame("Frame")
-        local head = K.T(row, 13, "text")
-        head:SetPoint("TOPLEFT", 0, 0)
-        head:SetText(t[1])
-        local body = K.T(row, 12, "dim")
-        body:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -4)
-        body:SetPoint("RIGHT", row, "RIGHT", 0, 0)
-        body:SetJustifyH("LEFT")
-        body:SetWordWrap(true)
-        body:SetText(t[2])
-        thanksCard:Add(row, 36, i < #THANKS and 12 or 6)
-    end
-
-    local cmdCard = aStack:Add(K.Card(aboutPage, "Commands", "Type these in chat."))
-    cmdCard.wide = true
-    local CMDS = {}
-    local function group(title) CMDS[#CMDS+1] = { header = title } end
-    local function cmd(c, d) CMDS[#CMDS+1] = { c, d } end
-    local DJ = Addon.CreateDungeonJournalPage
-    local G = Addon.Games
-    group("Windows")
-    cmd("/fc", "Open this window")
-    if G and G.Slash then cmd("/fc games", "Games") end
-    if pages.exploration then cmd("/fc explore", "Exploration") end
-    if pages.guides then cmd("/fc guides", "Guides") end
-    if DJ then cmd("/fc dj", "Dungeon Journal") end
-    if DJ then cmd("/fc gold", "Gold per hour") end
-    if Addon.Codex then cmd("/fc codex", "Codex") end
-    if Addon.DJ and Addon.DJ.SpellRanks and Addon.DJ.SpellRanks.Talents and Addon.DJ.SpellRanks.Talents.Panel then cmd("/fc talents", "Talent templates") end
-    if Addon.CreateGearPage then cmd("/fc bis", "BiS Manager") end
-    if pages.professions then cmd("/fc prof", "Professions") end
-    if SUBPAGE.alts then cmd("/fc alts", "Characters and rested XP") end
-    if Addon.OpenGuild then cmd("/fc guild", "Guild professions") end
-    if Addon.CreateSpeedrunPage then cmd("/fc speedrun", "Speedrun timer (start, stop, reset, lock, unlock)") end
-    if Addon.CreateBattlegroundsPage then cmd("/fc bg", "Battlegrounds (history, preview, move)") end
-    local MAIN = CMDS
-    CMDS = {}
-    if DJ then
-        group("Dungeon Journal")
-        cmd("/fc dj map", "Open the map at the dungeon for your level")
-        cmd("/fc dj quests", "Quests for your level or current dungeon")
-        cmd("/fc dj xp", "Group XP window")
-        cmd("/fc dj camp", "Campfires window")
-        cmd("/fc dj bar", "Show or hide the popout bar")
-        cmd("/fc dj sharepin", "Post your map pin to your group")
-        cmd("/fc dj sync", "Ask your group for their routes")
-        cmd("/fc dj reset", "Clear boss kills for this run")
-        cmd("/fc dj import", "Import a route")
-        cmd("/fc dj backup", "Export your routes and notes")
-        cmd("/fc dj restore", "Import a backup")
-        cmd("/fc dj settings", "Journal settings")
-        if Addon.DJ and Addon.DJ.SpellRanks then cmd("/fc dj spells", "Turn spell rank tracking on or off") end
-        cmd("/way [zone] x y [name]", "Put a waypoint on the map (/way clear removes it)")
-        cmd("/waypaste", "Paste a list of /way lines")
-    end
-    if G and G.Slash then
-        group("Games")
-        cmd("/fc games", "The games bar")
-        cmd("/fc games all", "All games")
-        cmd("/fc resume", "Back to a game that closed")
-        if G.Each then
-            for _, e in ipairs(G.Each()) do
-                local word = e.slash and e.slash[1]
-                if word then
-                    cmd("/fc " .. word, e.key == "chess" and "Chess (/fc chess bot to play the computer)" or e.name)
+        if G and G.Slash then
+            group("Games")
+            cmd("/fc games", "The games bar")
+            cmd("/fc games all", "All games")
+            cmd("/fc resume", "Back to a game that closed")
+            if G.Each then
+                for _, e in ipairs(G.Each()) do
+                    local word = e.slash and e.slash[1]
+                    if word then
+                        cmd("/fc " .. word, e.key == "chess" and "Chess (/fc chess bot to play the computer)" or e.name)
+                    end
                 end
             end
         end
-    end
-    if Addon.GroupSetups or Addon.RaidLead then
-        group("Raid")
-        if Addon.GroupSetups then
-            cmd("/fc groups", "Group setups")
-            cmd("/fc groups edit", "Group setup builder")
-            cmd("/fc groups import", "Paste in a group setup")
-            cmd("/fc groups button", "Show or hide the raid button")
+        if Addon.GroupSetups or Addon.RaidLead then
+            group("Raid")
+            if Addon.GroupSetups then
+                cmd("/fc groups", "Group setups")
+                cmd("/fc groups edit", "Group setup builder")
+                cmd("/fc groups import", "Paste in a group setup")
+                cmd("/fc groups button", "Show or hide the raid button")
+            end
+            if Addon.RaidLead then
+                cmd("/fc raidversions", "Check who has FojjiCore and which version")
+                if Addon.RaidLead.CheckOnyxia then cmd("/fc onyxia", "Check the raid for Drakefire Amulets") end
+                cmd("/fc roles", "Give out your saved raid roles")
+                cmd("/fc invite", "Invite your imported roster (/fc invite guild for the guild)")
+            end
+            if Addon.RaidNote then cmd("/fc note", "Raid note") end
+            if Addon.ReadyCheck then cmd("/fc ready", "Who has food, flask and buffs") end
+            if Addon.RaidLoot then cmd("/fc loot", "Post the open loot in raid chat") end
         end
-        if Addon.RaidLead then
-            cmd("/fc raidversions", "Check who has FojjiCore and which version")
-            if Addon.RaidLead.CheckOnyxia then cmd("/fc onyxia", "Check the raid for Drakefire Amulets") end
-            cmd("/fc roles", "Give out your saved raid roles")
-            cmd("/fc invite", "Invite your imported roster (/fc invite guild for the guild)")
+        group("Handy")
+        if Addon.DJ and Addon.DJ.QuestItems then cmd("/fc questitems", "Show quest items you hid again") end
+        cmd("/fc profile [name]", "List your profiles, or switch to one")
+        cmd("/fc versions", "Guild version check")
+        cmd("/fc news", "What's new in this version")
+        cmd("/fc export", "Copy your profile to share it")
+        cmd("/fc import", "Add someone's settings as a new profile")
+        cmd("/fc position reset", "Move every FojjiCore window back to the middle of the screen")
+        cmd("/fc look", "Choose between the Classic and Modern look, and pick a colour")
+        if Addon.CheckWorldBuffs then cmd("/fc worldbuffs", "Preview world buff timers and check recent yells") end
+        cmd("/fc ids", "Check why a spell or aura ID isn't showing")
+        cmd("/fc gamepad [on|off|auto]", "Gamepad safe mode, if windows act up with a controller")
+        group("Timers *")
+        cmd("/pull [seconds]", "Pull timer (/pull cancel stops it)")
+        cmd("/break [minutes]", "Break timer")
+        CMDS[#CMDS+1] = { note = "* Needs the Fojji - Pull & Break Timers WeakAura." }
+        local function cmdBlock(entries)
+        local cmdList = CreateFrame("Frame")
+        local y = 0
+        for i, c in ipairs(entries) do
+            if c.note then
+                local n = K.T(cmdList, 11, "dim")
+                n:SetPoint("TOPLEFT", 0, -(y + 4))
+                n:SetText(c.note)
+                y = y + 22
+            elseif c.header then
+                if i > 1 then y = y + 10 end
+                local label = K.T(cmdList, 12, "accent")
+                label:SetPoint("TOPLEFT", 0, -y)
+                label:SetText(c.header)
+                local line = cmdList:CreateTexture(nil, "ARTWORK")
+                K.solid(line, "borderDim", 1)
+                Addon.UIKit.PixelLine(line)
+                line:SetPoint("LEFT", label, "RIGHT", 10, 0)
+                line:SetPoint("RIGHT", cmdList, "RIGHT", 0, 0)
+                if Addon.Native and Addon.Skin then Addon.Skin.Rule(line, 0.6) end
+                y = y + 22
+            else
+                local row = CreateFrame("Frame", nil, cmdList)
+                row:SetHeight(26)
+                row:SetPoint("TOPLEFT", 0, -y)
+                row:SetPoint("RIGHT", 0, 0)
+                local chip = CreateFrame("Frame", nil, row)
+                chip:SetSize(250, 24)
+                chip:SetPoint("LEFT", 0, 0)
+                K.Surface(chip, "field", 1, "borderDim")
+                local bar = chip:CreateTexture(nil, "ARTWORK")
+                K.solid(bar, "accent", 0.9)
+                bar:SetPoint("TOPLEFT"); bar:SetPoint("BOTTOMLEFT"); bar:SetWidth(2)
+                local ct = K.T(chip, 12, "white")
+                ct:SetPoint("LEFT", 12, 0)
+                ct:SetText(c[1])
+                local dt = K.T(row, 12, "text")
+                dt:SetPoint("LEFT", chip, "RIGHT", 14, 0)
+                dt:SetPoint("RIGHT", 0, 0)
+                dt:SetText(c[2])
+                y = y + 29
+            end
         end
-    end
-    group("Handy")
-    if Addon.DJ and Addon.DJ.QuestItems then cmd("/fc questitems", "Show quest items you hid again") end
-    cmd("/fc profile [name]", "List your profiles, or switch to one")
-    cmd("/fc versions", "Guild version check")
-    cmd("/fc news", "What's new in this version")
-    cmd("/fc export", "Copy your profile to share it")
-    cmd("/fc import", "Add someone's settings as a new profile")
-    cmd("/fc position reset", "Move every FojjiCore window back to the middle of the screen")
-    cmd("/fc look", "Choose between the Classic and Modern look, and pick a colour")
-    cmd("/fc ids", "Check why a spell or aura ID isn't showing")
-    cmd("/fc gamepad [on|off|auto]", "Gamepad safe mode, if windows act up with a controller")
-    group("Timers *")
-    cmd("/pull [seconds]", "Pull timer (/pull cancel stops it)")
-    cmd("/break [minutes]", "Break timer")
-    CMDS[#CMDS+1] = { note = "* Needs the Fojji - Pull & Break Timers WeakAura." }
-    local function cmdBlock(entries)
-    local cmdList = CreateFrame("Frame")
-    local y = 0
-    for i, c in ipairs(entries) do
-        if c.note then
-            local n = K.T(cmdList, 11, "dim")
-            n:SetPoint("TOPLEFT", 0, -(y + 4))
-            n:SetText(c.note)
-            y = y + 22
-        elseif c.header then
-            if i > 1 then y = y + 10 end
-            local label = K.T(cmdList, 12, "accent")
-            label:SetPoint("TOPLEFT", 0, -y)
-            label:SetText(c.header)
-            local line = cmdList:CreateTexture(nil, "ARTWORK")
-            K.solid(line, "borderDim", 1)
-            Addon.UIKit.PixelLine(line)
-            line:SetPoint("LEFT", label, "RIGHT", 10, 0)
-            line:SetPoint("RIGHT", cmdList, "RIGHT", 0, 0)
-            if Addon.Native and Addon.Skin then Addon.Skin.Rule(line, 0.6) end
-            y = y + 22
-        else
-            local row = CreateFrame("Frame", nil, cmdList)
-            row:SetHeight(26)
-            row:SetPoint("TOPLEFT", 0, -y)
-            row:SetPoint("RIGHT", 0, 0)
-            local chip = CreateFrame("Frame", nil, row)
-            chip:SetSize(250, 24)
-            chip:SetPoint("LEFT", 0, 0)
-            K.Surface(chip, "field", 1, "borderDim")
-            local bar = chip:CreateTexture(nil, "ARTWORK")
-            K.solid(bar, "accent", 0.9)
-            bar:SetPoint("TOPLEFT"); bar:SetPoint("BOTTOMLEFT"); bar:SetWidth(2)
-            local ct = K.T(chip, 12, "white")
-            ct:SetPoint("LEFT", 12, 0)
-            ct:SetText(c[1])
-            local dt = K.T(row, 12, "text")
-            dt:SetPoint("LEFT", chip, "RIGHT", 14, 0)
-            dt:SetPoint("RIGHT", 0, 0)
-            dt:SetText(c[2])
-            y = y + 29
+        return cmdList, y
         end
-    end
-    return cmdList, y
-    end
-    local MORE = CMDS
-    local mainList, mainH = cmdBlock(MAIN)
-    cmdCard:Add(mainList, mainH, 6)
-    local moreList, moreH = cmdBlock(MORE)
-    local moreRow = CreateFrame("Frame")
-    local moreBtn = K.Button(moreRow, "More commands", 160, 26, nil, "icon-chevron-down")
-    moreBtn:SetPoint("LEFT", 0, 0)
-    cmdCard:Add(moreRow, 28, 10)
-    cmdCard:Add(moreList, moreH, 8)
-    moreList:Hide()
-    moreBtn:SetScript("OnClick", function()
-        local open = not moreList:IsShown()
-        moreList:SetShown(open)
-        moreBtn.label:SetText(open and "Fewer commands" or "More commands")
-        if moreBtn.icon then moreBtn.icon:SetTexture(K.TEX .. (open and "icon-chevron-up" or "icon-chevron-down")) end
+        local MORE = CMDS
+        local mainList, mainH = cmdBlock(MAIN)
+        cmdCard:Add(mainList, mainH, 6)
+        local moreList, moreH = cmdBlock(MORE)
+        local moreRow = CreateFrame("Frame")
+        local moreBtn = K.Button(moreRow, "More commands", 160, 26, nil, "icon-chevron-down")
+        moreBtn:SetPoint("LEFT", 0, 0)
+        cmdCard:Add(moreRow, 28, 10)
+        cmdCard:Add(moreList, moreH, 8)
+        moreList:Hide()
+        moreBtn:SetScript("OnClick", function()
+            local open = not moreList:IsShown()
+            moreList:SetShown(open)
+            moreBtn.label:SetText(open and "Fewer commands" or "More commands")
+            if moreBtn.icon then moreBtn.icon:SetTexture(K.TEX .. (open and "icon-chevron-up" or "icon-chevron-down")) end
+            cmdCard:Restack()
+            aStack:Layout()
+        end)
         cmdCard:Restack()
         aStack:Layout()
     end)
-    cmdCard:Restack()
-    aStack:Layout()
 
     if Addon.IsForever then
         local MODULES = {
@@ -4205,42 +4247,43 @@ local function createOptions()
             { "FojjiCore_RaidTools", "Raid Tools", nil },
         }
         local modulesPage = createPage("modules","Modules")
-        local mGrid = K.Grid(modulesPage, -54, cardKit)
-        local picked = {}
-        local function enabled(name)
-            if picked[name] ~= nil then return picked[name] end
-            if C_AddOns and C_AddOns.IsAddOnLoaded then return C_AddOns.IsAddOnLoaded(name) and true or false end
-            return IsAddOnLoaded and IsAddOnLoaded(name) and true or false
-        end
-        local function exists(name)
-            if C_AddOns and C_AddOns.DoesAddOnExist then return C_AddOns.DoesAddOnExist(name) end
-            return GetAddOnInfo and GetAddOnInfo(name) ~= nil
-        end
-        local reloadRow
-        mGrid:Section("Modules")
-        for _, m in ipairs(MODULES) do
-            if exists(m[1]) and (Addon.ForeverClient or Addon.ForeverOnRetail or not m.forever) then
-                mGrid:Toggle(m[2], function() return enabled(m[1]) end, function(on)
-                    local fn = on and ((C_AddOns and C_AddOns.EnableAddOn) or EnableAddOn) or ((C_AddOns and C_AddOns.DisableAddOn) or DisableAddOn)
-                    if not fn then return end
-                    pcall(fn, m[1])
-                    if C_AddOns and C_AddOns.SaveAddOns then C_AddOns.SaveAddOns() elseif SaveAddOns then SaveAddOns() end
-                    picked[m[1]] = on and true or false
-                    if reloadRow then reloadRow:Show() mGrid:Layout() end
-                end, m[3])
+        lazy(modulesPage, "Modules page", function()
+            local mGrid = K.Grid(modulesPage, -54, cardKit)
+            local picked = {}
+            local function enabled(name)
+                if picked[name] ~= nil then return picked[name] end
+                if C_AddOns and C_AddOns.IsAddOnLoaded then return C_AddOns.IsAddOnLoaded(name) and true or false end
+                return IsAddOnLoaded and IsAddOnLoaded(name) and true or false
             end
-        end
-        reloadRow = mGrid:Button("Changes take effect after a reload", "Reload UI", function()
-            if C_UI and C_UI.Reload then C_UI.Reload() else ReloadUI() end
-        end, 140)
-        modulesPage:HookScript("OnShow", function() mGrid:Refresh() K.repaint() end)
+            local function exists(name)
+                if C_AddOns and C_AddOns.DoesAddOnExist then return C_AddOns.DoesAddOnExist(name) end
+                return GetAddOnInfo and GetAddOnInfo(name) ~= nil
+            end
+            local reloadRow
+            mGrid:Section("Modules")
+            for _, m in ipairs(MODULES) do
+                if exists(m[1]) and (Addon.ForeverClient or Addon.ForeverOnRetail or not m.forever) then
+                    mGrid:Toggle(m[2], function() return enabled(m[1]) end, function(on)
+                        local fn = on and ((C_AddOns and C_AddOns.EnableAddOn) or EnableAddOn) or ((C_AddOns and C_AddOns.DisableAddOn) or DisableAddOn)
+                        if not fn then return end
+                        pcall(fn, m[1])
+                        if C_AddOns and C_AddOns.SaveAddOns then C_AddOns.SaveAddOns() elseif SaveAddOns then SaveAddOns() end
+                        picked[m[1]] = on and true or false
+                        if reloadRow then reloadRow:Show() mGrid:Layout() end
+                    end, m[3])
+                end
+            end
+            reloadRow = mGrid:Button("Changes take effect after a reload", "Reload UI", function()
+                if C_UI and C_UI.Reload then C_UI.Reload() else ReloadUI() end
+            end, 140)
+            modulesPage:HookScript("OnShow", function() mGrid:Refresh() K.repaint() end)
+        end)
     end
 
     for _, pg in ipairs({ generalPage, ttsPage, fontPage, aboutPage, scalePage }) do
         pg:HookScript("OnShow", function() K.repaint() end)
     end
 
-    selectTab((DB.lastTab and pages[DB.lastTab]) and DB.lastTab or defaultTab())
     Addon.UIKit.RefreshScale()
 end
 
@@ -4256,12 +4299,17 @@ local function validateFontTarget()
     end
 end
 
+local function ensureOptions()
+    if not frame and DB and loggedIn then createOptions() end
+    return frame ~= nil
+end
+
 function Addon.OptionsShown()
     return frame ~= nil and frame:IsShown() and not (frame.mini and frame.mini:IsShown())
 end
 
 function FojjiCore:ToggleOptions(tab)
-    if not frame then
+    if not ensureOptions() then
         return
     end
 
@@ -4286,10 +4334,6 @@ function FojjiCore:ToggleOptions(tab)
     applyTTSSettings()
 
     applyOptionsScale()
-    controls.minimap:SetChecked(not DB.minimap.hide)
-    controls.font.text:SetText(DB.fontName)
-    controls.fontTarget.text:SetText(DB.fontTarget == "ALL" and "All packs" or DB.fontTarget)
-
     updateMinimapVisibility()
 
     hideDropdown()
@@ -4314,7 +4358,7 @@ if Addon.Keybinds then
     KB.Register({ id = "window", label = "FojjiCore window", group = "Windows", groupOrder = 1, order = 1,
         run = function() FojjiCore:ToggleOptions() end })
     KB.Register({ id = "professions", label = "Professions", group = "Windows", groupOrder = 1, order = 50,
-        hidden = function() return not (Addon.CreateProfessionsPage or Addon.CreateAuctionPage or Addon.CreateRecipesPage) end,
+        hidden = function() return not pages.professions end,
         run = function()
             -- the key opens the Professions popout window; the page in the main window is the fallback
             if Addon.ToggleProfessionsWindow then Addon.ToggleProfessionsWindow() else FojjiCore:TogglePage("professions") end
@@ -4339,7 +4383,7 @@ SLASH_FOJJICORE2 = "/fc"
 SlashCmdList["FOJJICORE"] = function(msg)
     local cmd, rest = (msg or ""):match("^%s*(%S*)%s*(.-)%s*$")
     local lc = cmd and cmd:lower()
-    if lc == "alts" and SUBPAGE.alts then
+    if lc == "alts" and ensureOptions() and SUBPAGE.alts then
         FojjiCore:ToggleOptions("alts")
         return
     end
@@ -4356,12 +4400,21 @@ SlashCmdList["FOJJICORE"] = function(msg)
         return
     end
     -- these open their own (popout) windows; the page in the FojjiCore window is the fallback
-    if (lc == "prof" or lc == "professions") and pages.professions then
+    if (lc == "prof" or lc == "professions") and ensureOptions() and pages.professions then
         if Addon.ToggleProfessionsWindow then Addon.ToggleProfessionsWindow() else FojjiCore:ToggleOptions("professions") end
         return
     end
     if (lc == "cd" or lc == "cooldowns") and Addon.ProfCooldowns and Addon.ProfCooldowns.Slash then
         Addon.ProfCooldowns.Slash(rest)
+        return
+    end
+    if lc == "link" and Addon.Linked then
+        if type(rest) == "string" and rest:find("%S") then
+            local ok, why = Addon.Linked.Ask(rest)
+            Addon.Print(ok and Addon.Tr("Asking %s."):format(rest) or why)
+        elseif Addon.Characters then
+            Addon.Characters.Link()
+        end
         return
     end
     if (lc == "profile" or lc == "export" or lc == "import") and Addon.Profile and Addon.Profile.Slash(lc, rest) then
@@ -4392,14 +4445,15 @@ SlashCmdList["FOJJICORE"] = function(msg)
         return
     end
     if lc == "guild" and Addon.OpenGuild then
+        if not Addon.ToggleProfessionsWindow then ensureOptions() end
         Addon.OpenGuild(rest ~= "" and rest or nil)
         return
     end
-    if (lc == "explore" or lc == "exploration") and pages.exploration then
+    if (lc == "explore" or lc == "exploration") and ensureOptions() and pages.exploration then
         if Addon.TogglePagePopout then Addon.TogglePagePopout("exploration", "Exploration") else FojjiCore:ToggleOptions("exploration") end
         return
     end
-    if (lc == "guides" or lc == "guide") and pages.guides then
+    if (lc == "guides" or lc == "guide") and ensureOptions() and pages.guides then
         if Addon.TogglePagePopout then Addon.TogglePagePopout("guides", "Guides") else FojjiCore:ToggleOptions("guides") end
         return
     end
@@ -4437,6 +4491,10 @@ SlashCmdList["FOJJICORE"] = function(msg)
         end
         return
     end
+    if lc == "worldbuffs" then
+        if Addon.CheckWorldBuffs then Addon.CheckWorldBuffs() else Addon.Print("World buff timers are not loaded.") end
+        return
+    end
     if lc == "ids" and Addon.Tooltips then
         local T = Addon.Tooltips
         T.debug = not T.debug
@@ -4456,7 +4514,7 @@ SlashCmdList["FOJJICORE"] = function(msg)
         local want = (rest or ""):lower()
         if want == "on" or want == "off" or want == "auto" then
             DB.gamepadUI = want ~= "auto" and want or nil
-            Addon.Print("Gamepad UI safe mode: |cffffd100"..want.."|r. Type /reload to apply.")
+            Addon.Print(Addon.Tr("Gamepad UI safe mode: %s. Type /reload to apply."):format("|cffffd100"..want.."|r"))
             return
         end
         Addon.Print(("Gamepad UI safe mode: %s (setting: %s, game: gamepad UI %s)."):format(
@@ -4478,6 +4536,10 @@ SlashCmdList["FOJJICORE"] = function(msg)
     end
     if cmd and (cmd:lower() == "assign" or cmd:lower() == "assignments" or cmd:lower() == "plan") and Addon.Assignments then
         Addon.Assignments:Toggle()
+        return
+    end
+    if cmd and cmd:lower() == "note" and Addon.RaidNote then
+        Addon.RaidNote.Slash(rest or "")
         return
     end
     if cmd and Addon.RaidLead and Addon.RaidLead.Slash(cmd:lower(), (rest or ""):lower()) then
@@ -4532,13 +4594,8 @@ local function showLookPicker()
     end)
     Addon.EscapeCloses("FojjiCoreLookPicker")
 
-    local x = CreateFrame("Button", nil, f)
-    x:SetSize(22, 22)
-    x:SetPoint("TOPRIGHT", -10, -10)
-    local xg = K.Glyph(x, "close-cross", 18, "dim")
-    xg:SetPoint("CENTER")
-    x:SetScript("OnEnter", function() xg:SetColorName("white") end)
-    x:SetScript("OnLeave", function() xg:SetColorName("dim") end)
+    local x = K.WindowControl(f, "close-cross")
+    x:SetPoint("TOPRIGHT", -8, -8)
     x:SetScript("OnClick", function() f:Hide() end)
 
     local head = T(f, 20, "white", nil, true)
@@ -4589,7 +4646,7 @@ local function showLookPicker()
         return c
     end
     local classic = lookCard(steps[1], 0, "Classic", "The game's own frames, buttons and fonts, like the default UI. Needs a quick reload.")
-    local modern = lookCard(steps[1], 320, "Modern", "FojjiCore's own clean style, with " .. (#THEME_ORDER - 1) .. " colour themes to pick from.")
+    local modern = lookCard(steps[1], 320, "Modern", Addon.Tr("FojjiCore's own clean style, with %d colour themes to pick from."):format(#THEME_ORDER - 1))
 
     do -- a real game window, shrunk down
         local ok, w = pcall(CreateFrame, "Frame", nil, classic.view, "PortraitFrameTemplate")
@@ -4606,10 +4663,10 @@ local function showLookPicker()
             if w.SetTitle then pcall(w.SetTitle, w, "FojjiCore") end
             if type(w.CloseButton) == "table" then w.CloseButton:EnableMouse(false) end
             -- beside the portrait, below the title bar
-            local h = inner:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+            local h = Addon.Localize(inner:CreateFontString(nil, "OVERLAY", "GameFontNormal"))
             h:SetPoint("TOPLEFT", 64, -34)
             h:SetText("Dungeon Journal")
-            local t = inner:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            local t = Addon.Localize(inner:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"))
             t:SetPoint("TOPLEFT", h, "BOTTOMLEFT", 0, -6)
             t:SetText("Bosses, loot and quests")
             local okB, b = pcall(CreateFrame, "Button", nil, w, "SharedButtonTemplate")
@@ -4617,7 +4674,7 @@ local function showLookPicker()
             if okB and b then
                 b:SetSize(120, 26)
                 b:SetPoint("BOTTOMLEFT", 12, 12)
-                b:SetText("Open")
+                b:SetText(Addon.Tr("Open"))
                 b:EnableMouse(false)
             end
             local okC, cb = pcall(CreateFrame, "CheckButton", nil, w, "UICheckButtonTemplate")
@@ -4626,7 +4683,7 @@ local function showLookPicker()
                 cb:SetPoint("TOPLEFT", w, "TOPLEFT", 12, -72)
                 cb:SetChecked(true)
                 cb:EnableMouse(false)
-                local l = inner:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+                local l = Addon.Localize(inner:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"))
                 l:SetPoint("LEFT", cb, "RIGHT", 2, 1)
                 l:SetText("Show quest givers")
             end
@@ -4664,8 +4721,8 @@ local function showLookPicker()
             return list
         end
         local function text(owner, size, key, str)
-            local fs = owner:CreateFontString(nil, "OVERLAY")
-            if not fs:SetFont(MODERN_FONT, size, "") then fs:SetFont(STANDARD_TEXT_FONT, size, "") end
+            local fs = Addon.Localize(owner:CreateFontString(nil, "OVERLAY"))
+            Addon.UIKit.Type(fs, size, nil, MODERN_FONT)
             fs:SetText(str or "")
             texts[#texts + 1] = { fs, key }
             return fs
@@ -4736,9 +4793,10 @@ local function showLookPicker()
             local b = CreateFrame("Frame", nil, body)
             b:SetSize(74, 24)
             b:SetPoint("BOTTOMLEFT", x, 0)
-            rect(b, "BACKGROUND", 0, primary and "accent" or "button", 1):SetAllPoints()
-            edge(b, primary and "accent" or "border", 1)
-            local t = text(b, 11, primary and "frame" or "text", label)
+            rect(b, "BACKGROUND", 0, "button", 1):SetAllPoints()
+            if primary then rect(b, "BACKGROUND", 1, "accent", 0.13):SetAllPoints() end
+            edge(b, primary and "accent" or "border", primary and 0.62 or 1)
+            local t = text(b, 11, primary and "white" or "text", label)
             t:SetPoint("CENTER")
         end
         button("Save", true, 0)
@@ -4791,7 +4849,7 @@ local function showLookPicker()
     local function paintTiles()
         for _, t in ipairs(tiles) do
             local on = DB.theme == t.key
-            t.bd:Set(on and "white" or (t.hot and "accent" or "borderDim"), on and 1 or 0.9)
+            t.bd:Set(on and "white" or (t.hot and "dim" or "borderDim"), on and 1 or t.hot and 0.6 or 0.9)
             t.label:SetTextColor(on and 1 or 0.86, on and 1 or 0.87, on and 1 or 0.9)
         end
     end
@@ -4834,8 +4892,8 @@ local function showLookPicker()
             self.hot = true
             paintTiles()
             GameTooltip:SetOwner(self, "ANCHOR_TOP")
-            GameTooltip:SetText(th.name)
-            if th.tag then GameTooltip:AddLine(th.tag, 0.8, 0.8, 0.8) end
+            GameTooltip:SetText(Addon.TrText(th.name))
+            if th.tag then GameTooltip:AddLine(Addon.TrText(th.tag), 0.8, 0.8, 0.8) end
             GameTooltip:Show()
         end)
         t:SetScript("OnLeave", function(self) self.hot = nil paintTiles() GameTooltip:Hide() end)
@@ -4921,10 +4979,14 @@ loader:RegisterEvent("PLAYER_LOGIN")
 loader:SetScript("OnEvent",function(self,event,addonName)
     if event == "PLAYER_LOGIN" then
         if not DB then return end
-        if not frame then
-            createOptions()
-            createMinimapButton()
+        loggedIn = true
+        prepareFont()
+        createMinimapButton()
+        syncJournal()
+        local function popout(name, title)
+            if ensureOptions() and Addon.TogglePagePopout ~= popout then Addon.TogglePagePopout(name, title) end
         end
+        Addon.TogglePagePopout = popout
         if DB.lookAsk then C_Timer.After(4, function() if DB.lookAsk then showLookPicker() end end) end
         local packs = FojjiCore.voicePacks or {}
         if not next(packs) then
@@ -5000,16 +5062,12 @@ loader:SetScript("OnEvent",function(self,event,addonName)
     end
     applyTTSSettings()
     DB.windowScale = nil
-    -- 4.0.73: windows are pixel-perfect for everyone, a size up from the screen's pixel size
     if not DB.pixelScaleSet then
         DB.pixelPerfect = true
         DB.pixelScaleSet = true
-    elseif not DB.pixelScaleTenth and DB.optionsScale then
-        -- 110% became the new 100%: a size picked before keeps how it looks
-        DB.optionsScale = math.max(0.7, math.floor(DB.optionsScale / 1.1 * 20 + 0.5) / 20)
     end
-    DB.pixelScaleTenth = true
     Addon.Native = DB.theme == "wow"
+    Addon.UIKit.Style.shadow = Addon.Native and 0.55 or 0
     if DB.combatFontPath then DAMAGE_TEXT_FONT = DB.combatFontPath end
     applyTheme(DB.theme)
 end)

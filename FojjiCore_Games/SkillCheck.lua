@@ -41,7 +41,7 @@ Games.Themes.skill = Games.Themes.skill or { accent = ACCENT, head = { 0.04, 0.0
 
 local board = Games.Scores.Make("SK", "skillcheck", {
     max = 1750,
-    format = function(v) return ("%.1f a round"):format(v / 10) end,
+    format = function(v) return Addon.Tr("%.1f a round"):format(v / 10) end,
     title = "YOUR BEST",
     note = "Average points a round.",
 })
@@ -735,7 +735,8 @@ local function paintIntro()
     if r.def.intro then r.def.intro(intro, 0) end
     FX.PopIn(intro.name, 0.05, 1.15)
     FX.PopIn(intro.say, 0.25, 1.08)
-    setHead(r.def.name, g.practice and "Practice" or ("Round " .. g.i .. " of " .. g.rounds))
+    local title = g.replayRound and Addon.Tr("Replay round %d"):format(g.replayRound) or g.practice and "Practice"
+    setHead(r.def.name, title or ("Round " .. g.i .. " of " .. g.rounds))
     setChip("")
     strip("")
     paintHud()
@@ -751,7 +752,9 @@ function beginRound(i)
     local old = g.r
     if old and not old.done then old.done = true end
     g.i = i
-    g.r = SK.NewRound(g.list[i], roundSeed(g, i), g.practiceLevel or SK.Level(g.list, i), g.ver == 3)
+    local seed = g.replaySeed or roundSeed(g, i)
+    g.r = SK.NewRound(g.list[i], seed, g.practiceLevel or SK.Level(g.list, i), g.ver == 3)
+    g.r.seed = seed
     g.phase, g.t, g.since, g.quiet = "intro", 0, 0, 0
     g.deadline = INTRO + g.r.limit + GRACE
     g.rev = nil
@@ -763,10 +766,14 @@ function beginRound(i)
     end
 end
 
-local function practice(key, result, level)
+local function practice(key, result, level, replay)
     if not key or plobby:Active() then return end
     local g = newGame("solo")
     g.practice, g.returnTo, g.practiceLevel = true, result, level
+    if replay then
+        local prior = result.ans[replay][result.me]
+        g.replaySeed, g.replayRound, g.before = prior.seed, replay, prior.acc
+    end
     configure(g, math.random(1, 999999999), 1, { key })
     beginRound(1)
 end
@@ -788,7 +795,7 @@ function paintResult(animate)
         -- the line across the top says what was asked for; each card says what its player did
         local target = r.target or ""
         local tr, tg, tb = SK.Unhex(target)
-        setChip("|cff" .. hexOf(ACCENT) .. r.def.name .. "|r" .. (tr and "   Target" or target ~= "" and ("   Target " .. target) or ""), tr, tg, tb)
+        setChip("|cff" .. hexOf(ACCENT) .. Addon.Tr(r.def.name) .. "|r" .. (tr and "   " .. Addon.Tr("Target") or target ~= "" and ("   " .. Addon.Tr("Target") .. " " .. Addon.TrText(target)) or ""), tr, tg, tb)
     end
     if g.phase == "wait" then
         hideCards()
@@ -800,10 +807,11 @@ function paintResult(animate)
                 if g.ans[g.i] and g.ans[g.i][k] then got = got + 1 end
             end
         end
-        strip(g.ver == SK.V and not g.host and "Waiting for results" or ("Answers  %d / %d"):format(got, all))
+        strip(g.ver == SK.V and not g.host and "Waiting for results" or Addon.Tr("Answers  %d / %d"):format(got, all))
     elseif g.phase == "result" then
         if g.mode == "solo" then
-            strip(nil, g.practice and "Try again" or g.i >= g.rounds and "See results" or "Next", nextSolo, g.practice or g.i < g.rounds)
+            local comparison = g.before and Addon.Tr("Before %d%%  ·  Now %d%%"):format(g.before, r.acc)
+            strip(comparison, g.replayRound and "New round" or g.practice and "Try again" or g.i >= g.rounds and "See results" or "Next", nextSolo, g.practice or g.i < g.rounds)
         elseif g.host then
             -- the host can move things on; otherwise the next round comes by itself
             strip(nil, g.i >= g.rounds and "Final scores" or "Next", hostNext)
@@ -835,7 +843,7 @@ local function drills(g)
     end)
     local box = ui.drills
     if not box then
-        box = CreateFrame("Frame", nil, ui.stage)
+        box = CreateFrame("Frame", nil, ui.res)
         ui.drills, box.rows = box, {}
         box:SetPoint("BOTTOMLEFT", 278, CARD_BASE)
         box:SetSize(395, CARD_MAX)
@@ -845,7 +853,7 @@ local function drills(g)
         box.note = Kit.Text(box, 12, SOFT, "LEFT")
         box.note:SetPoint("TOPLEFT", 0, -30)
     end
-    box.note:SetText(#rows > 5 and "Your five lowest averages. Pick one to try again." or "Pick a skill for an unranked round.")
+    box.note:SetText("Replay your lowest round. Practice is unranked.")
     for i = 1, 5 do
         local entry, b = rows[i], box.rows[i]
         if entry and not b then
@@ -880,14 +888,14 @@ local function drills(g)
                     GameTooltip:Hide()
                     SK.Play("sk-join")
                     -- Rehearse at the difficulty of the weakest attempt in this run.
-                    local low, level
+                    local low, replay
                     for i, key in ipairs(game.list) do
                         local answer = key == self.def.key and game.ans[i] and game.ans[i][game.me]
                         if answer and (not low or answer.acc < low) then
-                            low, level = answer.acc, SK.Level(game.list, i)
+                            low, replay = answer.acc, i
                         end
                     end
-                    practice(self.def.key, game, level)
+                    if replay then practice(self.def.key, game, SK.Level(game.list, replay), replay) end
                 end
             end)
         end
@@ -937,7 +945,7 @@ function paintFinal(best, revisiting)
     layCards(list, not revisiting, 0.2)
     paintPips()
     local name, acc = bestOf(g)
-    local bestAt = name and ("Best at " .. name .. ", " .. acc .. "%") or ""
+    local bestAt = name and Addon.Tr("Best at %s, %d%%"):format(Addon.Tr(name), acc) or ""
     setHead("Final scores", "")
     if solo then
         setChip("Final score  |cff" .. hexOf(Games.Gold) .. Games.Commas(g.total) .. "|r")
@@ -945,8 +953,8 @@ function paintFinal(best, revisiting)
     else
         local first = order[1]
         local tied = order[2] and order[2].rank == 1
-        setChip(g.why and "Game over" or tied and "Tied for first" or first and first.total > 0 and (nameOf(first.name) .. " wins!") or "Final scores")
-        strip(g.why or (name and ("You were best at " .. name .. ", " .. acc .. "%") or ""), "Menu", function() toSetup() end)
+        setChip(g.why and "Game over" or tied and "Tied for first" or first and first.total > 0 and Addon.Tr("%s wins!"):format(nameOf(first.name)) or "Final scores")
+        strip(g.why or (name and Addon.Tr("You were best at %s, %d%%"):format(Addon.Tr(name), acc) or ""), "Menu", function() toSetup() end)
     end
     -- the result as one line for guild chat
     if not g.why and IsInGuild and IsInGuild() then
@@ -1141,7 +1149,7 @@ SK.onDone = function(r)
     end
     s.sum, s.n = s.sum + r.acc, s.n + 1
     g.ans[g.i] = g.ans[g.i] or {}
-    g.ans[g.i][g.me] = { acc = r.acc, pts = pts, mine = r.mine, extra = r.extra }
+    g.ans[g.i][g.me] = { acc = r.acc, pts = pts, mine = r.mine, extra = r.extra, seed = r.seed }
     r.pts = pts
     SK.Play(r.acc == 100 and "sk-perfect" or r.acc >= 80 and "good" or r.acc >= 40 and "ok" or "miss")
     if ui then
@@ -1159,7 +1167,16 @@ SK.onDone = function(r)
     end
     local short = r.mine:gsub("[~|;%c]", ""):sub(1, 20)
     if g.ver == SK.V then
-        if not g.host and g.revealed ~= g.i then plobby:Whisper(plobby.host, "A", g.i, r.acc, pts, short, r.extra or "") end
+        if not g.host and g.revealed ~= g.i then
+            local round = g.i
+            local function submit()
+                plobby:Whisper(plobby.host, "A", round, r.acc, pts, short, r.extra or "")
+            end
+            submit()
+            C_Timer.After(1.6, function()
+                if game == g and not g.over and g.i == round and g.phase == "wait" and g.revealed ~= round then submit() end
+            end)
+        end
     else
         plobby:Send("A", g.i, r.acc, pts, short, r.extra or "")
     end
@@ -1478,13 +1495,13 @@ function paintSetup(fresh)
         s.pick:SetText("Skill mix   |cffb2baca" .. #keys .. " / " .. (ver == 3 and 17 or #SK.List) .. "|r")
         s.all:SetEnabled(#keys < (ver == 3 and 17 or #SK.List))
         local best = board:Best()
-        s.best:SetText(ver == 3 and "Classic mix  ·  Someone has an older version" or best and ("Best   %.1f pts per round"):format(best / 10) or "")
+        s.best:SetText(ver == 3 and "Classic mix  ·  Someone has an older version" or best and Addon.Tr("Best   %.1f pts per round"):format(best / 10) or "")
         s.rounds:SetText(tostring(roundsSet()))
         s.less:SetEnabled(roundsSet() > MIN_ROUNDS)
         s.more:SetEnabled(roundsSet() < MAX_ROUNDS)
         if fresh and Games.Motion() then FX.Fade(s.grid, .15) end
     else
-        s.wait:SetText("Waiting for " .. nameOf(L.host) .. " to start")
+        s.wait:SetText(Addon.Tr("Waiting for %s to start"):format(nameOf(L.host)))
     end
     s.hostBtn:SetLabel(FDJ.GroupChannel() == "RAID" and "Invite raid" or FDJ.GroupChannel() and "Invite group" or "Play together")
     s.start:SetShown(not lobby)
@@ -1498,7 +1515,7 @@ function paintSetup(fresh)
     s.leave:ClearAllPoints()
     s.leave:SetPoint("TOPLEFT", s, "TOPLEFT", guest and 606 or 408, -453)
     s.lobbyTitle:SetShown(host and true or false)
-    s.lobbyTitle:SetText(("Lobby   |cffb2baca%d / %d|r"):format(count, MAX_PLAYERS))
+    s.lobbyTitle:SetText(Addon.Tr("Lobby   |cffb2baca%d / %d|r"):format(count, MAX_PLAYERS))
     s.practice:SetShown(not lobby)
     local nextSeen = {}
     for i = 1, MAX_PLAYERS do
@@ -1933,11 +1950,13 @@ local function build()
         Games.Pop(s.rounds, 1.14, .14)
     end
     s.roundsLabel = label(grid, 15, SOFT, 22, 456, "Rounds")
-    s.less = control(grid, 92, 447, 36, 36, "-", function() bump(-1) end)
+    s.less = Kit.IconButton(grid, "fc:icon-minus", 36, nil, function() bump(-1) end, "ghost")
+    s.less:SetPoint("TOPLEFT", 92, -447)
     s.rounds = Kit.Text(grid, 21, C.white, "CENTER")
     s.rounds:SetPoint("LEFT", s.less, "RIGHT", 0, 0)
     s.rounds:SetWidth(52)
-    s.more = control(grid, 180, 447, 36, 36, "+", function() bump(1) end)
+    s.more = Kit.IconButton(grid, "fc:icon-plus", 36, nil, function() bump(1) end, "ghost")
+    s.more:SetPoint("TOPLEFT", 180, -447)
     s.start = control(grid, 566, 445, 172, 40, "Play solo", function() startSolo() end, "primary")
     s.hostBtn = control(grid, 392, 445, 164, 40, "Play together", function()
         if game and not game.over then return end
@@ -1952,8 +1971,6 @@ local function build()
 
     for _, b in ipairs({ s.start, s.hostBtn, s.go, s.leave }) do if b.label then Kit.SetFont(b.label, 15) end end
     if try.label then Kit.SetFont(try.label, 13) end
-    if s.less.label then Kit.SetFont(s.less.label, 18) end
-    if s.more.label then Kit.SetFont(s.more.label, 18) end
     loop = Games.Loop(f, tick)
     -- The host has a real deadline. Let a 15 fps client advance by the full frame.
     loop.maxStep = .1
@@ -2007,16 +2024,18 @@ local function build()
                 if g.mode == "party" then return leaveParty() end
                 local r = g.r
                 if r and not r.done then r.done = true end
-                game = nil
+                game = g.returnTo
                 if f.paused then f:Resume(true) end
-                toSetup()
+                if game then paintFinal(game.personalBest, true) else toSetup() end
                 Games.Notify("skill")
             end,
             ask = function()
                 if game.mode == "party" then return game.host and "End this game for everyone?" or "Leave this game?" end
+                if game.practice then return "End practice?" end
                 return "End this run? It won't be scored."
             end,
             tip = function()
+                if game and game.returnTo then return "Results" end
                 return game and game.mode == "party" and "Leave this game." or "Stop this run and go back to the menu. It won't be scored."
             end,
         },

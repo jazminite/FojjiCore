@@ -275,7 +275,13 @@ do
     function Fighter:Act(kind, secs)
         local e = EMOTES[kind]
         if not e or not root:IsVisible() then return end
-        if not Games.Motion() and kind ~= "die" then return end
+        if not Games.Motion() then
+            if kind == "die" then
+                self:Stand()
+                if self.live then pcall(self.live.SetAnimation, self.live, e[3]) else self.hood:SetAlpha(.25) end
+            end
+            return
+        end
         self.token = self.token + 1
         local token, m = self.token, self.live
         if not m then
@@ -472,6 +478,9 @@ do
             parts[#parts + 1] = p
         end
         p.on, p.x, p.y, p.vx, p.vy, p.age, p.life, p.rise = true, x, y, vx, vy, 0, life, rise
+        p.t:ClearAllPoints()
+        p.t:SetPoint("CENTER", root, "TOPLEFT", x, -y)
+        p.t:SetAlpha(1)
         p.t:SetSize(size, size)
         p.t:SetVertexColor(r, g, b, 1)
         p.t:Show()
@@ -773,7 +782,12 @@ do
             end
             if not idle then chat() end
         end)
-        root:SetScript("OnHide", clearMotion)
+        root:SetScript("OnHide", function()
+            clearMotion()
+            Stage.Danger(0)
+            front.fade:Stop()
+            if root.win and root.win.shake then root.win.shake:Stop() end
+        end)
     end
 
     local LAYERS = { back = 1, body = 2, table = 8, top = 10, hit = 12, front = 14 }
@@ -1016,6 +1030,58 @@ do
         fit(self.number, text, size or 84, 330)
         self:Tone(tone or INK)
     end
+    function Hud:Odds(n)
+        local strip = self.odds
+        if not n or n < 2 or n > 10 then
+            if strip then strip:Hide() strip.at = nil strip.mark:Hide() end
+            return
+        end
+        if not strip then
+            strip = CreateFrame("Frame", nil, self.frame)
+            self.odds = strip
+            strip:SetPoint("CENTER", self.frame, "TOPLEFT", 449, -274)
+            strip.cells = {}
+            strip.mark = strip:CreateTexture(nil, "BORDER")
+            strip.mark:SetSize(30, 21)
+        end
+        strip.mark:Hide()
+        strip.at = nil
+        strip:Show()
+        if strip.count == n then return end
+        strip.count = n
+        strip:SetSize(n * 33, 23)
+        for i = 1, math.max(n, #strip.cells) do
+            local cell = strip.cells[i]
+            if not cell then
+                cell = strip:CreateTexture(nil, "BACKGROUND")
+                strip.cells[i] = cell
+                cell:SetSize(30, 21)
+                cell:SetPoint("LEFT", strip, "LEFT", (i - 1) * 33 + 1, 0)
+                if i == 1 then cell:SetColorTexture(.62, .08, .04, .98)
+                else cell:SetColorTexture(.04, .025, .02, .87) end
+                cell.rim = strip:CreateTexture(nil, "ARTWORK")
+                cell.rim:SetSize(30, 2)
+                cell.rim:SetPoint("BOTTOM", cell)
+                if i == 1 then cell.rim:SetColorTexture(1, .32, .2, 1)
+                else cell.rim:SetColorTexture(1, .74, .4, .58) end
+                cell.label = Stage.Text(strip, (i - 1) * 33 + 16, 10, 15, i == 1 and C.white or INK, "CENTER", 1)
+                cell.label:SetText(tostring(i))
+            end
+            cell:SetShown(i <= n)
+            cell.label:SetShown(i <= n)
+            cell.rim:SetShown(i <= n)
+        end
+    end
+    function Hud:Mark(n)
+        local strip = self.odds
+        if not strip or not strip:IsShown() or not n or n > strip.count or strip.at == n then return end
+        strip.at = n
+        strip.mark:ClearAllPoints()
+        strip.mark:SetPoint("CENTER", strip.cells[n])
+        if n == 1 then strip.mark:SetColorTexture(1, .2, .08, .86)
+        else strip.mark:SetColorTexture(.73, .43, .09, .82) end
+        strip.mark:Show()
+    end
     function Hud:Fall(from, to, secs)
         if not Games.Motion() then self:Number(Games.Commas(to)) return end
         self.fall = { from = from, to = to, t = 0, secs = secs or .92, tick = 0 }
@@ -1044,12 +1110,20 @@ do
             local k = math.min(1, f.t / f.secs)
             if f.tick <= 0 then
                 f.tick = .028 + .05 * k
-                local at = f.from + (f.to - f.from) * smooth(k)
-                local room_ = math.max(0, at - f.to)
-                fit(self.number, Games.Commas(math.floor(f.to + room_ * (.55 + .45 * math.random()) + .5)), 84, 330)
+                if f.from <= 10 then
+                    local width = f.from - 1
+                    local sweep = 2 * width * (f.from <= 3 and 2 or 1) + f.from - f.to
+                    local index = math.floor(sweep * (1 - (1 - k) ^ 1.35) + .5) % (2 * width)
+                    self:Mark(1 + math.abs(index - width))
+                else
+                    local left = (f.from - f.to) * (1 - smooth(k))
+                    local roll = math.floor(f.to + left * (.55 + .45 * math.random()) + .5)
+                    fit(self.number, Games.Commas(math.max(2, roll)), 84, 330)
+                end
             end
             if k >= 1 then
                 self.fall = nil
+                self:Mark(f.to)
                 fit(self.number, Games.Commas(f.to), 84, 330)
             end
         end
@@ -1337,16 +1411,23 @@ local VOICES = {
 local MURLOC, GIGGLE, COIN_BIG, COIN = 420, 6913, 567413, 567428
 local voices, lastTake = {}, {}
 function DR.SoundsOn() return not (FojjiCoreDB and FojjiCoreDB.drSounds == false) end
-local function audible(frame) return DR.SoundsOn() and frame ~= nil and frame:IsVisible() end
+local function audible(frame, sound)
+    if not (frame and frame:IsVisible()) then return false end
+    if sound then return sound.On() end
+    return DR.SoundsOn()
+end
+local function playClip(clip)
+    if PlaySoundFile then pcall(PlaySoundFile, clip, "Master") end
+end
 function DR.Dice(kind, frame)
-    if not (audible(frame) and PlaySoundFile) then return end
+    if not audible(frame) then return end
     local now = GetTime()
-    if kind == "die" and lastTake.at and now >= lastTake.at and now - lastTake.at < 0.2 then return end
+    if lastTake.at and now >= lastTake.at and now - lastTake.at < (kind == "roll" and .32 or .2) then return end
     lastTake.at = now
     local n = math.random(3)
     if n == lastTake[kind] then n = n % 3 + 1 end
     lastTake[kind] = n
-    pcall(PlaySoundFile, Games.Media .. "dr-" .. kind .. n .. ".ogg", "SFX")
+    playClip(Games.Media .. "dr-" .. kind .. n .. ".ogg")
 end
 local function personOf(name)
     local race, sex
@@ -1367,19 +1448,19 @@ function DR.Hush()
 end
 local function utter(kit, secs)
     if not PlaySound then return end
-    local ok, _, handle = pcall(PlaySound, kit, "SFX")
+    local ok, _, handle = pcall(PlaySound, kit, "Master")
     if not ok or type(handle) ~= "number" then return end
     voices[#voices + 1] = handle
     if secs and StopSound then C_Timer.After(secs, function() pcall(StopSound, handle, 700) end) end
 end
-function DR.Verdict(frame, winner, loser, gold)
+function DR.Verdict(frame, winner, loser, gold, sound)
+    if not audible(frame, sound) then return end
     DR.Hush()
-    if not audible(frame) then return end
     local show = {}
     voices.show = show
     local function at(secs, fn)
         C_Timer.After(secs, function()
-            if voices.show == show and audible(frame) then fn() end
+            if voices.show == show and audible(frame, sound) then fn() end
         end)
     end
     local sad, sadSex = personOf(loser)
@@ -1387,9 +1468,9 @@ function DR.Verdict(frame, winner, loser, gold)
     local cry = sad and sad[1 + sadSex] or MURLOC
     if sad and gold and math.random(2) == 1 then cry = sad[5 + sadSex] end
     if math.random(12) == 1 then cry = MURLOC end
-    if gold and same(winner, me()) and PlaySoundFile then
-        pcall(PlaySoundFile, COIN_BIG, "SFX")
-        at(0.16, function() pcall(PlaySoundFile, COIN, "SFX") end)
+    if gold and same(winner, me()) then
+        playClip(COIN_BIG)
+        at(0.16, function() playClip(COIN) end)
     end
     at(0.3, function() utter(cry, 3.2) end)
     at(1.5, function() utter(glad and glad[3 + gladSex] or GIGGLE) end)
@@ -1679,22 +1760,23 @@ local function paintBars(s)
     end
 end
 
-local function paintTrail(s)
+local function paintTrail(s, line)
+    line = line or view.trail
     local log = s.log or {}
     local n = #log
-    if n == 0 then put(view.trail, "") return end
+    if n == 0 then Stage.Fit(line, "", 17, 380) return end
     local from, wide = math.max(1, n - 5), 0
     for i = n, from, -1 do
         wide = wide + Addon.UIKit.TextWidth(commas(log[i][2]), 17) + 28
         if wide > 370 then from = i + 1 break end
     end
     local out = {}
-    if from == 1 and wide < 310 then out[1] = "|cffb9b2aa" .. commas(s.start or 0) .. "|r" end
+    if from == 1 and log[1][3] and wide < 310 then out[1] = "|cffb9b2aa" .. commas(log[1][3]) .. "|r" end
     for i = from, n do
-        local who = log[i][1] == "a" and s.a or s.b
-        out[#out + 1] = "|cff" .. (log[i][2] == 1 and "ff5a40" or tint(s, who)) .. commas(log[i][2]) .. "|r"
+        local who = s.players and s.players[log[i][1]] or log[i][1] == "a" and s.a or s.b
+        out[#out + 1] = "|cff" .. (log[i][2] == 1 and "ff5a40" or s.players and hexOf(who) or tint(s, who)) .. commas(log[i][2]) .. "|r"
     end
-    put(view.trail, table.concat(out, "  " .. ARROW .. "  "))
+    Stage.Fit(line, table.concat(out, "  " .. ARROW .. "  "), 17, 380)
 end
 
 local function paintVersus(s)
@@ -1702,7 +1784,7 @@ local function paintVersus(s)
     local text, gold = stakeText(s)
     Stage.Fit(vs.stake, text, gold and 40 or 22, 330, 13)
     vs.stake:SetTone(s.wager and GOLD or PALE)
-    vs.start:SetText("Starts at " .. commas(s.start or s.max) .. (DR.Bets.Shown(s) and "  ·  Waiting for the first roll" or ""))
+    vs.start:SetText(FojjiCoreNS.Tr("Starts at %s"):format(commas(s.start or s.max)) .. (DR.Bets.Shown(s) and "  ·  Waiting for the first roll" or ""))
     local board = DR.Bets.Shown(s)
     for i, who in ipairs({ s.a, s.b }) do
         Stage.Fit(vs.names[i], ink(s, who), 26, board and 150 or 236)
@@ -1738,8 +1820,8 @@ local function paintResult(s)
     end
     local lost = not watching and same(s.loser, me())
     local c = lost and LOSS or GOLD
-    Stage.Fit(out.why, (lost and "You" or ink(s, s.loser)) .. " rolled a 1", 17, 360)
-    Stage.Fit(out.title, watching and short(other(s, s.loser)) .. " wins" or lost and "You lost" or "You win", 48, 340, 20)
+    Stage.Fit(out.why, lost and "You rolled a 1" or FojjiCoreNS.Tr("%s rolled a 1"):format(ink(s, s.loser)), 17, 360)
+    Stage.Fit(out.title, watching and FojjiCoreNS.Tr("%s wins"):format(short(other(s, s.loser))) or lost and "You lost" or "You win", 48, 340, 20)
     out.title:SetTone(c)
     Stage.Fit(out.gold, s.wager and text or "", gold and 38 or 18, 420, 12)
     out.gold:SetTone(c)
@@ -1751,9 +1833,9 @@ local function paintFoot(s, live)
     local label, on, wait
     if over then
         if player then label, on = s.done and "Rematch" or "Ask again", true end
-    elseif s.phase == "ask" then wait = "Waiting for " .. short(s.b)
+    elseif s.phase == "ask" then wait = FojjiCoreNS.Tr("Waiting for %s"):format(short(s.b))
     elseif s.phase == "vs" then
-        if s == invite then label, on = "Start", true else wait = "Waiting for " .. short(s.a) .. " to start" end
+        if s == invite then label, on = "Start", true else wait = FojjiCoreNS.Tr("Waiting for %s to start"):format(short(s.a)) end
     elseif early(s) then wait = not DR.Bets.Shown(s) and "Waiting for the first roll" or nil
     else
         local opening = s.phase == "rolloff"
@@ -1828,7 +1910,7 @@ function paintView()
         local opening = s.phase == "rolloff"
         local nextUp = not opening and s.turn or s.off.a and s.b or s.off.b and s.a
         local mine = not watching and (not nextUp or same(nextUp, me()))
-        hud:Line(opening and (s.tie and ("Tied at %d. Roll again"):format(s.tie) or "Highest starts") or mine and "Your turn" or short(s.turn) .. "'s turn", mine and GOLD or C.white)
+        hud:Line(opening and (s.tie and FojjiCoreNS.Tr("Tied at %d. Roll again"):format(s.tie) or "Highest starts") or mine and "Your turn" or FojjiCoreNS.Tr("%s's turn"):format(short(s.turn)), mine and GOLD or C.white)
         hud:Number(not opening and commas(s.max) or nil, not opening and heat(s.max) or nil)
         hud:Note(not opening and "Chance of a 1   |cff" .. (s.max <= 5 and "ff6a50" or s.max <= 20 and "ffa040" or "ffcf64") .. DR.RiskText(s.max) .. "|r" or "")
     else
@@ -1837,6 +1919,7 @@ function paintView()
         hud:Note("")
     end
     if not live then paintResult(s) end
+    hud:Odds(live and s.phase == "play" and s.max)
     Stage.Danger(live and s.phase == "play" and (s.max <= 5 and .62 or s.max <= 20 and .40 or s.max <= 50 and .18 or 0) or 0)
     if not s.paid then Stage.Pot(moneyOf(s.wager)) end
     paintFoot(s, live)
@@ -1867,15 +1950,17 @@ function DR.Taunt(f)
 end
 Stage.poke = function(f) DR.Taunt(f) end
 
-function DR.Settled(s) DR.Verdict(view, other(s, s.loser), s.loser, moneyOf(s.wager) ~= nil) end
+function DR.Settled(s, loser)
+    DR.Verdict(view, other(s, loser), loser, moneyOf(s.wager) ~= nil)
+end
 
 local function feel(s, who, roll, hi)
     local f, o = fighterOf(s, who), fighterOf(s, other(s, who))
     local mine, theirs
-    if roll <= 5 then mine, theirs = math.random(2) == 1 and "beg" or "cry", math.random(2) == 1 and "laugh" or "point"
-    elseif roll <= 20 and hi > 20 then mine, theirs = "beg", "applaud"
-    elseif roll < hi * .12 then mine, theirs = "cry", "laugh"
-    elseif roll > hi * .93 then mine, theirs = "cheer", "rude"
+    if roll <= 5 then mine, theirs = math.random(2) == 1 and "laugh" or "point", math.random(2) == 1 and "beg" or "cry"
+    elseif roll <= 20 and hi > 20 then mine, theirs = "applaud", "beg"
+    elseif roll < hi * .12 then mine, theirs = "laugh", "cry"
+    elseif roll > hi * .93 then mine, theirs = "rude", "cheer"
     elseif math.random(3) == 1 then theirs = "talk" end
     if mine then f:Act(mine) end
     if theirs then C_Timer.After(.35, function() if view.session == s and view:IsVisible() and not s.done and not view.throw then o:Act(theirs) end end) end
@@ -1921,7 +2006,7 @@ local function land(s, who, roll, hi, opening)
         Stage.Burst(449, 196, 12, 1, .95, .8, 300)
         fighterOf(s, s.loser):Act("die")
         fighterOf(s, other(s, s.loser)):Act("cheer")
-        DR.Settled(s)
+        DR.Settled(s, who)
         C_Timer.After(1.25, function() over(s) end)
         return
     end
@@ -1929,9 +2014,8 @@ local function land(s, who, roll, hi, opening)
     Games.Pop(hud.box, roll <= 20 and 1.42 or 1.24, .24)
     Games.Glint(hud.number, roll <= 5 and "fire" or "ivory", 92)
     if roll <= 5 then
-        Stage.Flash(1, .22, .06)
-        Stage.Shake()
-        Stage.Burst(449, 196, 16, 1, .4, .1, 170)
+        if hi > 5 then Stage.Flash(1, .22, .06) Stage.Shake() end
+        Stage.Burst(449, 196, hi > 5 and 16 or 7, 1, .4, .1, 170)
     elseif roll <= 20 then Stage.Burst(449, 196, 9, 1, .62, .2, 120) end
     if not (s.done or s.ended) then feel(s, who, roll, hi) end
 end
@@ -1942,7 +2026,7 @@ function DR.OnRoll(s, who, roll, hi, opening)
         DR.Dice("die", view)
         Stage.Throw(1, not opening and roll == 1)
         if not opening and roll == 1 then
-            DR.Settled(s)
+            DR.Settled(s, who)
             C_Timer.After(0, function() if view.session == s and s.done then fighterOf(s, s.loser):Act("die") end end)
         end
         return
@@ -1959,7 +2043,7 @@ function DR.OnRoll(s, who, roll, hi, opening)
     local f = fighterOf(s, who)
     f:Act("point")
     DR.Dice("roll", view)
-    view.hud:Line(ink(s, who) .. " rolls")
+    view.hud:Line(FojjiCoreNS.Tr("%s rolls"):format(ink(s, who)))
     view.hud:Note("")
     if not opening then
         view.hud:Tone(C.white)
@@ -1979,7 +2063,7 @@ local WARCRY = { "roar", "flex", "shouting" }
 function DR.Fight(frame)
     if not (frame and frame:IsVisible() and Stage.Mounted(frame)) then return end
     Stage.Fight()
-    if audible(frame) and PlaySoundFile then pcall(PlaySoundFile, Games.Media .. "dr-fight.ogg", "SFX") end
+    if audible(frame) then playClip(Games.Media .. "dr-fight.ogg") end
     local n = math.random(3)
     Stage.left:Act(WARCRY[n])
     Stage.right:Act(WARCRY[n % 3 + 1])
@@ -1993,6 +2077,7 @@ local function open(s)
     view.gameKey = not s.spectating and "deathroll" or nil
     if view:IsShown() then Stage.Mount(view) else view:Show() end
     if other_ then
+        if view.out:IsShown() then DR.Hush() end
         view.hud:Fresh()
         Stage.left:Stand()
         Stage.right:Stand()
@@ -2286,7 +2371,7 @@ local function showWatch(s)
         else title = title .. "   ·   " .. s.wager end
     end
     if Games.Fighting() or GetTime() >= nextHint then
-        FDJ.Print(title .. ".  |cffffd100/fc deathroll watch|r to spectate.  |cffffd100/fc deathroll off|r to disable notifications.")
+        FDJ.Print(title .. ".  " .. FojjiCoreNS.Tr("%s to spectate."):format("|cffffd100/fc deathroll watch|r") .. "  " .. FojjiCoreNS.Tr("%s to disable notifications."):format("|cffffd100/fc deathroll off|r"))
         nextHint = GetTime() + 300
     end
     if Games.Fighting() then return end
@@ -2585,7 +2670,7 @@ function groupGone()
     if not u or (UnitIsConnected and not UnitIsConnected(u)) then
         stop()
         s.ended = true
-        s.note = ("%s left the group."):format(short(foe))
+        s.note = FojjiCoreNS.Tr("%s left the group."):format(short(foe))
         FDJ.Print(("Deathroll: %s left the group. Game over."):format(short(foe)))
         if view and view.session == s then paintView() end
     end
@@ -2621,7 +2706,7 @@ function DR.Challenge(target, max, wager, rollFirst, quick)
     if #target > 64 or target:find("[~|,%c]") or target == "" or same(target, me()) then FDJ.Print("Deathroll: pick someone to challenge.") return end
     if max < 2 then FDJ.Print("Deathroll: pick a number above 1.") return end
     local u = unitOf(target)
-    if u and UnitIsConnected and not UnitIsConnected(u) then FDJ.Print(("Deathroll: %s is offline."):format(short(target))) return end
+    if u and UnitIsConnected and not UnitIsConnected(u) then FDJ.Print(FojjiCoreNS.Tr("Deathroll: %s is offline."):format(short(target))) return end
     max = math.min(max, 1000000)
     if watch then clearWatch() end
     leaveSeat()
@@ -2631,7 +2716,7 @@ function DR.Challenge(target, max, wager, rollFirst, quick)
         invite.ended = true
         invite = nil
     end
-    if game then quit(("Deathroll: your game with %s is over."):format(short(other(game, me())))) end
+    if game then quit(FojjiCoreNS.Tr("Deathroll: your game with %s is over."):format(short(other(game, me())))) end
     wager = cleanWager(wager)
     invite = { id = tostring(math.random(100000, 999999)), a = me(), b = target, max = max, start = max, wager = wager, t = GetTime(), rollFirst = rollFirst,
         phase = "ask", rolls = { a = {}, b = {} }, log = {}, his = {}, off = {}, quick = quick }
@@ -2642,8 +2727,8 @@ function DR.Challenge(target, max, wager, rollFirst, quick)
     C_Timer.After(CHALLENGE_TIME, function()
         if invite == mine and mine.phase == "ask" then
             invite = nil
-            FDJ.Print(("Deathroll: %s didn't answer."):format(short(target)))
-            DR.Unanswered(mine, short(target) .. " didn't answer")
+            FDJ.Print(FojjiCoreNS.Tr("Deathroll: %s didn't answer."):format(short(target)))
+            DR.Unanswered(mine, FojjiCoreNS.Tr("%s didn't answer"):format(short(target)))
         end
     end)
     open(mine)
@@ -2676,21 +2761,22 @@ end
 
 function DR.PopupsOn() return not (FojjiCoreDB and FojjiCoreDB.drPopups == false) end
 
-local function askAccept(from, id, max, wager)
+local function askAccept(from, id, max, wager, received)
     if not max or max < 2 or max > 1000000 or #id ~= 6 or (wager and (#wager > 40 or wager:find("[~|%c]"))) then return end
     if DR.GroupBusy and DR.GroupBusy() then send("D", id, "WHISPER", from) return end
     local k = key(from)
     local was = asking[k]
+    if was and was.id == id then return end
     if was and was.toast then was.toast.Dismiss() end
     wager = cleanWager(wager)
-    local text = ("%s challenges you to a deathroll from %d%s."):format(paint(from), max, wager and (" for " .. FDJ.Paint("quest", wager)) or "")
-    FDJ.Print(text)
-    local entry = { id = id, from = from, text = text, t = GetTime(), max = max, wager = wager }
+    local text = FojjiCoreNS.Tr("%s challenges you to a deathroll from %d%s."):format(paint(from), max, wager and FojjiCoreNS.Tr(" for %s"):format(FDJ.Paint("quest", wager)) or "")
+    FDJ.Print(text, true)
+    local entry = { id = id, from = from, text = text, t = received or GetTime(), max = max, wager = wager }
     asking[k] = entry
-    C_Timer.After(CHALLENGE_TIME, function() if asking[k] == entry then asking[k] = nil end end)
+    C_Timer.After(CHALLENGE_TIME - (GetTime() - entry.t), function() if asking[k] == entry then asking[k] = nil end end)
     if not DR.PopupsOn() then return end
     if Games.Fighting() then Games.AfterCombat(DR.ShowAsks) return end
-    DR.ShowAsk(k, entry)
+    if not FDJ.Quiet() then DR.ShowAsk(k, entry) end
 end
 
 function DR.ShowAsk(k, entry)
@@ -2713,7 +2799,7 @@ function DR.ShowAsk(k, entry)
             C_Timer.After(120, function()
                 if accepted[id] ~= held then return end
                 accepted[id] = nil
-                if not s.ended then DR.Unanswered(s, short(from) .. " didn't start") end
+                if not s.ended then DR.Unanswered(s, FojjiCoreNS.Tr("%s didn't start"):format(short(from))) end
             end)
             send("A", id, "WHISPER", from)
             sendLook(id, from)
@@ -2722,11 +2808,12 @@ function DR.ShowAsk(k, entry)
         end },
     }, left)
 end
-function DR.ShowAsks()
+function DR.ShowAsks(manual)
+    if Games.Fighting() or (not manual and (FDJ.Quiet() or not DR.PopupsOn())) then return end
     for k, entry in pairs(asking) do DR.ShowAsk(k, entry) end
 end
 
-FDJ:On("FDJ_COMM", function(kind, payload, who, channel)
+FDJ:On("FDJ_COMM", function(kind, payload, who, channel, bulk, received)
     if kind ~= "DR" or type(payload) ~= "string" then return end
     local op, rest = payload:match("^(%a)~(.*)$")
     if op == "W" or op == "T" or op == "V" or op == "Z" then
@@ -2753,7 +2840,7 @@ FDJ:On("FDJ_COMM", function(kind, payload, who, channel)
     elseif channel ~= "WHISPER" then return
     elseif op == "C" then
         local id, max, wager = rest:match("^(%d+)~(%d+)~(.*)$")
-        if id then askAccept(who, id, tonumber(max), wager ~= "" and wager or nil) end
+        if id then askAccept(who, id, tonumber(max), wager ~= "" and wager or nil, received) end
     elseif op == "X" then
         local k = key(who)
         local was = asking[k]
@@ -2766,7 +2853,7 @@ FDJ:On("FDJ_COMM", function(kind, payload, who, channel)
             accepted[rest] = nil
             if h.s and not h.s.ended then
                 FDJ.Print(("Deathroll: %s cancelled."):format(short(who)))
-                DR.Unanswered(h.s, short(who) .. " cancelled")
+                DR.Unanswered(h.s, FojjiCoreNS.Tr("%s cancelled"):format(short(who)))
             end
         end
     elseif op == "L" then
@@ -2788,8 +2875,8 @@ FDJ:On("FDJ_COMM", function(kind, payload, who, channel)
         local s = invite
         if op == "D" then
             invite = nil
-            FDJ.Print(("Deathroll: %s declined."):format(short(who)))
-            DR.Unanswered(s, short(who) .. " said no")
+            FDJ.Print(FojjiCoreNS.Tr("Deathroll: %s declined."):format(short(who)))
+            DR.Unanswered(s, FojjiCoreNS.Tr("%s said no"):format(short(who)))
             return
         end
         s.b, s.phase, s.t = who, "vs", GetTime()
@@ -2813,15 +2900,15 @@ FDJ:On("FDJ_COMM", function(kind, payload, who, channel)
             local s = game
             stop()
             s.ended = true
-            s.note = ("%s ended the game."):format(short(who))
-            FDJ.Print(("Deathroll: %s ended the game."):format(short(who)))
+            s.note = FojjiCoreNS.Tr("%s ended the game."):format(short(who))
+            FDJ.Print(FojjiCoreNS.Tr("Deathroll: %s ended the game."):format(short(who)))
             if view and view.session == s then paintView() end
         elseif invite and invite.id == rest and same(who, invite.b) then
             local s = invite
             invite = nil
             callOff(s)
             FDJ.Print(("Deathroll: %s left."):format(short(who)))
-            DR.Unanswered(s, short(who) .. " left")
+            DR.Unanswered(s, FojjiCoreNS.TrAs("%s left", "gone"):format(short(who)))
         end
     elseif op == "S" then
         local id, a, b, max, first, wager = rest:match("^(%d+)~([^~]+)~([^~]+)~(%d+)~([^~]+)~(.*)$")
@@ -3014,7 +3101,7 @@ do
                 else FDJ.Print(("Side bet: you owe %s %s."):format(short(foe), gold)) end
             end
         end
-        if glad and audible(view) and PlaySoundFile then pcall(PlaySoundFile, COIN_BIG, "SFX") end
+        if glad and audible(view) and view.session and view.session.id == b.id then playClip(COIN_BIG) end
     end
     local function known(id)
         if game and game.id == id then return game end
@@ -3053,7 +3140,7 @@ do
                 if side and foe and not before[e.n] then
                     b.fresh = e.n
                     FDJ.Print(("Side bet: you have %s on %s, against %s."):format(commas(e.gold) .. "g", short(fighter(b, side)), short(foe)))
-                    if audible(view) and PlaySoundFile then pcall(PlaySoundFile, COIN, "SFX") end
+                    if audible(view) and view.session and view.session.id == id then playClip(COIN) end
                 end
             end
         end
@@ -3092,7 +3179,7 @@ do
             elseif e.taker and watchName(e.taker, name) then side, foe = 3 - e.side, e.maker end
             if side then
                 lines, on = lines or {}, side
-                lines[#lines + 1] = commas(e.gold) .. "g on " .. short(side == 1 and s.a or s.b) .. (foe and ", against " .. short(foe) or "")
+                lines[#lines + 1] = FojjiCoreNS.Tr(foe and "%sg on %s, against %s" or "%sg on %s"):format(commas(e.gold), short(side == 1 and s.a or s.b), foe and short(foe))
             end
         end
         return lines, on
@@ -3109,8 +3196,8 @@ do
             if side and foe then net, n, last, gold = net + (side == won and e.gold or -e.gold), n + 1, foe, e.gold end
         end
         if n == 0 then return end
-        if n == 1 then return net, net > 0 and short(last) .. " owes you " .. commas(gold) .. "g" or "You owe " .. short(last) .. " " .. commas(gold) .. "g" end
-        return net, net == 0 and "Your side bets came out even" or (net > 0 and "Up " or "Down ") .. commas(math.abs(net)) .. "g on side bets"
+        if n == 1 then return net, net > 0 and FojjiCoreNS.Tr("%s owes you %sg"):format(short(last), commas(gold)) or FojjiCoreNS.Tr("You owe %s %sg"):format(short(last), commas(gold)) end
+        return net, net == 0 and "Your side bets came out even" or FojjiCoreNS.Tr(net > 0 and "Up %sg on side bets" or "Down %sg on side bets"):format(commas(math.abs(net)))
     end
     Bets.Each, Bets.Top, Bets.Outcome, Bets.MineIn, Bets.Name = EACH, TOP, outcome, mineIn, hexed
     Bets.Count = function(b) return count(b, me()) end
@@ -3323,7 +3410,7 @@ do
             local full = { short(s.a), short(s.b) }
             local first = { full[1]:match("^%S+"), full[2]:match("^%S+") }
             for k, btn in ipairs(box.bet) do
-                local text = "Bet on " .. full[k]
+                local text = FojjiCoreNS.Tr("Bet on %s"):format(full[k])
                 if Addon.UIKit.TextWidth(text, 11) > 110 then
                     text = first[1] ~= first[2] and "Bet on " .. (first[k] or full[k]) or "Bet"
                 end
@@ -3365,11 +3452,7 @@ local function coinOn(e)
     t:Hide()
     e.coin = t
 end
-local function picker(e, onPick, picked)
-    local b = Kit.IconButton(e, "fc:icon-chevron-down", 26, nil, function() Games.PeopleMenu(e, onPick, picked) end)
-    b:SetPoint("RIGHT", -3, 0)
-    return b
-end
+local picker = Games.NamePicker
 local SMALL_W = 158
 local function chips(parent, y, box, list, gold, onPick)
     local out = {}
@@ -3419,7 +3502,7 @@ local function hasName(list, n)
     for i, v in ipairs(list) do if same(v, n) then return i end end
 end
 
-local COLS = { { 10, 30, "RIGHT", "#" }, { 54, 220, "LEFT", "Player" }, { 286, 84, "RIGHT", "Won" }, { 376, 84, "RIGHT", "Lost" }, { 466, 84, "RIGHT", "Net" } }
+local COLS = { { 10, 30, "RIGHT", "#" }, { 54, 220, "LEFT", "Player" }, { 286, 84, "RIGHT", FojjiCoreNS.TrAs("Won", "gold") }, { 376, 84, "RIGHT", FojjiCoreNS.TrAs("Lost", "gold") }, { 466, 84, "RIGHT", "Net" } }
 local ROW, BOARD_W, LABEL_X = 28, 564, 28
 local board
 local function cell(parent, c, size, color)
@@ -3474,7 +3557,7 @@ local function buildBoard(p)
     Kit.Fill(card, C.field, 0.8)
     Kit.Edge(card, C.borderDim)
     card.nums = {}
-    for i, name in ipairs({ "Won", "Lost", "Net", "Games" }) do
+    for i, name in ipairs({ FojjiCoreNS.TrAs("Won", "gold"), FojjiCoreNS.TrAs("Lost", "gold"), "Net", FojjiCoreNS.TrAs("Games", "played") }) do
         local x = BOARD_W / 4 * (i - 0.5)
         local n = Kit.Text(card, 21, C.white, "CENTER")
         n:SetPoint("CENTER", card, "TOPLEFT", x, -26)
@@ -3827,16 +3910,18 @@ local function buildSetup()
         Games.Notify("deathroll")
         Games.Notify("hilo")
     end)
-    win.tabs.first:SetPoint("TOPLEFT", ui, "TOPLEFT", 14, -3)
-    win:RegisterEvent("GROUP_ROSTER_UPDATE")
-    win:RegisterEvent("GUILD_ROSTER_UPDATE")
-    win:RegisterEvent("PLAYER_TARGET_CHANGED")
+    win.tabs.first:SetPoint("TOPLEFT", ui, "TOPLEFT", Kit.TabX(), -3)
+    local function listen(self)
+        for _, event in ipairs({ "GROUP_ROSTER_UPDATE", "GUILD_ROSTER_UPDATE", "PLAYER_TARGET_CHANGED" }) do self:RegisterEvent(event) end
+    end
+    if win:IsShown() then listen(win) end
     win:SetScript("OnEvent", function(self)
         if not self:IsShown() or self.waiting then return end
         self.waiting = true
         C_Timer.After(.3, function() self.waiting = nil if self:IsShown() then self.crowd() self.sync() end end)
     end)
     win:HookScript("OnShow", function(self)
+        listen(self)
         local on = self.tabs.current ~= "board"
         Stage.Cast(on)
         Stage.Mount(self, 330, on and 0 or .5)
@@ -3844,7 +3929,10 @@ local function buildSetup()
         self.crowd()
         self.sync()
     end)
-    win:HookScript("OnHide", function() Stage.Cast(true) end)
+    win:HookScript("OnHide", function(self)
+        self:UnregisterAllEvents()
+        Stage.Cast(true)
+    end)
     win.tabs:Select("duel")
     return win
 end
@@ -3881,7 +3969,7 @@ function DR.Setup(fresh, name)
     end
     setup.target:SetCursorPosition(0)
     setup:Show()
-    DR.ShowAsks()
+    DR.ShowAsks(true)
 end
 
 function DR.Menu(tab, arg)
@@ -3907,7 +3995,7 @@ Games.Register({
         local st = {}
         if FojjiCoreDB then
             local m = myStats()
-            if m.w + m.l > 0 then st.stat = ("Won %sg · %d-%d"):format(commas(m.won), m.w, m.l) end
+            if m.w + m.l > 0 then st.stat = FojjiCoreNS.Tr("Won %sg"):format(commas(m.won)) .. (" · %d-%d"):format(m.w, m.l) end
         end
         local s = game
         if DR.TableOpen and DR.TableOpen("group") then return DR.TableStatus("group", st) end
@@ -3926,7 +4014,7 @@ Games.Register({
 
 DR.Parts = {
     GOLD = GOLD, LOSS = LOSS, PALE = PALE, SOFT = SOFT, SKULL = SKULL, SOUND = SOUND, UI = UI, MOODS = MOODS, RED = RED, HOT = HOT,
-    commas = commas, paint = paint, short = short, me = me, same = same, parseRoll = parseRoll, heat = heat, crowdOf = crowdOf,
+    trail = paintTrail, commas = commas, paint = paint, short = short, me = me, same = same, parseRoll = parseRoll, heat = heat, crowdOf = crowdOf,
     shell = shell, dress = dress, put = put, hexOf = hexOf, rgbOf = rgbOf, apart = apart, SPARE = SPARE,
     nameOf = unitPlayer,
     Busy = function() return (game or invite or next(accepted)) and true or false end,

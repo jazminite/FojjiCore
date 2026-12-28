@@ -1308,7 +1308,7 @@ local CLASS_FALLBACK = {
     ROGUE = { "Rogue", 1.00, 0.96, 0.41 }, PRIEST = { "Priest", 1.00, 1.00, 1.00 }, SHAMAN = { "Shaman", 0.00, 0.44, 0.87 },
     MAGE = { "Mage", 0.25, 0.78, 0.92 }, WARLOCK = { "Warlock", 0.53, 0.53, 0.93 }, DRUID = { "Druid", 1.00, 0.49, 0.04 },
 }
-local QUALITY = { { 2, "Uncommon", 0.12, 1.00, 0.00 }, { 3, "Rare", 0.00, 0.44, 0.87 }, { 4, "Epic", 0.64, 0.21, 0.93 }, { 5, "Legendary", 1.00, 0.50, 0.00 } }
+local QUALITY = { { 2, "Uncommon", 0.12, 1.00, 0.00 }, { 3, Addon.TrAs("Rare", "quality"), 0.00, 0.44, 0.87 }, { 4, "Epic", 0.64, 0.21, 0.93 }, { 5, "Legendary", 1.00, 0.50, 0.00 } }
 SK.Classes, SK.Quality = CLASSES, QUALITY
 -- r, g, b, name of what this round asks for; the game client's own colours when it has them
 local function classTarget(p)

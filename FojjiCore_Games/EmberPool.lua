@@ -17,7 +17,7 @@ local function db()
 end
 local function record()
     local t=FojjiCoreDB and FojjiCoreDB.emberPool or {}
-    return ("%d won     %d lost"):format(t.won or 0,t.lost or 0)
+    return Addon.Tr("%d won     %d lost"):format(t.won or 0,t.lost or 0)
 end
 local function shown() return ui and ui:IsVisible() end
 -- The sim decides the winner before the last shot plays. Reveal sharing only
@@ -223,7 +223,7 @@ local function animate(replay)
     ui.results:Hide()
     ui.tools:Sync()
     title(replay and "Replay" or "In play")
-    ui.context:SetText(("Shot %d"):format(game.shots))
+    ui.context:SetText(Addon.Tr("Shot %d"):format(game.shots))
     ui.hint:SetTextColor(unpack(Dim))
     ui.hint:SetText("")
     loop:Start()
@@ -344,26 +344,41 @@ local function aim(cursor,force)
     if not force and angle==q.prev and q:IsShown() then return end
     q.prev=angle
     local x,y,hit,dx,dy,d=P.Trace(game,angle)
-    local edge=min(y,288-y)
-    local scratch=not hit and (min(x,640-x)^2+edge^2<=18.5^2 or (x-320)^2+(edge+4)^2<=18.5^2)
+    local scratch=not hit and P.Pocket(x,y)
+    local u,v,second,loss
+    lane(q,c.x+dx*12,c.y+dy*12,dx,dy,d-24)
+    if not hit and not scratch then
+        local a,b=x,y
+        x,y,hit,u,v,second,loss=P.Bank(game,x,y,dx,dy)
+        scratch=not hit and P.Pocket(x,y)
+        at(q.rail,a,b)
+        q.rail:Show()
+        lane(q.bank,a+u*7,b+v*7,u,v,second-19)
+    else
+        q.rail:Hide()
+        if q.bank.count>0 then lane(q.bank,0,0,0,0,0) end
+    end
+    q.length,q.second,q.loss=hit and d or nil,second,loss
     local ink=scratch and warning or hit and (hit.side==P.Target(game) and tones[hit.side] or warning) or White
     -- Highlight the actual contact ball as well as the ghost position.
     local danger=ink==warning
     q.contact:SetShown(hit~=nil and hit~=false)
     if hit then at(q.contact,hit.x,hit.y);q.contact:SetVertexColor(unpack(ink)) end
-    local hint=scratch and "Scratch risk" or danger and (P.Target(game)==3 and "Hit the crown first" or "Hit the "..nick[game.turn]:lower().." first") or nil
+    local hint=scratch and "Scratch risk" or danger and (P.Target(game)==3 and "Hit the crown first" or Addon.Tr(game.turn == 1 and "Hit the suns first" or "Hit the moons first")) or nil
     if q.hint~=hint or not q:IsShown() then
         q.hint=hint
         ui.hint:SetText(hint or ui.aimHint or "")
         ui.hint:SetTextColor(unpack(hint and warning or Dim))
     end
     q:Show()
-    lane(q,c.x+dx*12,c.y+dy*12,dx,dy,d-24)
+    q.contact:SetAlpha(.87)
     at(q.ghost,x,y);q.ghost:SetVertexColor(unpack(ink))
     at(q.halo,x,y);q.halo:SetVertexColor(unpack(ink))
     q.drift:Hide()
     q.path:Hide()
+    cue(c,q,dx,dy,pull(c,dx,dy))
     if hit then
+        dx,dy=u or dx,v or dy
         local u,v=hit.x-x,hit.y-y
         local gap=math.sqrt(u*u+v*v)
         if gap>.1 then
@@ -376,11 +391,7 @@ local function aim(cursor,force)
                 path(q.drift,x,y,v*sign,-u*sign,hit,16+abs(tangent)*45,White)
             end
         end
-    elseif not scratch then
-        local u,v=(x<11.1 or x>628.9) and -dx or dx,(y<11.1 or y>276.9) and -dy or dy
-        path(q.path,x,y,u,v,nil,57,White)
     end
-    cue(c,q,dx,dy,pull(c,dx,dy))
 end
 
 local function roster(g)
@@ -426,7 +437,7 @@ refresh=function()
     elseif g.winner then
         local win=g.winner==mine
         title("Rack complete")
-        ui.context:SetText(("%d shots"):format(g.shots))
+        ui.context:SetText(Addon.Tr("%d shots"):format(g.shots))
         ui.verdict:SetText(win and "You win" or "You lose")
         ui.verdict:SetTextColor(unpack(win and Gold or White))
         ui.reason:SetText(notice or g.reason)
@@ -543,6 +554,10 @@ local function tick(dt)
             power=nextPower
             ui.fill:SetWidth(3.36*power)
             ui.pct:SetText(power.."%")
+            if ui.required and power>=ui.required then
+                ui.guide.contact:SetAlpha(.87)
+                ui.required=nil
+            end
             local q=ui.guide
             cue(game[1],q,q.dx,q.dy,pull(game[1],q.dx,q.dy))
         else aim(true) end
@@ -604,6 +619,15 @@ local function input(board)
         aim(true,true)
         if not angle then return end
         charging,power=0,20
+        local q=ui.guide
+        local need=q.length and P.ContactPower(q.length,q.second,q.loss)
+        ui.required=need and need>power and need or nil
+        ui.marker:SetShown(need~=nil)
+        if need then
+            ui.marker:ClearAllPoints()
+            ui.marker:SetPoint("TOPLEFT",ui.power,"TOPLEFT",65+3.36*min(100,need),-5)
+            q.contact:SetAlpha(ui.required and .32 or .87)
+        end
         ui.power:Show()
         ui.pct:SetText("20%")
         ui.fill:SetWidth(67.2)
@@ -616,13 +640,17 @@ local function input(board)
     end)
 end
 build=function()
-    local f=Kit.Window("FojjiCoreEmberPool","Ember Pool",728,502)
+    local tableW=808
+    local tableH,zoom=tableW/2,tableW/704
+    local width=tableW+24
+    local f=Kit.Window("FojjiCoreEmberPool","Ember Pool",width,tableH+150)
     ui=f
     snd.frame=f
     Games.Window(f,"pool")
     Games.HeaderTools(f,{sound=snd,help={
         "Clear your four balls, then pocket the crown.",
         "Aim with the mouse. Hold left to lock the angle and charge. Release to shoot. Right-click cancels.",
+        "The line follows one cushion. The mark on the power bar estimates the strength needed to reach the first ball.",
         "The faint white arrow shows the cue ball after contact.",
         "Hit your colour first. Pot one and you shoot again. A scratch ends your turn.",
         "Sink the crown early or scratch on it and you lose."
@@ -633,7 +661,7 @@ build=function()
     f.sides={}
     for side=1,2 do
         local left=side==1
-        local x=left and 12 or 466
+        local x=left and 12 or width-262
         local tone=tones[side]
         local h={pips={}}
         h.plate=image(f,"hud","BORDER",1)
@@ -642,29 +670,32 @@ build=function()
         h.plate:SetPoint("TOPLEFT",x,-36)
         h.plate:SetVertexColor(unpack(tone))
         h.label=Kit.Text(f,15,White,left and "LEFT" or "RIGHT")
-        h.label:SetPoint(left and "BOTTOMLEFT" or "BOTTOMRIGHT",f,"TOPLEFT",left and 81 or 647,-66)
+        h.label:SetPoint(left and "BOTTOMLEFT" or "BOTTOMRIGHT",f,"TOPLEFT",left and 81 or width-81,-66)
         h.label:SetWidth(179)
         h.label:SetWordWrap(true)
         for i=1,5 do
             local a=orb(f,i==5 and 9 or 6+side,i==5 and 17 or 16)
-            a:SetPoint("CENTER",f,"TOPLEFT",left and 87+(i-1)*18 or 641-(i-1)*18,-78)
+            a:SetPoint("CENTER",f,"TOPLEFT",left and 87+(i-1)*18 or width-87-(i-1)*18,-78)
             if i==5 then h.crown=a else h.pips[i]=a end
         end
         f.sides[side]=h
     end
-    f.status=text(f,17,Gold,252,54,224)
-    f.context=text(f,11,Dim,252,77,224)
-    f.hint=text(f,13,Dim,12,468,704)
-    f.power=frameAt(f,470,28,129,460)
+    f.status=text(f,17,Gold,262,54,width-524)
+    f.context=text(f,11,Dim,262,77,width-524)
+    f.hint=text(f,13,Dim,12,tableH+116,tableW)
+    f.power=frameAt(f,470,28,(width-470)/2,tableH+108)
     text(f.power,11,Gold,0,6,62,"POWER")
     f.pct=text(f.power,13,White,404,5,66)
     strip(f.power,Dim,66,9,336,8,.2)
     f.fill=strip(f.power,Amber,66,9,1,8)
+    f.marker=strip(f.power,White,66,5,2,16)
+    f.marker:SetDrawLayer("ARTWORK",2)
     for i=1,9 do
         local t=strip(f.power,{.06,.07,.09},66+33.6*i,9,1,8,.7)
         t:SetDrawLayer("ARTWORK",1)
     end
-    local b=frameAt(f,704,352,12,104)
+    local b=frameAt(f,704,352,12/zoom,104/zoom)
+    b:SetScale(zoom)
     f.board=b
     local bg=image(b,"table","BACKGROUND")
     bg:SetAllPoints()
@@ -692,18 +723,23 @@ build=function()
     q.ghost=orb(q,6,35,2)
     q.halo=orb(q,10,38,1)
     q.halo:SetAlpha(.47)
-    q.trail,q.count={},0
-    for i=1,15 do
-        local t=image(q,"rays")
-        q.trail[i]=t
-        t:SetAlpha(.78)
-        t:Hide()
+    q.rail=orb(q,5,17,1)
+    q.rail:SetAlpha(.8)
+    q.bank={}
+    for _,line in ipairs({q,q.bank}) do
+        line.trail,line.count={},0
+        for i=1,15 do
+            local t=image(q,"rays")
+            line.trail[i]=t
+            t:SetAlpha(line==q and .78 or .58)
+            t:Hide()
+        end
     end
     q.path=image(q,"rays")
     q.drift=image(q,"rays")
     q.drift:SetAlpha(.6)
     input(b)
-    local m=panel(b,370,268)
+    local m=panel(b,370,232)
     f.lobby=m
     local emblem=orb(m,3,42)
     emblem:SetPoint("TOP",0,-13)
@@ -712,12 +748,9 @@ build=function()
     f.easy=button(m,21,119,159,"Apprentice",function()bot(1)end,"primary")
     f.hard=button(m,190,119,159,"Hustler",function()bot(2)end)
     strip(m,Dim,21,163,328,1,.24)
-    f.opponent=Kit.Input(m,194,30,"Player name",nil,invite)
+    f.opponent=Games.NameBox(m,194,30,"Player name",invite,nil,function()return duel:Recent()end)
     f.opponent:SetPoint("TOPLEFT",21,-178)
-    f.opponent:SetMaxLetters(64)
     f.invite=button(m,223,178,126,"Challenge",invite)
-    f.people=Games.PeopleRow(m,function(n)f.opponent:SetText(n or "")end,function()return duel:Recent()end,77)
-    f.people:SetPoint("TOPLEFT",21,-221)
     local r=panel(b,370,215)
     r:ClearAllPoints()
     r:SetPoint("CENTER",b,"CENTER")

@@ -796,7 +796,7 @@ function RP:CastsLabel(spec)
     if spec == "odd" then return "Odd casts" end
     if spec == "even" then return "Even casts" end
     if spec:match("^%d+$") then return "Cast " .. spec end
-    return "Casts " .. spec:gsub(",", ", ")
+    return Addon.Tr("Casts %s"):format((spec:gsub(",", ", ")))
 end
 
 function RP:CastsExample(spec)
@@ -1388,7 +1388,7 @@ end
 function RP:SoundLabel(value, text)
     value = normalizeSound(value)
     if value == "none" then return "No sound" end
-    if value == "tts" then return "Speak: " .. ((text and text ~= "") and text or "...") end
+    if value == "tts" then return Addon.Tr("Speak: %s"):format((text and text ~= "") and text or "...") end
     return value:match("^cue:(.+)$") or value:match("^lsm:(.+)$") or value
 end
 
@@ -1433,14 +1433,15 @@ function RP:PreviewDebuffSound(pack, key)
         local why
         if GetCVar then
             local c = CV[channel]
+            local name = Addon.Translated and Addon.Tr(channel == "SFX" and "Sound Effects" or channel == "Dialog" and "Dialogue" or channel) or channel
             if GetCVar("Sound_EnableAllSound") == "0" then why = "Game sound is off"
             elseif (tonumber(GetCVar("Sound_MasterVolume")) or 1) <= 0 then why = "Master volume is at zero"
-            elseif c and GetCVar(c[1]) == "0" then why = channel .. " sound is off in your sound settings"
-            elseif c and (tonumber(GetCVar(c[2])) or 1) <= 0 then why = channel .. " volume is at zero" end
+            elseif c and GetCVar(c[1]) == "0" then why = Addon.Tr("%s sound is off in your sound settings"):format(name)
+            elseif c and (tonumber(GetCVar(c[2])) or 1) <= 0 then why = Addon.Tr("%s volume is at zero"):format(name) end
         end
         if Addon.Print then
-            if why then Addon.Print(why .. ", so this sound can't be heard.")
-            elseif not ok then Addon.Print("Couldn't play " .. tostring(path) .. ".") end
+            if why then Addon.Print(Addon.Tr("%s, so this sound can't be heard."):format(Addon.Tr(why)))
+            elseif not ok then Addon.Print(Addon.Tr("Couldn't play %s."):format(tostring(path))) end
         end
         return ok
     end
@@ -1825,7 +1826,7 @@ function RP:PreviewAbility(pack, key, count, quiet)
         return false
     end
     if not self:DemoAura() then
-        say("Previews are played by the |cFFfbff6d" .. RP.DEMO_AURA .. "|r aura. Import it (or enable it) and try again - it can stay loaded everywhere.")
+        say(Addon.Tr("Previews are played by the %s aura. Import it (or enable it) and try again - it can stay loaded everywhere."):format("|cFFfbff6d" .. RP.DEMO_AURA .. "|r"))
         return false
     end
     local found = false
@@ -1833,7 +1834,7 @@ function RP:PreviewAbility(pack, key, count, quiet)
         if bossKey == ab.boss then found = true end
     end
     if not found then
-        say(((p.bosses[ab.boss] and p.bosses[ab.boss].name) or ab.boss) .. " isn't in your " .. RP.DEMO_AURA .. " aura - import its latest version.")
+        say(Addon.Tr("%s isn't in your %s aura - import its latest version."):format((p.bosses[ab.boss] and p.bosses[ab.boss].name) or ab.boss, RP.DEMO_AURA))
         return false
     end
     local mapped = ab.duration and self:GetDurationMap(pack, ab.boss, ab.duration)
@@ -1881,12 +1882,12 @@ function RP:StartDemo(pack, bossKey, length)
         return false
     end
     if not self:DemoAura() then
-        say("Demos are played by the |cFFfbff6d" .. RP.DEMO_AURA .. "|r aura. Import it (or enable it) and try again - it can stay loaded everywhere.")
+        say(Addon.Tr("Demos are played by the %s aura. Import it (or enable it) and try again - it can stay loaded everywhere."):format("|cFFfbff6d" .. RP.DEMO_AURA .. "|r"))
         return false
     end
     local keys = self:DemoBosses(pack)
     if #keys == 0 then
-        say((p.name or pack) .. " has no demo timings in your " .. RP.DEMO_AURA .. " aura - import its latest version.")
+        say(Addon.Tr("%s has no demo timings in your %s aura - import its latest version."):format(p.name or pack, RP.DEMO_AURA))
         return false
     end
     if bossKey and bossKey ~= "ALL" then
@@ -1894,7 +1895,7 @@ function RP:StartDemo(pack, bossKey, length)
         for _, key in ipairs(keys) do if key == bossKey then found = true end end
         if not found then
             local b = p.bosses and p.bosses[bossKey]
-            say(((b and b.name) or bossKey) .. " has no demo timings yet.")
+            say(Addon.Tr("%s has no demo timings yet."):format((b and b.name) or bossKey))
             return false
         end
         keys = { bossKey }
@@ -2312,9 +2313,9 @@ do
             end
         end
         local function count(n, one, many) return n .. " " .. (n == 1 and one or many) end
-        local summary = "Replace saved settings for " .. (p.name or data.pack) .. "?\n\n"
+        local summary = Addon.Tr("Replace saved settings for %s?"):format(p.name or data.pack) .. "\n\n"
         if options + alerts + debuffs + times == 0 then
-            summary = summary .. "This export is empty. Importing it clears this pack's saved options, alerts, debuff sounds and timings."
+            summary = summary .. Addon.Tr("This export is empty. Importing it clears this pack's saved options, alerts, debuff sounds and timings.")
         else
             summary = summary .. table.concat({ count(options, "option", "options"), count(alerts, "ability", "abilities"),
                 count(debuffs, "debuff", "debuffs"), count(times, "timing", "timings") }, "  ·  ")

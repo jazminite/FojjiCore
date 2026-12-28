@@ -193,7 +193,7 @@ FDJ.Dungeons = {
             { n = "Blind Hunter", npc = 4425, lv = 32, rare = true, f = 1, at = { 8.9, 54.8 }, face = 4735, loot = {6695,6697,6696,252512}, odds = {25.7,34,33.8,false}, spells = {8281,3242} },
             { n = "Charlga Razorflank", npc = 4421, lv = 33, f = 1, at = { 22, 31.2 }, face = 4642, loot = {6693,6694,6692,17008,273103,252455,252456,252512,274463,5792,5793}, odds = {35.1,33.6,17.7,42.9,6,false,false,false,false,false,false}, spells = {8292,6077,8361,8358}, tip = "Spread out for Chain Bolt and remove Renew from Charlga." },
             { n = "Earthcaller Halmgar", npc = 4842, lv = 32, rare = true, f = 1, at = { 12, 40 }, face = 6102, loot = {6689,6688,252455}, odds = {48.4,46.4,false}, spells = {9532,8270} },
-            { n = "Roogug", npc = 6168, lv = 28, f = 1, at = { 87.2, 41.1 }, face = 6110, loot = {274155,274152,274149,252455,252512,6841}, odds = {false,false,false,false,false,false}, spells = {8270,9532} },
+            { n = "Roogug", npc = 6168, lv = 28, f = 1, at = { 87.2, 41.1 }, face = 6110, loot = {274155,274152,274149,252455,252512,6841,252515}, odds = {false,false,false,false,false,false,false}, spells = {8270,9532} },
         },
         trash = {1975,1978,2039,4438},
         quests = {1221,1144,1142,1102,1101,1109,96016,79442,1782,1848,96264,79360},
@@ -666,11 +666,72 @@ FDJ.Dungeons = {
 }
 
 FDJ.Access = {
+    raid_onyxia = {
+        {
+            item = 16309, name = "Drakefire Amulet", need = "required", level = { Alliance = 48, Horde = 55 },
+            why = "Lets you into Onyxia's Lair. Every raider needs one of their own in the bags.",
+            have = { 6502, 6602 },
+            steps = {
+                Alliance = {
+                    { q = 4182, t = "Dragonkin Menace", npc = "Helendis Riverhorn", m = 1428, x = 85.4, y = 68.8, note = "Morgan's Vigil. Kill 15 Black Broodlings, 10 Black Dragonspawn, 4 Black Wyrmkin and 1 Black Drake nearby and come back." },
+                    { q = 4183, t = "The True Masters", npc = "Magistrate Solomon", m = 1433, x = 29.8, y = 44.2, note = "Lakeshire. Bring him the letter from Helendis." },
+                    { q = 4184, t = "The True Masters", npc = "Highlord Bolvar Fordragon", m = 1453, x = 80.0, y = 38.4, note = "Stormwind Keep. Bring him Solomon's plea." },
+                    { q = 4185, t = "The True Masters", npc = "Lady Katrana Prestor", m = 1453, x = 80.0, y = 38.4, note = "She stands next to Bolvar. Talk to her, then to him." },
+                    { q = 4186, t = "The True Masters", npc = "Magistrate Solomon", m = 1433, x = 29.8, y = 44.2, note = "Bring him Bolvar's decree." },
+                    { q = 4223, t = "The True Masters", npc = "Marshal Maxwell", m = 1428, x = 84.6, y = 68.8, note = "Morgan's Vigil again." },
+                    { q = 4224, t = "The True Masters", npc = "Ragged John", m = 1428, x = 65.0, y = 23.6, note = "Ask him about Marshal Windsor, then report to Maxwell." },
+                    { q = 4241, t = "Marshal Windsor", npc = "Marshal Windsor", zone = "Blackrock Depths", note = "He sits in a cell in the Detention Block. High Interrogator Gerstahn drops the Prison Cell Key; a rogue can pick the lock." },
+                    { q = 4242, t = "Abandoned Hope", npc = "Marshal Maxwell", m = 1428, x = 84.6, y = 68.8, note = "Bring him the bad news." },
+                    { q = 4264, t = "A Crumpled Up Note", zone = "Blackrock Depths", need = { { 11446 } }, note = "A random drop from the enemies there. It starts a quest: take it to Windsor in his cell." },
+                    { q = 4282, t = "A Shred of Hope", zone = "Blackrock Depths", need = { { 11464 }, { 11465 } }, note = "Golem Lord Argelmach and General Angerforge carry Windsor's lost information. Bring both to him." },
+                    { q = 4322, t = "Jail Break!", npc = "Marshal Maxwell", m = 1428, x = 84.6, y = 68.8, note = "Clear the way out of Blackrock Depths first, then escort Windsor. If he dies you start over. Hand in to Maxwell." },
+                    { q = 6402, t = "Stormwind Rendezvous", npc = "Squire Rowe", m = 1453, x = 74.0, y = 90.5, note = "Talk to him at the city gate and wait for Windsor." },
+                    { q = 6403, alt = { 99435 }, t = "The Great Masquerade", m = 1453, x = 74.0, y = 90.5, note = "Follow Windsor to Stormwind Keep and keep him alive." },
+                    { q = 6501, t = "The Dragon's Eye", npc = "Haleh", m = 1452, x = 54.5, y = 51.2, note = "Mazthoril. Walk through the cave to the blue rune at its far end: it takes you up to her." },
+                    { q = 6502, t = "Drakefire Amulet", npc = "Haleh", m = 1452, x = 54.5, y = 51.2, need = { { 16663 } }, note = "Kill General Drakkisath in Upper Blackrock Spire, loot his blood and bring it to her." },
+                },
+                Horde = {
+                    { q = 98325, t = "Blood and Thunder", npc = "Warlord Goretooth", m = 1418, x = 5.8, y = 47.5, note = "Kargath. Listen to everything he has to say." },
+                    { q = 4903, t = "Warlord's Command", npc = "Warlord Goretooth", m = 1418, x = 5.8, y = 47.5, need = { { 12562 } }, note = "Kill Highlord Omokk, War Master Voone and Overlord Wyrmthalak in Lower Blackrock Spire. The documents lie near one of the three." },
+                    { q = 4941, t = "Eitrigg's Wisdom", npc = "Eitrigg", m = 1454, x = 34.5, y = 38.5, note = "Talk to him, then to Thrall next to him." },
+                    { q = 4974, t = "For The Horde!", npc = "Thrall", m = 1454, x = 32.0, y = 37.8, need = { { 12630 } }, note = "Kill Warchief Rend Blackhand in Upper Blackrock Spire and bring Thrall his head." },
+                    { q = 6566, t = "What the Wind Carries", npc = "Thrall", m = 1454, x = 32.0, y = 37.8, note = "Listen to him to the end." },
+                    { q = 6567, t = "The Champion of the Horde", npc = "Rexxar", m = 1443, x = 39.6, y = 80.0, note = "He walks the road through Desolace, between the Stonetalon Mountains and Feralas." },
+                    { q = 6568, t = "The Testament of Rexxar", npc = "Myranda the Hag", m = 1422, x = 50.8, y = 77.8, note = "Sorrow Hill. Bring her Rexxar's testament." },
+                    { q = 6569, t = "Oculus Illusions", npc = "Myranda the Hag", m = 1422, x = 50.8, y = 77.8, need = { { 16786, 20 } }, note = "The dragonspawn in Upper Blackrock Spire drop the eyes." },
+                    { q = 6570, t = "Emberstrife", npc = "Emberstrife", m = 1445, x = 56.6, y = 87.6, note = "The Wyrmbog. Put on the Amulet of Draconic Subversion inside his den: as a dragon you can talk to him." },
+                    { q = 6582, t = "The Test of Skulls, Scryer", m = 1452, x = 53.2, y = 55.6, par = 1, note = "Mazthoril. An elite dragon: bring its skull to Emberstrife." },
+                    { q = 6583, t = "The Test of Skulls, Somnus", m = 1435, x = 80.6, y = 60.4, par = 1, note = "He flies around south-east of the Sunken Temple." },
+                    { q = 6584, t = "The Test of Skulls, Chronalis", m = 1446, x = 64.5, y = 50.4, par = 1, note = "At the entrance of the Caverns of Time." },
+                    { q = 6585, t = "The Test of Skulls, Axtroz", m = 1437, x = 83.0, y = 48.6, note = "At the gate of Grim Batol. You get this one after the other three." },
+                    { q = 6601, t = "Ascension...", npc = "Rexxar", m = 1443, x = 39.6, y = 80.0, note = "Bring him the Dull Drakefire Amulet." },
+                    { q = 6602, t = "Blood of the Black Dragon Champion", npc = "Rexxar", m = 1443, x = 39.6, y = 80.0, need = { { 16663 } }, note = "Kill General Drakkisath in Upper Blackrock Spire, loot his blood and bring it to him." },
+                },
+            },
+        },
+    },
+    kroldok = {
+        {
+            item = 267089, name = "Krol'dok Compound Key", need = "optional", level = 38,
+            why = "Opens a shortcut to Overlord Mugg at the end of the dungeon.",
+            have = { 94974, 94981 },
+            steps = {
+                Alliance = {
+                    { q = 94980, t = "Krol'dok Moulding", npc = "Alphonse Dumas", m = 2548, x = 64.4, y = 82.1, need = { { 267138 } }, note = "Tunk inside Krol'dok Stronghold drops the moulding. Take it to Farholde Keep." },
+                    { q = 94981, t = "Key Ingredients", npc = "Alphonse Dumas", m = 2548, x = 64.4, y = 82.1, need = { { 4304, 4 }, { 3575, 12 } }, note = "Bring him the leather and the iron." },
+                },
+                Horde = {
+                    { q = 94973, t = "Krol'dok Moulding", npc = "Kreza Darkthorn", zone = "Riverglades", need = { { 267137 } }, note = "Tunk inside Krol'dok Stronghold drops the moulding. Take it to Rog'mar." },
+                    { q = 94974, t = "Key Ingredients", npc = "Kreza Darkthorn", zone = "Riverglades", need = { { 4304, 4 }, { 3575, 12 } }, note = "Bring the leather and the iron." },
+                },
+            },
+        },
+    },
     dalaran = {
         {
             item = 277507, name = "Dalaran Sewer Key", need = "required", group = true,
             why = "Opens the sewer gate into the city. Only one player in the group needs it.",
-            have = { 96984, 92458 },
+            have = { 96984, 92458 }, early = true,
             steps = {
                 Horde = {
                     { q = 544, t = "Prison Break In", npc = "Magus Wordeen Voidglare", m = 1424, x = 61.6, y = 20.9, note = "Find the traitors and recover their artifacts." },
@@ -692,8 +753,8 @@ FDJ.Access = {
             why = "Opens the door to Upper Blackrock Spire. Only one player in the group needs it.",
             have = { 4743 },
             steps = {
-                { item = 12219, t = "Unadorned Seal of Ascension", note = "Drops from Scarshield orcs in Lower Blackrock Spire." },
-                { q = 4742, t = "Seal of Ascension", npc = "Vaelan", note = "Inside Lower Blackrock Spire. Bring him the Unadorned Seal and the gemstones of Spirestone, Smolderthorn and Bloodaxe, from Highlord Omokk, War Master Voone and Overlord Wyrmthalak." },
+                { item = 12219, t = "Unadorned Seal of Ascension", zone = "Lower Blackrock Spire", note = "The Scarshield orcs drop it." },
+                { q = 4742, t = "Seal of Ascension", npc = "Vaelan", zone = "Lower Blackrock Spire", need = { { 12336 }, { 12335 }, { 12337 } }, note = "Inside the dungeon. Bring him the Unadorned Seal and the gemstones from Highlord Omokk, War Master Voone and Overlord Wyrmthalak." },
                 { q = 4743, t = "Seal of Ascension", npc = "Emberstrife", m = 1445, x = 56.2, y = 88.0, note = "In the Wyrmbog. Beat him down, place the Unforged Seal before him, then use Vaelan's Gift to make him forge it. Bring the Forged Seal back to Vaelan." },
             },
         },
@@ -704,14 +765,15 @@ FDJ.Access = {
             why = "Opens the gate into Scholomance. Only one player in the group needs it.",
             have = { 5505, 5511 },
             steps = {
-                { q = { Alliance = 5092, Horde = 5096 }, t = { Alliance = "Clear the Way", Horde = "Scarlet Diversions" }, note = "The first Western Plaguelands quest from Chillwind Camp or the Bulwark." },
-                { q = { Alliance = 5097, Horde = 5098 }, t = "All Along the Watchtowers", note = "Mark the four watchtowers around Andorhal." },
+                { q = { Alliance = 5092, Horde = 5096 }, t = { Alliance = "Clear the Way", Horde = "Scarlet Diversions" }, npc = { Alliance = "Commander Ashlam Valorfist", Horde = "High Executor Derrington" },
+                  m = { Alliance = 1422, Horde = 1420 }, x = { Alliance = 42.8, Horde = 83.0 }, y = { Alliance = 84.0, Horde = 69.0 }, note = "The first quest for the Western Plaguelands." },
+                { q = { Alliance = 5097, Horde = 5098 }, t = "All Along the Watchtowers", zone = "Western Plaguelands", note = "Mark the four watchtowers around Andorhal." },
                 { q = { Alliance = 5533, Horde = 838 }, t = "Scholomance", npc = { Alliance = "Commander Ashlam Valorfist", Horde = "High Executor Derrington" },
                   m = { Alliance = 1422, Horde = 1420 }, x = { Alliance = 42.8, Horde = 83.0 }, y = { Alliance = 84.0, Horde = 69.0 }, note = "Sends you on to the alchemist." },
                 { q = { Alliance = 5537, Horde = 964 }, t = "Skeletal Fragments", npc = { Alliance = "Alchemist Arbington", Horde = "Apothecary Dithers" },
-                  m = { Alliance = 1422, Horde = 1420 }, x = { Alliance = 42.6, Horde = 83.2 }, y = { Alliance = 83.8, Horde = 69.2 }, note = "Bring 15 Skeletal Fragments from the undead in Western Plaguelands." },
-                { q = { Alliance = 5538, Horde = 5514 }, t = "Mold Rhymes With...", npc = "Krinkle Goodsteel", m = 1446, x = 51.4, y = 28.8, note = "Gadgetzan, Tanaris. Bring the Imbued Skeletal Fragments and 15 gold." },
-                { q = { Alliance = 5801, Horde = 5802 }, t = "Fire Plume Forged", note = "Take the Skeleton Key Mold and 2 Thorium Bars to the top of Fire Plume Ridge in Un'Goro Crater and use the mold by the lava lake." },
+                  m = { Alliance = 1422, Horde = 1420 }, x = { Alliance = 42.6, Horde = 83.2 }, y = { Alliance = 83.8, Horde = 69.2 }, need = { { 14619, 15 } }, note = "The undead in the Western Plaguelands drop them." },
+                { q = { Alliance = 5538, Horde = 5514 }, t = "Mold Rhymes With...", npc = "Krinkle Goodsteel", m = 1446, x = 51.4, y = 28.8, note = "Gadgetzan. Bring the Imbued Skeletal Fragments and 15 gold." },
+                { q = { Alliance = 5801, Horde = 5802 }, t = "Fire Plume Forged", zone = "Un'Goro Crater", need = { { 12359, 2 } }, note = "Take the Skeleton Key Mold and the bars to the top of Fire Plume Ridge and use the mold by the lava lake." },
                 { q = { Alliance = 5803, Horde = 5804 }, t = "Araj's Scarab", note = "Kill Araj the Summoner in Andorhal and bring back Araj's Scarab.", m = 1422, x = 45.4, y = 69.2 },
                 { q = { Alliance = 5505, Horde = 5511 }, t = "The Key to Scholomance", npc = { Alliance = "Alchemist Arbington", Horde = "Apothecary Dithers" },
                   m = { Alliance = 1422, Horde = 1420 }, x = { Alliance = 42.6, Horde = 83.2 }, y = { Alliance = 83.8, Horde = 69.2 }, note = "Hand in the scarab and the unfinished key for the Skeleton Key." },
@@ -722,35 +784,35 @@ FDJ.Access = {
         {
             item = 18249, name = "Crescent Key", need = "required", group = true,
             why = "Opens the gates into Dire Maul West and North. Only one player in the group needs it, or a rogue with 300 lockpicking.",
-            steps = { { item = 18249, t = "Crescent Key", note = "Pusillin in Dire Maul East drops it. Chase him through the wing until he fights." } },
+            steps = { { item = 18249, t = "Crescent Key", npc = "Pusillin", zone = "Dire Maul", note = "Dire Maul East. Chase him through the wing until he fights; he drops the key." } },
         },
     },
     dm_north = {
         {
             item = 18249, name = "Crescent Key", need = "required", group = true,
             why = "Opens the gates into Dire Maul West and North. Only one player in the group needs it, or a rogue with 300 lockpicking.",
-            steps = { { item = 18249, t = "Crescent Key", note = "Pusillin in Dire Maul East drops it. Chase him through the wing until he fights." } },
+            steps = { { item = 18249, t = "Crescent Key", npc = "Pusillin", zone = "Dire Maul", note = "Dire Maul East. Chase him through the wing until he fights; he drops the key." } },
         },
     },
     sm_armory = {
         {
             item = 7146, name = "The Scarlet Key", need = "required", group = true,
             why = "Opens the doors to the Armory and the Cathedral. One player needs it, or a rogue with 175 lockpicking.",
-            steps = { { item = 7146, t = "The Scarlet Key", note = "Kill Arcanist Doan at the end of the Library and loot Doan's Strongbox next to him." } },
+            steps = { { item = 7146, t = "The Scarlet Key", zone = "Scarlet Monastery", note = "Kill Arcanist Doan at the end of the Library and loot Doan's Strongbox next to him." } },
         },
     },
     sm_cathedral = {
         {
             item = 7146, name = "The Scarlet Key", need = "required", group = true,
             why = "Opens the doors to the Armory and the Cathedral. One player needs it, or a rogue with 175 lockpicking.",
-            steps = { { item = 7146, t = "The Scarlet Key", note = "Kill Arcanist Doan at the end of the Library and loot Doan's Strongbox next to him." } },
+            steps = { { item = 7146, t = "The Scarlet Key", zone = "Scarlet Monastery", note = "Kill Arcanist Doan at the end of the Library and loot Doan's Strongbox next to him." } },
         },
     },
     strat_undead = {
         {
             item = 12382, name = "Key to the City", need = "optional",
             why = "Opens the Service Entrance, the back way into the undead side. A rogue with 275 lockpicking can open it too.",
-            steps = { { item = 12382, t = "Key to the City", note = "Drops from Magistrate Barthilas." } },
+            steps = { { item = 12382, t = "Key to the City", zone = "Stratholme", note = "Magistrate Barthilas drops it." } },
         },
     },
     brd = {
@@ -759,8 +821,8 @@ FDJ.Access = {
             why = "Opens the Shadowforge doors, skipping the lower parts and the Ring of Law. A rogue with 280 lockpicking can open them too.",
             have = { 3802 },
             steps = {
-                { q = 3801, t = "Dark Iron Legacy", npc = "Franclorn Forgewright", note = "He can only be seen as a ghost. Die near Forgewright's Tomb in Blackrock Mountain and speak to him there." },
-                { q = 3802, t = "Dark Iron Legacy", npc = "Franclorn Forgewright", note = "Kill Fineous Darkvire, take Ironfel to the Shrine of Thaurissan and place it on Franclorn's statue." },
+                { q = 3801, t = "Dark Iron Legacy", npc = "Franclorn Forgewright", m = 1428, x = 29.0, y = 29.0, note = "You only see him as a ghost. Die near Forgewright's Tomb in Blackrock Mountain and speak to him there." },
+                { q = 3802, t = "Dark Iron Legacy", zone = "Blackrock Depths", note = "Kill Fineous Darkvire, take Ironfel to the Shrine of Thaurissan and place it on Franclorn's statue." },
             },
         },
     },
@@ -769,7 +831,7 @@ FDJ.Access = {
             item = 9240, name = "Mallet of Zul'Farrak", need = "optional",
             why = "Strike the gong at the sacred pool to summon Gahz'rilla.",
             steps = {
-                { item = 9241, t = "Sacred Mallet", npc = "Qiaga the Keeper", m = 1425, x = 48.2, y = 67.4, note = "Qiaga guards the Altar of Zul in The Hinterlands and drops the mallet." },
+                { item = 9241, t = "Sacred Mallet", npc = "Qiaga the Keeper", m = 1425, x = 48.2, y = 67.4, note = "Guards the Altar of Zul and drops the mallet." },
                 { item = 9240, t = "Mallet of Zul'Farrak", m = 1425, x = 58.2, y = 79.6, note = "Use the Sacred Mallet at the altar on top of Jintha'Alor, where Vile Priestess Hexx stands." },
             },
         },
@@ -778,7 +840,7 @@ FDJ.Access = {
         {
             item = 6893, name = "Workshop Key", need = "optional",
             why = "Opens the back entrance to the Engineering Labs. A rogue with 150 lockpicking can open it too.",
-            steps = { { item = 6893, t = "Workshop Key", note = "Drops from Electrocutioner 6000 in the Launch Bay." } },
+            steps = { { item = 6893, t = "Workshop Key", zone = "Gnomeregan", note = "Electrocutioner 6000 in the Launch Bay drops it." } },
         },
     },
     maraudon = {
@@ -787,8 +849,8 @@ FDJ.Access = {
             why = "Opens a portal from the entrance to the inner caverns.",
             have = { 7046 },
             steps = {
-                { q = 7044, t = "Legends of Maraudon", npc = "Cavindra", note = "Recover the Celebrian Rod from Noxxion and the Celebrian Diamond from Lord Vyletongue." },
-                { q = 7046, t = "The Scepter of Celebras", npc = "Celebras the Redeemed", note = "Defeat Celebras the Cursed, then help Celebras the Redeemed forge the scepter." },
+                { q = 7044, t = "Legends of Maraudon", npc = "Cavindra", zone = "Maraudon", note = "Recover the Celebrian Rod from Noxxion and the Celebrian Diamond from Lord Vyletongue." },
+                { q = 7046, t = "The Scepter of Celebras", npc = "Celebras the Redeemed", zone = "Maraudon", note = "Defeat Celebras the Cursed, then help Celebras the Redeemed forge the scepter." },
             },
         },
     },

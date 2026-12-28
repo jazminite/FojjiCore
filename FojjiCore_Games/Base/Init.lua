@@ -63,9 +63,16 @@ function B.Glyph(name)
     return B.media .. name
 end
 
-function B.Print(text)
+function B.Print(text, invite)
     local prefix = Addon and Addon.ChatPrefix and Addon.ChatPrefix() or "FojjiCore: "
-    DEFAULT_CHAT_FRAME:AddMessage(prefix .. tostring(text))
+    local line = prefix .. tostring(Addon and Addon.TrText and Addon.TrText(text) or text)
+    DEFAULT_CHAT_FRAME:AddMessage(line)
+    if invite ~= true then return end
+    local selected = _G.SELECTED_CHAT_FRAME or (FCF_GetCurrentChatFrame and FCF_GetCurrentChatFrame())
+    if selected and selected ~= DEFAULT_CHAT_FRAME and selected ~= ChatFrame2 and selected.AddMessage
+        and (not selected.IsVisible or selected:IsVisible()) then
+        pcall(selected.AddMessage, selected, line)
+    end
 end
 
 local listeners = {}
@@ -106,7 +113,7 @@ end
 function B.PlayerName()
     if DJ and DJ.FullName then
         local n = DJ.FullName()
-        if type(n) == "string" and n ~= "" then return n end
+        if type(n) == "string" and not B.Secret(n) and n ~= "" then return n end
         return UnitName("player")
     end
     if Addon.ForeverClient and Addon.FullName then

@@ -220,7 +220,7 @@ local function context()
     end
     for _, crate in ipairs(D.crates or {}) do
         if holds(crate.id) > 0 then
-            for _, b in ipairs(crate.bundles or {}) do want(b[1], b[2], crate.name .. " crate") end
+            for _, b in ipairs(crate.bundles or {}) do want(b[1], b[2], Addon.Tr("%s crate"):format(crate.name)) end
         end
     end
     for _, w in ipairs(D.writs or {}) do
@@ -352,12 +352,12 @@ A.Invalidate = invalidate
 
 local function usedText(m)
     local who
-    if m.me and #m.names == 0 then who = "you"
+    if m.me and #m.names == 0 then who = Addon.Tr("you")
     elseif not m.me and #m.names == 1 then who = m.names[1]
-    elseif not m.me and #m.names == 2 then who = m.names[1] .. " and " .. m.names[2]
-    else who = "your characters" end
-    if m.n == 1 then return ("Used by a recipe %s can still level on."):format(who) end
-    return ("Used by %d recipes %s can still level on."):format(m.n, who)
+    elseif not m.me and #m.names == 2 then who = Addon.Tr("%s and %s"):format(m.names[1], m.names[2])
+    else who = Addon.Tr("your characters") end
+    if m.n == 1 then return Addon.Tr("Used by a recipe %s can still level on."):format(who) end
+    return Addon.Tr("Used by %d recipes %s can still level on."):format(m.n, who)
 end
 
 -- How many of these to keep, and why. elsewhere: how many more you hold that are kept first.
@@ -369,27 +369,27 @@ local function keepFor(it, count, elsewhere, bound, c)
     end
     local id = it.id
     local plan, set = c.plan[id], c.sets[id]
-    if plan then take(count, plan ~= "" and ("In your BiS plan %s."):format(plan) or "In one of your BiS plans.", "BiS plan") end
-    if set then take(count, set ~= "" and ("In your equipment set %s."):format(set) or "In one of your equipment sets.", "equipment set") end
+    if plan then take(count, plan ~= "" and Addon.Tr("In your BiS plan %s."):format(plan) or "In one of your BiS plans.", "BiS plan") end
+    if set then take(count, set ~= "" and Addon.Tr("In your equipment set %s."):format(set) or "In one of your equipment sets.", "equipment set") end
     local t = FojjiCoreDB and FojjiCoreDB.profTrack and FojjiCoreDB.profTrack[id]
     if type(t) == "table" and (tonumber(t.n) or 0) > 0 then
-        take(t.n - elsewhere, ("Tracked: you have %d of %d."):format(count + elsewhere, t.n), "tracked")
+        take(t.n - elsewhere, Addon.Tr("Tracked: you have %d of %d."):format(count + elsewhere, t.n), "tracked")
     end
     if A.Get("keepRoute") and route and route[id] then
         local r = route[id]
-        take(r.n - elsewhere, ("Your %s route to %d needs %d."):format(r.prof, r.to, r.n), r.prof .. " route")
+        take(r.n - elsewhere, Addon.Tr("Your %s route to %d needs %d."):format(Addon.Tr(r.prof), r.to, r.n), Addon.Tr("%s route"):format(Addon.Tr(r.prof)))
     end
     if A.Get("keepKnown") then
         local m = c.mats[id]
         if m and m.n > 0 then take(count, usedText(m), "known recipes") end
     end
     local q = c.quest[id]
-    if q then take(q.n - elsewhere, ("%s needs %d."):format(q.what, q.n), q.what) end
+    if q then take(q.n - elsewhere, Addon.Tr("%s needs %d."):format(q.what, q.n), q.what) end
     local tool = TOOLS[id]
     if tool then
         for _, slug in ipairs(tool) do
             if PG.Skill(slug) then
-                take(1, ("A tool for %s."):format(PG.Prof(slug).name), "tool")
+                take(1, Addon.Tr("A tool for %s."):format(PG.Prof(slug).name), "tool")
                 break
             end
         end
@@ -409,10 +409,10 @@ local function keepFor(it, count, elsewhere, bound, c)
             end
         end
         local prof = PG.Prof(teach.slug)
-        if now then take(1, now.me and "You can learn this now." or (now.name .. " can learn this now."), now.me and "you can learn it" or (now.name .. " can learn it"))
+        if now then take(1, now.me and "You can learn this now." or Addon.Tr("%s can learn this now."):format(now.name), now.me and "you can learn it" or Addon.Tr("%s can learn it"):format(now.name))
         elseif later then
-            take(1, ("%s can learn this at %s %d."):format(later.me and "You" or later.name, prof and prof.name or "skill", laterAt),
-                (later.me and "you" or later.name) .. " can learn it later")
+            take(1, Addon.Tr("%s can learn this at %s %d."):format(later.me and Addon.Tr("You") or later.name, Addon.Tr(prof and prof.name or "skill"), laterAt),
+                later.me and Addon.Tr("you can learn it later") or Addon.Tr("%s can learn it later"):format(later.name))
         end
     end
     return best, why, short
@@ -476,7 +476,7 @@ local function sellFor(it, link, n, bound, c)
     local ageNote
     local function verdict(v, value, why)
         res.verdict, res.value, res.why = v, value, why
-        if v == "DISENCHANT" and deWho then res.notes[#res.notes + 1] = ("Send it to %s to disenchant."):format(deWho) end
+        if v == "DISENCHANT" and deWho then res.notes[#res.notes + 1] = Addon.Tr("Send it to %s to disenchant."):format(deWho) end
         if ageNote and v ~= "CHECK" then res.notes[#res.notes + 1] = ageNote end
         return res
     end
@@ -489,7 +489,7 @@ local function sellFor(it, link, n, bound, c)
                 res.sure = false
                 return verdict("CHECK", nil, "Soulbound gear you may still want.")
             end
-            local below = ("Soulbound, and %d levels below you."):format(level - it.req)
+            local below = Addon.Tr("Soulbound, and %d levels below you."):format(level - it.req)
             if de and de > (vendor or 0) then return verdict("DISENCHANT", de, below) end
             if vendor then return verdict("VENDOR", vendor, below) end
             return nil
@@ -522,7 +522,7 @@ local function sellFor(it, link, n, bound, c)
     local age = (src ~= "tsm" and type(seen) == "number" and seen > 0) and (time() - seen) or 0
     if age > FRESH then
         res.sure = false
-        ageNote = ("Its auction price was last seen %s."):format(AH.Ago(seen))
+        ageNote = Addon.Tr("Its auction price was last seen %s."):format(AH.Ago(seen))
     end
     if suffixOf(link) then
         res.sure = false
@@ -537,16 +537,16 @@ local function sellFor(it, link, n, bound, c)
     if pays then
         if age > STALE then
             res.sure = false
-            return verdict("CHECK", nil, ("Last seen on the auction house %s."):format(AH.Ago(seen)))
+            return verdict("CHECK", nil, Addon.Tr("Last seen on the auction house %s."):format(AH.Ago(seen)))
         end
         if avg and (days or 0) >= 2 and p > avg * 2 then res.notes[#res.notes + 1] = "Today's price is well above the 7-day average." end
         local e = src == nil and AH.Store().items[id]
         if e and e.n == 0 and not e.atLeast then res.notes[#res.notes + 1] = "None listed now. The price is the last one seen." end
-        return verdict("AUCTION", auction, vendor and ("Pays %s more than a vendor."):format(plain(gain)) or "A vendor won't buy it.")
+        return verdict("AUCTION", auction, vendor and Addon.Tr("Pays %s more than a vendor."):format(plain(gain)) or "A vendor won't buy it.")
     end
     if de and de > base then return verdict("DISENCHANT", de, "The dust sells for more than a vendor pays.") end
     if vendor and not use then
-        if gain > 0 then return verdict("VENDOR", vendor, ("The auction house pays only %s more."):format(plain(gain))) end
+        if gain > 0 then return verdict("VENDOR", vendor, Addon.Tr("The auction house pays only %s more."):format(plain(gain))) end
         return verdict("VENDOR", vendor, "A vendor pays more than the auction house.")
     end
     return nil
@@ -790,7 +790,7 @@ if Addon.Tooltips then
     local TT = Addon.Tooltips
     local function names(list)
         if #list <= 3 then return table.concat(list, ", ") end
-        return list[1] .. ", " .. list[2] .. " and " .. (#list - 2) .. " more"
+        return Addon.Tr("%s and %d more"):format(list[1] .. ", " .. list[2], #list - 2)
     end
     -- one line, and only on things in your bags; the money is left out when the line above has it
     TT.Register({ key = "sellAdvice", group = "Items", order = 13, kind = "item", default = false,
@@ -804,7 +804,7 @@ if Addon.Tooltips then
             local bare = (adv.verdict == "AUCTION" and TT.IsOn("ahPrice") and h.count == 1)
                 or (adv.verdict == "DISENCHANT" and TT.IsOn("deValue") and h.count == 1)
             local text = A.Short(adv, bare)
-            if h.count > 1 and adv.verdict ~= "KEEP" and adv.value and not bare then text = text .. "  |cff8a8f98for " .. h.count .. "|r" end
+            if h.count > 1 and adv.verdict ~= "KEEP" and adv.value and not bare then text = text .. "  |cff8a8f98" .. Addon.Tr("for %d"):format(h.count) .. "|r" end
             return TT.Line(tooltip, "Advice", text)
         end })
     TT.Register({ key = "recipeWho", group = "Items", order = 41, kind = "item", default = true,
@@ -813,9 +813,9 @@ if Addon.Tooltips then
             local w = A.RecipeWho(item.id)
             if not w then return end
             local bits = {}
-            if #w.knows > 0 then bits[#bits + 1] = "|cff8a8f98Known by|r " .. names(w.knows) end
-            if #w.can > 0 then bits[#bits + 1] = "|cff66dd77Can learn:|r " .. names(w.can) end
-            if #w.later > 0 then bits[#bits + 1] = ("|cffffd27aAt %d:|r "):format(w.need) .. names(w.later) end
+            if #w.knows > 0 then bits[#bits + 1] = "|cff8a8f98" .. Addon.Tr("Known by") .. "|r " .. names(w.knows) end
+            if #w.can > 0 then bits[#bits + 1] = "|cff66dd77" .. Addon.Tr("Can learn:") .. "|r " .. names(w.can) end
+            if #w.later > 0 then bits[#bits + 1] = ("|cffffd27a%s|r "):format(Addon.Tr("At %d:"):format(w.need)) .. names(w.later) end
             return TT.Line(tooltip, "Your characters", table.concat(bits, "   "))
         end })
 end

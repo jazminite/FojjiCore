@@ -42,8 +42,8 @@ local COVERS = {
     chess = true, deathroll = true, word = true, solitaire = true, krillion = true,
     hilo = true, mines = true, starfall = true, siege = true, jewel = true,
     sudoku = true, wyrm = true, runestack = true, wordforge = true,
-    totems = true, broadside = true, gryphon = true, reversi = true, draughts = true,
-    sketch = true, pool = true, starglass = true, icebound = true,
+    tables = true, broadside = true, gryphon = true,
+    sketch = true, pool = true, starglass = true, icebound = true, brawl = true,
 }
 local function coverOf(e)
     if e.cover == false then return nil end
@@ -53,7 +53,7 @@ local function coverOf(e)
 end
 local function playersText(e)
     local p = tostring(e.players or "1")
-    return PLAYERS[p] or (p:gsub("%-", " to ") .. " players")
+    return PLAYERS[p] and Addon.Tr(PLAYERS[p]) or Addon.Tr("%s players"):format((p:gsub("%-", Addon.Translated and "–" or " to ")))
 end
 
 local function syncTheme()
@@ -113,10 +113,8 @@ local TILE_ICON = {
     runestack = "INV_Misc_Rune_01",
     gryphon = "Ability_Hunter_EagleEye",
     runner = "Ability_Rogue_Sprint",
-    totems = "Spell_Fire_SearingTotem",
+    tables = "INV_Drink_05",
     broadside = "INV_Misc_Spyglass_03",
-    reversi = "Spell_Holy_HolyBolt",
-    draughts = "INV_Crown_01",
     skill = "INV_Misc_PocketWatch_01",
     sketch = "INV_Feather_05",
 }
@@ -132,8 +130,8 @@ local ICON_ART = {
     solitaire = true, mines = true, starfall = true, ["starfall-daily"] = true, siege = true,
     freecell = true, wordforge = true, ["wordforge-daily"] = true,
     jewel = true, ["jewel-daily"] = true, sudoku = true, ["sudoku-daily"] = true, wyrm = true,
-    runestack = true, gryphon = true, totems = true, broadside = true, reversi = true, draughts = true,
-    skill = true, sketch = true, pool = true, starglass = true, icebound = true,
+    runestack = true, gryphon = true, tables = true, broadside = true,
+    skill = true, sketch = true, pool = true, starglass = true, icebound = true, brawl = true,
 }
 
 -- A game's art in its own 40x40 frame, scaled to the size asked for.
@@ -193,10 +191,10 @@ local TILE_PLATE = { 0.118, 0.124, 0.142 } -- the dark plate a tile's picture si
 local TILE_HOT = { 0.165, 0.172, 0.196 }
 local POP = 1.07 -- how far a tile grows under the mouse
 
-local function headButton(parent, size, tip, onClick)
+local function headButton(parent, size, glyph, tip, onClick)
     local x = CreateFrame("Button", nil, parent)
     x:SetSize(size, size)
-    x.icon = x:CreateTexture(nil, "ARTWORK")
+    x.icon = Kit.Glyph(x, glyph, 14, C.muted)
     x.icon:SetPoint("CENTER")
     x:SetScript("OnEnter", function(self)
         self.icon:SetVertexColor(1, 1, 1)
@@ -207,15 +205,12 @@ local function headButton(parent, size, tip, onClick)
         if GameTooltip then GameTooltip:Hide() end
     end)
     x:SetScript("OnClick", onClick)
-    x.icon:SetTexture("Interface\\AddOns\\FojjiCore\\textures\\UI\\close-cross")
-    x.icon:SetVertexColor(C.muted[1], C.muted[2], C.muted[3])
     return x
 end
 -- the "allow in combat" swords, shared by the card and the full menu
 local function swordsButton(parent)
     local function combatOK() return not Games.CombatHideOn() end
-    local swords = headButton(parent, 20, "Games in combat", nil)
-    if not Kit.Crisp(swords.icon, "crisp-sword", 13) then swords.icon:SetSize(13, 13) end
+    local swords = headButton(parent, 20, "crisp-sword", "Games in combat", nil)
     function swords:Paint()
         local c = self.hot and C.white or (combatOK() and C.accent or C.muted)
         self.icon:SetVertexColor(c[1], c[2], c[3])
@@ -241,14 +236,9 @@ local function swordsButton(parent)
 end
 -- the "show on flights" wing: lit when the bar pops up on flight paths, struck through when it doesn't
 local function wingButton(b)
-    local wing = headButton(b, 20, "Show on flights", nil)
-    wing.icon:SetSize(14, 14)
+    local wing = headButton(b, 20, "fc:icon-plane", "Show on flights", nil)
     function wing:Paint()
         local on = Games.FlightOn()
-        if self.on ~= on then
-            self.on = on
-            self.icon:SetTexture(MEDIA .. (on and "hub-wing" or "hub-wing-off"), nil, nil, "TRILINEAR")
-        end
         local c = self.hot and C.white or (on and C.accent or C.muted)
         self.icon:SetVertexColor(c[1], c[2], c[3])
     end
@@ -409,67 +399,48 @@ local function buildCard()
     local title = Kit.Text(b, "tiny", C.muted, "LEFT")
     title:SetPoint("TOPLEFT", PAD + 1, -8)
     title:SetText("GAMES")
-    local x = headButton(b, 20, "Close", function()
+    local x = headButton(b, 20, "ui-close", "Close", function()
         if not b.manual then b.dismissed = true end
         b.manual = nil
         b:Hide()
     end)
     x:SetPoint("TOPRIGHT", -3, -2)
-    x.icon:SetSize(13, 13)
     b.combat = swordsButton(b)
     b.combat:SetPoint("RIGHT", x, "LEFT", -2, 0)
     b.flight = wingButton(b)
     b.flight:SetPoint("RIGHT", b.combat, "LEFT", -2, 0)
-    -- category buttons: one slim segmented bar, the chosen part lit in its category's colour
     b.tab = "daily"
     b.tabs = {}
     local bar = CreateFrame("Frame", nil, b)
     bar:SetPoint("TOPLEFT", PAD, -BTN_Y)
     bar:SetPoint("TOPRIGHT", -PAD, -BTN_Y)
     bar:SetHeight(BTN_H)
-    Kit.Fill(bar, C.field, 0.9)
-    Kit.Edge(bar, C.borderDim)
+    Kit.Line(bar, "BOTTOM", C.borderDim)
     b.bar = bar
-    local segW = (CARD_W - PAD * 2 - 2) / #CARD_TABS
+    local span = CARD_W - PAD * 2
     for i, d in ipairs(CARD_TABS) do
         local cat = d.key ~= "fav" and Games.Category(d.key) or nil
         local color = cat and cat.color or GOLD
         local tab = CreateFrame("Button", nil, bar)
         tab.key, tab.color = d.key, color
-        local left = math.floor((i - 1) * segW + 0.5)
-        tab:SetSize(math.floor(i * segW + 0.5) - left, BTN_H - 2)
-        tab:SetPoint("TOPLEFT", 1 + left, -1)
-        -- a soft wash rising from the bottom, and a bright stroke along the bottom, when chosen
-        tab.wash = Kit.Gradient(tab, "VERTICAL", color, 0.32, 0, "BACKGROUND")
-        tab.wash:SetAllPoints()
-        tab.wash:Hide()
+        tab.caption = d.name or (cat and cat.name) or d.key
         tab.stroke = tab:CreateTexture(nil, "ARTWORK")
-        tab.stroke:SetPoint("BOTTOMLEFT", 6, 0)
-        tab.stroke:SetPoint("BOTTOMRIGHT", -6, 0)
-        tab.stroke:SetHeight(2)
+        tab.stroke:SetPoint("BOTTOM")
+        Addon.UIKit.PixelLine(tab.stroke, false, 2)
         tab.stroke:SetColorTexture(color[1], color[2], color[3], 1)
         tab.stroke:Hide()
-        if i > 1 then
-            local sep = tab:CreateTexture(nil, "BORDER")
-            sep:SetPoint("TOPLEFT", 0, -4)
-            sep:SetPoint("BOTTOMLEFT", 0, 4)
-            Addon.UIKit.PixelLine(sep, true)
-            sep:SetColorTexture(C.borderDim[1], C.borderDim[2], C.borderDim[3], 0.9)
-        end
         tab.text = Kit.Text(tab, 11, SOFT, "CENTER")
-        tab.text:SetPoint("CENTER", 4, 0)
-        tab.text:SetText(d.name or (cat and cat.name) or d.key)
+        tab.text:SetPoint("CENTER", 5, 1)
+        tab.text:SetText(tab.caption)
         tab.dot = tab:CreateTexture(nil, "ARTWORK")
         tab.dot:SetSize(6, 6)
-        tab.dot:SetPoint("RIGHT", tab.text, "LEFT", -5, 0)
         tab.dot:SetTexture(MEDIA .. "hub-disc", nil, nil, "TRILINEAR")
         tab.dot:SetVertexColor(color[1], color[2], color[3], 1)
         function tab:Paint()
             local on = b.tab == self.key
-            self.wash:SetShown(on)
             self.stroke:SetShown(on)
             self.dot:SetAlpha((on or self.hot) and 1 or 0.55)
-            if on or self.hot then self.text:SetTextColor(1, 1, 1) else self.text:SetTextColor(SOFT[1], SOFT[2], SOFT[3]) end
+            self.text:SetTone((on or self.hot) and C.white or SOFT)
         end
         tab:SetScript("OnEnter", function(self) self.hot = true self:Paint() end)
         tab:SetScript("OnLeave", function(self) self.hot = false self:Paint() end)
@@ -484,6 +455,38 @@ local function buildCard()
         tab:SetScript("OnDragStop", function() b:GetScript("OnDragStop")(b) end)
         b.tabs[i] = tab
     end
+    local function layoutTabs()
+        local free, needed = 0, 0
+        local segment = span / #b.tabs
+        for _, tab in ipairs(b.tabs) do
+            tab.text:SetText(tab.caption)
+            tab.text:SetAlpha(1)
+            tab.text:Show()
+            tab.titleWidth = math.ceil(Addon.UIKit.FullWidth(tab.text))
+            tab.minWidth = tab.titleWidth + 16
+            free = free + math.max(0, segment - tab.minWidth)
+            needed = needed + tab.minWidth
+        end
+        local left, edge = 0, 0
+        for _, tab in ipairs(b.tabs) do
+            local spare = math.max(0, segment - tab.minWidth)
+            edge = edge + tab.minWidth + (span - needed) * (free > 0 and spare / free or 1 / #b.tabs)
+            local right = math.floor(edge + 0.5)
+            local w = right - left
+            tab:SetSize(w, BTN_H)
+            tab:ClearAllPoints()
+            tab:SetPoint("TOPLEFT", left, 0)
+            tab.text:SetSize(w - 10, BTN_H - 2)
+            local title = math.min(w - 11, tab.titleWidth)
+            tab.dot:ClearAllPoints()
+            tab.dot:SetPoint("CENTER", tab, "CENTER", -math.floor(title / 2) - 3, 1)
+            tab.stroke:SetWidth(title + 11)
+            tab:Paint()
+            left = right
+        end
+    end
+    b:HookScript("OnShow", layoutTabs)
+    Addon.UIKit.ScaleLayout(bar, layoutTabs)
     -- one line for a page with nothing on it, beside the All games tile
     b.empty = Kit.Text(b, 11, SOFT, "LEFT")
     b.empty:SetPoint("LEFT", b, "TOPLEFT", PAD + TILE + GAP + 4, -(TILES_Y + TILE / 2))
@@ -613,6 +616,7 @@ local function buildCard()
     if b.fade.SetToFinalAlpha then b.fade:SetToFinalAlpha(true) end
     b:HookScript("OnHide", function(self)
         title:SetText("GAMES")
+        for _, tab in ipairs(self.tabs) do tab.hot = nil end
         for _, t in ipairs(self.tiles) do
             stopAnim(t.pulse)
             stopAnim(t.grow)
@@ -758,12 +762,19 @@ function flightCheck()
     end
 end
 
+local function raidInvites()
+    if not FDJ.Quiet() or Games.Fighting() then return end
+    if Games.Duel then Games.Duel.ShowAsks(true) end
+    if Games.Deathroll and Games.Deathroll.PopupsOn() then Games.Deathroll.ShowAsks(true) end
+end
+
 function Hub.ShowCard()
     local b = buildCard()
     if b:IsShown() and b.manual then b:Hide() return end
     b.manual, b.dismissed = true, nil
     flightSpot(b)
     showCard(b)
+    raidInvites()
 end
 local flightEvents = CreateFrame("Frame")
 flightEvents:SetScript("OnEvent", function(_, event)
@@ -897,7 +908,7 @@ end
 local function gameTip(owner, e, st)
     local word = firstSlash(e)
     local bd = st and st.badge and BADGE[st.badge]
-    Kit.Tip(owner, e.name, { e.desc or "", bd and (st.badgeText or bd.text) or nil, word and ("Type /fc " .. word) or nil })
+    Kit.Tip(owner, e.name, { e.desc or "", bd and (st.badgeText or bd.text) or nil, word and Addon.Tr("Type /fc %s"):format(word) or nil })
 end
 
 local function newCard(parent)
@@ -1016,7 +1027,7 @@ local function paintChip(chip)
     if not e then return end
     local cat = Games.Category(e.category)
     local st = statusOf(e)
-    chip.name:SetText(e.name)
+    if Games.Stage then Games.Stage.Fit(chip.name, Addon.Tr(e.name), 12, CHIP_W - 58, 9) else chip.name:SetText(e.name) end
     chip.stat:SetText(st and st.stat or cat.name)
     chip.rule:SetColorTexture(cat.color[1], cat.color[2], cat.color[3], 1)
     for _, art in pairs(chip.arts) do art:Hide() end
@@ -1045,10 +1056,9 @@ local function newChip(parent)
     chip.rule:SetWidth(2)
     chip.arts = {}
     chip.name = Kit.Text(chip, 12, C.white, "LEFT")
-    chip.name:SetPoint("TOPLEFT", 54, -11)
-    chip.name:SetPoint("RIGHT", -22, 0)
+    chip.name:SetPoint("TOPLEFT", 54, -16)
     chip.stat = Kit.Text(chip, 11, SOFT, "LEFT")
-    chip.stat:SetPoint("TOPLEFT", 54, -28)
+    chip.stat:SetPoint("TOPLEFT", 54, -31)
     chip.stat:SetPoint("RIGHT", -6, 0)
     chip.dot = chip:CreateTexture(nil, "OVERLAY")
     chip.dot:SetSize(8, 8)
@@ -1158,8 +1168,8 @@ local function nextText()
     local _, left = Games.NextIn()
     left = tonumber(left) or 0
     local h, m = math.floor(left / 3600), math.floor(left / 60) % 60
-    if h > 0 then return ("Next in %dh %02dm"):format(h, m) end
-    if m > 0 then return ("Next in %dm"):format(m) end
+    if h > 0 then return Addon.Tr("Next in %dh %02dm"):format(h, m) end
+    if m > 0 then return Addon.Tr("Next in %dm"):format(m) end
     return "Next in under a minute"
 end
 local function paintToday(f)
@@ -1170,7 +1180,7 @@ local function paintToday(f)
         local st = statusOf(e)
         if st and st.badge == "done" then done = done + 1 end
     end
-    setText(strip.count, done >= #list and (#list == 1 and "Done for today" or ("All %d done today"):format(#list)) or ("%d of %d done today"):format(done, #list))
+    setText(strip.count, done >= #list and (#list == 1 and "Done for today" or Addon.Tr("All %d done today"):format(#list)) or Addon.Tr("%d of %d done today"):format(done, #list))
     strip.count:SetTextColor(done >= #list and BADGE.done.color[1] or 1, done >= #list and BADGE.done.color[2] or 1, done >= #list and BADGE.done.color[3] or 1)
     setText(strip.next, nextText())
 end
@@ -1524,6 +1534,7 @@ end
 
 function Hub.Show()
     local f = buildHub()
+    raidInvites()
     if f:IsShown() then layout() else f:Show() end
     if f.Raise then f:Raise() end
 end

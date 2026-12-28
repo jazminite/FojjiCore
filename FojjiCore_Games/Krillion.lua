@@ -589,7 +589,10 @@ local function submit(text, why)
     if f.waiting or not f.run or f.run.done or not f.run.qStart then return end
     if not f.run.practice and f.run.day ~= today() then win.tabs:Select("dive") return end
     f.waiting = true
+    f.answer:SetEnabled(false)
+    f.skip:SetEnabled(false)
     f.box:ClearFocus()
+    f.box:EnableMouse(false)
     f.timer:Rest()
     local was = current()
     local p = load()[was.list[#was.answers + 1]]
@@ -603,7 +606,7 @@ local function submit(text, why)
         playDepth(a.tier, depth(r.answers) / course(r))
         if a.tier == 6 then Games.Glint(f.plate.title, "gold", 66, true) end
     else
-        f.plate:Say(MISS, why or (a.text and "Not on our list" or "Out of time"), "0 m", p and ("Best answer    " .. example(p)) or "")
+        f.plate:Say(MISS, why or (a.text and "Not on our list" or "Out of time"), "0 m", p and (Addon.Tr("Best answer") .. "    " .. example(p)) or "")
         sound.Play("sk-edge")
     end
     paintPips(f, r)
@@ -627,6 +630,18 @@ local function idlePlate(f)
     local p = f.run and load()[f.run.list[#f.run.answers + 1]]
     f.plate:Say(ACCENT, "Best possible", p and (commas(p.best * 10) .. " m") or "", "Your first correct answer counts.", true)
 end
+local function focusAnswer(box)
+    local focused = GetCurrentKeyBoardFocus and GetCurrentKeyBoardFocus()
+    if not focused and C_KeyBindings and C_KeyBindings.GetCurrentKeyBoardFocus then
+        focused = C_KeyBindings.GetCurrentKeyBoardFocus()
+    end
+    if not focused and box:IsVisible() and not Games.Fighting() then box:SetFocus() end
+end
+local function retryAnswer(box, text)
+    if box:GetText() ~= text then box:SetText(text) end
+    focusAnswer(box)
+    box:HighlightText()
+end
 local function guess(text)
     local f = win.play
     if f.waiting or not text:match("%S") then return end
@@ -635,8 +650,7 @@ local function guess(text)
     if not p or not r.qStart then return end
     if judge(p, text) then submit(text) return end
     f.lastWrong = text
-    f.box:SetText("")
-    f.box:SetFocus()
+    retryAnswer(f.box, text)
     f.plate:Say(MISS, "Not on the list", "", "Try another answer.")
     sound.Play("sk-edge")
     local stamp = (f.wrongAt or 0) + 1
@@ -648,19 +662,24 @@ function showPlay()
     local r = current()
     local i = #r.answers + 1
     local p = load()[r.list[i]]
-    if not r.qStart then r.qStart = time() end
     local f = win.play
+    local continuing = r.qStart and f.run == r and f.question == i and f.answerList == r.answers
+    if not r.qStart then r.qStart = time() end
+    f.question, f.answerList = i, r.answers
     win.home:Hide()
     win.summary:Hide()
     f:Show()
-    f.head.text:SetText(("%s   ·   question %d of %d"):format(r.practice and "Practice dive" or ("Dive #" .. Games.Number(store().day, EPOCH)), i, #r.list))
+    f.head.text:SetText(Addon.Tr("%s   ·   question %d of %d"):format(r.practice and Addon.Tr("Practice dive") or Addon.Tr("Dive #%s"):format(Games.Number(store().day, EPOCH)), i, #r.list))
     f.ticket = (f.ticket or 0) + 1
     f.run = r
     f.prompt:SetText(p.q)
     idlePlate(f)
-    f.box:SetText("")
-    f.box:SetFocus()
     f.waiting = nil
+    f.box:EnableMouse(true)
+    if not continuing then f.box:SetText("") end
+    f.answer:SetEnabled((f.box:GetText() or ""):find("%S") ~= nil)
+    f.skip:SetEnabled(true)
+    focusAnswer(f.box)
     f.lastWrong = nil
     f.wrongAt = (f.wrongAt or 0) + 1
     f.t0 = GetTime() - (time() - r.qStart)
@@ -1026,7 +1045,7 @@ function KR._pShare()
     for i, e in ipairs(list) do
         local bit = (" %d. %s %s m"):format(e.rank, Games.Name(e.n) or "?", commas(e.m))
         if #line + #bit > (i < #list and 238 or 250) then
-            line = line .. "  +" .. (#list - i + 1) .. " more"
+            line = line .. "  " .. Addon.Tr("+%d more"):format(#list - i + 1)
             break
         end
         line = line .. bit
@@ -1302,6 +1321,15 @@ local function pCheckAll()
     end
     if loop and win and win:IsVisible() then loop:Start() end
 end
+local function submitPick(g, op, id)
+    local round = g.round
+    plobby:Whisper(g.host, op, round, id)
+    C_Timer.After(op == "D" and 1 or 2.8, function()
+        if party ~= g or g.over or g.phase ~= "ask" or g.round ~= round or plobby.sid ~= g.sid then return end
+        if op == "A" and (g.betRound == round or (g.locks and g.locks[key(me())])) then return end
+        plobby:Whisper(g.host, op, round, id)
+    end)
+end
 function KR.CanDouble()
     local g = party
     return g and g.modern and not g.spectator and g.phase == "ask" and g.mine ~= nil
@@ -1315,7 +1343,7 @@ function KR.Double()
     if plobby:IsHost() then
         a.doubled, g.wagers[k] = true, g.round
     else
-        plobby:Whisper(g.host, "D", g.round, a.id)
+        submitPick(g, "D", a.id)
     end
     paintParty()
     return true
@@ -1329,9 +1357,9 @@ pAnswer = function(text)
     local f = win.party
     if not a then
         f.note:SetEdge(MISS[1], MISS[2], MISS[3], 0.9)
+        f.rejected = true
         f.result:SetText("|cff" .. hexOf(MISS) .. "Not on our list - try again|r")
-        f.box:SetText("")
-        f.box:SetFocus()
+        retryAnswer(f.box, text)
         sound.Play("sk-edge")
         return
     end
@@ -1339,7 +1367,7 @@ pAnswer = function(text)
     g.mine, g.answers[g.round][key(me())] = pick, pick
     if g.modern then
         for i, choice in ipairs(p.answers) do if choice == a then pick.id = i break end end
-        if not plobby:IsHost() then plobby:Whisper(g.host, "A", g.round, pick.id) end
+        if not plobby:IsHost() then submitPick(g, "A", pick.id) end
     else
         local guess = a.name:gsub("[~|%c]", ""):sub(1, 60)
         if g.relay then
@@ -1680,13 +1708,16 @@ local function showRace(f, standings, reveal)
     for _,e in ipairs(standings) do last = max(last,e.prev) end
     local reset = race.game ~= party or race.turn ~= party.round or race.reveal ~= reveal
     race.game, race.turn, race.reveal = party, party.round, reveal
-    local locked = 0
+    local locked, active = 0, 0
     for i, b in ipairs(race.rows) do
         local e = standings[i]
         b:SetShown(e ~= nil)
         if e then
             local mine, done = Games.Same(e.n, me()), KR.Locked(e.n)
-            if done then locked = locked + 1 end
+            if not e.left then
+                active = active + 1
+                if done then locked = locked + 1 end
+            end
             b.name:SetText(nameOf(e.n))
             b.score:SetText((best > 1000 or standings[1].m > 0) and ("#" .. e.rank .. "   " .. commas(e.m) .. " m") or "0 m")
             b.change:SetText(e.left and "Left" or reveal and (e.gain>0 and ("+" .. commas(e.gain) .. " m") or "–")
@@ -1701,7 +1732,7 @@ local function showRace(f, standings, reveal)
             end
         end
     end
-    race.title:SetText(reveal and "STANDINGS" or ("READY    " .. locked .. " / " .. #standings))
+    race.title:SetText(reveal and "STANDINGS" or ("READY    " .. locked .. " / " .. active))
 end
 
 
@@ -1742,8 +1773,9 @@ local function step(dt, self)
         if party.phase == "ask" and party.t0 then
             local now = GetTime()
             local left = P_ROUND - (now - party.t0)
-            pp.timer:Set(left / P_ROUND, left <= 5 and left > 0 and not party.spectator and not party.mine)
-            local secs = max(0, math.ceil(left))
+            local remaining = party.allAt and min(left, 3 - (now - party.allAt)) or left
+            pp.timer:Set(remaining / P_ROUND, left <= 5 and left > 0 and not party.spectator and not party.mine)
+            local secs = max(0, math.ceil(remaining))
             if pp.secs ~= secs then pp.secs = secs pp.clock:SetText(secs .. "s") end
             if left <= 5 and left > 0 and not party.warned and not party.mine and not party.spectator then
                 party.warned = true
@@ -1768,6 +1800,7 @@ local function step(dt, self)
                     pp.answer:Hide()
                     pp.double:Hide()
                     pp.box:ClearFocus()
+                    pp.box:Hide()
                     pp.note:SetEdge(MISS[1], MISS[2], MISS[3], 0.9)
                     pp.result:SetText("|cff" .. hexOf(MISS) .. "Time's up|r")
                 end
@@ -2114,6 +2147,16 @@ local function build()
     play.box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
     local go = Kit.Button(body, "Answer", 100, 38, function() guess(play.box:GetText() or "") end, "primary")
     go:SetPoint("LEFT", play.box, "RIGHT", 10, 0)
+    play.answer = go
+    play.box:HookScript("OnTextChanged", function(self, user)
+        if play.waiting then return end
+        go:SetEnabled((self:GetText() or ""):find("%S") ~= nil)
+        if user and play.lastWrong then
+            play.lastWrong = nil
+            play.wrongAt = play.wrongAt + 1
+            idlePlate(play)
+        end
+    end)
     play.plate = makePlate(body, bw)
     play.plate:SetFill(.02,.06,.11,.79)
     play.plate:SetPoint("TOPLEFT", 12, -291)
@@ -2200,11 +2243,11 @@ local function build()
             self.hl:SetColorTexture(1, 1, 1, 0.05)
             if not self.prompt then return end
             local d = pick(self.prompt, 3, true, self.mine)
-            local lines = { "Examples    " .. table.concat(pick(self.prompt, 3), ", ") }
+            local lines = { Addon.Tr("Examples") .. "    " .. table.concat(pick(self.prompt, 3), ", ") }
             if self.mine and TIERS[self.mine.tier].pts == self.prompt.best then
                 lines[2] = "You found a top answer."
-            else lines[2] = "Best answer    " .. example(self.prompt) end
-            if #d>0 then lines[#lines+1] = "Rare picks    " .. table.concat(d,", ") end
+            else lines[2] = Addon.Tr("Best answer") .. "    " .. example(self.prompt) end
+            if #d>0 then lines[#lines+1] = Addon.Tr("Rare picks") .. "    " .. table.concat(d,", ") end
             Kit.Tip(self, self.prompt.q, lines)
         end)
         row:SetScript("OnLeave", function(self)
@@ -2310,7 +2353,7 @@ local function build()
         local ok, why=KR.Watch(pp.hostName:GetText())
         if ok then pp.hostName:ClearFocus() else report(ok,why) end
     end
-    pp.hostName=Kit.Input(setup,213,32,"Host name",nil,watch)
+    pp.hostName=Games.NameBox(setup,213,32,"Host name",watch)
     pp.hostName:SetPoint("TOP",-63,-450)
     local watchBtn=Kit.Button(setup,"Spectate",116,32,watch)
     watchBtn:SetPoint("LEFT",pp.hostName,"RIGHT",10,0)
@@ -2333,6 +2376,14 @@ local function build()
     pp.box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
     pp.answer=Kit.Button(pb,"Answer",92,36,function() pAnswer(pp.box:GetText() or "") end,"primary")
     pp.answer:SetPoint("LEFT",pp.box,"RIGHT",8,0)
+    pp.box:HookScript("OnTextChanged", function(self, user)
+        pp.answer:SetEnabled((self:GetText() or ""):find("%S") ~= nil)
+        if user and pp.rejected and party and party.phase == "ask" and not party.mine and not party.timeUp then
+            pp.rejected = nil
+            pp.note:SetEdge(.35,.68,.92,.4)
+            pp.result:SetText("Unique answers earn 50% extra.")
+        end
+    end)
     pp.note=Games.Chip(pb,w,55)
     pp.note:SetFill(.015,.045,.1,.78)
     pp.note:SetPoint("TOPLEFT",16,-255)
@@ -2411,7 +2462,7 @@ local function build()
             else showHome() end
         end
     end)
-    f.tabs.first:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -38)
+    f.tabs.first:SetPoint("TOPLEFT", f, "TOPLEFT", Kit.TabX(), -38)
     local rule = f:CreateTexture(nil, "ARTWORK")
     rule:SetPoint("TOPLEFT", 12, -70)
     rule:SetPoint("TOPRIGHT", -12, -70)
@@ -2569,9 +2620,9 @@ local function prepParty(f)
     f.title:SetWidth(324)
     f.title:SetPoint("LEFT",20,0)
     f.title:SetJustifyH("LEFT")
-    f.title:SetText("Party lobby    " .. #players .. "/10")
-    f.head.text:SetText(host and (classic and "Classic rules   ·   5 questions   ·   Older addon in the lobby" or "Questions per dive") or
-        ("Waiting for " .. nameOf(plobby.host) .. " to start"))
+    f.title:SetText(Addon.Tr("Party lobby") .. "    " .. #players .. "/10")
+    f.head.text:SetText(host and (classic and "Classic rules   ·   5 questions   ·   Older addon in the lobby" or KR.PartyLength() .. " questions   ·   20 seconds each") or
+        Addon.Tr("Waiting for %s to start"):format(nameOf(plobby.host)))
     f.go:SetPoint("BOTTOM",0,18)
     f.go:SetShown(host)
     f.go:SetLabel("Start dive")
@@ -2604,7 +2655,9 @@ local function ask(f, standings)
         f.askRound, f.askGame = party.round, party
         f.timer.low=nil
         f.timer:Set(1,false)
+        f.rejected=nil
         f.box:SetText("")
+        f.answer:SetEnabled(false)
         f.countShown=nil
         f.secs = nil
         f.clock:SetText("")
@@ -2618,7 +2671,7 @@ local function ask(f, standings)
     if party.spectator then
         f.cancel:Show()
         f.cancel:SetLabel("Stop watching")
-        f.result:SetText("Watching " .. nameOf(party.host))
+        f.result:SetText(Addon.Tr("Watching %s"):format(nameOf(party.host)))
     elseif party.mine then
         local a = party.mine
         local c = TIERS[a.tier].read
@@ -2638,8 +2691,10 @@ local function ask(f, standings)
     else
         f.box:Show()
         f.answer:Show()
-        if fresh then f.box:SetFocus() end
-        if fresh or f.note.round~=party.round then
+        if fresh then focusAnswer(f.box) end
+        if f.rejected then
+            f.note:SetEdge(MISS[1],MISS[2],MISS[3],.9)
+        elseif fresh or f.note.round~=party.round then
             f.note.round=party.round
             f.result:SetText("Unique answers earn 50% extra.")
         end

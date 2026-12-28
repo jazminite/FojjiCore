@@ -137,7 +137,7 @@ function Meta.Read(m, commas)
     local what = def.names and def.names[goal] or commas(goal)
     local p = min(m.p or 0, goal)
     local progress = def.names and (p >= goal and "Done" or "") or (commas(p) .. " / " .. commas(goal))
-    return def.text:format(what), progress, def.pay[m.tier], p / goal
+    return Addon.Tr(def.text):format(what), progress, def.pay[m.tier], p / goal
 end
 -- Counts a finished run towards the missions. Returns how many were done and the coins they paid
 -- (already added to the bank); finished ones are swapped for new ones.

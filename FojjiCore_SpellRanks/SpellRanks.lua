@@ -1211,8 +1211,16 @@ local function playerSpot()
     if x and y then return m, x, y end
 end
 
+local function npcId()
+    local guid = UnitExists and UnitExists("npc") and UnitGUID and UnitGUID("npc")
+    if FDJ.Secret(guid) or type(guid) ~= "string" then return nil end
+    return tonumber(guid:match("^Creature%-.*%-(%d+)%-%x+$"))
+end
+
 rememberTrainer = function(isPet)
     if not FDJ.db then return end
+    local npc = npcId()
+    if isPet and not npc then return end
     local m, x, y = playerSpot()
     if not m then return end
     FDJ.db.trainers = FDJ.db.trainers or {}
@@ -1221,11 +1229,11 @@ rememberTrainer = function(isPet)
     local pet = isPet and true or nil
     for _, t in ipairs(list) do
         if t.m == m and t.pet == pet and math.abs(t.x - x) < 0.03 and math.abs(t.y - y) < 0.03 then
-            t.x, t.y = x, y
+            t.x, t.y, t.n = x, y, npc
             return
         end
     end
-    list[#list + 1] = { m = m, x = x, y = y, pet = pet, f = (FDJ.Faction() or ""):sub(1, 1) }
+    list[#list + 1] = { m = m, x = x, y = y, pet = pet, n = npc, f = (FDJ.Faction() or ""):sub(1, 1) }
 end
 
 local function trainerSpots(pet)
@@ -1240,7 +1248,7 @@ local function trainerSpots(pet)
     end
     local learned = FDJ.db and FDJ.db.trainers and FDJ.db.trainers[classKey()]
     for _, t in ipairs(learned or {}) do
-        if (t.pet == true) == pet and (not t.f or t.f == faction) then out[#out + 1] = t end
+        if (t.pet == true) == pet and (t.n or not pet) and (not t.f or t.f == faction) then out[#out + 1] = t end
     end
     return out
 end
@@ -1407,13 +1415,13 @@ end
 
 local function trainerTip(owner, pet)
     GameTooltip:SetOwner(owner, "ANCHOR_TOP")
-    GameTooltip:SetText(pet and L.SPELL_PET_TRAINER or L.SPELL_TRAINER, 1, 1, 1)
+    GameTooltip:SetText(Addon.TrText(pet and L.SPELL_PET_TRAINER or L.SPELL_TRAINER), 1, 1, 1)
     local spot, yards = SpellRanks.NearestTrainer(pet)
     if spot then
         local where = FDJ.MapName(spot.m)
         if yards then where = where .. "  |cff9a9ea6" .. L.SPELL_YARDS:format(math.floor(yards + 0.5)) .. "|r" end
-        GameTooltip:AddLine(where, RGB(C.text))
-        GameTooltip:AddLine(SpellRanks.TrainerPinned() and L.SPELL_TRAINER_PINNED or L.SPELL_TRAINER_CLICK, C.muted[1], C.muted[2], C.muted[3])
+        GameTooltip:AddLine(Addon.TrText(where), RGB(C.text))
+        GameTooltip:AddLine(Addon.TrText(SpellRanks.TrainerPinned() and L.SPELL_TRAINER_PINNED or L.SPELL_TRAINER_CLICK), C.muted[1], C.muted[2], C.muted[3])
     else
         GameTooltip:AddLine(L.SPELL_TRAINER_NONE, C.muted[1], C.muted[2], C.muted[3], true)
     end
@@ -1450,18 +1458,18 @@ local function makeRow()
         local w = self.weapon
         if w then
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:SetText(w.name, 1, 1, 1)
+            GameTooltip:SetText(Addon.TrText(w.name), 1, 1, 1)
             if w.known then
                 GameTooltip:AddLine(L.WEAPON_KNOWN, RGB(C.good))
             elseif w.master then
                 local wm = w.master
                 GameTooltip:AddLine(L.WEAPON_MASTER, RGB(C.accent))
-                GameTooltip:AddLine(masterName(wm), 1, 1, 1)
+                GameTooltip:AddLine(Addon.TrText(masterName(wm)), 1, 1, 1)
                 local where = FDJ.MapName(wm[3]) .. ("  %.1f, %.1f"):format(wm[4], wm[5])
                 if w.yards then where = where .. "  |cff9a9ea6" .. L.SPELL_YARDS:format(math.floor(w.yards + 0.5)) .. "|r" end
-                GameTooltip:AddLine(where, RGB(C.text))
+                GameTooltip:AddLine(Addon.TrText(where), RGB(C.text))
                 GameTooltip:AddLine(" ")
-                GameTooltip:AddLine(SpellRanks.WeaponPinned(w.id) and L.WEAPON_TIP_UNPIN or L.WEAPON_TIP_PIN, RGB(C.muted))
+                GameTooltip:AddLine(Addon.TrText(SpellRanks.WeaponPinned(w.id) and L.WEAPON_TIP_UNPIN or L.WEAPON_TIP_PIN), RGB(C.muted))
                 GameTooltip:AddLine(L.WEAPON_TIP_SHARE, RGB(C.muted))
             else
                 GameTooltip:AddLine(L.WEAPON_NO_MASTER, RGB(C.muted))
@@ -1475,15 +1483,15 @@ local function makeRow()
         local shown = false
         if item.id and GameTooltip.SetSpellByID then shown = pcall(GameTooltip.SetSpellByID, GameTooltip, item.id) end
         if not shown or (GameTooltip.NumLines and GameTooltip:NumLines() == 0) then
-            GameTooltip:SetText(item.name, 1, 1, 1)
+            GameTooltip:SetText(Addon.TrText(item.name), 1, 1, 1)
             local rank = rankLabel(item)
-            if rank ~= "" then GameTooltip:AddLine(rank, RGB(C.muted)) end
+            if rank ~= "" then GameTooltip:AddLine(Addon.TrText(rank), RGB(C.muted)) end
         end
         GameTooltip:AddLine(" ")
         if item.lv then GameTooltip:AddLine(L.SPELL_TRAIN_AT:format(item.lv), RGB(C.text)) end
-        if item.cost and item.cost > 0 then GameTooltip:AddLine(coins(item.cost), 1, 1, 1) end
-        GameTooltip:AddLine(L["SPELL_STATE_" .. item.state:upper()], RGB(C.muted))
-        GameTooltip:AddDoubleLine(L.SPELL_ID, item.id and tostring(item.id) or L.SPELL_ID_UNKNOWN, C.muted[1], C.muted[2], C.muted[3], 1, 0.82, 0.3)
+        if item.cost and item.cost > 0 then GameTooltip:AddLine(Addon.TrText(coins(item.cost)), 1, 1, 1) end
+        GameTooltip:AddLine(Addon.TrText(L["SPELL_STATE_" .. item.state:upper()]), RGB(C.muted))
+        GameTooltip:AddDoubleLine(L.SPELL_ID, Addon.TrText(item.id and tostring(item.id) or L.SPELL_ID_UNKNOWN), C.muted[1], C.muted[2], C.muted[3], 1, 0.82, 0.3)
         local ranks, maxRank = item.ranks or {}, 0
         for r in pairs(ranks) do if r > maxRank then maxRank = r end end
         for r in pairs(item.ids or {}) do if r > maxRank then maxRank = r end end
@@ -1495,7 +1503,7 @@ local function makeRow()
                 local id = info.id or (item.ids and item.ids[r])
                 local left = L.SPELL_RANK:format(r) .. (info.lv and ("   " .. L.LEVEL .. " " .. info.lv) or "")
                 local tone = r <= (item.have or 0) and C.dim or (r == item.rank and C.white or C.text)
-                GameTooltip:AddDoubleLine(left, id and ("ID " .. id) or "-", tone[1], tone[2], tone[3], 0.6, 0.62, 0.66)
+                GameTooltip:AddDoubleLine(Addon.TrText(left), Addon.TrText(id and ("ID " .. id) or "-"), tone[1], tone[2], tone[3], 0.6, 0.62, 0.66)
             end
         end
         GameTooltip:Show()
@@ -1566,26 +1574,26 @@ local ITEM_H, CARD_TOP = 20, 42
 
 local function trainerTipFor(f)
     GameTooltip:SetOwner(f, "ANCHOR_RIGHT")
-    GameTooltip:SetText(masterName(f.wm), 1, 1, 1)
+    GameTooltip:SetText(Addon.TrText(masterName(f.wm)), 1, 1, 1)
     GameTooltip:AddLine(L.WEAPON_MASTER, RGB(C.accent))
-    GameTooltip:AddDoubleLine(FDJ.MapName(f.wm[3]), ("%.1f, %.1f"):format(f.wm[4], f.wm[5]), 1, 0.82, 0.3, RGB(C.muted))
+    GameTooltip:AddDoubleLine(Addon.TrText(FDJ.MapName(f.wm[3])), Addon.TrText(("%.1f, %.1f"):format(f.wm[4], f.wm[5])), 1, 0.82, 0.3, RGB(C.muted))
     if f.yards then GameTooltip:AddLine(L.SPELL_YARDS:format(math.floor(f.yards + 0.5)), RGB(C.text)) end
     GameTooltip:AddLine(" ")
     for _, it in ipairs(f.items) do
         if it:IsShown() and it.wname then
-            if it.known then GameTooltip:AddDoubleLine(it.wname, L.WEAPON_KNOWN, 0.5, 0.5, 0.5, RGB(C.dim))
-            else GameTooltip:AddDoubleLine(it.wname, L.WEAPON_LEARN, 1, 1, 1, RGB(C.good)) end
+            if it.known then GameTooltip:AddDoubleLine(Addon.TrText(it.wname), L.WEAPON_KNOWN, 0.5, 0.5, 0.5, RGB(C.dim))
+            else GameTooltip:AddDoubleLine(Addon.TrText(it.wname), L.WEAPON_LEARN, 1, 1, 1, RGB(C.good)) end
         end
     end
     GameTooltip:AddLine(" ")
-    GameTooltip:AddLine(masterPinned(f.wm) and L.WEAPON_TIP_UNPIN or L.WEAPON_TIP_PIN, RGB(C.muted))
+    GameTooltip:AddLine(Addon.TrText(masterPinned(f.wm) and L.WEAPON_TIP_UNPIN or L.WEAPON_TIP_PIN), RGB(C.muted))
     GameTooltip:AddLine(L.WEAPON_TIP_SHARE, RGB(C.muted))
     GameTooltip:Show()
 end
 
 local function paintCard(f, hover)
     f.bg:SetColorTexture(RGB(f.pinned and C.amber or C.field, f.pinned and 0.20 or 0.55))
-    Kit.EdgeColor(f, hover and C.accent or (f.pinned and C.amber or C.borderDim))
+    Kit.EdgeColor(f, f.pinned and C.amber or hover and C.muted or C.borderDim, hover and not f.pinned and 0.6 or 1)
     f.stripe:SetColorTexture(RGB(C.amber, f.pinned and 1 or 0))
     f.pin:SetAlpha((f.pinned or hover) and 1 or 0.4)
     f.pin:SetDesaturated(not (f.pinned or hover))
@@ -1649,10 +1657,8 @@ local function cardItem(f, i)
     Addon.UIKit.Crop(it.icon)
     it.tag = Kit.Text(it, "tiny", C.good, "RIGHT")
     it.tag:SetPoint("RIGHT", -2, 0)
-    it.tick = it:CreateTexture(nil, "ARTWORK")
-    it.tick:SetSize(13, 13)
+    it.tick = Kit.Glyph(it, "fc:icon-check", 13, C.good)
     it.tick:SetPoint("RIGHT", -2, 0)
-    it.tick:SetTexture("Interface\\RaidFrame\\ReadyCheck-Ready")
     it.name = Kit.Text(it, "small", GOLD)
     it.name:SetPoint("LEFT", it.icon, "RIGHT", 5, 0)
     it.name:SetPoint("RIGHT", it.tag, "LEFT", -4, 0)
@@ -1767,14 +1773,16 @@ local function refreshWeapons()
                 it.icon:SetAlpha(0.45)
                 it.name:SetTone(C.dim)
                 it.tag:SetText("")
-                it.tick:SetTexture("Interface\\RaidFrame\\ReadyCheck-Ready")
+                Kit.SetGlyph(it.tick, "fc:icon-check")
+                it.tick:SetVertexColor(RGB(C.good))
                 it.tick:Show()
             else
                 it.icon:SetDesaturated(false)
                 it.icon:SetAlpha(1)
                 it.name:SetTone(GOLD)
                 it.tag:SetText("")
-                it.tick:SetTexture("Interface\\RaidFrame\\ReadyCheck-NotReady")
+                Kit.SetGlyph(it.tick, "ui-close")
+                it.tick:SetVertexColor(RGB(C.bad))
                 it.tick:Show()
                 names[#names + 1] = w.name
             end
@@ -1903,7 +1911,7 @@ function SpellRanks.Refresh()
             row.mark:SetText(L.SPELL_TRAIN)
             row.mark:SetTone(C.good)
         elseif item.state == "known" then
-            row.mark:SetText("|TInterface\\RaidFrame\\ReadyCheck-Ready:12:12|t")
+            row.mark:SetText(Addon.UIKit.InlineTick(12))
         else
             row.mark:SetText("")
         end
@@ -2070,12 +2078,12 @@ local function build()
     foot:SetScript("OnEnter", function(self)
         if not self.count or self.count == 0 then return end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText(mode == "all" and L.SPELL_COST_UPTO:format(viewLevel) or L.SPELL_COST_NOW, 1, 1, 1)
-        GameTooltip:AddDoubleLine(L.SPELL_COST_RANKS, tostring(self.count), C.muted[1], C.muted[2], C.muted[3], 1, 1, 1)
-        GameTooltip:AddDoubleLine(L.SPELL_COST_TOTAL, coins(self.cost), C.muted[1], C.muted[2], C.muted[3], 1, 1, 1)
+        GameTooltip:SetText(Addon.TrText(mode == "all" and L.SPELL_COST_UPTO:format(viewLevel) or L.SPELL_COST_NOW), 1, 1, 1)
+        GameTooltip:AddDoubleLine(L.SPELL_COST_RANKS, Addon.TrText(tostring(self.count)), C.muted[1], C.muted[2], C.muted[3], 1, 1, 1)
+        GameTooltip:AddDoubleLine(L.SPELL_COST_TOTAL, Addon.TrText(coins(self.cost)), C.muted[1], C.muted[2], C.muted[3], 1, 1, 1)
         if GetMoney then
             local money = GetMoney()
-            GameTooltip:AddDoubleLine(L.SPELL_COST_HAVE, coins(money), C.muted[1], C.muted[2], C.muted[3], 1, 1, 1)
+            GameTooltip:AddDoubleLine(L.SPELL_COST_HAVE, Addon.TrText(coins(money)), C.muted[1], C.muted[2], C.muted[3], 1, 1, 1)
             if self.cost > money then GameTooltip:AddLine(L.SPELL_COST_SHORT:format(coins(self.cost - money)), RGB(C.bad)) end
         end
         GameTooltip:Show()
@@ -2219,25 +2227,7 @@ end
 local function makeToastIcon(i)
     local b = CreateFrame("Button", nil, toast)
     b:SetSize(TOAST_ICON, TOAST_ICON)
-    b.glow = b:CreateTexture(nil, "BACKGROUND")
-    b.glow:SetPoint("CENTER")
-    b.glow:SetSize(TOAST_ICON * 1.9, TOAST_ICON * 1.9)
-    b.glow:SetTexture(FDJ.Glyph("fc:badge-glow"))
-    b.glow:SetBlendMode("ADD")
-    b.icon = b:CreateTexture(nil, "ARTWORK")
-    b.icon:SetPoint("TOPLEFT", 2, -2)
-    b.icon:SetPoint("BOTTOMRIGHT", -2, 2)
-    if b.CreateMaskTexture then
-        local mask = b:CreateMaskTexture()
-        mask:SetAllPoints(b.icon)
-        mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
-        b.icon:AddMaskTexture(mask)
-    else
-        Addon.UIKit.Crop(b.icon)
-    end
-    b.ring = b:CreateTexture(nil, "OVERLAY")
-    b.ring:SetAllPoints()
-    b.ring:SetTexture(FDJ.Glyph("fc:badge-ring"))
+    Kit.PopIcon(b)
     b.pop = b:CreateAnimationGroup()
     local fade = b.pop:CreateAnimation("Alpha")
     fade:SetFromAlpha(0)
@@ -2259,11 +2249,11 @@ local function makeToastIcon(i)
         local item = self.item
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         if not (item.id and pcall(GameTooltip.SetSpellByID, GameTooltip, item.id)) then
-            GameTooltip:SetText(item.name, 1, 1, 1)
+            GameTooltip:SetText(Addon.TrText(item.name), 1, 1, 1)
         end
         if item.hint then
             GameTooltip:AddLine(" ")
-            GameTooltip:AddLine(item.hint, C.good[1], C.good[2], C.good[3])
+            GameTooltip:AddLine(Addon.TrText(item.hint), C.good[1], C.good[2], C.good[3])
         end
         if item.pickup then GameTooltip:AddLine(L.SPELL_IGNORE_HINT, C.muted[1], C.muted[2], C.muted[3]) end
         GameTooltip:Show()
@@ -2302,16 +2292,7 @@ local function buildToast()
     toast:RegisterForDrag("LeftButton")
     toast:RegisterForClicks("RightButtonUp")
     FDJ.SyncTheme()
-    Kit.Fill(toast, C.frame, 0.94)
-    Kit.Edge(toast, C.border)
-    local shine = Kit.Gradient(toast, "VERTICAL", C.accent, 0, 0.14, "BORDER")
-    shine:SetPoint("TOPLEFT", 1, -1)
-    shine:SetPoint("BOTTOMRIGHT", -1, 1)
-    local stripe = toast:CreateTexture(nil, "ARTWORK")
-    stripe:SetPoint("TOPLEFT", 1, -1)
-    stripe:SetPoint("TOPRIGHT", -1, -1)
-    stripe:SetHeight(2)
-    Kit.Paint(stripe, C.accent)
+    Kit.PopCard(toast)
     toast.title = Kit.Text(toast, "small", C.white, "CENTER")
     toast.title:SetPoint("TOP", 0, -8)
     toast.sub = Kit.Text(toast, "tiny", C.muted, "CENTER")
@@ -2346,25 +2327,16 @@ local function buildToast()
     end)
     toast:HookScript("OnShow", syncPin)
     FDJ:On("FDJ_PINS", function() if toast:IsShown() then syncPin() end end)
-    local close = CreateFrame("Button", nil, toast)
-    close:SetSize(16, 16)
-    close:SetPoint("TOPRIGHT", -4, -5)
+    local close = Kit.CloseButton(toast)
+    close:SetSize(20, 20)
+    close:SetPoint("TOPRIGHT", -2, -3)
     close:SetFrameLevel(toast:GetFrameLevel() + 10)
-    close:SetNormalTexture("Interface\\Buttons\\UI-StopButton")
-    close:SetHighlightTexture("Interface\\Buttons\\UI-StopButton", "ADD")
-    close:GetNormalTexture():SetVertexColor(1, 0.25, 0.25)
     close:SetScript("OnClick", function()
         if toast.kind == "bars" then SpellRanks.DismissBars() end
         hideToast()
     end)
-    close:SetScript("OnEnter", function(self)
-        toast.hold = true
-        self:GetNormalTexture():SetVertexColor(1, 0.45, 0.45)
-    end)
-    close:SetScript("OnLeave", function(self)
-        toast.hold = false
-        self:GetNormalTexture():SetVertexColor(1, 0.25, 0.25)
-    end)
+    close:HookScript("OnEnter", function() toast.hold = true end)
+    close:HookScript("OnLeave", function() toast.hold = false end)
     toast.close = close
     toast.icons = {}
     toast:SetScript("OnDragStart", toast.StartMoving)
@@ -2423,8 +2395,7 @@ local function showToast(title, sub, items, pinned, opts)
         b.item = item
         b.icon:SetTexture(item.icon or 134400)
         local tone = item.pet and C.good or C.accent
-        b.ring:SetVertexColor(tone[1], tone[2], tone[3])
-        b.glow:SetVertexColor(tone[1], tone[2], tone[3], 0.35)
+        Kit.EdgeColor(b, tone, 0.85)
         b:ClearAllPoints()
         b:SetPoint("TOPLEFT", 14 + (i - 1) * (TOAST_ICON + 8), -28)
         b:Show()
@@ -2789,16 +2760,7 @@ local function buildCard(spec)
     f:RegisterForDrag("LeftButton")
     f:RegisterForClicks("LeftButtonUp")
     FDJ.SyncTheme()
-    Kit.Fill(f, C.frame, 0.94)
-    Kit.Edge(f, C.border)
-    local shine = Kit.Gradient(f, "VERTICAL", C.accent, 0, 0.14, "BORDER")
-    shine:SetPoint("TOPLEFT", 1, -1)
-    shine:SetPoint("BOTTOMRIGHT", -1, 1)
-    local stripe = f:CreateTexture(nil, "ARTWORK")
-    stripe:SetPoint("TOPLEFT", 1, -1)
-    stripe:SetPoint("TOPRIGHT", -1, -1)
-    stripe:SetHeight(2)
-    Kit.Paint(stripe, C.accent)
+    Kit.PopCard(f)
     f.title = Kit.Text(f, "small", C.white, "CENTER")
     f.title:SetPoint("TOP", 0, -8)
     f.sub = Kit.Text(f, "tiny", C.muted, "CENTER")
@@ -2808,25 +2770,7 @@ local function buildCard(spec)
     local b = CreateFrame("Frame", nil, f)
     b:SetSize(TOAST_ICON, TOAST_ICON)
     b:SetPoint("TOP", 0, -28)
-    b.glow = b:CreateTexture(nil, "BACKGROUND")
-    b.glow:SetPoint("CENTER")
-    b.glow:SetSize(TOAST_ICON * 1.9, TOAST_ICON * 1.9)
-    b.glow:SetTexture(FDJ.Glyph("fc:badge-glow"))
-    b.glow:SetBlendMode("ADD")
-    b.icon = b:CreateTexture(nil, "ARTWORK")
-    b.icon:SetPoint("TOPLEFT", 2, -2)
-    b.icon:SetPoint("BOTTOMRIGHT", -2, 2)
-    if b.CreateMaskTexture then
-        local mask = b:CreateMaskTexture()
-        mask:SetAllPoints(b.icon)
-        mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
-        b.icon:AddMaskTexture(mask)
-    else
-        Addon.UIKit.Crop(b.icon)
-    end
-    b.ring = b:CreateTexture(nil, "OVERLAY")
-    b.ring:SetAllPoints()
-    b.ring:SetTexture(FDJ.Glyph("fc:badge-ring"))
+    Kit.PopIcon(b)
     b.badge = CreateFrame("Frame", nil, b)
     b.badge:SetSize(18, 18)
     b.badge:SetPoint("BOTTOMRIGHT", 5, -3)
@@ -2836,13 +2780,10 @@ local function buildCard(spec)
     b.count:SetPoint("CENTER", 0, 0)
     f.badge = b
 
-    local close = CreateFrame("Button", nil, f)
-    close:SetSize(16, 16)
-    close:SetPoint("TOPRIGHT", -4, -5)
+    local close = Kit.CloseButton(f)
+    close:SetSize(20, 20)
+    close:SetPoint("TOPRIGHT", -2, -3)
     close:SetFrameLevel(f:GetFrameLevel() + 10)
-    close:SetNormalTexture("Interface\\Buttons\\UI-StopButton")
-    close:SetHighlightTexture("Interface\\Buttons\\UI-StopButton", "ADD")
-    close:GetNormalTexture():SetVertexColor(1, 0.25, 0.25)
     close:SetScript("OnClick", function()
         spec.onClose()
         f:Hide()
@@ -2866,8 +2807,8 @@ local function buildCard(spec)
     f:HookScript("OnHide", stop)
     f:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText(spec.tip, 1, 1, 1)
-        GameTooltip:AddLine(spec.hint, C.muted[1], C.muted[2], C.muted[3], true)
+        GameTooltip:SetText(Addon.TrText(spec.tip), 1, 1, 1)
+        GameTooltip:AddLine(Addon.TrText(spec.hint), C.muted[1], C.muted[2], C.muted[3], true)
         GameTooltip:Show()
     end)
     f:SetScript("OnLeave", Addon.UIKit.DropTip)

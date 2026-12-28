@@ -104,6 +104,8 @@ local function myWholeName()
     return wholeName("player")
 end
 
+RL.Flat, RL.SameChar, RL.WholeName, RL.MyName = flat, sameChar, wholeName, myWholeName
+
 local function rosterUnitByName(name)
     local want = flat(name)
     local lone = not trim(short(name)):find("%s")
@@ -209,16 +211,40 @@ local function invite(name)
 end
 
 local queue, queueTimer = {}, nil
+local WAVE, PATIENCE = 10, 60
+local needRaid, nextWave, giveUp
+local function inviteFour()
+    for _ = 1, 4 do
+        if #queue == 0 then return end
+        invite(table.remove(queue, 1))
+    end
+end
 local function pump()
     queueTimer = nil
-    local n = 0
-    while #queue > 0 and n < 4 do
-        invite(table.remove(queue, 1))
-        n = n + 1
+    if needRaid and not IsInRaid() then
+        if IsInGroup() then
+            if isLeader() and convertToRaid then convertToRaid() end
+        elseif #queue > 0 and GetTime() >= nextWave then
+            inviteFour()
+            nextWave, giveUp = GetTime() + WAVE, GetTime() + PATIENCE
+        end
+        if GetTime() < giveUp then
+            queueTimer = C_Timer.NewTimer(1, pump)
+        else
+            if #queue > 0 then say("The group did not become a raid, so " .. #queue .. " more were not invited.") end
+            wipe(queue)
+            needRaid = nil
+        end
+        return
     end
-    if #queue > 0 then queueTimer = C_Timer.NewTimer(1.2, pump) end
+    inviteFour()
+    if #queue > 0 then queueTimer = C_Timer.NewTimer(1.2, pump) else needRaid = nil end
 end
-function RL:InviteNames(names)
+function RL:InviteNames(names, asRaid)
+    if asRaid and IsInGroup() and not isLeader() and not (IsInRaid() and Addon.GroupSetups.CanMove()) then
+        say(IsInRaid() and "Only the raid leader or assistants can invite." or "You need to lead the group.")
+        return
+    end
     local me = UnitName("player")
     local added = 0
     for _, n in ipairs(names) do
@@ -226,6 +252,7 @@ function RL:InviteNames(names)
         if n ~= "" and flat(n) ~= flat(me) then queue[#queue + 1] = n; added = added + 1 end
     end
     if added == 0 then say("Nobody to invite.") return end
+    if asRaid then needRaid, nextWave, giveUp = true, 0, GetTime() + PATIENCE end
     say("Inviting " .. added .. " player" .. (added == 1 and "" or "s") .. "...")
     if not queueTimer then pump() end
 end
@@ -322,6 +349,11 @@ local function getLootMethod()
     if P and P.GetLootMethod then return P.GetLootMethod() end
 end
 
+function RL.HasMasterLooter()
+    local method = readable((getLootMethod()))
+    return method == "master" or ML_ENUM ~= nil and method == ML_ENUM
+end
+
 function RL.IsMasterLooter(name)
     local method, partyIndex, raidIndex = getLootMethod()
     if not (method == "master" or (ML_ENUM and method == ML_ENUM)) then return false end
@@ -362,16 +394,35 @@ function RL:ApplyRoles(manual)
         return true
     end
     if r.promoteOn or manual then
+        local promote = PromoteToAssistant or C_PartyInfo and C_PartyInfo.PromoteToAssistant
+        local function lift(u, name)
+            if not promote or UnitIsGroupAssistant(u) or UnitIsGroupLeader(u) then return end
+            if not manual and RL.demoted and RL.demoted[flat(wholeName(u))] then return end
+            if fresh("as" .. name) and pcall(promote, u) then did[#did + 1] = Addon.Tr("%s assist"):format(name) end
+        end
         for _, n in ipairs(resolveList(r.promote)) do
             local u, name = rosterUnitByName(n)
-            if u and not UnitIsGroupAssistant(u) and not UnitIsGroupLeader(u) and fresh("as" .. name) then PromoteToAssistant(u); did[#did + 1] = name .. " assist" end
+            if u then lift(u, name) end
+        end
+        if (r.promoteRank or 0) > 0 and IsInGuild() then
+            local ranks = {}
+            for i = 1, GetNumGuildMembers() do
+                local name, _, rankIndex = GetGuildRosterInfo(i)
+                name, rankIndex = readable(name), readable(rankIndex)
+                if type(name) == "string" and rankIndex and rankIndex + 1 <= r.promoteRank then ranks[flat(name)] = true end
+            end
+            for i = 1, GetNumGroupMembers() do
+                local u = "raid" .. i
+                local name = wholeName(u)
+                if ranks[flat(name)] then lift(u, name) end
+            end
         end
     end
     if (r.tanksOn or manual) and SetPartyAssignment then
         for _, n in ipairs(resolveList(r.tanks)) do
             local u, name = rosterUnitByName(n)
             if u and not (GetPartyAssignment and GetPartyAssignment("MAINTANK", u)) and fresh("mt" .. name) then
-                if pcall(SetPartyAssignment, "MAINTANK", u) then did[#did + 1] = name .. " main tank" end
+                if pcall(SetPartyAssignment, "MAINTANK", u) then did[#did + 1] = Addon.Tr("%s main tank"):format(name) end
             end
         end
     end
@@ -387,13 +438,13 @@ function RL:ApplyRoles(manual)
             if manual then say("Master looter: this game client has no way to set the loot method.") end
         elseif RL.IsMasterLooter(master) then
         elseif fresh("ml" .. master) and RL.SetMasterLooter(master) then
-            did[#did + 1] = master .. " master looter"
+            did[#did + 1] = Addon.Tr("%s master looter"):format(master)
             C_Timer.After(1, function() RL.SetThreshold(r.threshold) end)
         elseif manual then
-            say("Master looter: the game refused to set " .. master .. ".")
+            say(Addon.Tr("Master looter: the game refused to set %s."):format(master))
         end
     end
-    if #did > 0 then say("Raid roles: " .. table.concat(did, ", ") .. ".") elseif manual then say("Raid roles already set.") end
+    if #did > 0 then say(Addon.Tr("Raid roles: %s."):format(table.concat(did, ", "))) elseif manual then say("Raid roles already set.") end
 end
 
 local rolesFrame = CreateFrame("Frame")
@@ -420,7 +471,7 @@ logFrame:SetScript("OnEvent", function()
         if want and not LoggingCombat() then
             LoggingCombat(true)
             RL.startedLog = true
-            say("Combat logging |cff44ff88on|r (" .. (GetInstanceInfo() or kind) .. ").")
+            say(Addon.Tr("Combat logging |cff44ff88on|r (%s)."):format(GetInstanceInfo() or kind))
         elseif not want and RL.startedLog and LoggingCombat() then
             LoggingCombat(false)
             RL.startedLog = nil
@@ -736,6 +787,8 @@ local function linkQuality(link)
     return hex and QUALITY_HEX[hex:lower()] or 1
 end
 
+RL.LinkQuality = linkQuality
+
 -- Same local calendar day and instance as Attendance, including loot without a kill.
 -- Keep each night's drops in acquisition order so recording a drop is an append.
 local function appendLoot(nights, e)
@@ -875,6 +928,8 @@ function RL.Slash(cmd, rest)
     if cmd == "onyxia" and RL.CheckOnyxia then RL:CheckOnyxia() return true end
     if cmd == "raidversions" then RL:CheckVersions(); FojjiCore:ToggleOptions("raidlead"); if Addon.RaidLeadPage then Addon.RaidLeadPage.SelectView("versions") end return true end
     if cmd == "raiddata" and Addon.RaidData then FojjiCore:ToggleOptions("assignments"); if Addon.AssignmentsPage then Addon.AssignmentsPage.SelectView("raiddata") end return true end
+    if cmd == "loot" and Addon.RaidLoot then Addon.RaidLoot.PostOpen() return true end
+    if cmd == "ready" and Addon.ReadyCheck then Addon.ReadyCheck.Open() return true end
     if cmd == "roles" then RL:ApplyRoles(true) return true end
     if cmd == "invite" then
         if rest == "guild" then RL:InviteGuild(db().invite.maxRank) else RL:InviteRoster() end
@@ -1183,10 +1238,10 @@ function Addon.BuildRaidDataView(frame, UI)
             elseif not info or (info.count == 0 and not info.by) then
                 status:SetText("Nothing set for this raid yet.")
             elseif info.mine then
-                status:SetText(("%d filled in - edited by you %s%s"):format(info.count, stamp(info.t),
-                    info.sent and ("  |  |cff44ff88sent " .. stamp(info.sent) .. "|r") or "  |  |cffffcc44not sent yet|r"))
+                status:SetText(Addon.Tr("%d filled in - edited by you %s%s"):format(info.count, stamp(info.t),
+                    info.sent and ("  |  |cff44ff88" .. Addon.Tr("sent %s"):format(stamp(info.sent)) .. "|r") or "  |  |cffffcc44" .. Addon.Tr("not sent yet") .. "|r"))
             else
-                status:SetText(("%d filled in - |cff44ff88from %s|r %s"):format(info.count, info.by or "?", stamp(info.t)))
+                status:SetText(Addon.Tr("%d filled in - |cff44ff88from %s|r %s"):format(info.count, info.by or "?", stamp(info.t)))
             end
             local canSend = pack ~= nil and RD.CanSend()
             sendBtn:SetEnabled(canSend); sendBtn:SetAlpha(canSend and 1 or 0.45)
@@ -1225,6 +1280,7 @@ function Addon.CreateRaidLeadPage(page, UI)
     tabList[#tabList + 1] = { "invites", "Invites" }
     tabList[#tabList + 1] = { "roles", "Roles" }
     tabList[#tabList + 1] = { "attendance", "Attendance" }
+    if Addon.BuildProgressView then tabList[#tabList + 1] = { "progress", "Progress" } end
     tabList[#tabList + 1] = { "loot", "Loot" }
     tabs = K.SubTabs(page, tabList, function(key) if views[key] and views[key].refresh then views[key].refresh() end end)
 
@@ -1309,7 +1365,7 @@ function Addon.CreateRaidLeadPage(page, UI)
         local rankDD = K.Dropdown(UIParent, 170, function(self)
             local entries = {}
             for i, rn in ipairs(RL:GuildRanks()) do
-                entries[#entries + 1] = { text = "Up to " .. rn, checked = d.invite.maxRank == i, onClick = function() d.invite.maxRank = i; v.refresh() end }
+                entries[#entries + 1] = { text = Addon.Tr("Up to %s"):format(rn), checked = d.invite.maxRank == i, onClick = function() d.invite.maxRank = i; v.refresh() end }
             end
             K.openMenu(self, entries)
         end)
@@ -1327,6 +1383,11 @@ function Addon.CreateRaidLeadPage(page, UI)
         g:Toggle("Convert to raid when full", function() return d.invite.autoRaid end, function(val) d.invite.autoRaid = val end)
         g:Toggle("Accept invites from guild members and friends", function() return d.invite.autoAccept end, function(val) d.invite.autoAccept = val end)
 
+        if Addon.RaidInvites then
+            g:Section("Lists")
+            Addon.RaidInvites.BuildSection(g, function() v.refresh() end)
+        end
+
         g:Section("Keyword invites")
         g:Toggle("Invite people who whisper a keyword", function() return d.invite.keywordOn end, function(val) d.invite.keywordOn = val end,
             "Works in a party or a raid, while you lead or assist.")
@@ -1337,7 +1398,7 @@ function Addon.CreateRaidLeadPage(page, UI)
 
         local paintRank = function()
             local ranks = RL:GuildRanks()
-            dropdownText(rankDD, #ranks > 0 and ("Up to " .. (ranks[d.invite.maxRank] or ranks[#ranks])) or "No guild")
+            dropdownText(rankDD, #ranks > 0 and Addon.Tr("Up to %s"):format(ranks[d.invite.maxRank] or ranks[#ranks]) or "No guild")
         end
         g.refresh[#g.refresh + 1] = paintRank
     end
@@ -1354,7 +1415,17 @@ function Addon.CreateRaidLeadPage(page, UI)
         roles:Add(promSw, 24, 4)
         local prom = inputRow("", d.roles.promote, function(val) d.roles.promote = val end)
         prom.w:ClearAllPoints(); prom.w:SetPoint("TOPLEFT", 0, 0); prom.w:SetPoint("RIGHT", 0, 0)
-        roles:Add(prom, 28, 12)
+        roles:Add(prom, 28, 8)
+        local rankDD = K.Dropdown(UIParent, 230, function(self)
+            local entries = { { text = "None", checked = (d.roles.promoteRank or 0) == 0, onClick = function() d.roles.promoteRank = nil; v.refresh() end } }
+            for i, rn in ipairs(RL:GuildRanks()) do
+                entries[#entries + 1] = { text = Addon.Tr("Up to %s"):format(rn), checked = d.roles.promoteRank == i, onClick = function() d.roles.promoteRank = i; v.refresh() end }
+            end
+            K.openMenu(self, entries)
+        end)
+        local takeBtn = K.Button(UIParent, "Take from everyone", 150, 28)
+        takeBtn:SetScript("OnClick", function() if Addon.RaidInvites then Addon.RaidInvites.TakeAssist() end end)
+        roles:Add(buttonRow({ rankDD, takeBtn }), 30, 14)
         local mlSw = K.SwitchRow(UIParent, "Master looter - first one in the raid gets it", function(val) d.roles.mlOn = val end)
         roles:Add(mlSw, 24, 4)
         local ml = inputRow("", d.roles.ml, function(val) d.roles.ml = val end)
@@ -1362,7 +1433,7 @@ function Addon.CreateRaidLeadPage(page, UI)
         roles:Add(ml, 28, 12)
         local thDD = K.Dropdown(UIParent, 160, function(self)
             local entries = {}
-            for q = 2, 4 do entries[#entries + 1] = { text = THRESHOLDS[q] .. " and better", checked = d.roles.threshold == q, onClick = function() d.roles.threshold = q; v.refresh() end } end
+            for q = 2, 4 do entries[#entries + 1] = { text = Addon.Tr("%s and better"):format(Addon.Tr(THRESHOLDS[q])), checked = d.roles.threshold == q, onClick = function() d.roles.threshold = q; v.refresh() end } end
             K.openMenu(self, entries)
         end)
         local now = K.Button(UIParent, "Set roles now", 130, 26, "primary", "icon-check")
@@ -1374,7 +1445,13 @@ function Addon.CreateRaidLeadPage(page, UI)
         roles:Add(row, 28, 8)
 
         v.refresh = function()
-            dropdownText(thDD, THRESHOLDS[d.roles.threshold] .. " and better")
+            now:SetWidth(math.max(130, K.OwnWidth(now.label) + 40))
+            takeBtn:SetWidth(math.max(150, K.OwnWidth(takeBtn.label) + 28))
+            dropdownText(thDD, Addon.Tr("%s and better"):format(Addon.Tr(THRESHOLDS[d.roles.threshold])))
+            local ranks = RL:GuildRanks()
+            local rankText = (ranks[d.roles.promoteRank or 0] and Addon.Tr("Guild rank: up to %s"):format(ranks[d.roles.promoteRank]) or "Guild rank: none")
+            rankDD:SetWidth(math.max(230, math.ceil(K.TextWidth(rankText, K.Style.type.body)) + 46))
+            rankDD:SetText(rankText)
             tanksSw:SetValue(d.roles.tanksOn); promSw:SetValue(d.roles.promoteOn); mlSw:SetValue(d.roles.mlOn)
             tanks.w:SetValue(d.roles.tanks); prom.w:SetValue(d.roles.promote); ml.w:SetValue(d.roles.ml)
             v.stack:Layout()
@@ -1477,6 +1554,11 @@ function Addon.CreateRaidLeadPage(page, UI)
         end
     end
 
+    if Addon.BuildProgressView then
+        views.progress = { frame = tabs.views.progress }
+        Addon.BuildProgressView(views.progress, UI)
+    end
+
     do
         local v = view("loot")
         local selected, query, offset, limit = nil, "", 0, 20
@@ -1490,10 +1572,33 @@ function Addon.CreateRaidLeadPage(page, UI)
         end)
         local qDD = K.Dropdown(UIParent, 178, function(self)
             local entries = {}
-            for q = 2, 4 do entries[#entries + 1] = { text = THRESHOLDS[q] .. " and better", checked = d.loot.minQuality == q, onClick = function() d.loot.minQuality = q; v.refresh() end } end
+            for q = 2, 4 do entries[#entries + 1] = { text = Addon.Tr("%s and better"):format(Addon.Tr(THRESHOLDS[q])), checked = d.loot.minQuality == q, onClick = function() d.loot.minQuality = q; v.refresh() end } end
             K.openMenu(self, entries)
         end)
         rec:Add(buttonRow({ whereDD, qDD }), 30, 6)
+        local LP, paintPost = Addon.RaidLoot, nil
+        if LP then
+            local post = v.stack:Add(wide(K.Card(v.frame, "Post boss loot")))
+            local c = LP.Cfg()
+            local autoSw
+            local onSw = K.SwitchRow(UIParent, "As master looter or raid leader, offer to post boss loot in raid chat", function(val) c.on = val; LP.Watch(); v.refresh() end)
+            post:Add(onSw, 24, 8)
+            autoSw = K.SwitchRow(UIParent, "Post it without asking", function(val) c.auto = val end)
+            post:Add(autoSw, 24, 8)
+            local postDD = K.Dropdown(UIParent, 178, function(self)
+                local entries = {}
+                for q = 2, 4 do entries[#entries + 1] = { text = Addon.Tr("%s and better"):format(Addon.Tr(THRESHOLDS[q])), checked = c.quality == q, onClick = function() c.quality = q; v.refresh() end } end
+                K.openMenu(self, entries)
+            end)
+            local ddRow = post:Add(buttonRow({ postDD }), 30, 6)
+            paintPost = function()
+                onSw:SetValue(c.on)
+                autoSw:SetValue(c.auto)
+                postDD:SetText(Addon.Tr("%s and better"):format(Addon.Tr(THRESHOLDS[c.quality])))
+                autoSw:SetShown(c.on)
+                ddRow:SetShown(c.on)
+            end
+        end
         local card = v.stack:Add(wide(K.Card(v.frame, "Loot history")))
         local function nightLabel(night)
             if not night then return "All history" end
@@ -1536,7 +1641,7 @@ function Addon.CreateRaidLeadPage(page, UI)
             if #rows == 0 then return end
             local scope = selected and nightLabel(selected) or "all loot history"
             local match = query ~= "" and " matching your search" or ""
-            K.AskBox("Clear loot history", "Remove " .. itemCount(#rows) .. match .. " from " .. scope .. "?",
+            K.AskBox("Clear loot history", Addon.Translated and Addon.Tr("Remove %d items from the loot history?"):format(#rows) or "Remove " .. itemCount(#rows) .. match .. " from " .. scope .. "?",
                 "Remove", function() RL:ClearLoot(rows) end)
         end)
         card:Add(buttonRow({ history, search, exp, clear }), 30, 10)
@@ -1560,8 +1665,9 @@ function Addon.CreateRaidLeadPage(page, UI)
         v.frame.history = { dropdown = history, search = search, export = exp, clear = clear, prev = prevPage,
             next = nextPage, range = range, table = lt }
         v.refresh = function()
-            dropdownText(qDD, THRESHOLDS[d.loot.minQuality] .. " and better")
+            dropdownText(qDD, Addon.Tr("%s and better"):format(Addon.Tr(THRESHOLDS[d.loot.minQuality])))
             whereDD:SetText(whereText())
+            if paintPost then paintPost() end
             if selected and #selected.items == 0 then selected, offset = nil, 0 end
             local label = nightLabel(selected)
             history:SetWidth(math.max(250, K.TextWidth(label, K.Style.type.body) + 46))
@@ -1613,10 +1719,16 @@ function Addon.CreateRaidLeadPage(page, UI)
             g:Toggle("Show the FojjiCore raid button", function() return GS:GetShowButton() end, function(val) GS:SetShowButton(val) end)
             g:Toggle("Only when I'm raid leader or assistant", function() return GS:GetButtonLeadOnly() end, function(val) GS:SetButtonLeadOnly(val) end)
             g:Column()
-            local dirs = {}
-            for _, dd in ipairs(GS.DIRECTIONS or {}) do dirs[#dirs + 1] = { dd[1], dd[1] == "auto" and "Auto (away from the edge)" or dd[2] } end
-            g:Choice("Menu opens", dirs, function() return GS:GetDirection() end, function(k) GS:SetDirection(k) end, 200)
             g:Button("Button position", "Reset position", function() GS:ResetButton() end, 140)
+        end
+        local RC = Addon.ReadyCheck
+        if RC then
+            local c = RC.Cfg()
+            g:Section("Ready check")
+            g:Choice("Show the overview", { { "lead", "As leader or assistant" }, { "all", "Always" }, { "never", "Never" } },
+                function() return c.show end, function(k) c.show = k end, 190, RC.HasOther() and "MRT shows its own window, so this one only opens from the raid button." or nil)
+            g:Column()
+            g:Toggle("Share my durability", function() return c.durability ~= false end, function(val) c.durability = val end)
         end
         if RL.CheckOnyxia then
             g:Section("Onyxia's Lair")

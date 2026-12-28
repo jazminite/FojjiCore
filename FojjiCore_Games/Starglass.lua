@@ -82,8 +82,8 @@ local function clearForecast()
     for i=1,#ui.preview do ui.preview[i]:Hide() end
     ui.aim=nil
 end
-local function clear()
-    clearForecast()
+local function clear(keepAim)
+    if not keepAim then clearForecast() end
     loop:Stop()
     ui.flare:Hide()
     ui.burst:Hide()
@@ -127,7 +127,7 @@ local function tick(dt)
             ui.burst:SetAlpha(1-u)
             ui.burst:Show()
             if u==1 then clear() end
-        else clear() end
+        else clear(true) end
     end
 end
 
@@ -159,10 +159,12 @@ local function path(s)
     glyph(ui.moon,t.solved and 6 or 5)
     local last = ui.rayCount
     ui.rayCount,ui.length=0,0
+    wipe(ui.litMirrors)
     wipe(ui.travel)
     wipe(ui.flashes)
     for _,i in ipairs(t.path) do
         if b.mirrors[i] then
+            ui.litMirrors[i]=true
             local u,v=pos(b,i)
             beam(x,y,u,v)
             x,y=u,v
@@ -206,18 +208,64 @@ local function forecast(button)
         end
     end
 end
+local function clearSelection()
+    if ui.selected then
+        ui.selected.halo:Hide()
+        ui.selected=nil
+        clearForecast()
+    end
+end
 local function turn(cell,button)
+    clearSelection()
     if button=="RightButton" then act(S.Undo) else act(S.Turn,cell.index) end
 end
 local function enter(button)
+    clearSelection()
     if session and not session.trace.solved then
         button.halo:Show()
         forecast(button)
     end
 end
 local function leave(button)
+    if ui.selected==button then return end
     button.halo:Hide()
     if ui.aim==button.index then clearForecast() end
+end
+local function transpose(i,n)
+    return (i-1)%n*n+floor((i-1)/n)+1
+end
+local function keyPress(key)
+    if key=="BACKSPACE" then act(S.Undo) return end
+    if key=="SPACE" then act(S.Turn,ui.selected.index) return end
+    local board=session.board
+    local n=board.size
+    local step=(key=="LEFT" or key=="UP") and -1 or 1
+    local vertical=key=="UP" or key=="DOWN"
+    local start
+    for _,button in ipairs(ui.mirrors) do
+        if button.halo:IsShown() then
+            start=button.index
+            button.halo:Hide()
+        end
+    end
+    if start and vertical then start=transpose(start,n) end
+    local i=start or (step==1 and 0 or 1)
+    for k=1,n*n do
+        i=(i-1+step)%(n*n)+1
+        local cell=vertical and transpose(i,n) or i
+        local index=board.mirrors[cell]
+        if index then
+            ui.selected=ui.mirrors[index]
+            ui.selected.halo:Show()
+            forecast(ui.selected)
+            return
+        end
+    end
+end
+local function wantsKey(key)
+    if not session or session.trace.solved or not ui.field:IsMouseOver() or (ui.guild and ui.guild:IsShown()) then return false end
+    return key=="LEFT" or key=="RIGHT" or key=="UP" or key=="DOWN"
+        or (key=="SPACE" and ui.selected~=nil) or (key=="BACKSPACE" and #session.history>0)
 end
 local function mirror(k)
     local b=ui.mirrors[k]
@@ -238,6 +286,7 @@ local function mirror(k)
 end
 local function populate(s,shifted,old)
     local board=s.board
+    if ui.board~=board or s.trace.solved then clearSelection() end
     local step=390/board.size
     local count=0
     for i=1,board.size^2 do
@@ -261,8 +310,15 @@ local function populate(s,shifted,old)
             b:Show()
             b.base:Show()
             b.lens:Show()
+            if ui.litMirrors[i] then
+                b.lens:SetVertexColor(1,.85,.46)
+                b.base:SetAlpha(1)
+            else
+                b.lens:SetVertexColor(.82,.93,1)
+                b.base:SetAlpha(.78)
+            end
             b:EnableMouse(not s.trace.solved)
-            b.halo:SetShown(not s.trace.solved and b:IsMouseOver() or false)
+            b.halo:SetShown(not s.trace.solved and (ui.selected==b or (not ui.selected and b:IsMouseOver())) or false)
             if b.halo:IsShown() then forecast(b) end
             local flipped = i==shifted and b.back~=back
             b.back=back
@@ -310,7 +366,7 @@ local function resultLine(s)
     local t=s.totals
     if s.perfect==3 then return "Perfect run" end
     if t.hints==0 then return "Solved without hints" end
-    return t.hints==1 and "Solved with 1 hint" or ("Solved with %d hints"):format(t.hints)
+    return t.hints==1 and "Solved with 1 hint" or Addon.Tr("Solved with %d hints"):format(t.hints)
 end
 local submitDaily, refreshRanks, toggleRanks, postResult, share = Games.DailyRanks("GLS","starglass",
     function() return ui end, function() return session end, S.Result)
@@ -448,6 +504,7 @@ local function buildPanel()
         if S.Current()~=session then show(false) end
         clear()
         toggleRanks(not (ui.guild and ui.guild:IsShown()))
+        if ui.selected then forecast(ui.selected) end
         panel(session)
     end)
     p.streak=text(p,13,ice,77,471,126)
@@ -462,6 +519,7 @@ local function build()
     Games.HeaderTools(ui,{sound=sound,share=share,help={
         "Light every star with one beam from the sun to the moon.",
         "Click a mirror to turn it. Right-click a mirror to undo.",
+        "Over the board, use arrows to select, Space to turn and Backspace to undo.",
         "Hover over a lit mirror to see which way the next turn will send the light.",
         "Par is the fewest turns. Undo and Reset count each mirror turned.",
         "Finish at par without hints for a perfect stage.",
@@ -479,7 +537,7 @@ local function build()
     ui.spark=stamp(f,11,0,0,24,3)
     ui.flare=stamp(f,11,0,0,36,4,"OVERLAY")
     ui.nodes,ui.mirrors,ui.rays,ui.rayCount={},{},{},0
-    ui.travel,ui.flashes,ui.preview={},{},{}
+    ui.travel,ui.flashes,ui.preview,ui.litMirrors={},{},{},{}
     for i=1,4 do
         local mark=stamp(f,11,0,0,8+i,2,"OVERLAY")
         mark:SetVertexColor(.57,1,1)
@@ -488,6 +546,7 @@ local function build()
     end
     buildPanel()
     loop=Games.Loop(ui,tick)
+    Games.Keys(ui,keyPress,nil,wantsKey)
     ui:HookScript("OnShow",function() show(true);schedule() end)
     ui:RegisterEvent("PLAYER_GUILD_UPDATE")
     ui:HookScript("OnEvent",function(_,event)
@@ -496,7 +555,7 @@ local function build()
             refreshRanks()
         end
     end)
-    ui:HookScript("OnHide",function() stopTimer();clear() end)
+    ui:HookScript("OnHide",function() stopTimer();clearSelection();clear() end)
 end
 function S.Open(arg)
     if not ui then build() end

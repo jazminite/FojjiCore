@@ -202,6 +202,7 @@ local function seatOf(g, name)
     return nil
 end
 local function newGame(players, host)
+    if ui then ui.drill = nil end
     local g = { mode = "party", host = host and true or false, players = {}, scores = {}, gone = {}, byKey = {}, used = {},
         n = 0, phase = "sync", t0 = GetTime(), heard = GetTime(), got = {}, proof = {}, order = {}, gotN = 0, mask = {}, maskN = 0,
         hinted = {}, asks = 0, gains = {}, spam = {} }
@@ -225,7 +226,7 @@ end
 local function drawing(g) return g and not g.over and g.phase == "draw" and g.seat == g.artist end
 local function canDraw()
     local g = game
-    if not g then return true end
+    if not g then return not ui.drill or ui.drill.phase == "draw" end
     return drawing(g)
 end
 local function elapsed(g) return GetTime() - g.t0 end
@@ -284,7 +285,7 @@ local function beginTurn(n, artist)
         say("Your turn to draw.", SOFT)
         play("turn")
     else
-        say(nameOf(g.players[artist]) .. " is up.", SOFT)
+        say(Addon.Tr("%s is up."):format(nameOf(g.players[artist])), SOFT)
         play("pick")
     end
     if ui then
@@ -330,8 +331,40 @@ local function sendWord(g)
         g.main .. SKT.CloseList(g.word, g.salt))
 end
 -- the artist picks one of the three
+local function pickPractice()
+    if game or plobby:Active() then return end
+    pen:Up()
+    local used = ui.drill and ui.drill.used or {}
+    ui.drill = { localOnly = true, phase = "pick", t0 = GetTime(), time = timeSet(), seat = 1, artist = 1,
+        used = used, options = SKT.Offer(setSet(), used, math.random), hinted = {}, mask = {} }
+    ui.sec = nil
+    paintAll()
+    play("turn")
+end
+local function finishPractice()
+    local g = ui.drill
+    if not g or g.phase ~= "draw" then return end
+    pen:Up()
+    g.phase, g.spent = "finished", min(g.time, math.ceil(elapsed(g)))
+    g.expired = elapsed(g) >= g.time
+    paintAll()
+    play("done")
+end
 local function choose(i)
     local g = game
+    if not g and ui.drill and not plobby:Active() then
+        local d = ui.drill
+        if d.phase ~= "pick" or not d.options[i] then return false end
+        wipeCanvas()
+        d.word, d.tier, d.phase, d.t0 = d.options[i], i, "draw", GetTime()
+        d.hints, d.hinted, d.spent = 0, {}, nil
+        d.used[SKT.Norm(d.word)] = true
+        layWord(d, d.word)
+        ui.sec = nil
+        paintAll()
+        play("pick")
+        return true
+    end
     if not (g and not g.over and g.phase == "pick" and g.seat == g.artist and g.options and g.options[i]) then return false end
     local salt = ""
     for _ = 1, 4 do salt = salt .. SKT.Enc[math.random(0, 63)] end
@@ -369,7 +402,7 @@ local function applyEnd(g, word, gains, void, why)
     if void then
         say(why == 1 and "The artist left. Turn skipped." or "No word in time. Turn skipped.", SOFT)
     elseif word then
-        say("The word was " .. paint(GOLD, word) .. ".", INK, ACCENT)
+        say(Addon.Tr("The word was %s."):format(paint(GOLD, word)), INK, ACCENT)
     end
     if ui then
         ui.input:ClearFocus()
@@ -472,7 +505,7 @@ local function giveHint(g)
             pick = pick - 1
             if pick == 0 then
                 g.hinted[i] = true
-                send("H", g.n, i, g.mask[i])
+                if g.localOnly then paintRight() else send("H", g.n, i, g.mask[i]) end
                 if ui then paintWord(i) end
                 return
             end
@@ -485,7 +518,7 @@ local function markGot(g, seat, tenths)
     g.gotN = g.gotN + 1
     g.order[#g.order + 1] = seat
     if seat ~= g.seat then
-        say(nameOf(g.players[seat]) .. " got it!", GOOD, GOOD)
+        say(Addon.Tr("%s got it!"):format(nameOf(g.players[seat])), GOOD, GOOD)
         play("got")
     end
     if ui then
@@ -521,7 +554,7 @@ local function guess(text)
         return "right"
     end
     if SKT.IsClose(norm, g.salt, g.close) then
-        say(paint(GOLD, text) .. " is so close!", GOLD, GOLD)
+        say(Addon.Tr("%s is so close!"):format(paint(GOLD, text)), GOLD, GOLD)
         play("close")
         if ui then FX.Shake(ui.input) end
         return "close"
@@ -577,6 +610,7 @@ local function pStart(L)
 end
 
 function toIdle()
+    if ui then ui.drill, ui.practice = nil, nil end
     game = nil
     wipeCanvas()
     clearLog()
@@ -662,7 +696,12 @@ function onMessage.H(g, rest, seat)
     if ui then paintWord(at) end
 end
 function onMessage.D(g, rest, seat)
-    if seat ~= g.artist or seat == g.seat or (g.phase ~= "draw" and g.phase ~= "reveal") then return end
+    if not seat or seat ~= g.artist or seat == g.seat then return end
+    if g.phase == "pick" and tonumber(rest:match("^(%d+)~%d+~")) == g.n then
+        g.gapAt = g.gapAt or GetTime()
+        return
+    end
+    if g.phase ~= "draw" and g.phase ~= "reveal" then return end
     local n, at, text = rest:match("^(%d+)~(%d+)~(.*)$")
     if not n or #at > 6 or #text > 220 then return end
     n, at = tonumber(n), tonumber(at)
@@ -799,7 +838,12 @@ end
 plobby = Games.Party.Make("SKT", "Draw Aggro", {
     -- Send the word and first strokes in order for whisper groups.
     fastRelay = true,
-    onLobby = function() if ui and not game then paintAll() end end,
+    onLobby = function(L)
+        if ui and not game then
+            if L:Active() then ui.drill, ui.practice = nil, nil end
+            paintAll()
+        end
+    end,
     onJoined = function()
         SKT.Show()
         toIdle()
@@ -815,7 +859,7 @@ plobby = Games.Party.Make("SKT", "Draw Aggro", {
         local seat = seatOf(g, who)
         if not seat or g.gone[seat] then return end
         g.gone[seat] = true
-        say(nameOf(g.players[seat]) .. " left.", SOFT)
+        say(Addon.Tr("%s left."):format(nameOf(g.players[seat])), SOFT)
         if g.host then
             if seat == g.artist and (g.phase == "pick" or g.phase == "draw") then
                 hostSkip(1)
@@ -923,89 +967,35 @@ end
 
 -- ---------------------------------------------------------------- building blocks
 local make = {}
--- A picture laid over a frame in nine parts, so its corners keep their shape at any size.
--- px: how big a corner is on screen; cut: how much of the picture a corner takes; out: how far it
--- reaches past the frame (a shadow), or with a minus how far it stays inside
-function make.nine(frame, file, px, cut, out, layer, sub)
-    local o = { parts = {} }
-    local p = o.parts
-    local u = { 0, cut, 1 - cut, 1 }
-    out = out or 0
-    for row = 1, 3 do
-        for col = 1, 3 do
-            local t = frame:CreateTexture(nil, layer or "BACKGROUND", nil, sub or 0)
-            t:SetTexture(MEDIA .. file)
-            t:SetTexCoord(u[col], u[col + 1], u[row], u[row + 1])
-            p[#p + 1] = t
-        end
-    end
-    p[1]:SetSize(px, px)
-    p[1]:SetPoint("TOPLEFT", -out, out)
-    p[3]:SetSize(px, px)
-    p[3]:SetPoint("TOPRIGHT", out, out)
-    p[7]:SetSize(px, px)
-    p[7]:SetPoint("BOTTOMLEFT", -out, -out)
-    p[9]:SetSize(px, px)
-    p[9]:SetPoint("BOTTOMRIGHT", out, -out)
-    p[2]:SetPoint("TOPLEFT", p[1], "TOPRIGHT")
-    p[2]:SetPoint("BOTTOMRIGHT", p[3], "BOTTOMLEFT")
-    p[8]:SetPoint("TOPLEFT", p[7], "TOPRIGHT")
-    p[8]:SetPoint("BOTTOMRIGHT", p[9], "BOTTOMLEFT")
-    p[4]:SetPoint("TOPLEFT", p[1], "BOTTOMLEFT")
-    p[4]:SetPoint("BOTTOMRIGHT", p[7], "TOPRIGHT")
-    p[6]:SetPoint("TOPLEFT", p[3], "BOTTOMLEFT")
-    p[6]:SetPoint("BOTTOMRIGHT", p[9], "TOPRIGHT")
-    p[5]:SetPoint("TOPLEFT", p[1], "BOTTOMRIGHT")
-    p[5]:SetPoint("BOTTOMRIGHT", p[9], "TOPLEFT")
-    function o:Tint(r, g, b, a)
-        for i = 1, 9 do self.parts[i]:SetVertexColor(r, g, b, a or 1) end
-    end
-    function o:SetShown(on)
-        for i = 1, 9 do self.parts[i]:SetShown(on) end
-    end
-    return o
+local EDGE_TONE = { 1, 0.88, 0.76 }
+function make.slab(frame, inset, layer, sub)
+    local t = frame:CreateTexture(nil, layer or "BACKGROUND", nil, sub or 0)
+    inset = inset or 0
+    t:SetPoint("TOPLEFT", inset, -inset)
+    t:SetPoint("BOTTOMRIGHT", -inset, inset)
+    t:SetColorTexture(1, 1, 1, 1)
+    t.Tint = t.SetVertexColor
+    return t
 end
--- the dark board every column sits on, with its shadow
 function make.board(frame)
-    return make.nine(frame, "da-panel", 20, 0.3125, 8, "BACKGROUND", -6)
+    make.slab(frame, 0, "BACKGROUND", -6):Tint(0.070, 0.050, 0.042, 0.94)
+    Kit.Edge(frame, EDGE_TONE, 0.14)
 end
--- A button with some body to it: it lifts under the mouse and goes down when pressed. The main one
--- of a panel is in the accent and glows.
 function make.pill(parent, text, w, h, fn, main, size)
     local b = CreateFrame("Button", nil, parent)
     b:SetSize(w, h)
-    local c = main and ACCENT or { 0.31, 0.235, 0.185 }
-    if main then
-        b.glow = b:CreateTexture(nil, "BACKGROUND", nil, -8)
-        b.glow:SetTexture(GLOW)
-        b.glow:SetBlendMode("ADD")
-        b.glow:SetVertexColor(ACCENT[1], ACCENT[2], ACCENT[3])
-        b.glow:SetPoint("TOPLEFT", -26, 20)
-        b.glow:SetPoint("BOTTOMRIGHT", 26, -20)
-        b.glow:SetAlpha(0.30)
-    end
-    b.lip = make.nine(b, "da-round", 8, 0.375, 0, "BACKGROUND")
-    b.lip:Tint(c[1] * 0.45, c[2] * 0.45, c[3] * 0.45, 1)
-    local face = CreateFrame("Frame", nil, b)
-    b.face = face
-    b.fill = make.nine(face, "da-round", 8, 0.375, 0, "BACKGROUND")
-    b.sheen = face:CreateTexture(nil, "BORDER")
-    b.sheen:SetTexture(MEDIA .. "da-sheen")
-    b.sheen:SetPoint("TOPLEFT", 3, -2)
-    b.sheen:SetPoint("TOPRIGHT", -3, -2)
-    b.sheen:SetHeight(floor(h * 0.6))
+    local c = main and { 0.265, 0.177, 0.139 } or { 0.170, 0.132, 0.110 }
+    b.fill = make.slab(b)
+    Kit.Edge(b, EDGE_TONE, 0.22)
     b.size = size or 13
-    b.label = Kit.Text(face, b.size, main and { 0.17, 0.08, 0.05 } or CREAM, "CENTER")
+    b.label = Kit.Text(b, b.size, main and C.white or CREAM, "CENTER")
     b.label:SetPoint("CENTER", 0, 0)
-    if main then b.label:SetShadowColor(1, 1, 1, 0.18) end
-    local function look(k, down)
+    if main then b.label:SetShadowColor(0, 0, 0, 0) end
+    local function look(k)
         b.fill:Tint(min(1, c[1] * k), min(1, c[2] * k), min(1, c[3] * k), 1)
-        face:ClearAllPoints()
-        face:SetPoint("TOPLEFT", 0, down and -2 or 0)
-        face:SetPoint("BOTTOMRIGHT", 0, down and 1 or 3)
-        if b.glow then b.glow:SetAlpha(k > 1 and 0.50 or 0.30) end
+        Kit.EdgeColor(b, main and ACCENT or EDGE_TONE, main and (k > 1 and 1 or 0.62) or k > 1 and 0.55 or 0.22)
     end
-    local lift = main and 1.10 or 1.28
+    local lift = 1.30
     b:SetScript("OnEnter", function(self)
         self.over = true
         look(lift)
@@ -1014,7 +1004,7 @@ function make.pill(parent, text, w, h, fn, main, size)
         self.over = false
         look(1)
     end)
-    b:SetScript("OnMouseDown", function(self) if self:IsEnabled() then look(0.88, true) end end)
+    b:SetScript("OnMouseDown", function(self) if self:IsEnabled() then look(0.84) end end)
     b:SetScript("OnMouseUp", function(self) look(self.over and lift or 1) end)
     b:SetScript("OnClick", function(self) fn(self) end)
     function b:SetLabel(t) fit(self.label, t, self:GetWidth() - 14, self.size) end
@@ -1031,15 +1021,15 @@ end
 function make.chips(parent, defs, width, onSelect)
     local g = CreateFrame("Frame", nil, parent)
     g:SetSize(width, 30)
-    g.back = make.nine(g, "da-round", 8, 0.375, 0, "BACKGROUND")
-    g.back:Tint(0, 0, 0, 0.38)
+    make.slab(g):Tint(0, 0, 0, 0.38)
+    Kit.Edge(g, EDGE_TONE, 0.16)
     g.buttons = {}
     local total = 0
     for i, def in ipairs(defs) do
         local b = CreateFrame("Button", nil, g)
         b.key = def[1]
-        b.on = make.nine(b, "da-round", 7, 0.375, -3, "ARTWORK")
-        b.on:Tint(ACCENT[1], ACCENT[2], ACCENT[3], 1)
+        b.on = make.slab(b, 1)
+        b.on:Tint(ACCENT[1], ACCENT[2], ACCENT[3], 0.34)
         b.t = Kit.Text(b, 12, SOFT, "CENTER")
         b.t:SetPoint("CENTER", 0, 0)
         b.t:SetText(def[2])
@@ -1062,13 +1052,8 @@ function make.chips(parent, defs, width, onSelect)
         for _, b in ipairs(self.buttons) do
             local on = b.key == self.value
             b.on:SetShown(on)
-            if on then
-                b.t:SetTextColor(0.17, 0.08, 0.05)
-                b.t:SetShadowColor(1, 1, 1, 0.18)
-            else
-                b.t:SetTextColor(SOFT[1], SOFT[2], SOFT[3])
-                b.t:SetShadowColor(0, 0, 0, 0.6)
-            end
+            local c = on and C.white or SOFT
+            b.t:SetTextColor(c[1], c[2], c[3])
         end
     end
     function g:Select(key, quiet)
@@ -1091,7 +1076,7 @@ end
 local TILE = { gap = { 0, 0, 0, 0.42 }, paper = CREAM, gold = GOLD, good = GOOD, hot = ACCENT }
 function paintWord(at)
     if not ui then return end
-    local g = game
+    local g = game or ui.drill
     local slots = ui.slots
     local n, caption = 0, ""
     local mode
@@ -1108,9 +1093,11 @@ function paintWord(at)
         caption = ui.practice and "Try drawing this" or plobby:Active() and "Doodle while you wait" or ""
     elseif g.over then
         caption = ""
-    elseif g.phase == "draw" or g.phase == "reveal" then
+    elseif g.phase == "draw" or g.phase == "reveal" or g.phase == "finished" then
         n = g.maskN
-        if g.phase == "reveal" then
+        if g.phase == "finished" then
+            mode, caption = "all", g.expired and "Time's up!" or "The word was"
+        elseif g.phase == "reveal" then
             mode, caption = "all", g.void and "Turn skipped" or "The word was"
             if g.void then n = 0 end
         elseif g.seat == g.artist then
@@ -1232,7 +1219,7 @@ function paintSide()
         local L = plobby
         local inLobby = L:Active() and not L.started
         local players = inLobby and L:Players() or {}
-        ui.sideTitle:SetText(inLobby and "In the lobby" or "Free draw")
+        ui.sideTitle:SetText(inLobby and "In the lobby" or ui.drill and "Practice" or "Free draw")
         ui.sideSub:SetText(inLobby and (#players .. " of " .. MAX_PLAYERS .. " seats taken") or "Shift-drag for a straight line")
         for i = 1, MAX_PLAYERS do
             local row = rows[i]
@@ -1393,7 +1380,7 @@ function splash(g)
     local name = g.players[g.artist]
     if not name then return end
     setFace(s.face, name)
-    s.text:SetText(g.seat == g.artist and "You are drawing" or (nameOf(name) .. " is drawing"))
+    s.text:SetText(g.seat == g.artist and "You are drawing" or Addon.Tr("%s is drawing"):format(nameOf(name)))
     s:SetWidth((s.text:GetStringWidth() or 120) + 66)
     s:Show()
     if s.anim:IsPlaying() then s.anim:Stop() end
@@ -1402,12 +1389,12 @@ end
 local function showPick(g)
     local p = ui.pick
     local mine = g.seat == g.artist
-    local name = g.players[g.artist]
+    local name = not mine and g.players[g.artist]
     p:Show()
     p.mine = mine
     p.title:ClearAllPoints()
     p.title:SetPoint("TOP", 0, mine and -34 or -150)
-    p.title:SetText(mine and "Choose a word" or (nameOf(name) .. " is choosing a word"))
+    p.title:SetText(mine and "Choose a word" or Addon.Tr("%s is choosing a word"):format(nameOf(name)))
     p.face:SetShown(not mine)
     if not mine then
         setFace(p.face, name)
@@ -1419,6 +1406,7 @@ local function showPick(g)
         local c = p.cards[i]
         c:SetShown(mine)
         if mine then
+            c.mult:SetShown(not g.localOnly)
             c.word:SetText(g.options and g.options[i] or "")
             FX.PopIn(c, 0.05 + (i - 1) * 0.09, 1.08)
         end
@@ -1615,7 +1603,7 @@ local function showFinal(g)
     F.n, F.t, F.on = steps, 0, true
     local first = order[1]
     local shared = won and n > 1 and (g.scores[order[2]] or 0) == top
-    fit(F.title, g.endWhy and "Game over" or shared and "A draw!" or won and (nameOf(g.players[first]) .. " wins!") or "Final scores", CW - 40, 26, 14)
+    fit(F.title, g.endWhy and "Game over" or shared and "A draw!" or won and Addon.Tr("%s wins!"):format(nameOf(g.players[first])) or "Final scores", CW - 40, 26, 14)
     F.sub:SetText(g.endWhy or "")
     F.again:SetShown(g.host)
     FX.PopIn(F.title, 0.1, 1.12)
@@ -1661,7 +1649,7 @@ end
 
 function paintStage()
     if not ui then return end
-    local g = game
+    local g = game or ui.drill
     ui.pick:Hide()
     ui.reveal:Hide()
     ui.final:Hide()
@@ -1683,7 +1671,7 @@ function paintStage()
     end
     -- the clock runs while a word is chosen, while it is drawn and while it is shown
     local drawn = g ~= nil and not g.over and g.phase == "draw"
-    local timed = drawn or (g ~= nil and not g.over and ((g.phase == "pick" and g.artist ~= nil) or g.phase == "reveal"))
+    local timed = drawn or (g ~= nil and not g.localOnly and not g.over and ((g.phase == "pick" and g.artist ~= nil) or g.phase == "reveal"))
     local b = ui.badge
     b.ring:SetShown(timed or g == nil)
     b.num:SetShown(timed)
@@ -1701,8 +1689,28 @@ end
 function paintRight()
     if not ui then return end
     local g = game
-    ui.setup:SetShown(not g)
+    local d, t = ui.drill, ui.trial
+    ui.setup:SetShown(not g and not d)
     ui.chat:SetShown(g ~= nil)
+    t:SetShown(d ~= nil)
+    if d then
+        local picked = d.word ~= nil
+        t.level:SetText(picked and SKT.Tiers[d.tier] or "Choose a word")
+        t.duration:SetText(Addon.Tr("%d seconds"):format(d.spent or d.time))
+        t.finish:SetShown(d.phase == "draw")
+        t.retry:SetShown(d.phase == "finished")
+        t.preview:SetShown(picked)
+        t.blanks:SetShown(picked)
+        if picked then
+            local shown = {}
+            for i = 1, d.maskN do
+                local ch = d.mask[i]
+                shown[i] = (d.hinted[i] or not ch:find("%a")) and ch or "_"
+            end
+            t.blanks:SetText((table.concat(shown, " "):upper():gsub("   ", "\n")))
+        end
+        return
+    end
     if g then
         local can = not g.over and g.phase == "draw" and g.seat ~= nil and g.seat ~= g.artist
         local got = can and g.got[g.seat] ~= nil
@@ -1783,6 +1791,7 @@ function paintLobby()
     -- the host's panel is full: their note takes the place of the record line
     s.msg:SetPoint("TOPLEFT", 14, host and -39 or guest and -232 or -338)
     s.word:SetShown(not inLobby)
+    s.timed:SetShown(not inLobby)
     local st = store()
     s.record:SetText((not (host and msg)) and (st.games or 0) > 0 and ("Won " .. (st.wins or 0) .. " of " .. st.games) or "")
 end
@@ -1823,7 +1832,7 @@ local function setClock(left, total, hot)
         b.ring:SetVertexColor(c[1], c[2], c[3], 1)
         b.num:SetTextColor(c[1], c[2], c[3])
     end
-    local n = floor(left) + (left > 0 and 1 or 0)
+    local n = math.ceil(left)
     if ui.sec == n then return nil end
     ui.sec = n
     b.num:SetText(SECS[n] or "")
@@ -1880,7 +1889,7 @@ local function brush()
 end
 local function tick(dt)
     local now = GetTime()
-    local g = game
+    local g = game or ui.drill
     -- the pen
     if pen.down then
         if not canDraw() or (IsMouseButtonDown and not IsMouseButtonDown(pen.button or "LeftButton")) then
@@ -1926,6 +1935,7 @@ local function tick(dt)
         end
         return
     end
+    if g.localOnly and g.phase ~= "draw" then return end
     if g.over then
         finalStep(dt)
         return
@@ -1941,7 +1951,8 @@ local function tick(dt)
                 play("tick")
             end
         end
-        if g.seat == g.artist and t >= PICK_T then choose(math.random(1, 3)) end
+        if g.seat == g.artist and t >= PICK_T then choose(math.random(1, 3))
+        elseif g.seat ~= g.artist and t >= PICK_T and not g.gapAt then g.gapAt = now end
     elseif g.phase == "draw" then
         local left = max(0, g.time - t)
         setBar(left / g.time, left <= 10)
@@ -1953,6 +1964,10 @@ local function tick(dt)
         end
         if g.seat == g.artist then
             if g.hints < SKT.HintCount(g.word) and t >= SKT.HintAt[g.hints + 1] * g.time then giveHint(g) end
+            if g.localOnly then
+                if t >= g.time then finishPractice() end
+                return
+            end
             if enc:Pending() > 0 and (now - g.lastFlush >= FLUSH or enc:Pending() >= ROOM) then
                 flush(g)
             elseif g.resend then
@@ -2012,11 +2027,11 @@ local function toolButton(parent, icon, tip, fn)
     b:SetSize(28, 28)
     b.bg = b:CreateTexture(nil, "BACKGROUND")
     b.bg:SetAllPoints()
-    b.bg:SetTexture(MEDIA .. "da-round")
+    b.bg:SetColorTexture(1, 1, 1, 1)
     b.bg:SetVertexColor(1, 0.93, 0.85, 0.09)
     b.sel = b:CreateTexture(nil, "BORDER")
     b.sel:SetAllPoints()
-    b.sel:SetTexture(MEDIA .. "da-round")
+    b.sel:SetColorTexture(1, 1, 1, 1)
     b.sel:SetVertexColor(ACCENT[1], ACCENT[2], ACCENT[3], 0.38)
     b.sel:Hide()
     b.under = b:CreateTexture(nil, "ARTWORK", nil, 2)
@@ -2088,7 +2103,7 @@ function make.top(f)
     local chip = CreateFrame("Frame", nil, f)
     chip:SetSize(RIGHT_W, 46)
     chip:SetPoint("TOPLEFT", CX + CW + EDGE + 10, -52)
-    chip.back = make.nine(chip, "da-round", 10, 0.375, 0, "BACKGROUND")
+    chip.back = make.slab(chip)
     chip.back:Tint(0, 0, 0, 0.34)
     chip.face = newFace(chip, 36)
     chip.face:SetPoint("LEFT", 6, 0)
@@ -2122,11 +2137,11 @@ function make.top(f)
         local slot = { frame = s, small = false }
         -- a tile with a darker edge under it, so it stands up from the desk
         slot.lip = s:CreateTexture(nil, "BACKGROUND")
-        slot.lip:SetTexture(MEDIA .. "da-round")
+        slot.lip:SetColorTexture(1, 1, 1, 1)
         slot.lip:SetPoint("TOPLEFT", 0, -3)
         slot.lip:SetPoint("BOTTOMRIGHT", 0, -2)
         slot.tile = s:CreateTexture(nil, "BORDER")
-        slot.tile:SetTexture(MEDIA .. "da-round")
+        slot.tile:SetColorTexture(1, 1, 1, 1)
         slot.tile:SetAllPoints()
         slot.line = s:CreateTexture(nil, "ARTWORK")
         slot.line:SetPoint("BOTTOMLEFT", 4, 4)
@@ -2159,7 +2174,7 @@ function make.side(f)
         local row = CreateFrame("Frame", nil, side)
         row:SetSize(ROW_W, 42)
         row:SetPoint("TOPLEFT", 6, -8 - (i - 1) * 46)
-        row.card = make.nine(row, "da-round", 7, 0.375, 0, "BACKGROUND")
+        row.card = make.slab(row)
         row.card:Tint(1, 0.93, 0.85, 0.07)
         row.glow = row:CreateTexture(nil, "BORDER")
         row.glow:SetPoint("TOPLEFT", 2, -2)
@@ -2223,7 +2238,7 @@ function make.side(f)
         local card = CreateFrame("Frame", nil, alone)
         card:SetSize(ROW_W, 46)
         card:SetPoint("TOPLEFT", 6, -124 - (i - 1) * 52)
-        make.nine(card, "da-round", 7, 0.375, 0, "BACKGROUND"):Tint(1, 0.93, 0.85, 0.07)
+        make.slab(card):Tint(1, 0.93, 0.85, 0.07)
         local disc = card:CreateTexture(nil, "BORDER")
         disc:SetTexture(MEDIA .. "da-dot", nil, nil, "TRILINEAR")
         disc:SetSize(32, 32)
@@ -2245,7 +2260,7 @@ function make.side(f)
         local card = CreateFrame("Frame", nil, alone)
         card:SetSize((ROW_W - 6) / 2, 60)
         card:SetPoint("TOPLEFT", x, -288)
-        make.nine(card, "da-round", 7, 0.375, 0, "BACKGROUND"):Tint(0, 0, 0, 0.36)
+        make.slab(card):Tint(0, 0, 0, 0.36)
         local value = Kit.Text(card, 22, tone, "CENTER")
         value:SetPoint("TOP", 0, -9)
         local cap = Kit.Text(card, 11, SOFT, "CENTER")
@@ -2253,13 +2268,13 @@ function make.side(f)
         cap:SetText(label)
         return value
     end
-    alone.games = stat(6, "Games", CREAM)
+    alone.games = stat(6, Addon.TrAs("Games", "played"), CREAM)
     alone.wins = stat(6 + (ROW_W - 6) / 2 + 6, "Wins", GOLD)
     -- how often you win, as a bar
     local rate = CreateFrame("Frame", nil, alone)
     rate:SetSize(ROW_W, 50)
     rate:SetPoint("TOPLEFT", 6, -354)
-    make.nine(rate, "da-round", 7, 0.375, 0, "BACKGROUND"):Tint(0, 0, 0, 0.36)
+    make.slab(rate):Tint(0, 0, 0, 0.36)
     rate.cap = Kit.Text(rate, 11, SOFT, "LEFT")
     rate.cap:SetPoint("TOPLEFT", 10, -9)
     rate.cap:SetText("Win rate")
@@ -2423,20 +2438,14 @@ function make.pick(th, top)
         c:SetPoint("TOP", (i - 2) * 168, -92)
         shadowUnder(c, 156, 150)
         -- a card in the colour of its shelf, with a sheet of paper set into it
-        make.nine(c, "da-round", 9, 0.375, 0, "BACKGROUND"):Tint(tone[1], tone[2], tone[3], 1)
-        c.sheen = c:CreateTexture(nil, "BORDER")
-        c.sheen:SetTexture(MEDIA .. "da-sheen")
-        c.sheen:SetPoint("TOPLEFT", 4, -2)
-        c.sheen:SetPoint("TOPRIGHT", -4, -2)
-        c.sheen:SetHeight(26)
+        make.slab(c):Tint(tone[1], tone[2], tone[3], 1)
         local sheet = CreateFrame("Frame", nil, c)
         sheet:SetPoint("TOPLEFT", 4, -28)
         sheet:SetPoint("BOTTOMRIGHT", -4, 4)
-        c.fill = make.nine(sheet, "da-round", 7, 0.375, 0, "BACKGROUND")
+        c.fill = make.slab(sheet)
         c.fill:Tint(SKT.Paper[1], SKT.Paper[2], SKT.Paper[3], 1)
         c.grain = sheet:CreateTexture(nil, "BORDER")
-        c.grain:SetPoint("TOPLEFT", 3, -3)
-        c.grain:SetPoint("BOTTOMRIGHT", -3, 3)
+        c.grain:SetAllPoints()
         c.grain:SetTexture(MEDIA .. "da-paper")
         c.grain:SetTexCoord(0.1 + i * 0.2, 0.4 + i * 0.2, 0.2, 0.55)
         c.tier = Kit.Text(c, 13, CREAM, "CENTER")
@@ -2567,7 +2576,7 @@ function make.final(th, top)
         local row = CreateFrame("Frame", nil, final)
         row:SetSize(190, 26)
         row:SetPoint("TOPRIGHT", -10, -74 - (i - 1) * 30)
-        make.nine(row, "da-round", 7, 0.375, 0, "BACKGROUND"):Tint(1, 0.93, 0.85, 0.08)
+        make.slab(row):Tint(1, 0.93, 0.85, 0.08)
         row.place = Kit.Text(row, 11, SOFT, "LEFT")
         row.place:SetPoint("LEFT", 7, 0)
         row.face = newFace(row, 20)
@@ -2739,15 +2748,17 @@ function make.setup(right)
         Games.Pop(s.rounds, 1.3, 0.18)
         play("pop")
     end
-    s.less = own(make.pill(s, "-", 44, 38, function() bump(-1) end, false, 20))
+    s.less = own(make.pill(s, "", 44, 38, function() bump(-1) end))
+    Kit.Glyph(s.less, "icon-minus", 16, CREAM):SetPoint("CENTER")
     s.less:SetPoint("TOPLEFT", 14, -92)
     local box = own(CreateFrame("Frame", nil, s))
     box:SetSize(wide - 100, 38)
     box:SetPoint("LEFT", s.less, "RIGHT", 6, 0)
-    make.nine(box, "da-round", 8, 0.375, 0, "BACKGROUND"):Tint(0, 0, 0, 0.38)
+    make.slab(box):Tint(0, 0, 0, 0.38)
     s.rounds = Kit.Text(box, 24, CREAM, "CENTER")
     s.rounds:SetPoint("CENTER", 0, 0)
-    s.more = own(make.pill(s, "+", 44, 38, function() bump(1) end, false, 20))
+    s.more = own(make.pill(s, "", 44, 38, function() bump(1) end))
+    Kit.Glyph(s.more, "icon-plus", 16, CREAM):SetPoint("CENTER")
     s.more:SetPoint("LEFT", box, "RIGHT", 6, 0)
     label("Seconds to draw", -146)
     local times = {}
@@ -2763,7 +2774,7 @@ function make.setup(right)
     local card = CreateFrame("Frame", nil, s)
     card:SetSize(wide, 100)
     card:SetPoint("TOPLEFT", 14, -74)
-    make.nine(card, "da-round", 8, 0.375, 0, "BACKGROUND"):Tint(1, 0.93, 0.85, 0.07)
+    make.slab(card):Tint(1, 0.93, 0.85, 0.07)
     s.guestCard = card
     s.guestFace = newFace(card, 40)
     s.guestFace:SetPoint("TOPLEFT", 10, -10)
@@ -2813,6 +2824,42 @@ function make.setup(right)
         play("pick")
     end)
     s.word:SetPoint("BOTTOMLEFT", 14, 14)
+    s.timed = make.pill(s, "Timed practice", wide, 32, pickPractice)
+    s.timed:SetPoint("BOTTOMLEFT", 14, 54)
+
+    local t = CreateFrame("Frame", nil, right)
+    t:SetAllPoints()
+    ui.trial = t
+    local function line(y, size, colour, text)
+        local l = Kit.Text(t, size, colour, "CENTER")
+        l:SetPoint("TOP", 0, -y)
+        l:SetWidth(wide)
+        l:SetWordWrap(true)
+        l:SetText(text or "")
+        return l
+    end
+    line(22, 16, CREAM, "Timed practice")
+    t.duration = line(61, 24, ACCENT)
+    t.level = line(101, 14, INK)
+    t.preview = line(166, 13, SOFT, "What guessers see")
+    t.blanks = line(198, 16, GOLD)
+    t.finish = make.pill(t, "Done", wide, 42, finishPractice, true, 16)
+    t.finish:SetPoint("BOTTOM", 0, 115)
+    t.retry = make.pill(t, "Try again", wide, 42, function()
+        local d = ui.drill
+        if d and d.phase == "finished" then d.phase = "pick" choose(d.tier) end
+    end, true, 16)
+    t.retry:SetPoint("BOTTOM", 0, 115)
+    t.fresh = make.pill(t, "New round", wide, 36, pickPractice)
+    t.fresh:SetPoint("BOTTOM", 0, 70)
+    t.free = make.pill(t, "Free draw", wide, 36, function()
+        if not ui.drill then return end
+        pen:Up()
+        ui.drill, ui.practice = nil, nil
+        paintAll()
+    end)
+    t.free:SetPoint("BOTTOM", 0, 25)
+    t:Hide()
 end
 
 function make.chat(right)
@@ -2925,11 +2972,14 @@ local function build()
     -- a click anywhere else on the window gives the keyboard back to the game
     f:HookScript("OnMouseDown", function() ui.input:ClearFocus() end)
     f:HookScript("OnShow", function()
+        local d = ui.drill
+        if d and d.hidden then d.t0, d.hidden = d.t0 + (GetTime() - d.hidden), nil end
         paintAll()
         loop:Start()
     end)
     f:HookScript("OnHide", function()
         -- a group game can't wait for you: closing the window leaves it (and ends it, if you are the host)
+        if ui.drill then ui.drill.hidden = GetTime() end
         pen:Up()
         ui.input:ClearFocus()
     end)
