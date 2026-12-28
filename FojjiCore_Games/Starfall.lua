@@ -43,6 +43,7 @@ local SOFT = { 0.78, 0.80, 0.84 }     -- secondary text that still reads on a da
 local HELP = {
     "Light every orange peg to clear the board.",
     "Click to launch a star where you aim.",
+    "Use the mouse wheel to fine-tune your aim.",
     "Catch it in the bucket to get it back.",
     "Green pegs give a power-up.",
     "Earn an extra star at 25,000, 75,000 and 125,000 points in a single shot.",
@@ -368,12 +369,6 @@ end
 
 -- ---------------------------------------------------------------- drawing pools
 local sparks, popups, guideDots, ripples = {}, {}, {}, {}
-local function outline(fs)
-    -- numbers that float over the painting get a dark outline so they always read
-    if not (fs.GetFont and fs.SetFont) then return end
-    local font, size = fs:GetFont()
-    if font and size then fs:SetFont(font, size, "OUTLINE") end
-end
 -- a ring that spreads out from a peg when it is lit
 local function ripple(x, y, col)
     if not Games.Motion() then return end
@@ -430,8 +425,7 @@ local function popup(x, y, text, col, big)
         popups[#popups + 1] = f
     end
     f.on, f.age, f.x, f.y, f.big = true, 0, x, y, big
-    Kit.SetFont(f, big and 22 or 13)
-    outline(f)
+    Addon.UIKit.Type(f, big and 22 or 13, nil, nil, "OUTLINE")
     f:SetText(text)
     local c = col or C.quest
     f:SetTextColor(c[1], c[2], c[3])
@@ -601,7 +595,7 @@ local function newGame(mode, levelIndex)
     paintHud()
     drawGuide(game, true)
     snd("sf-power")
-    win.banner:SetText((mode == "daily" and "Daily board  ·  " or ("Level " .. lv .. "  ·  ")) .. def.name)
+    win.banner:SetText((mode == "daily" and "Daily board  ·  " or (Addon.Tr("Level %d"):format(lv) .. "  ·  ")) .. def.name)
     win.bannerBox:SetWidth(max(180, (win.banner:GetStringWidth() or 200) + 40))
     win.bannerAge = 0
     win.bannerBox:SetAlpha(0)
@@ -686,8 +680,8 @@ local function guidePath(g)
     gTouches, gWant, gStop, gN, gFirst = 0, g.guideShots > 0 and 4 or 1, false, 0, nil
     wipe(gSeen)
     gLX, gLY = b.x, b.y
-    for _ = 1, (gWant > 1 and 1100 or 480) do
-        stepBall(g, b, STEP * 2, false, guideHit)
+    for _ = 1, (gWant > 1 and 1580 or 960) do
+        stepBall(g, b, gFirst and STEP * 2 or STEP, false, guideHit)
         local dx, dy = b.x - gLX, b.y - gLY
         if dx * dx + dy * dy > 13 * 13 then
             gPts[gN + 1], gPts[gN + 2], gN = b.x, b.y, gN + 2
@@ -758,7 +752,7 @@ end
 local function freeBall(g, why)
     g.balls = g.balls + 1
     snd("arc-coin")
-    popup(W / 2, H / 2, "Free Star!" .. (why and ("  " .. why) or ""), KINDS.green.lit, true)
+    popup(W / 2, H / 2, Addon.Tr("Free Star!") .. (why and ("  " .. Addon.Tr(why)) or ""), KINDS.green.lit, true)
     paintHud()
 end
 local function lastOrange(g)
@@ -899,7 +893,7 @@ local function finish(won)
     if won then
         if bonus > 0 then lines[#lines + 1] = "Unused stars: +" .. commas(bonus) end
     else
-        lines[#lines + 1] = g.orangeLeft == 1 and "1 orange peg left" or (g.orangeLeft .. " orange pegs left")
+        lines[#lines + 1] = g.orangeLeft == 1 and "1 orange peg left" or Addon.Tr("%d orange pegs left"):format(g.orangeLeft)
     end
     -- the best single shot of this game, against your best ever
     local shot = g.bestShot or 0
@@ -908,14 +902,14 @@ local function finish(won)
         s.shotBest = shot
         lines[#lines + 1] = "Best shot " .. commas(shot) .. ". A new record!"
     else
-        lines[#lines + 1] = ("Best shot %s  ·  record %s"):format(commas(shot), commas(record))
+        lines[#lines + 1] = Addon.Tr("Best shot %s  ·  record %s"):format(commas(shot), commas(record))
     end
     local newBest = false
     local buttons
     if g.mode == "daily" then
         if g.day == s.day then
             if g.score > (s.dailyBest or 0) then s.dailyBest = g.score newBest = true share(true) end
-            lines[#lines + 1] = (newBest and "" or ("Best today " .. commas(s.dailyBest or 0) .. "  ·  ")) .. "Next in " .. nextIn()
+            lines[#lines + 1] = (newBest and "" or ("Best today " .. commas(s.dailyBest or 0) .. "  ·  ")) .. Addon.Tr("Next in %s"):format(nextIn())
         else
             lines[#lines + 1] = "Daily board ended. Today's board is ready."
         end
@@ -935,9 +929,9 @@ local function finish(won)
         if won and lv < #LEVELS then
             buttons = { { "Play again", again }, { "Next level", function() newGame("adventure", lv + 1) end } }
         elseif won then
-            buttons = { { "Levels", function() levelMenu(win.levels) end }, { "Play again", again } }
+            buttons = { { Addon.TrAs("Levels", "stage"), function() levelMenu(win.levels) end }, { "Play again", again } }
         else
-            buttons = { { "Levels", function() levelMenu(win.levels) end }, { "Try again", again } }
+            buttons = { { Addon.TrAs("Levels", "stage"), function() levelMenu(win.levels) end }, { "Try again", again } }
         end
     end
     s.played = (s.played or 0) + 1
@@ -984,7 +978,7 @@ local function cursorWorld()
     return cx / scale - left, top - cy / scale
 end
 
-local function updateAim(g, dt)
+local function updateAim(g, dt, firing)
     if #g.movers > 0 then
         g.guideAge = (g.guideAge or 0) + dt
         if g.guideAge > 0.1 then g.guideDirty = true end
@@ -993,13 +987,18 @@ local function updateAim(g, dt)
     local a = g.aimA
     if hover then
         local x, y = cursorWorld()
-        if x then
-            a = math.atan2 and math.atan2(y - LAUNCH_Y, x - LAUNCH_X) or (math.atan(y - LAUNCH_Y, x - LAUNCH_X))
-            -- only downwards, a little short of flat
-            a = max(0.12, min(math.pi - 0.12, a))
+        if x and (not g.trimX or abs(x - g.trimX) > 2 or abs(y - g.trimY) > 2) then
+            g.trimX, g.trimY = nil, nil
+            local dx, dy = x - LAUNCH_X, max(0, y - LAUNCH_Y)
+            if dx ~= 0 or dy > 0 then
+                a = math.atan2 and math.atan2(dy, dx) or math.atan(dy, dx)
+                a = max(0.12, min(math.pi - 0.12, a))
+            end
         end
     end
-    if abs(a - (g.lastGuideA or -9)) > 0.004 or g.guideDirty then
+    if firing then
+        g.aimA, g.launcherDirty = a, true
+    elseif abs(a - (g.lastGuideA or -9)) > 0.001 or g.guideDirty then
         g.aimA = a
         g.lastGuideA = a
         g.guideDirty = nil
@@ -1498,7 +1497,7 @@ function paintHud()
             if was and i > was and i <= hit then Games.Pop(pip, 1.6, 0.25) end
         end
         local left = g.orangeLeft
-        win.pegText:SetText(left == 0 and "All orange pegs lit!" or (left == 1 and "1 orange peg left" or (left .. " orange pegs left")))
+        win.pegText:SetText(left == 0 and "All orange pegs lit!" or (left == 1 and "1 orange peg left" or Addon.Tr("%d orange pegs left"):format(left)))
     end
     local m = multiplier(g)
     if win.multM ~= m or win.multLine ~= g then
@@ -1518,9 +1517,9 @@ function paintHud()
     local s = store()
     local line, best
     if g.mode == "daily" then
-        line, best = ("Daily board #%d"):format(Games.Number(g.day, EPOCH)), g.day == s.day and s.dailyBest or 0
+        line, best = Addon.Tr("Daily board #%d"):format(Games.Number(g.day, EPOCH)), g.day == s.day and s.dailyBest or 0
     else
-        line, best = ("Level %d of %d  ·  %s"):format(g.level, #LEVELS, g.def.name), s.best[g.level] or 0
+        line, best = Addon.Tr("Level %d of %d  ·  %s"):format(g.level, #LEVELS, g.def.name), s.best[g.level] or 0
     end
     if best > 0 then line = line .. "  ·  Best " .. commas(best) end
     local pw = POWERS[g.def.power]
@@ -1534,9 +1533,9 @@ function paintHud()
         hint = ("%d %s   ·   %s   ·   %s"):format(shot.hits,shot.hits==1 and "hit" or "hits",commas(points),
             goal and ("Next star at "..commas(goal)) or "All 3 stars earned")
     elseif g.guideShots > 0 then
-        hint = g.guideShots == 1 and "Starsight: 1 shot left" or ("Starsight: " .. g.guideShots .. " shots left")
+        hint = g.guideShots == 1 and "Starsight: 1 shot left" or Addon.Tr("Starsight: %d shots left"):format(g.guideShots)
     else
-        hint = FDJ.Paint("good", "Green pegs") .. " give " .. pw.name
+        hint = Addon.Tr("%s give %s"):format(FDJ.Paint("good", Addon.Tr("Green pegs")), Addon.Tr(pw.name))
     end
     win.shotBar:SetShown(shot ~= nil and not g.over)
     if shot and not g.over then
@@ -1595,11 +1594,11 @@ function refreshBoard()
     for i = #list + 1, #p.rows do p.rows[i]:Hide() end
     p.list:SetContentHeight(#list * ROW + 2)
     p.empty:SetText(not guildName and "Join a guild to see its leaderboard." or (#list <= 1 and "No one else in your guild has played today's board yet.") or "")
-    p.note:SetText(("Daily board #%d. Same for everyone. Next in %s."):format(Games.Number(s.day, EPOCH), nextIn()))
+    p.note:SetText(Addon.Tr("Daily board #%d. Same for everyone. Next in %s."):format(Games.Number(s.day, EPOCH), nextIn()))
     -- adventure progress
     local cleared = 0
     for i = 1, #LEVELS do if s.cleared[i] then cleared = cleared + 1 end end
-    p.mine:SetText(("Adventure: %d of %d levels cleared  ·  %d games played"):format(cleared, #LEVELS, s.played or 0))
+    p.mine:SetText(Addon.Tr("Adventure: %d of %d levels cleared  ·  %d games played"):format(cleared, #LEVELS, s.played or 0))
 end
 local function buildBoard(p)
     lb = p
@@ -1625,10 +1624,10 @@ end
 -- ---------------------------------------------------------------- the window
 function levelMenu(anchor)
     local s = store()
-    local items = { { text = "Levels", title = true } }
+    local items = { { text = Addon.TrAs("Levels", "stage"), title = true } }
     for i, def in ipairs(LEVELS) do
         local open = i <= s.unlocked
-        local mark = s.cleared[i] and "|TInterface\\RaidFrame\\ReadyCheck-Ready:12:12|t " or ""
+        local mark = s.cleared[i] and Addon.UIKit.InlineTick(12) .. " " or ""
         items[#items + 1] = {
             text = mark .. i .. ". " .. def.name .. (s.best[i] and ("  " .. FDJ.Paint("dim", commas(s.best[i]))) or ""),
             disabled = not open,
@@ -1838,10 +1837,22 @@ local function build()
     f.bannerBox:Hide()
 
     field:EnableMouse(true)
+    field:EnableMouseWheel(true)
+    field:SetScript("OnMouseWheel", function(_, delta)
+        local g = game
+        if not g or g.state ~= "aim" or f.paused or delta == 0 then return end
+        hover = true
+        updateAim(g, 0, true)
+        g.trimX, g.trimY = cursorWorld()
+        g.aimA = max(.12, min(math.pi - .12, g.aimA + delta * .0025))
+        g.guideDirty = true
+        updateAim(g, 0)
+        wake()
+    end)
     field:SetScript("OnMouseDown", function(_, button)
         if button == "LeftButton" and not f.paused and game and game.state == "aim" then
             hover = true
-            updateAim(game,0)
+            updateAim(game, 0, true)
             fire()
         end
     end)
@@ -1865,7 +1876,7 @@ local function build()
     footPlate:SetColorTexture(Games.Plate[1], Games.Plate[2], Games.Plate[3], 0.85)
     local restart = Kit.Button(foot, "Restart", 76, 24, function() if game then newGame(game.mode, game.level) end end)
     restart:SetPoint("RIGHT", -9, 0)
-    f.levels = Kit.Button(foot, "Levels", 70, 24, function(self) levelMenu(self) end)
+    f.levels = Kit.Button(foot, Addon.TrAs("Levels", "stage"), 70, 24, function(self) levelMenu(self) end)
     f.levels:SetPoint("RIGHT", restart, "LEFT", -6, 0)
     f.sub = Kit.Text(foot, 12, C.white, "LEFT")
     f.sub:SetPoint("TOPLEFT", 12, -7)
@@ -1940,7 +1951,7 @@ local function build()
         else if not (game and game.mode == "adventure" and not game.over) then newGame("adventure", store().unlocked) end end
         if k ~= "board" then wake() end
     end)
-    f.tabs.first:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -38)
+    f.tabs.first:SetPoint("TOPLEFT", f, "TOPLEFT", Kit.TabX(), -38)
     local rule = f:CreateTexture(nil, "ARTWORK")
     rule:SetPoint("TOPLEFT", 12, -70) rule:SetPoint("TOPRIGHT", -12, -70)
     Addon.UIKit.PixelLine(rule)
@@ -1991,7 +2002,7 @@ Games.Register({
         local best = 0
         for _, v in pairs(s.best) do if v > best then best = v end end
         if best > 0 then return { stat = "Best " .. commas(best) } end
-        return { stat = ("Level %d of %d"):format(s.unlocked, #LEVELS) }
+        return { stat = Addon.Tr("Level %d of %d"):format(s.unlocked, #LEVELS) }
     end,
 })
 -- the same game, opened straight on today's board

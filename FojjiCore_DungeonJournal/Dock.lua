@@ -233,7 +233,7 @@ local function build()
     end
     function banner:SetPickerOpen(open)
         self.expanded = open
-        caret:SetTexCoord(0, 1, open and 1 or 0, open and 0 or 1)
+        FDJ.InstanceMap.Arrow(caret, open)
         repaint()
     end
     banner:SetScript("OnClick", function(self)
@@ -267,7 +267,7 @@ local function build()
         for k, v in pairs(views) do v:SetShown(k == key) end
         FDJ.db.window.dockTab = key
     end)
-    tabs.first:SetPoint("TOPLEFT", banner, "BOTTOMLEFT", Addon.Native and 0 or -6, Addon.Native and -10 or -4)
+    tabs.first:SetPoint("TOPLEFT", banner, "BOTTOMLEFT", Addon.Native and 0 or -14, Addon.Native and -10 or -4)
     for _, b in pairs(tabs.buttons) do b:SetWidth(78) end
     local rule = panel:CreateTexture(nil, "BORDER")
     rule:SetPoint("TOPLEFT", banner, "BOTTOMLEFT", 0, -36)

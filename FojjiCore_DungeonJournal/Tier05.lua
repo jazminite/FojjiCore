@@ -199,10 +199,9 @@ local function qualityTone(id)
 end
 
 local function gold(g)
-    if g > 0 and Addon.Money then return Addon.Money(g * 10000) end
-    return g .. "|TInterface\\MoneyFrame\\UI-GoldIcon:0:0:2:0|t"
+    return Addon.Money(g * 10000)
 end
-local function stepsText(n) return n == 1 and "1 step" or ("%d steps"):format(n) end
+local function stepsText(n) return n == 1 and "1 step" or Addon.Tr("%d steps"):format(n) end
 -- small capitals for the labels over titles
 local function caps(text) return ((Addon.Tr and Addon.Tr(text)) or text):upper() end
 local function classTone(class)
@@ -295,8 +294,7 @@ local function costs(ctx)
     return c
 end
 local function money(copper)
-    if Addon.Money then return Addon.Money(copper, nil, nil, true) end
-    return gold(math.floor(copper / 10000))
+    return Addon.Money(copper, nil, nil, true)
 end
 
 ---------------------------------------------------------------- building blocks
@@ -349,41 +347,25 @@ local function pool(make, reset)
     return p
 end
 
-local EDGES = { { "TOPLEFT", "TOPRIGHT", false }, { "BOTTOMLEFT", "BOTTOMRIGHT", false }, { "TOPLEFT", "BOTTOMLEFT", true }, { "TOPRIGHT", "BOTTOMRIGHT", true } }
-local function addEdges(f)
-    f.rim = {}
-    for i, spec in ipairs(EDGES) do
-        local t = f:CreateTexture(nil, "BORDER")
-        t:SetPoint(spec[1])
-        t:SetPoint(spec[2])
-        if spec[3] then t:SetWidth(1) else t:SetHeight(1) end
-        if Addon.UIKit and Addon.UIKit.PixelLine then Addon.UIKit.PixelLine(t, spec[3]) end
-        f.rim[i] = t
-    end
-end
-
--- a box: fill, one-pixel rim, an optional bar down its left and a meter along its bottom
 local function makeBox(parent)
     local f = CreateFrame("Frame", nil, parent)
     f.bg = f:CreateTexture(nil, "BACKGROUND")
     f.bg:SetAllPoints()
-    addEdges(f)
     f.bar = f:CreateTexture(nil, "ARTWORK")
     f.bar:SetPoint("TOPLEFT")
     f.bar:SetPoint("BOTTOMLEFT")
-    f.bar:SetWidth(2)
+    Addon.UIKit.PixelLine(f.bar, true, 2)
     f.track = f:CreateTexture(nil, "ARTWORK")
     f.track:SetPoint("BOTTOMLEFT", 1, 1)
     f.track:SetPoint("BOTTOMRIGHT", -1, 1)
-    f.track:SetHeight(2)
+    Addon.UIKit.PixelLine(f.track, false)
     f.fill = f:CreateTexture(nil, "ARTWORK", nil, 1)
     f.fill:SetPoint("BOTTOMLEFT", 1, 1)
-    f.fill:SetHeight(2)
+    Addon.UIKit.PixelLine(f.fill, false)
     return f
 end
-local function skin(f, bg, bgAlpha, rim, rimAlpha, bar)
+local function skin(f, bg, bgAlpha, bar)
     f.bg:SetColorTexture(RGB(bg or C.white, bgAlpha or 0))
-    for _, t in ipairs(f.rim) do t:SetColorTexture(RGB(rim or C.borderDim, rimAlpha or 0)) end
     if bar then
         f.bar:SetColorTexture(RGB(bar))
         f.bar:Show()
@@ -396,13 +378,12 @@ local function resetBox(f)
     f.track:Hide()
     f.fill:Hide()
     f.meter = nil
-    f.bar:SetWidth(2)
     if f.glow then f.glow:Hide() end
 end
 -- a soft wash of the accent colour fading out from the left
 local function glow(f, width)
     if not f.glow then
-        f.glow = Kit.Gradient(f, "HORIZONTAL", C.accent, 0.12, 0, "BACKGROUND", 1)
+        f.glow = Kit.Gradient(f, "HORIZONTAL", C.accent, 0.085, 0, "BACKGROUND", 1)
         f.glow:SetPoint("TOPLEFT", 1, -1)
         f.glow:SetPoint("BOTTOMLEFT", 1, 1)
     end
@@ -542,7 +523,8 @@ local function rule(parent, x, y, w, h, color, alpha)
     local t = P.lines:Get(parent)
     t:SetColorTexture(RGB(color or C.borderDim, alpha or 0.7))
     t:SetPoint("TOPLEFT", x, -y)
-    t:SetSize(w, h)
+    t:SetHeight(h)
+    Addon.UIKit.PixelLine(t, true, w > 2 and 2 or 1)
     return t
 end
 
@@ -573,14 +555,14 @@ end
 -- spec: id or icon, name, tone, lines { text, colour, size }, frac, met, pill, pillTone, dim
 local function chip(parent, x, y, w, spec)
     local b = box(parent, x, y, w)
-    skin(b, C.shadow, 0.22, (spec.mine and C.accent) or (spec.met and C.good) or C.borderDim, (spec.mine and 0.7) or (spec.met and 0.45) or 0.6)
+    if spec.mine then skin(b, C.accent, 0.055, C.accent) end
     local icon = spec.id or spec.icon
     if icon then
-        local t = tile(b, 8, 8, spec.id, 28, spec.grey)
+        local t = tile(b, 0, 8, spec.id, 28, spec.grey)
         if spec.icon then t.icon:SetTexture(spec.icon) end
     end
-    local tx = icon and 44 or 9
-    local tw, ty, reserve = w - tx - 9, 7, 0
+    local tx = icon and 36 or 0
+    local tw, ty, reserve = w - tx - 7, 7, 0
     if spec.pill then
         local pp = P.pills:Get(b)
         pp:Set(spec.pill, spec.pillTone or C.accent)
@@ -606,7 +588,7 @@ local function grid(parent, x, y, inner, specs, minW, maxCols)
     local fit = math.max(1, math.min(maxCols or 3, math.floor((inner + GAP) / (minW + GAP))))
     local rows = math.ceil(n / fit)
     local cols = math.max(math.ceil(n / rows), math.min(2, fit))
-    local w = math.floor((inner - GAP * (cols - 1)) / cols)
+    local w = (inner - GAP * (cols - 1)) / cols
     local total, rowH, row = 0, 0, {}
     for i, spec in ipairs(specs) do
         local col = (i - 1) % cols
@@ -663,7 +645,10 @@ local function stepMeta(step)
     local by = stepBy(step)
     local g = step.giverSpot and (D.giver[T.Side()] or D.giver.Alliance)
     local meta
-    if by and not (g and by == g.npc) then meta = FDJ.Paint(C.muted, "From ") .. by end
+    for _, pl in ipairs(step.places or {}) do
+        if by and (pl[1] == by or pl[1]:sub(1, #by + 1) == by .. ",") then by = nil break end
+    end
+    if by and not (g and by == g.npc) then meta = FDJ.Paint(C.muted, Addon.Tr("From") .. " ") .. by end
     if step.dungeon then meta = (meta and (meta .. FDJ.Paint(C.dim, "   ·   ")) or "") .. FDJ.Paint(C.muted, "In ") .. step.dungeon end
     return meta, g
 end
@@ -672,23 +657,22 @@ end
 local function placeRow(f, x, y, inner, name, zone, px, py, detail)
     local m, sx, sy = spotOf(zone, px, py)
     local s = placeText(name, zone, px, py, detail)
-    local lead = m and 54 or 10
+    local lead = m and 52 or 0
     local w = math.min(inner, lead + measure(s, "small") + 10)
     local b = box(f, x, y, w)
-    skin(b, C.shadow, 0.22, C.borderDim, 0.5)
     local h = math.max(26, put(b, lead, 7, w - lead - 10, s, "small", C.text) + 14)
     b:SetHeight(h)
     if m then
         local sp = P.spots:Get(b)
         sp.m, sp.x, sp.y, sp.label = m, sx, sy, name
-        sp:SetPoint("TOPLEFT", 3, -2)
+        sp:SetPoint("TOPLEFT", 0, -2)
     end
     return h
 end
 
 local function stepPlaces(f, step, x, h, inner)
     local meta, g = stepMeta(step)
-    if meta then h = h + put(f, x, h, inner, meta, "small", C.text) + 6 end
+    if meta then h = h + put(f, x, h, inner, meta, "tiny", C.muted) + 6 end
     if g then h = h + placeRow(f, x, h, inner, g.npc, g.zone, g.x, g.y, g.where) + 4 end
     for _, pl in ipairs(step.places or {}) do
         h = h + placeRow(f, x, h, inner, pl[1], pl[2], pl[3], pl[4]) + 4
@@ -709,27 +693,26 @@ local D1_NOTE = { handed = { "Handed in", "good" }, have = { "You have it", "goo
 local function stepExchange(f, x, h, inner, ctx, p)
     local rows = ctx.pieces[p]
     local split = inner >= 440
-    local colW = split and math.floor((inner - 30) / 2) or inner
+    local colW = split and (inner - GAP) / 2 or inner
     if split then
-        caption(f, x, h, colW, "Hand in")
-        h = h + caption(f, x + colW + 30, h, colW, "Receive")
+        caption(f, x, h, colW - 8, "Hand in")
+        h = h + caption(f, x + colW + GAP, h, colW, "Receive")
     else
         h = h + caption(f, x, h, inner, "Hand in, and receive")
     end
     for _, row in ipairs(rows) do
         local b = box(f, x, h, inner)
-        skin(b, C.shadow, 0.22, C.borderDim, 0.5)
         local lh, rh = 0, 0
         if row.d1 then
             local note = D1_NOTE[pieceState(ctx, p, row.d1, row.d2) or ""]
-            lh = pieceCell(b, 8, 8, colW - 16, row.d1, note and note[2] == "bad" and C.muted or C.text, note and note[1], note and C[note[2]], note and note[2] == "bad")
+            lh = pieceCell(b, 0, 8, colW - 24, row.d1, note and note[2] == "bad" and C.muted or C.text, note and note[1], note and C[note[2]], note and note[2] == "bad")
         end
         if row.d2 then
             local mine = earned(ctx, p, row.d2)
             local arrow = P.arrows:Get(b)
             if split then
-                rh = pieceCell(b, colW + 38, 8, colW - 16, row.d2, qualityTone(row.d2), mine and "Yours" or nil, C.good)
-                arrow:SetPoint("LEFT", b, "LEFT", colW + 9, 0)
+                rh = pieceCell(b, colW + GAP, 8, colW - 8, row.d2, qualityTone(row.d2), mine and "Yours" or nil, C.good)
+                arrow:SetPoint("LEFT", b, "LEFT", colW - 14, 0)
             else
                 local ry = lh > 0 and (lh + 16) or 8
                 rh = ry - 8 + pieceCell(b, 30, ry, colW - 38, row.d2, qualityTone(row.d2), mine and "Yours" or nil, C.good)
@@ -782,7 +765,7 @@ local function stepVariants(f, step, x, h, inner, ctx)
     for i, v in ipairs(variants) do
         -- the name, where it is, then the mobs or the summoning item in a smaller line
         local spec = { id = v[2], name = step.summon and v[3] or itemName(v[2], v[3]), size = "normal", lines = { { v[4], C.text, "small" } } }
-        spec.lines[2] = { step.summon and ("Summon with " .. itemName(v[2])) or v[5], C.muted, "tiny" }
+        spec.lines[2] = { step.summon and Addon.Tr("Summon with %s"):format(itemName(v[2])) or v[5], C.muted, "tiny" }
         if mine == v[1] then spec.pill, spec.mine = "Yours", true elseif mine then spec.dim = true end
         specs[i] = spec
     end
@@ -800,8 +783,7 @@ local function stepTail(f, step, x, h, inner)
     local note = stepNote(step)
     if note then
         local b = box(f, x, h + 2, inner)
-        skin(b, nil, 0, nil, 0, C.dim)
-        local nh = put(b, 11, 1, inner - 11, note, "small", C.muted) + 2
+        local nh = put(b, 0, 1, inner, note, "tiny", C.muted) + 2
         b:SetHeight(nh)
         h = h + nh + 8
     end
@@ -825,24 +807,21 @@ local function stepCard(ctx, p, s, step, y, W)
         return h, y + 5, y + 23
     end
     paintNode(node, current and "current" or "todo", tostring(s))
-    node:SetPoint("TOPLEFT", 5, -(y + 6))
+    node:SetPoint("TOPLEFT", 5, -(y + 10))
     if current then
-        skin(f, C.accent, 0.05, C.accent, 0.6, C.accent)
+        skin(f, C.accent, 0, C.accent)
         glow(f, w)
-    else
-        skin(f, C.white, 0.025, C.borderDim, 0.6)
+    elseif s > 1 then
+        local line = P.hairs:Get(f)
+        line:SetPoint("TOPLEFT")
+        line:SetWidth(w)
     end
     local x, inner = PAD, w - PAD * 2
-    local h = 10
-    local pillText = (st == "log" and "In your log") or (current and "Next") or nil
-    local pw = 0
-    if pillText then
-        local pill = P.pills:Get(f)
-        pill:Set(pillText, C.accent)
-        pill:SetPoint("TOPRIGHT", f, "TOPRIGHT", -PAD, -h)
-        pw = math.ceil(pill:GetWidth()) + 10
-    end
-    h = h + math.max(put(f, x, h, inner - pw, stepTitle(step), "title", C.white), 18) + 8
+    local h = 14
+    local status = st == "log" and "In your log" or current and "Next" or nil
+    local pw = status and measure(status, "tiny") + 12 or 0
+    if status then put(f, x + inner - pw, h + 1, pw, status, "tiny", C.accent, "RIGHT") end
+    h = h + math.max(put(f, x, h, inner - pw, stepTitle(step), 14, C.white), 17) + 6
     h = stepPlaces(f, step, x, h, inner)
     if step.classQuest then
         if #ctx.pieces[p] > 0 then
@@ -856,7 +835,7 @@ local function stepCard(ctx, p, s, step, y, W)
     h = stepTail(f, step, x, h, inner)
     h = h + 6
     f:SetHeight(h)
-    return h, y + 6, y + 30
+    return h, y + 10, y + 34
 end
 
 ---------------------------------------------------------------- pages
@@ -864,14 +843,11 @@ end
 -- the card that opens a page: an accent marker, a label in small capitals, the title, a line under it
 local function banner(W, eyebrow, title, sub, reserve)
     local b = box(P.content, 0, 0, W)
-    skin(b, C.shadow, 0.26, C.borderDim, 0.7, C.accent)
-    b.bar:SetWidth(3)
-    glow(b, W)
-    local x = PAD + 6
+    local x = reserve and RAIL + PAD or 0
     local tw = W - x - PAD - (reserve or 0)
-    local y = 13
-    y = y + put(b, x, y, tw, caps(eyebrow), "tiny", C.accent) + 4
-    y = y + put(b, x, y, tw, title, 20, C.white)
+    local y = 7
+    y = y + put(b, x, y, tw, caps(eyebrow), "tiny", C.accent) + 5
+    y = y + put(b, x, y, tw, title, 16, C.white)
     if sub then y = y + 7 + put(b, x, y + 7, tw, sub, "small", C.muted) end
     return b, y, tw, x
 end
@@ -919,24 +895,10 @@ local function partPage(ctx, p, W)
     local done, total = T.PartCount(ctx.prog, p)
     local n = #ctx.pieces[p]
     local stripW = n > 0 and (n * 92 - 16) or 0
-    local beside = n > 0 and W >= stripW + 300
-    local b, y, tw, x = banner(W, ("Part %d of %d"):format(p, #D.parts), part.name, nil, beside and (stripW + 20) or 0)
-    -- the count as a badge, with the bar running on from it
-    local tone = ctx.done[p] and C.good or C.accent
-    local pill = P.pills:Get(b)
-    pill:Set(ctx.preview and stepsText(total) or ("%d of %d steps done"):format(done, total), tone)
-    pill:SetPoint("TOPLEFT", x, -(y + 10))
-    local pw = math.ceil(pill:GetWidth())
-    local bar = P.bars:Get(b)
-    if tw - pw - 12 >= 80 then
-        bar:SetPoint("TOPLEFT", x + pw + 12, -(y + 17))
-        setBar(bar, math.min(tw - pw - 12, 240), done / total, tone)
-        y = y + 28
-    else
-        bar:SetPoint("TOPLEFT", x, -(y + 36))
-        setBar(bar, tw, done / total, tone)
-        y = y + 40
-    end
+    local beside = n > 0 and W >= stripW + RAIL + PAD + 260
+    local b, y, tw, x = banner(W, Addon.Tr("Part %d of %d"):format(p, #D.parts), part.name, nil, beside and (stripW + 20) or 0)
+    local progress = ctx.preview and stepsText(total) or total == 1 and (done == 1 and "Done" or stepsText(total)) or Addon.Tr("%d of %d steps done"):format(done, total)
+    y = y + 5 + put(b, x, y + 5, tw, progress, "tiny", ctx.done[p] and C.good or C.muted)
     if n > 0 and not beside then
         pairStrip(b, x, y + 12, ctx, p)
         y = y + 40
@@ -944,7 +906,10 @@ local function partPage(ctx, p, W)
     y = y + 14
     b:SetHeight(y)
     if beside then pairStrip(b, W - PAD - stripW, math.floor((y - 28) / 2), ctx, p) end
-    y = y + 16
+    local line = P.hairs:Get(b)
+    line:SetPoint("BOTTOMLEFT")
+    line:SetWidth(W)
+    y = y + 8
 
     -- the timeline: every step hangs off one rail, green as far as you have come
     local tops, ends, currentY = {}, {}, nil
@@ -996,8 +961,8 @@ local function shoppingPage(ctx, W)
             specs[#specs + 1] = spec
             i = i + 1
         end
-        local right = (ctx.done[p] and "Done") or (not ctx.preview and ("%d of %d ready"):format(ready, #specs)) or nil
-        y = y + sectionHead(y, W, ("Part %d"):format(p), D.parts[p].name, right, (ctx.done[p] or ready == #specs) and C.good or C.muted)
+        local right = (ctx.done[p] and "Done") or (not ctx.preview and Addon.Tr("%d of %d ready"):format(ready, #specs)) or nil
+        y = y + sectionHead(y, W, Addon.Tr("Part %d"):format(p), D.parts[p].name, right, (ctx.done[p] or ready == #specs) and C.good or C.muted)
         y = y + grid(P.content, 0, y, W, specs, 250, 3) + 18
     end
     return y
@@ -1045,13 +1010,13 @@ local function setPage(ctx, W, which)
                     spec.met = true
                 end
                 spec.grey = mine == false
-                if row.slot then spec.lines[#spec.lines + 1] = { "Replaces " .. itemName(row.d1), C.muted, "small" } end
+                if row.slot then spec.lines[#spec.lines + 1] = { Addon.Tr("Replaces %s"):format(itemName(row.d1)), C.muted, "small" } end
                 specs[#specs + 1] = spec
             end
         end
         if #specs > 0 then
             any = true
-            y = y + sectionHead(y, W, ("Part %d"):format(p), D.parts[p].name, ctx.done[p] and "Done" or nil, C.good)
+            y = y + sectionHead(y, W, Addon.Tr("Part %d"):format(p), D.parts[p].name, ctx.done[p] and "Done" or nil, C.good)
             y = y + grid(P.content, 0, y, W, specs, 250, 3) + 18
         end
     end
@@ -1130,25 +1095,23 @@ local function buildCall(head)
     local call = CreateFrame("Button", nil, head)
     call.bg = call:CreateTexture(nil, "BACKGROUND")
     call.bg:SetAllPoints()
-    addEdges(call)
     call.bar = call:CreateTexture(nil, "ARTWORK")
     call.bar:SetPoint("TOPLEFT")
     call.bar:SetPoint("BOTTOMLEFT")
-    call.bar:SetWidth(3)
+    Addon.UIKit.PixelLine(call.bar, true, 2)
     call.eyebrow = Kit.Text(call, "tiny", C.accent)
     call.eyebrow:SetPoint("TOPLEFT", 16, -10)
     call.badge = Kit.Text(call, "tiny", C.muted)
-    call.title = Kit.Text(call, "title", C.white)
+    call.title = Kit.Text(call, 14, C.white)
     call.title:SetWordWrap(true)
     call.title:SetNonSpaceWrap(true)
-    call.sub = Kit.Text(call, "small", C.text)
+    call.sub = Kit.Text(call, "tiny", C.text)
     call.sub:SetWordWrap(true)
     call.sub:SetNonSpaceWrap(true)
     call.spot = makeSpot(call)
     function call:Paint()
         local lit = self.hover and self.jump
-        self.bg:SetColorTexture(RGB(C.accent, lit and 0.13 or 0.07))
-        for _, t in ipairs(self.rim) do t:SetColorTexture(RGB(C.accent, lit and 0.7 or 0.4)) end
+        self.bg:SetColorTexture(RGB(C.accent, lit and 0.09 or 0))
         self.bar:SetColorTexture(RGB(C.accent))
     end
     call:SetScript("OnClick", function(self) if self.jump then go(self.jump) end end)
@@ -1160,7 +1123,7 @@ end
 local function buildHead(view)
     local head = CreateFrame("Frame", nil, view)
     head:SetPoint("TOPLEFT", 0, 0)
-    head:SetPoint("TOPRIGHT", 0, 0)
+    head:SetWidth(860)
     head:SetHeight(180)
     head.bg = head:CreateTexture(nil, "BACKGROUND")
     head.bg:SetAllPoints()
@@ -1175,11 +1138,11 @@ local function buildHead(view)
     head.halo:SetSize(142, 142)
     head.halo:SetPoint("TOPLEFT", 0, 0)
     head.halo:SetTexCoord(0.29, 1, 0.29, 1)
-    addEdges(head)
+    Kit.Line(head, "BOTTOM", C.borderDim, 0.7)
     head.cap = head:CreateTexture(nil, "ARTWORK")
     head.cap:SetColorTexture(1, 1, 1, 1)
     head.cap:SetPoint("TOPLEFT")
-    head.cap:SetHeight(2)
+    Addon.UIKit.PixelLine(head.cap, false)
     -- the class in a frame of its own colour
     head.frame = CreateFrame("Frame", nil, head)
     head.frame:SetSize(52, 52)
@@ -1187,14 +1150,14 @@ local function buildHead(view)
     head.frame.bg = head.frame:CreateTexture(nil, "BACKGROUND")
     head.frame.bg:SetAllPoints()
     head.frame.bg:SetColorTexture(0, 0, 0, 0.6)
-    addEdges(head.frame)
+    Kit.Edge(head.frame, C.borderDim)
     head.icon = head.frame:CreateTexture(nil, "ARTWORK")
     head.icon:SetPoint("TOPLEFT", 3, -3)
     head.icon:SetPoint("BOTTOMRIGHT", -3, 3)
     head.eyebrow = Kit.Text(head, "tiny", C.accent)
     head.eyebrow:SetPoint("TOPLEFT", 82, -15)
-    head.title = Kit.Text(head, "huge", C.white)
-    head.title:SetPoint("TOPLEFT", 82, -29)
+    head.title = Kit.Text(head, 16, C.white)
+    head.title:SetPoint("TOPLEFT", 82, -31)
     head.title:SetText("Dungeon Set 2")
     head.who = Kit.Text(head, "small", C.muted)
     head.who:SetPoint("TOPLEFT", 82, -56)
@@ -1203,11 +1166,15 @@ local function buildHead(view)
         T.Refresh()
     end)
     head.side:SetSize(170, 24)
-    head.class = Kit.Button(head, "", nil, 24, classMenu, "dropdown")
+    head.class = Kit.Button(head, "", 108, 24, classMenu, "dropdown")
+    head.class.face = head.class:CreateTexture(nil, "ARTWORK")
+    head.class.face:SetSize(14, 14)
+    head.class.face:SetPoint("LEFT", 9, 0)
+    head.class.label:SetPoint("LEFT", 29, 0)
     -- what the chain still costs, large
     head.cost = CreateFrame("Frame", nil, head)
     head.cost.label = Kit.Text(head.cost, "tiny", C.muted)
-    head.cost.figure = Kit.Text(head.cost, "large", C.white)
+    head.cost.figure = Kit.Text(head.cost, 14, C.white)
     head.cost.note = Kit.Text(head.cost, "tiny", C.dim)
     head.preview = Kit.Pill(view)
     head.preview:SetFrameLevel(head:GetFrameLevel() + 5)
@@ -1241,12 +1208,12 @@ local function nextUp(ctx)
         return { eyebrow = "Preview", title = "Looking at another class or side", sub = "Nothing is checked against this character." }
     end
     if (UnitLevel("player") or 0) < D.level then
-        return { eyebrow = ("Level %d"):format(D.level), title = ("The chain starts at level %d"):format(D.level), sub = "Bring the Dungeon Set 1 bracers." }
+        return { eyebrow = Addon.Tr("Level %d"):format(D.level), title = Addon.Tr("The chain starts at level %d"):format(D.level), sub = "Bring the Dungeon Set 1 bracers." }
     end
     if not ctx.cp then return { eyebrow = "Complete", title = "Every part is done." } end
     local step, st = D.parts[ctx.cp].steps[ctx.cs], ctx.prog[ctx.cp][ctx.cs]
     local info = { eyebrow = st == "log" and "In your log" or "Next", title = stepTitle(step), jump = "part" .. ctx.cp,
-        badge = ("Part %d  ·  step %d of %d"):format(ctx.cp, ctx.cs, #D.parts[ctx.cp].steps) }
+        badge = Addon.Tr("Part %d  ·  step %d of %d"):format(ctx.cp, ctx.cs, #D.parts[ctx.cp].steps) }
     info.name, info.zone, info.px, info.py, info.detail = stepSpot(step, st)
     if not info.zone then info.sub = stepMeta(step) end
     return info
@@ -1287,7 +1254,7 @@ local function layoutCall(ctx, x, y, w)
         end
         call.sub:SetTone(C.text)
         call.sub:SetPoint("TOPLEFT", 16 + lead, -(ty + 12))
-        local sh = setText(call.sub, placeText(info.name, info.zone, info.px, info.py, info.detail), inner - lead)
+        local sh = setText(call.sub, placeText(info.name, info.zone, info.px, info.py), inner - lead)
         ty = ty + 7 + math.max(m and 22 or 0, sh + 10)
     elseif info.sub then
         call.sub:SetTone(C.muted)
@@ -1313,7 +1280,7 @@ local function layoutCost(ctx, hw, textW, ctrlW, wide, y)
     end
     f:Show()
     f.label:SetText(caps(ctx.preview and "Total cost" or "Still to pay"))
-    f.figure:SetText(Addon.Money and Addon.Money(c.left, 14, nil, true) or money(c.left))
+    f.figure:SetText(money(c.left))
     f.note:SetText(c.unknown > 0 and "Some prices unknown" or "")
     local lh = math.ceil(f.label:GetStringHeight())
     local fh = math.ceil(f.figure:GetStringHeight())
@@ -1349,21 +1316,22 @@ local function layoutHead(ctx, hw)
     local cls = T.Class()
     local tone = classTone(cls)
     head.bg:SetColorTexture(RGB(C.shadow, 0.3))
-    for _, t in ipairs(head.rim) do t:SetColorTexture(RGB(C.borderDim, 0.8)) end
-    wash(head.wash, tone, 0.2)
+    head:SetWidth(hw)
+    wash(head.wash, tone, 0.12)
     head.wash:SetWidth(math.floor(hw * 0.62))
-    wash(head.cap, tone, 0.95)
+    wash(head.cap, tone, 0.55)
     head.cap:SetWidth(math.floor(hw * 0.5))
-    head.halo:SetVertexColor(tone[1], tone[2], tone[3], 0.3)
-    for _, t in ipairs(head.frame.rim) do t:SetColorTexture(tone[1], tone[2], tone[3], 0.95) end
+    head.halo:SetVertexColor(tone[1], tone[2], tone[3], 0.14)
+    Kit.EdgeColor(head.frame, tone, 0.65)
     setClassIcon(head.icon, cls)
-    head.eyebrow:SetText(caps("Exploration") .. "  ·  " .. caps("Tier 0.5"))
+    head.eyebrow:SetText(caps("Tier 0.5"))
     head.who:SetText(FDJ.Paint(tone, className(cls)) .. "  ·  " .. (T.Side() == "Horde" and (FACTION_HORDE or "Horde") or (FACTION_ALLIANCE or "Alliance")))
     head.side:Select(T.Side(), true)
-    head.class:SetLabel(classLabel(cls, 14))
+    setClassIcon(head.class.face, cls)
+    head.class:SetLabel(FDJ.Paint(classTone(cls), className(cls)))
     head.preview:Set(ctx.preview and "Preview" or nil, C.warn)
     -- the class button's width from its label, in case its own resize hasn't happened yet
-    local classW = math.max(math.ceil(head.class:GetWidth() or 0), natural(head.class.label) + 44)
+    local classW = math.max(108, natural(head.class.label) + 64)
     head.class:SetWidth(classW)
     local ctrlW = 170 + 10 + classW + (ctx.preview and (math.ceil(head.preview:GetWidth()) + 10) or 0)
     -- the class and side controls sit at the right while there is room, and under the title when not
@@ -1426,10 +1394,10 @@ local function layoutHead(ctx, hw)
         done, total = done + d, total + t
     end
     local py = ry + (n > 0 and (size + 12) or 0)
-    head.done:SetText(ctx.preview and stepsText(total) or ("%d of %d steps done"):format(done, total))
+    head.done:SetText(ctx.preview and stepsText(total) or Addon.Tr("%d of %d steps done"):format(done, total))
     head.done:ClearAllPoints()
     head.done:SetPoint("TOPLEFT", rx, -py)
-    head.got:SetText(ctx.preview and ("%d pieces"):format(n) or ("%d of %d pieces"):format(got, n))
+    head.got:SetText(ctx.preview and Addon.Tr("%d pieces"):format(n) or Addon.Tr("%d of %d pieces"):format(got, n))
     head.got:ClearAllPoints()
     head.got:SetPoint("TOPRIGHT", head, "TOPLEFT", rx + rightW, -(py + 2))
     head.got:SetShown(n > 0 and natural(head.done) + natural(head.got) + 12 <= rightW)
@@ -1460,19 +1428,18 @@ local function buildNav(view)
         b.def = n
         b.bg = b:CreateTexture(nil, "BACKGROUND")
         b.bg:SetAllPoints()
-        addEdges(b)
         b.bar = b:CreateTexture(nil, "ARTWORK")
         b.bar:SetPoint("TOPLEFT")
         b.bar:SetPoint("BOTTOMLEFT")
-        b.bar:SetWidth(2)
-        b.label = Kit.Text(b, n.part and "normal" or "small", C.text)
+        Addon.UIKit.PixelLine(b.bar, true, 2)
+        b.label = Kit.Text(b, "small", C.text)
         b.label:SetWordWrap(true)
         b.label:SetNonSpaceWrap(true)
         b.count = Kit.Text(b, "tiny", C.muted, "RIGHT")
         if n.part then
             b.tag = Kit.Text(b, "tiny", C.muted)
             b.tag:SetPoint("TOPLEFT", 12, -9)
-            b.meter = makeBar(b, 4)
+            b.meter = makeBar(b, 2)
         end
         b:SetScript("OnClick", function(self) go(self.def.key) end)
         b:SetScript("OnEnter", function(self) self.hover = true self:Paint() end)
@@ -1480,10 +1447,7 @@ local function buildNav(view)
         function b:Paint()
             local active = state.view == self.def.key
             local card = self.def.part
-            self.bg:SetColorTexture(1, 1, 1, (active and 0.075) or (self.hover and 0.05) or (card and 0.028) or 0)
-            for _, t in ipairs(self.rim) do
-                t:SetColorTexture(RGB(active and C.accent or C.borderDim, (active and 0.55) or (card and 0.6) or 0))
-            end
+            self.bg:SetColorTexture(RGB(active and C.accent or C.white, active and 0.14 or self.hover and 0.055 or 0))
             self.bar:SetColorTexture(RGB(C.accent, active and 1 or 0))
             self.label:SetTone((active or card) and C.white or C.text)
         end
@@ -1530,7 +1494,7 @@ local function layoutNav(ctx, navW)
         if n.part then
             local done, total = T.PartCount(ctx.prog, n.part)
             local finished = ctx.done[n.part]
-            b.tag:SetText(("Part %d"):format(n.part))
+            b.tag:SetText(Addon.Tr("Part %d"):format(n.part))
             b.tag:SetTone(ctx.cp == n.part and not ctx.preview and C.accent or C.muted)
             b.count:SetText(ctx.preview and stepsText(total) or (finished and "Done") or ("%d / %d"):format(done, total))
             b.count:SetTone(finished and C.good or C.muted)
@@ -1540,7 +1504,7 @@ local function layoutNav(ctx, navW)
             b.meter:ClearAllPoints()
             b.meter:SetPoint("TOPLEFT", 12, -(24 + lh + 9))
             setBar(b.meter, w - 24, done / total, finished and C.good or C.accent)
-            h = 24 + lh + 9 + 4 + 12
+            h = 24 + lh + 9 + 2 + 11
         else
             local t = tally[n.key]
             local cnt = (not ctx.preview and t[2] > 0) and ("%d / %d"):format(t[1], t[2]) or ""
@@ -1552,7 +1516,7 @@ local function layoutNav(ctx, navW)
         end
         b:SetHeight(h)
         b:Paint()
-        y = y + h + (n.part and 6 or 2)
+        y = y + h + 2
         if n.key == "part" .. #D.parts then y = y + 10 end
     end
     nav.content:SetWidth(w)
@@ -1587,7 +1551,6 @@ local function buildPools()
         if Addon.UIKit and Addon.UIKit.PixelLine then Addon.UIKit.PixelLine(t, false) end
         return t
     end, function(t) t:SetColorTexture(RGB(C.borderDim, 0.7)) end)
-    P.bars = pool(function(parent) return makeBar(parent, 4) end)
     P.nodes = pool(makeNode)
     P.arrows = pool(function(parent) return Kit.Glyph(parent, "fc:icon-chevron-right", 12, C.dim) end)
     P.marks = pool(function(parent)
@@ -1599,7 +1562,7 @@ local function buildPools()
     P.spots = pool(makeSpot)
 end
 local function resetPools()
-    for _, key in ipairs({ "boxes", "texts", "tiles", "pills", "lines", "hairs", "bars", "nodes", "arrows", "marks", "spots" }) do P[key]:Reset() end
+    for _, key in ipairs({ "boxes", "texts", "tiles", "pills", "lines", "hairs", "nodes", "arrows", "marks", "spots" }) do P[key]:Reset() end
 end
 
 function Addon.CreateTier05Page(page)
@@ -1615,6 +1578,7 @@ function Addon.CreateTier05Page(page)
     P.nav = buildNav(view)
     P.nav:SetPoint("TOPLEFT", P.head, "BOTTOMLEFT", 0, -12)
     P.nav:SetPoint("BOTTOMLEFT", 0, 0)
+    FDJ.Guide.Draw.NavDivider(P.nav)
     local scroll = Kit.Scroller(view)
     scroll:SetPoint("TOPLEFT", P.nav, "TOPRIGHT", 12, 0)
     scroll:SetPoint("BOTTOMRIGHT", -4, 0)
@@ -1638,14 +1602,13 @@ function Addon.CreateTier05Page(page)
         resetPools()
         -- every width comes from the page's own width now: the frames inside it may not have caught up
         -- with a resize yet
-        local hw = pageWidth()
+        local hw = pageWidth() - 18
         layoutHead(ctx, hw)
         local navW = hw < 720 and 190 or 232
         P.nav:SetWidth(navW)
         layoutNav(ctx, navW)
         local content = P.content
-        -- the scroller runs from 12 past the navigator to 4 short of the right edge; 14 more for its bar
-        local W = math.max(300, hw - navW - 12 - 4 - 14)
+        local W = math.max(300, hw - navW - 12)
         content:SetWidth(W)
         local h, currentY
         local v = state.view

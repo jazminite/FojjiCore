@@ -62,10 +62,6 @@ local function SortHeader(t, labels, onClick)
         b.hl = K.solid(b:CreateTexture(nil, "ARTWORK"), "white", 0.05)
         b.hl:SetAllPoints()
         b.hl:Hide()
-        b.mark = K.solid(b:CreateTexture(nil, "OVERLAY"), "accent", 1)
-        b.mark:SetPoint("BOTTOMLEFT", 0, 0)
-        b.mark:SetPoint("BOTTOMRIGHT", 0, 0)
-        b.mark:SetHeight(2)
         b.arrow = K.Glyph(b, "icon-chevron-down", 10, "dim")
         b.text = K.T(b, 10, "dim", b.first and "LEFT" or "RIGHT", true)
         b.text:SetText(label)
@@ -73,8 +69,8 @@ local function SortHeader(t, labels, onClick)
             b.text:SetPoint("LEFT", 8, 0)
             b.arrow:SetPoint("LEFT", b.text, "RIGHT", 5, 0)
         else
-            b.arrow:SetPoint("RIGHT", -4, 0)
-            b.text:SetPoint("RIGHT", b.arrow, "LEFT", -4, 0)
+            b.text:SetPoint("RIGHT", -4, 0)
+            b.arrow:SetPoint("RIGHT", b.text, "LEFT", -4, 0)
         end
         b:SetScript("OnEnter", function(self) self.hover = true h:Paint() end)
         b:SetScript("OnLeave", function(self) self.hover = nil h:Paint() end)
@@ -85,12 +81,11 @@ local function SortHeader(t, labels, onClick)
         if active ~= nil then self.active, self.desc = active, desc end
         for i, b in ipairs(self.btns) do
             local on = i == self.active
-            b.text:SetColorName(on and "accent" or (b.hover and "white" or "dim"))
+            b.text:SetColorName((on or b.hover) and "white" or "dim")
             b.arrow:SetTexture(UI_TEX .. ((on and not self.desc) and "icon-chevron-up" or "icon-chevron-down"))
             b.arrow:SetColorName(on and "accent" or (b.hover and "white" or "dim"))
-            b.arrow:SetAlpha(on and 1 or (b.hover and 0.8 or 0.35))
+            b.arrow:SetShown(on or b.hover or false)
             b.hl:SetShown(b.hover and true or false)
-            b.mark:SetShown(on)
         end
     end
     -- x1..x2: the column's span, measured from the table's left edge
@@ -118,7 +113,7 @@ local function weight(text)
     return #bare:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") + coins * 3
 end
 
-local function RecipeTable(parent)
+local function RecipeTable(parent, detailed)
     kit()
     local t = CreateFrame("Frame", nil, parent)
     t.scroll = Scroll(t)
@@ -127,9 +122,12 @@ local function RecipeTable(parent)
     local heads = { { "Recipe", "LEFT" }, { "Materials", "RIGHT" }, { "Sells for", "RIGHT" }, { "Profit", "RIGHT" } }
     -- click a heading to sort by it; click again to flip the order
     local KEYS = { "name", "cost", "sells", "profit" }
+    local labels = { heads[1][1], heads[2][1], heads[3][1], heads[4][1] }
+    if detailed then KEYS[5], labels[5] = "rate", "Return %" end
+    local lastColumn = #KEYS
     t.sort, t.desc = "profit", true
     local function current() for i, k in ipairs(KEYS) do if k == t.sort then return i end end end
-    t.header = SortHeader(t, { heads[1][1], heads[2][1], heads[3][1], heads[4][1] }, function(i)
+    t.header = SortHeader(t, labels, function(i)
         if t.sort == KEYS[i] then t.desc = not t.desc
         else t.sort, t.desc = KEYS[i], KEYS[i] ~= "name" end
         t.header:Paint(current(), t.desc)
@@ -162,7 +160,7 @@ local function RecipeTable(parent)
         r.name = K.T(r, 12, "text", "LEFT", true)
         r.name:SetPoint("LEFT", r.dot, "RIGHT", 6, 0)
         r.cols = {}
-        for c = 2, 4 do r.cols[c] = K.T(r, 11, "text", "RIGHT", true) end
+        for c = 2, lastColumn do r.cols[c] = K.T(r, 11, "text", "RIGHT", true) end
         -- rows that make money carry a faint green wash; the rest are striped
         function r:Tint()
             if self.gain then self.bg:SetVertexColor(0.30, 0.85, 0.42, 0.06)
@@ -175,25 +173,43 @@ local function RecipeTable(parent)
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
             if rec.item then GameTooltip:SetItemByID(rec.item)
             elseif rec.spell and GameTooltip.SetSpellByID then GameTooltip:SetSpellByID(rec.spell)
-            else GameTooltip:AddLine(rec.name, 1, 1, 1) end
+            else GameTooltip:AddLine(Addon.TrText(rec.name), 1, 1, 1) end
             GameTooltip:AddLine(" ")
-            GameTooltip:AddLine("Materials", 1, 0.82, 0)
+            GameTooltip:AddLine(Addon.TrText("Materials"), 1, 0.82, 0)
             for _, rg in ipairs(rec.reagents or {}) do
                 local name = (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(rg[1])) or (GetItemInfo and GetItemInfo(rg[1])) or ("item " .. rg[1])
                 local v, src = AH.Value(rg[1])
-                GameTooltip:AddDoubleLine(rg[2] .. " x " .. name, v and (money(v * rg[2]) .. (src == "vendor" and " |cff8a8f98vendor|r" or "")) or "|cff8a8f98no price|r", 0.85, 0.87, 0.9, 1, 1, 1)
+                GameTooltip:AddDoubleLine(Addon.TrText(rg[2] .. " x " .. name), Addon.TrText(v and (money(v * rg[2]) .. (src == "vendor" and " |cff8a8f98vendor|r" or "")) or "|cff8a8f98no price|r"), 0.85, 0.87, 0.9, 1, 1, 1)
             end
             local sells, via = R.Sells(rec)
             if sells then
                 GameTooltip:AddLine(" ")
                 if via == "vendor" then
-                    GameTooltip:AddDoubleLine("Sell to a vendor", money(sells), 1, 0.82, 0, 1, 1, 1)
-                    GameTooltip:AddLine("A vendor pays more than the auction house for this.", 0.6, 0.62, 0.66, true)
+                    GameTooltip:AddDoubleLine(Addon.TrText("Sell to a vendor"), money(sells), 1, 0.82, 0, 1, 1, 1)
+                    GameTooltip:AddLine(Addon.TrText("A vendor pays more than the auction house for this."), 0.6, 0.62, 0.66, true)
                 else
-                    GameTooltip:AddDoubleLine("Auction house (after the 5% cut)", money(sells), 1, 0.82, 0, 1, 1, 1)
+                    GameTooltip:AddDoubleLine(Addon.TrText("Auction house (after the 5% cut)"), money(sells), 1, 0.82, 0, 1, 1, 1)
                 end
             end
-            if rec.unresolved then GameTooltip:AddLine("Some materials aren't known yet. Open the profession again to fill them in.", 0.6, 0.62, 0.66, true) end
+            local d = self.entry
+            if detailed and not t.otherCharacter then
+                local n = R.MaterialBatches(rec)
+                if n then
+                    GameTooltip:AddDoubleLine(Addon.Tr("Crafts covered by materials in your bags and bank"), tostring(n), 0.85, 0.87, 0.9, 1, 1, 1)
+                end
+            end
+            if d.floor then
+                local prefix = Addon.RoundCopper(d.floor) ~= d.floor and "~" or ""
+                GameTooltip:AddDoubleLine(Addon.Tr("AH break-even per item"), prefix .. Addon.Money(d.floor, 10, true), 0.85, 0.87, 0.9, 1, 1, 1)
+            end
+            if d.rate then
+                GameTooltip:AddDoubleLine(Addon.Tr("Return on cost"), ("%.1f%%"):format(d.rate), 0.85, 0.87, 0.9, 1, 1, 1)
+            end
+            local _, _, delta = R.CraftReturns(rec.item, rec.made or 1, d.known.cost, d.profit, d.via)
+            if delta then
+                GameTooltip:AddDoubleLine(Addon.Tr("Profit at average price"), (delta < 0 and "-" or "") .. money(math.abs(delta)), 0.85, 0.87, 0.9, delta < 0 and 1 or 0.4, delta < 0 and 0.4 or 0.9, 0.45)
+            end
+            if rec.unresolved then GameTooltip:AddLine(Addon.TrText("Some materials aren't known yet. Open the profession again to fill them in."), 0.6, 0.62, 0.66, true) end
             GameTooltip:Show()
         end)
         r:SetScript("OnLeave", function(self)
@@ -223,17 +239,20 @@ local function RecipeTable(parent)
     function t:Layout()
         local w = self.scroll:GetWidth()
         if not w or w < 50 then w = 420 end
-        local floorW = w > 560 and math.floor(w * 0.14) or 0
+        local floorW = w > 560 and math.floor(w * 0.13) or 0
+        local showRate = detailed and w >= 680
+        if detailed then self.header.btns[5]:SetShown(showRate) end
         local cw, sum = {}, 0
-        for c = 2, 4 do
+        for c = 2, lastColumn do
             local head = textW(self.header.btns[c].text) + 4 + 10 + 4
-            cw[c] = math.max(head, (self.wide and self.wide[c] or 0) + 4, floorW) + PAD
+            cw[c] = math.max(head, (self.wide and self.wide[c] or 0) + 4, c == 5 and 0 or floorW) + PAD
+            if c == 5 and not showRate then cw[c] = 0 end
             sum = sum + cw[c]
         end
         local nameW = math.max(NAME_X + 40, w - sum)
-        local xs = { 0, nameW, nameW + cw[2], nameW + cw[2] + cw[3] }
+        local xs = { 0, nameW, nameW + cw[2], nameW + cw[2] + cw[3], nameW + cw[2] + cw[3] + cw[4] }
         self.header:Place(1, NAME_X - 8, nameW - 4)
-        for i = 2, 4 do self.header:Place(i, xs[i], xs[i] + cw[i]) end
+        for i = 2, showRate and 5 or 4 do self.header:Place(i, xs[i], xs[i] + cw[i]) end
         self.laidOut = #self.rows
         self.nameW = nameW
         -- the width that shows the longest name in full
@@ -241,7 +260,8 @@ local function RecipeTable(parent)
         for _, r in ipairs(self.rows) do
             r:SetWidth(w)
             self:PlaceName(r)
-            for c = 2, 4 do
+            for c = 2, lastColumn do
+                if c == 5 then r.cols[c]:SetShown(showRate) end
                 r.cols[c]:ClearAllPoints()
                 r.cols[c]:SetPoint("RIGHT", r, "LEFT", xs[c] + cw[c] - 4, 0)
             end
@@ -278,11 +298,20 @@ local function RecipeTable(parent)
                 local col = profit >= 0 and "|cff66dd77" or "|cffff6666"
                 d.text[4] = (profit < 0 and (col .. "-|r") or "") .. money(math.abs(profit)):gsub("|cffffffff", col)
             end
+            d.rate, d.floor = R.CraftReturns(rec.item, rec.made or 1, d.known.cost, profit)
+            d.known.rate = d.rate
+            if detailed then
+                local tint = d.rate and d.rate > 0 and "|cff66dd77" or d.rate and d.rate < 0 and "|cffff6666" or GREY
+                d.text[5] = d.rate and (tint .. ("%.1f%%"):format(d.rate) .. "|r") or (GREY .. "-|r")
+            end
             if guildOn then
                 d.known_rec = GR.Match(rec)
                 d.crafters = d.known_rec and GR.CraftersOf(d.known_rec) or nil
             end
-            data[#data + 1] = d
+            if (not self.minimum or (d.rate and d.rate > 0 and d.rate >= self.minimum))
+                and (not self.stockOnly or (R.MaterialBatches(rec) or 0) > 0) then
+                data[#data + 1] = d
+            end
         end
         local key, desc = self.sort, self.desc
         table.sort(data, function(a, b)
@@ -299,7 +328,7 @@ local function RecipeTable(parent)
         self.data = data
         local best, bestW, longest, chips = {}, {}, "", false
         for _, d in ipairs(data) do
-            for c = 2, 4 do
+            for c = 2, lastColumn do
                 local n = weight(d.text[c])
                 if n > (bestW[c] or 0) then best[c], bestW[c] = d.text[c], n end
             end
@@ -307,7 +336,7 @@ local function RecipeTable(parent)
             if d.crafters and #d.crafters > 0 then chips = true end
         end
         self.wide = {}
-        for c = 2, 4 do self.wide[c] = best[c] and self:Measure(best[c]) or 0 end
+        for c = 2, lastColumn do self.wide[c] = best[c] and self:Measure(best[c]) or 0 end
         self.wideName = longest ~= "" and self:Measure(longest) or 0
         self.chips = chips
         self.scroll.content:SetHeight(math.max(10, #data * ROW_H))
@@ -326,7 +355,7 @@ local function RecipeTable(parent)
             local d = data[i]
             n = n + 1
             local r = row(n)
-            r.recipe = d.rec
+            r.recipe, r.entry = d.rec, d
             r.even = i % 2 == 0
             r.div:SetShown(i > 1)
             r.gain = d.profit ~= nil and d.profit > 0
@@ -346,7 +375,7 @@ local function RecipeTable(parent)
                 r.chip:Hide()
             end
             self:PlaceName(r)
-            for c = 2, 4 do r.cols[c]:SetText(d.text[c]) end
+            for c = 2, lastColumn do r.cols[c]:SetText(d.text[c]) end
             r:Show()
         end
         for i = n + 1, #self.rows do self.rows[i]:Hide() end
@@ -442,7 +471,31 @@ function Addon.CreateRecipesPage(page, UI)
     info:SetPoint("RIGHT", page, "RIGHT", -18, 0)
     info:SetJustifyH("LEFT")
     info:SetWordWrap(true)
-    local tbl = RecipeTable(page)
+    local tbl = RecipeTable(page, true)
+    local criteria = { { "All recipes" }, { "Profitable", 0 }, { "10%+", 10 }, { "25%+", 25 }, { "50%+", 50 } }
+    local profit = K.Dropdown(page, 150, function(self)
+        local menu = {}
+        for _, f in ipairs(criteria) do
+            menu[#menu + 1] = { text = f[1], selected = tbl.minimum == f[2] and (f[2] or not tbl.stockOnly), onClick = function()
+                tbl.minimum = f[2]
+                if not tbl.minimum then page.withStock = nil end
+                tbl.scroll:SetVerticalScroll(0)
+                page.refresh()
+            end }
+        end
+        if not page.char then
+            menu[#menu + 1] = { head = "Bags and bank" }
+            menu[#menu + 1] = { text = "Have materials", selected = tbl.stockOnly, onClick = function()
+                page.withStock = not page.withStock
+                tbl.scroll:SetVerticalScroll(0)
+                page.refresh()
+            end }
+        end
+        K.openMenu(self, menu)
+    end)
+    profit:SetPoint("LEFT", seg, "RIGHT", 8, 0)
+    profit:SetHeight(25)
+    profit:SetText(criteria[1][1])
     tbl:SetPoint("TOPLEFT", 0, -112)
     tbl:SetPoint("BOTTOMRIGHT", -18, 0)
     local lines = Addon.ProfLines and Addon.ProfLines(page, UI)
@@ -492,10 +545,10 @@ function Addon.CreateRecipesPage(page, UI)
             if pl.price and not owned then total = total + pl.price end
             -- what it costs reads with where it comes from, rather than as a bare figure on the right
             local sub = pl.sub
-            if owned then sub = (sub and (sub .. "   ·   ") or "") .. "|cff66dd77in bags|r" .. DIM
+            if owned then sub = (sub and (sub .. "   ·   ") or "") .. "|cff66dd77" .. Addon.Tr("in bags") .. "|r" .. DIM
             elseif pl.price then sub = (sub and (sub .. "   ·   ") or "") .. "|r" .. Addon.Money(pl.price) .. DIM end
             local alts = others(slug, rec)
-            if #alts > 0 then sub = (sub and (sub .. "   ·   ") or "") .. "|r" .. "Known by " .. table.concat(alts, ", ") end
+            if #alts > 0 then sub = (sub and (sub .. "   ·   ") or "") .. "|r" .. Addon.Tr("Known by") .. " " .. table.concat(alts, ", ") end
             local k1 = rec.k and rec.k[1] or 0
             lines:Line(PG.ItemIcon(rec.i, slug), (rec.m == "t" and "|cffffffff" or "|cffc69bff") .. pl.name .. "|r", "", {
                 item = rec.b or rec.i, h = 36, iconSize = 18, wrap = true,
@@ -513,6 +566,7 @@ function Addon.CreateRecipesPage(page, UI)
     page.refresh = function()
         local mine = R.CharKey()
         if page.char == mine then page.char = nil end
+        tbl.otherCharacter = page.char ~= nil
         if not page.slug or not (PG and PG.Prof(page.slug)) then
             local have = profList()
             local cur = R.current and PG.ForName(R.current)
@@ -535,31 +589,70 @@ function Addon.CreateRecipesPage(page, UI)
         for _, f in ipairs(FILTERS) do if f[1] == page.filter then filt:SetText(f[2]) end end
         local learn = view == 2
         filt:SetShown(learn)
+        profit:SetShown(not learn)
         tbl:SetShown(not learn)
         if lines then lines.scroll:SetShown(learn) end
         if learn then
             local n, total = paintLearn(page.slug, e)
             local bits = { "Skill " .. (e and e.rank and e.max and (e.rank .. " / " .. e.max) or "0"), n .. " to learn" }
-            if total > 0 then bits[#bits + 1] = Addon.Money(total) .. " for them all" end
+            if total > 0 then bits[#bits + 1] = Addon.Tr("%s for them all"):format(Addon.Money(total)) end
             info:SetText(table.concat(bits, "   ·   "))
         else
-            info:SetText(("Skill %s   ·   %d recipes   ·   prices from your last auction scan (%s)"):format(
+            info:SetText(Addon.Tr("Skill %s   ·   %d recipes   ·   prices from your last auction scan (%s)"):format(
                 e.rank and e.max and (e.rank .. " / " .. e.max) or "?", #e.list, AH.Ago(AH.LastScan())))
+            tbl.stockOnly = not page.char and page.withStock
+            for _, f in ipairs(criteria) do
+                if f[2] == tbl.minimum then profit:SetText(not f[2] and tbl.stockOnly and "Have materials" or f[1]) break end
+            end
             tbl:Set(e.list)
+            if tbl.minimum or tbl.stockOnly then
+                local count = Addon.Tr("%d of %d recipes"):format(#tbl.data, #e.list)
+                info:SetText(tbl.stockOnly and (count .. "   ·   " .. Addon.Tr("Crafts covered by materials in your bags and bank")) or count)
+            end
         end
     end
     R.OnChange(function() if page:IsVisible() then page.refresh() end end)
     AH.OnChange(function() if page:IsVisible() and not AH.Scanning() then page.refresh() end end)
     if PG and PG.OnItemInfo then PG.OnItemInfo(function() if page:IsVisible() then page.refresh() end end) end
-    page:HookScript("OnShow", function() Addon.Perf.Time("Professions: My Recipes", page.refresh) end)
+    local pending
+    local function stockChanged()
+        if pending or not tbl.stockOnly or not tbl:IsVisible() then return end
+        pending = true
+        C_Timer.After(0.3, function()
+            pending = nil
+            if tbl.stockOnly and tbl:IsVisible() then page.refresh() end
+        end)
+    end
+    page:HookScript("OnShow", function()
+        page:RegisterEvent("BAG_UPDATE_DELAYED")
+        page:RegisterEvent("BANKFRAME_CLOSED")
+        page:RegisterEvent("BANKFRAME_OPENED")
+        Addon.Perf.Time("Professions: My Recipes", page.refresh)
+    end)
+    page:HookScript("OnHide", function()
+        page:UnregisterEvent("BAG_UPDATE_DELAYED")
+        page:UnregisterEvent("BANKFRAME_CLOSED")
+        page:UnregisterEvent("BANKFRAME_OPENED")
+    end)
+    page:HookScript("OnEvent", stockChanged)
 end
 
 local panel, tab
 local PANEL_W, PANEL_MAX = 420, 560
-local function hostFrame()
-    return (_G.ProfessionsFrame and _G.ProfessionsFrame:IsShown() and _G.ProfessionsFrame)
-        or (_G.TradeSkillFrame and _G.TradeSkillFrame:IsShown() and _G.TradeSkillFrame)
-        or (_G.CraftFrame and _G.CraftFrame:IsShown() and _G.CraftFrame)
+local function dockPanel(host)
+    local scale = host:GetEffectiveScale() / panel:GetEffectiveScale()
+    local right = (host:GetRight() or 0) * scale
+    local left = (host:GetLeft() or 0) * scale
+    local width = UIParent:GetWidth()
+    local gap = math.max(54, (tab:GetRight() or right) - right + 4)
+    if gap > panel:GetWidth() + 54 then gap = 54 end
+    panel:ClearAllPoints()
+    if right + gap + panel:GetWidth() > width and left >= panel:GetWidth() + 4 then
+        panel:SetPoint("TOPRIGHT", host, "TOPLEFT", -4, 0)
+    else
+        panel:SetPoint("TOPLEFT", host, "TOPRIGHT", gap, 0)
+    end
+    panel:SetHeight(math.min(UIParent:GetHeight(), math.max(360, host:GetHeight() * scale)))
 end
 
 local function buildPanel()
@@ -567,6 +660,7 @@ local function buildPanel()
     panel = CreateFrame("Frame", "FojjiCoreProfessionPrices", UIParent)
     panel:SetSize(PANEL_W, 460)
     panel:SetFrameStrata("HIGH")
+    panel:SetClampedToScreen(true)
     panel:EnableMouse(true)
     K.Surface(panel, "frame", 0.97, "border", 1)
     -- which profession to show: any you know, not only the last one opened
@@ -580,7 +674,7 @@ local function buildPanel()
     end)
     panel.pick:SetPoint("TOPLEFT", 12, -10)
     panel.pick:SetHeight(24)
-    local close = K.Button(panel, "", 22, 22, nil, "close-cross")
+    local close = K.WindowControl(panel, "close-cross", 22)
     close:SetPoint("TOPRIGHT", -8, -10)
     close:SetScript("OnClick", function() panel:Hide() end)
     -- a switch with its name before it, as settings are shown elsewhere
@@ -611,69 +705,111 @@ local function buildPanel()
         if not self.prof or not R.Get(self.prof) then self.prof = R.current or R.Known()[1] end
         local prof = self.prof
         local p = prof and R.Get(prof)
-        self.pick:SetText(prof and (prof .. " prices") or "No professions yet")
-        self.sub:SetText("Auction scan: " .. AH.Ago(AH.LastScan()))
+        self.pick:SetText(prof and Addon.Tr("%s prices"):format(prof) or "No professions yet")
+        self.sub:SetText(Addon.Tr("Auction scan: %s"):format(AH.Ago(AH.LastScan())))
         local PGx = Addon.ProfGuide
         local found = prof and PGx and PGx.ForName and PGx.ForName(prof)
         local line = ""
         if found and PGx.BestNow then
             local b = PGx.BestNow(found.slug, PGx.Skill(found.slug))[1]
             if b and b.per then
-                line = "Cheapest skill point now: |cffffffff" .. b.rec.n .. "|r  " .. (b.per < 0 and ("|cff66dd77+|r" .. money(-b.per)) or money(b.per))
-                    .. "  " .. math.floor(b.chance * 100 + 0.5) .. "% chance"
+                line = Addon.Tr("Cheapest skill point now:") .. " |cffffffff" .. b.rec.n .. "|r  " .. (b.per < 0 and ("|cff66dd77+|r" .. money(-b.per)) or money(b.per))
+                    .. "  " .. Addon.Tr("%d%% chance"):format(math.floor(b.chance * 100 + 0.5))
             end
         end
         self.best:SetText(line)
-        local drop = 62
-        if line ~= "" then drop = drop + math.max(12, math.ceil(self.best:GetStringHeight() or 12)) + 7 end
-        self.table:ClearAllPoints()
-        self.table:SetPoint("TOPLEFT", 12, -drop)
-        self.table:SetPoint("BOTTOMRIGHT", -12, 12)
         self.table:Set(p and p.list or {})
         -- grow sideways, within reason, until the longest name fits
         local want = math.max(PANEL_W, math.min(PANEL_MAX, (self.table.wantW or 0) + 12 + 12 + 12))
         if math.abs(want - self:GetWidth()) > 0.5 then
             self:SetWidth(want)
             self.table:Layout()
+            dockPanel(tab.host)
         end
+        local drop = 62
+        if line ~= "" then drop = drop + math.max(12, math.ceil(self.best:GetStringHeight() or 12)) + 7 end
+        self.table:ClearAllPoints()
+        self.table:SetPoint("TOPLEFT", 12, -drop)
+        self.table:SetPoint("BOTTOMRIGHT", -12, 12)
     end
     R.OnChange(function() if panel:IsShown() then panel:Refresh() end end)
     panel:Hide()
 end
 
-local function placeTab()
-    local host = hostFrame()
-    if not host then if tab then tab:Hide() end if panel then panel:Hide() end return end
-    kit()
-    if not tab then
-        tab = K.Button(UIParent, "Prices", 86, 24, "primary", "icon-stats")
-        tab:SetFrameStrata("HIGH")
-        K.Tip(tab, "Prices", "What each recipe costs to make and sells for, from your last auction house scan.")
-        tab:SetScript("OnClick", function()
-            if not panel then buildPanel() end
-            if panel:IsShown() then panel:Hide() else
-                panel:ClearAllPoints()
-                -- sit past the FojjiCore Professions button on the window's edge instead of on top of it
-                local host = hostFrame() or UIParent
-                local side = _G.FojjiCoreProfessionsTab
-                local gap = (side and side:IsShown() and side.host == host) and (side:GetWidth() + 6) or 4
-                panel:SetPoint("TOPLEFT", host, "TOPRIGHT", gap, 0)
-                panel:SetHeight(math.max(360, (hostFrame() and hostFrame():GetHeight()) or 460))
-                -- from a profession's own window, show that one; otherwise keep the last pick
-                local own = (_G.TradeSkillFrame and _G.TradeSkillFrame:IsShown()) or (_G.CraftFrame and _G.CraftFrame:IsShown())
-                if own and R.current then panel.prof = R.current end
-                panel:Show()
-                panel:Refresh()
-            end
-        end)
+local function paintTab()
+    local open = panel and panel:IsShown()
+    tab.bd:Set(open and "accent" or tab.hot and "dim" or "border", 1)
+    tab.icon:SetColorName(open and "accent" or tab.hot and "white" or "text")
+    tab.tint:SetShown(open or tab.hot)
+    if open then
+        local r, g, b = K.C("accent")
+        tab.tint:SetVertexColor(r, g, b, tab.hot and 0.21 or 0.13)
+    else
+        tab.tint:SetVertexColor(1, 1, 1, 0.06)
     end
-    tab:SetParent(host)
-    tab:SetFrameStrata("HIGH")
-    tab:ClearAllPoints()
-    tab:SetPoint("BOTTOMRIGHT", host, "TOPRIGHT", -6, 4)
-    tab:Show()
 end
 
-local f = CreateFrame("Frame")
-for _, e in ipairs({ "TRADE_SKILL_SHOW", "TRADE_SKILL_CLOSE", "CRAFT_SHOW", "CRAFT_CLOSE" }) do pcall(f.RegisterEvent, f, e) end
-f:SetScript("OnEvent", function() C_Timer.After(0.1, placeTab) end)
+function Addon.PlacePricesTab(side)
+    local host = side.host
+    if not (host == _G.ProfessionsFrame or host == _G.TradeSkillFrame or host == _G.CraftFrame) then
+        if tab then tab:Hide() end
+        return
+    end
+    if not tab then
+        kit()
+        tab = CreateFrame("Button", "FojjiCoreProfessionPricesTab", side)
+        tab:SetSize(side:GetWidth(), side:GetHeight())
+        K.Surface(tab, "header", 1, "border", 1)
+        tab.tint = tab:CreateTexture(nil, "BACKGROUND", nil, 1)
+        tab.tint:SetTexture(K.WHITE)
+        tab.tint:SetAllPoints()
+        tab.icon = K.Glyph(tab, "icon-stats", 20, "text")
+        tab.icon:SetPoint("CENTER")
+        tab:SetScript("OnEnter", function(self)
+            self.hot = true
+            paintTab()
+            if GameTooltip then
+                GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                GameTooltip:AddLine(Addon.Tr("Prices"), 1, 1, 1)
+                GameTooltip:Show()
+            end
+        end)
+        local function leave(self)
+            self.hot = nil
+            paintTab()
+            if GameTooltip and GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+        end
+        tab:SetScript("OnLeave", leave)
+        tab:SetScript("OnHide", function(self)
+            if panel then panel:Hide() end
+            leave(self)
+        end)
+        tab:SetScript("OnClick", function(self)
+            if panel and panel:IsShown() then panel:Hide() return end
+            if not panel then
+                buildPanel()
+                panel:SetScript("OnShow", paintTab)
+                panel:SetScript("OnHide", paintTab)
+            end
+            if self.host ~= _G.ProfessionsFrame and R.current then panel.prof = R.current end
+            dockPanel(self.host)
+            panel:Show()
+            panel:Refresh()
+        end)
+        K.Feedback(tab)
+        K.paint(paintTab)
+    end
+    if tab.host ~= host and panel then panel:Hide() end
+    tab.host = host
+    tab:ClearAllPoints()
+    if (side:GetBottom() or 0) >= tab:GetHeight() + 4 then
+        tab:SetPoint("TOPLEFT", side, "BOTTOMLEFT", 0, -4)
+    elseif (side:GetRight() or 0) + tab:GetWidth() + 4 <= UIParent:GetWidth() then
+        tab:SetPoint("LEFT", side, "RIGHT", 4, 0)
+    else
+        tab:SetPoint("RIGHT", side, "LEFT", -4, 0)
+    end
+    tab:Show()
+    paintTab()
+    if panel and panel:IsShown() then dockPanel(host) end
+end

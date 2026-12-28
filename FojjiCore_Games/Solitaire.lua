@@ -360,6 +360,7 @@ end
 
 local function moveCards(p, i, q)
     remember()
+    game.p.lastCard, game.p.lastPile = p[i], p
     started()
     local moving = {}
     for k = i, #p do moving[#moving + 1] = p[k] end
@@ -387,6 +388,7 @@ end
 local function draw()
     local p = game.p
     if #p.stock == 0 and #p.waste == 0 then return end
+    p.lastCard, p.lastPile = nil, nil
     remember()
     started()
     if #p.stock > 0 then
@@ -680,6 +682,7 @@ local function cancelDrag()
 end
 
 local function onDown(button)
+    if drag or (button ~= "LeftButton" and button ~= "RightButton") then return end
     tbl.ClearGuide()
     if bounce.on then bounce.stop() return end
     if not game or game.won or game.auto or (win and win.paused) then return end
@@ -711,28 +714,7 @@ local function onDown(button)
     drag = { p = p, i = i, x0 = x, y0 = y, ox = x - c.x, oy = y - c.y, cards = {} }
     for k = i, #p do drag.cards[#drag.cards + 1] = p[k] end
 end
-local function onUp()
-    local d = drag
-    drag = nil
-    if not d or not game then return end
-    if not d.moving then
-        local c = d.p[d.i]
-        if smart(c) then
-            last.card, last.t, last.x, last.y = c, GetTime(), d.x0, d.y0
-        else
-            c.shake = 0
-            animate()
-        end
-        return
-    end
-    local lead = d.cards[1]
-    letGo(d)
-    local q = dropPile(lead)
-    if canDrop(lead, #d.cards, q, d.p) then moveCards(d.p, d.i, q) else layout() snd("arc-paper") animate() end
-end
-
-function onUpdate(dt, loop)
-    local busy = false
+local function trackDrag()
     if drag and game then
         local x, y = cursor()
         if x then
@@ -766,8 +748,32 @@ function onUpdate(dt, loop)
                 end
             end
         end
-        busy = true
+        return true
     end
+end
+local function onUp()
+    trackDrag()
+    local d = drag
+    drag = nil
+    if not d or not game then return end
+    if not d.moving then
+        local c = d.p[d.i]
+        if smart(c) then
+            last.card, last.t, last.x, last.y = c, GetTime(), d.x0, d.y0
+        else
+            c.shake = 0
+            animate()
+        end
+        return
+    end
+    local lead = d.cards[1]
+    letGo(d)
+    local q = dropPile(lead)
+    if canDrop(lead, #d.cards, q, d.p) then moveCards(d.p, d.i, q) else layout() snd("arc-paper") animate() end
+end
+
+function onUpdate(dt, loop)
+    local busy = trackDrag()
     if bounce.on then
         bounceStep(dt)
         busy = true
@@ -850,6 +856,7 @@ function paintHud()
         tbl.count:SetShown(n > 0)
     end
     win.undo:SetEnabled(#game.hist > 0 and not game.won and not game.auto)
+    win.three:SetEnabled(game.moves == 0 or game.won == true)
 end
 
 local function deal(seed, from)
@@ -922,6 +929,7 @@ local function deal(seed, from)
     end
     layout(ok or not Games.Motion())
     for _, c in ipairs(CARDS) do place(c) end
+    win.three:Sync()
     save()
     paintHud()
     checkEnd()
@@ -936,6 +944,7 @@ local function undo()
     last.card = nil
     local h = table.remove(game.hist)
     decode(h[1])
+    game.p.lastCard, game.p.lastPile = nil, nil
     game.moves = h[2]
     for _, c in ipairs(CARDS) do paintCard(c) end
     layout()
@@ -972,6 +981,52 @@ local function giveUp()
     else
         go()
     end
+end
+
+local function priority(p, i, q)
+    local score = q.kind == "found" and 45 or 0
+    if p.kind == "waste" then return score + 60 end
+    local nextCard = p[i - 1]
+    if nextCard and not nextCard.up then return score + 120 end
+    if not nextCard then
+        local waste = top(game.p.waste)
+        if waste and waste.r == 13 then return score + 65 end
+        for _, t in ipairs(game.p.tab) do
+            for k, c in ipairs(t) do
+                if c.up and c.r == 13 and k > 1 then return score + 65 end
+            end
+        end
+        return score + 30
+    end
+    for _, f in ipairs(game.p.found) do
+        if fitsFound(nextCard, f) or (q == f and p[i].s == nextCard.s and p[i].r + 1 == nextCard.r) then
+            return score + 80
+        end
+    end
+    local waste = top(game.p.waste)
+    if waste and red(waste) ~= red(nextCard) and waste.r + 1 == nextCard.r then return score + 55 end
+    return score
+end
+
+local function hideTable(f)
+    if f.ticker then f.ticker:Cancel() f.ticker = nil end
+    if drag then drag = nil end
+    if game then
+        layout(true)
+        for _, c in ipairs(CARDS) do
+            if not game.won then
+                c.flying, c.travel, c.goX, c.goY = nil, nil, nil, nil
+                lift(c, false)
+                c.frame.glow:Hide()
+                c.frame:SetFrameLevel(tbl:GetFrameLevel() + (c.z or 2))
+                place(c)
+            end
+        end
+    end
+    hideHints()
+    if bounce.on then bounce.stop() end
+    if f.loop then f.loop:Stop() end
+    save()
 end
 
 local function build()
@@ -1089,7 +1144,7 @@ local function build()
 
     t:EnableMouse(true)
     t:SetScript("OnMouseDown", function(_, button) onDown(button) animate() end)
-    t:SetScript("OnMouseUp", function() onUp() end)
+    t:SetScript("OnMouseUp", function(_, button) if button == "LeftButton" then onUp() end end)
 
     f.card = Games.ResultCard(t.top)
     function f.showResult()
@@ -1102,9 +1157,9 @@ local function build()
         f.card:Open({
             title = winTitle, tone = "win", big = clock(game.elapsed),
             lines = {
-                ("Solved in %d moves"):format(game.moves),
-                ("Best time %s  ·  fewest moves %s"):format(clock(s.bestTime or 0), tostring(s.bestMoves or "-")),
-                ("Won %d of %d  ·  streak %d"):format(s.won or 0, s.played or 0, s.streak or 0),
+                Addon.Tr("Solved in %d moves"):format(game.moves),
+                Addon.Tr("Best time %s  ·  fewest moves %s"):format(clock(s.bestTime or 0), tostring(s.bestMoves or "-")),
+                Addon.Tr("Won %d of %d  ·  streak %d"):format(s.won or 0, s.played or 0, s.streak or 0),
             },
             best = game.record and "New best!" or nil,
             buttons = { { "New deal", function() deal() end } },
@@ -1165,14 +1220,21 @@ local function build()
         if game and not (game.won or game.auto or drag or f.paused) then return game.p end
     end, function(p, i, c)
         return (p.kind == "tab" and c.up) or (p.kind == "waste" and i == #p)
-    end, canDrop, pileXY)
-    f.hint.tipBody = f.hint.tipBody .. " A single 1 means draw or recycle the stock."
+    end, canDrop, pileXY, priority)
+    f.hint.tipBody = Addon.Tr(f.hint.tipBody) .. " " .. Addon.Tr("A single 1 means draw or recycle the stock.")
     local newDeal = Kit.Button(f, "New deal", 96, 26, askDeal, "primary")
     newDeal:SetPoint("BOTTOMRIGHT", -12, 14)
-    local three = Kit.Check(f, "Draw three", function() return store().draw3 and true or false end,
-        function(on) store().draw3 = on and true or nil end,
-        "Turn over three cards at a time.")
-    three:SetPoint("RIGHT", newDeal, "LEFT", -14, 0)
+    f.three = Kit.Check(f, "Draw three", function()
+        if game and not game.won then return game.draw3 end
+        return store().draw3 and true or false
+    end, function(on)
+        store().draw3 = on and true or nil
+        if game and game.moves == 0 then
+            game.draw3 = on
+            save()
+        end
+    end, "Turn over three cards at a time.")
+    f.three:SetPoint("RIGHT", newDeal, "LEFT", -14, 0)
 
     Games.Loop(f, onUpdate)
     -- Only the clock pauses. Cards already on the move are left to settle, so the pause is given a
@@ -1214,26 +1276,7 @@ local function build()
         paintHud()
         animate()
     end)
-    f:HookScript("OnHide", function()
-        if f.ticker then f.ticker:Cancel() f.ticker = nil end
-        if drag then drag = nil end
-        if game then
-            layout(true)
-            for _, c in ipairs(CARDS) do
-                if not game.won then
-                    c.flying, c.travel, c.goX, c.goY = nil, nil, nil, nil
-                    lift(c, false)
-                    c.frame.glow:Hide()
-                    c.frame:SetFrameLevel(t:GetFrameLevel() + (c.z or 2))
-                    place(c)
-                end
-            end
-        end
-        hideHints()
-        if bounce.on then bounce.stop() end
-        if f.loop then f.loop:Stop() end
-        save()
-    end)
+    f:HookScript("OnHide", hideTable)
     Games.Window(f, "solitaire")
     return f
 end
@@ -1266,9 +1309,9 @@ Games.Register({
         if type(s) ~= "table" then return nil end
         local out = {}
         if (s.won or 0) > 0 then
-            out.stat = ("Won %d · streak %d"):format(s.won, s.streak or 0)
+            out.stat = Addon.Tr("Won %d · streak %d"):format(s.won, s.streak or 0)
         elseif (s.played or 0) > 0 then
-            out.stat = ("Played %d"):format(s.played)
+            out.stat = Addon.Tr("Played %d"):format(s.played)
         end
         if type(s.game) == "table" and s.game.started then out.badge = "live" end
         return out

@@ -497,6 +497,32 @@ function R.Sells(recipe)
     return ah, ah and "ah" or nil
 end
 
+function R.MaterialBatches(recipe)
+    local PG = Addon.ProfGuide
+    if not (PG and PG.Have) or recipe.unresolved or not recipe.reagents or #recipe.reagents == 0 then return end
+    local batches, needs = nil, {}
+    for _, pair in ipairs(recipe.reagents) do
+        if not pair[1] or not pair[2] or pair[2] <= 0 then return end
+        needs[pair[1]] = (needs[pair[1]] or 0) + pair[2]
+    end
+    for id, count in pairs(needs) do
+        local n = math.floor(PG.Have(id) / count)
+        if n == 0 then return 0 end
+        batches = math.min(n, batches or n)
+    end
+    return batches
+end
+
+function R.CraftReturns(item, made, cost, net, via)
+    if not item or not cost or cost <= 0 or not made or made <= 0 then return end
+    local floor = math.ceil(cost * 100 / ((100 - AH_CUT * 100) * made))
+    local rate = net and net / cost * 100
+    local average, days
+    if via == "ah" and Addon.Auctions and Addon.Auctions.Average then average, days = Addon.Auctions.Average(item) end
+    local history = average and (days or 0) >= 2 and (average * made * (1 - AH_CUT) - cost) or nil
+    return rate, floor, history
+end
+
 function R.Profit(recipe)
     local cost, missing = R.Cost(recipe)
     local sells, via = R.Sells(recipe)

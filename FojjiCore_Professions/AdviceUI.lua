@@ -6,12 +6,12 @@ if not (A and AH and PG) then return end
 -- The Bags tab: everything you hold, grouped by what to do with it, with the reason for each; and
 -- the Sell button beside a merchant's window. Laid out as the Tweaks page is: a banner, then
 -- sections with a heading and one muted panel of rows.
-local K
+local K = Addon.UIKit
 local TEX = "Interface\\AddOns\\FojjiCore\\textures\\UI\\"
 local WHITE = "Interface\\Buttons\\WHITE8X8"
 local DIM = "|cffa3a8b1"
-local TICK = "|TInterface\\RaidFrame\\ReadyCheck-Ready:12:12|t"
-local CROSS = "|TInterface\\RaidFrame\\ReadyCheck-NotReady:12:12|t"
+local TICK = Addon.UIKit.InlineTick
+local CROSS = Addon.UIKit.InlineCross
 local ORDER = { "VENDOR", "AUCTION", "DISENCHANT", "CHECK", "KEEP" }
 local TILE = { VENDOR = "Vendor", AUCTION = "Auction", DISENCHANT = "Disenchant", CHECK = "Check", KEEP = "Keep" }
 local HEAD = { VENDOR = "Sell to a vendor", AUCTION = "Sell on the auction house", DISENCHANT = "Disenchant",
@@ -497,16 +497,15 @@ local function toggleSettings(owner)
 end
 
 function Addon.CreateBagsPage(view, kit)
-    K = Addon.UIKit
     local st = { bank = false, query = "", only = nil }
     FojjiCoreDB = FojjiCoreDB or {}
     if FojjiCoreDB.profAdvice and FojjiCoreDB.profAdvice.bank then st.bank = true end
 
     -- the banner: a cell for each verdict, how many and what they come to. A click shows only that one.
     local strip = CreateFrame("Frame", nil, view)
-    strip:SetPoint("TOPLEFT", 0, -42)
+    strip:SetPoint("TOPLEFT", 0, -56)
     strip:SetPoint("RIGHT", view, "RIGHT", -18, 0)
-    strip:SetHeight(66)
+    strip:SetHeight(56)
     dressBanner(strip)
     local tiles = {}
     for i, v in ipairs(ORDER) do
@@ -532,16 +531,16 @@ function Addon.CreateBagsPage(view, kit)
         c.bar = c:CreateTexture(nil, "ARTWORK")
         c.bar:SetTexture(WHITE)
         c.bar:SetSize(3, 13)
-        c.bar:SetPoint("TOPLEFT", PAD, -14)
+        c.bar:SetPoint("TOPLEFT", PAD, -10)
         c.bar:SetVertexColor(rgb[1], rgb[2], rgb[3], 1)
-        c.name = K.T(c, 13, "text")
+        c.name = K.T(c, 12, "text")
         c.name:SetPoint("LEFT", c.bar, "RIGHT", 8, 0)
         c.name:SetText(TILE[v])
         c.name:SetTextColor(rgb[1], rgb[2], rgb[3])
         c.count = K.T(c, 11, "dim", "RIGHT")
-        c.count:SetPoint("TOPRIGHT", -PAD, -15)
-        c.value = K.T(c, 15, "white")
-        c.value:SetPoint("BOTTOMLEFT", PAD, 13)
+        c.count:SetPoint("TOPRIGHT", -PAD, -11)
+        c.value = K.T(c, 13, "white")
+        c.value:SetPoint("BOTTOMLEFT", PAD, 10)
         if i > 1 then
             c.div = c:CreateTexture(nil, "ARTWORK")
             c.div:SetTexture(WHITE)
@@ -552,6 +551,8 @@ function Addon.CreateBagsPage(view, kit)
         end
         c:SetScript("OnClick", function()
             st.only = st.only ~= v and v or nil
+            if st.only then folds()["list" .. v] = nil end
+            st.selKey = nil
             view.refresh()
         end)
         c:SetScript("OnEnter", function(self) self.hl:SetVertexColor(1, 1, 1, 0.04) end)
@@ -564,7 +565,7 @@ function Addon.CreateBagsPage(view, kit)
         for i, c in ipairs(tiles) do
             c:ClearAllPoints()
             c:SetPoint("TOPLEFT", 1 + (i - 1) * cw, -1)
-            c:SetSize(math.max(40, cw), 64)
+            c:SetSize(math.max(40, cw), strip:GetHeight() - 2)
         end
     end
     strip:SetScript("OnSizeChanged", layoutTiles)
@@ -601,10 +602,10 @@ function Addon.CreateBagsPage(view, kit)
     K.setFont(back.label, 12)
     back:SetPoint("BOTTOMLEFT", 0, 6)
     back:Hide()
-    local list = Sections(listHost, kit, ROW_H)
+    local list = Sections(listHost, kit, 34)
     list.scroll:SetPoint("TOPLEFT", 0, 0)
     list.scroll:SetPoint("BOTTOMRIGHT", -12, 0)
-    local det = Sections(detailHost, kit, 36)
+    local det = Sections(detailHost, kit, 32)
     det.scroll:SetPoint("TOPLEFT", 0, -8)
     det.scroll:SetPoint("BOTTOMRIGHT", -12, 0)
     back:SetScript("OnClick", function() st.selKey = nil view.refresh() end)
@@ -649,15 +650,44 @@ function Addon.CreateBagsPage(view, kit)
     exportB:Hide()
 
     local shown = {}
-    local function showSummary(groups, totals)
+    local function showSummary(groups)
         local n = 0
-        for _, v in ipairs(ORDER) do n = n + #groups[v] end
+        for _, v in ipairs(ORDER) do if not st.only or st.only == v then n = n + #groups[v] end end
         det:Banner("Interface\\Icons\\INV_Misc_Bag_08", st.bank and "Your bags and bank" or "Your bags", items(n) .. " with advice")
-        det:Section("At a glance")
-        for _, v in ipairs(ORDER) do
-            local count = #groups[v]
-            local value = (totals[v] > 0 and v ~= "KEEP" and v ~= "CHECK") and money(totals[v]) or items(count)
-            det:Row({ text = A.COLOR[v] .. HEAD[v] .. "|r", right = count > 0 and value or (DIM .. "-|r"), small = true })
+        local ranked, gross = {}, 0
+        for _, v in ipairs({ "AUCTION", "DISENCHANT" }) do
+            if not st.only or st.only == v then
+                for _, r in ipairs(groups[v]) do
+                    local a = r.advice
+                    if a.vendor and r.value and r.value > a.vendor then
+                        local gain = r.value - a.vendor
+                        gross = gross + gain
+                        ranked[#ranked + 1] = { r = r, gain = gain }
+                    end
+                end
+            end
+        end
+        if #ranked > 0 then
+            table.sort(ranked, function(x,y)
+                if x.gain ~= y.gain then return x.gain > y.gain end
+                return x.r.name < y.r.name
+            end)
+            det:Section("Extra over vendor", "|cff66dd77+|r" .. money(gross))
+            for i = 1, math.min(5, #ranked) do
+                local x = ranked[i]
+                local r = x.r
+                det:Row({ icon = PG.ItemIcon(r.id), text = qname(r.name, r.quality),
+                    right = "|cff66dd77+|r" .. money(x.gain), item = r.id, small = true,
+                    onClick = function() st.selKey = rowKey(r) view.refresh() end })
+            end
+        end
+        if #groups.CHECK > 0 and (not st.only or st.only == "CHECK") then
+            det:Section("Check first", items(#groups.CHECK))
+            for i = 1, math.min(3, #groups.CHECK) do
+                local r = groups.CHECK[i]
+                det:Row({ icon = PG.ItemIcon(r.id), text = qname(r.name, r.quality), item = r.id, small = true,
+                    sub = r.advice.why, onClick = function() st.selKey = rowKey(r) view.refresh() end })
+            end
         end
         det:Section("Prices")
         if AH.UseTSM and AH.UseTSM() then
@@ -671,24 +701,24 @@ function Addon.CreateBagsPage(view, kit)
         det:Row({ text = "and gain at least", right = money(A.Get("floor") or 0), small = true })
         det:Done()
     end
-    local function showDetail(groups, totals)
+    local function showDetail(groups)
         det:Clear()
         local r = st.selKey and shown[st.selKey]
         if not r then
-            st.selKey = nil
-            showSummary(groups, totals)
+            if st.selKey then st.selKey = nil layoutPanes() end
+            showSummary(groups)
             return
         end
         local a = r.advice
         det:Banner(PG.ItemIcon(r.id), qname(r.name, r.quality),
             A.COLOR[a.verdict] .. A.LABEL[a.verdict] .. "|r" .. (r.count > 1 and (DIM .. "   " .. r.count .. " of them|r") or ""), r.id)
-        det:Section("Why")
+        det:Section("Details")
         if r.part then det:Row({ text = "More than you need.", small = true }) end
         if a.why and a.why ~= "" then det:Row({ text = "|cffffffff" .. a.why .. "|r", small = true }) end
         for _, note in ipairs(a.notes or {}) do det:Row({ text = DIM .. note .. "|r", small = true }) end
         if r.where == "bank" then det:Row({ text = DIM .. "In your bank, as it was when you last opened it.|r", small = true }) end
 
-        det:Section(r.count > 1 and ("What " .. r.count .. " bring") or "What it brings")
+        det:Section("Value")
         local function fact(label, value, chosen)
             det:Row({ text = label, right = value, small = true, selected = chosen })
         end
@@ -711,7 +741,7 @@ function Addon.CreateBagsPage(view, kit)
             det:Section("Worth more crafted")
             det:Row({ icon = PG.ItemIcon(a.craft.item), text = "|cffffffff" .. a.craft.name .. "|r", item = a.craft.item, small = true,
                 right = "|cff66dd77+|r" .. money(a.craft.gain) .. DIM .. " each|r",
-                sub = (not a.craft.me) and (a.craft.who .. " knows the recipe") or nil })
+                sub = (not a.craft.me) and Addon.Tr("%s knows the recipe"):format(a.craft.who) or nil })
         end
         det:Section()
         det:Row({ text = "Advice for this item", small = true, button = "Never suggest", onButton = function()
@@ -752,7 +782,7 @@ function Addon.CreateBagsPage(view, kit)
                 c.count:SetText("")
                 c.value:SetText(n > 0 and items(n) or (DIM .. "-|r"))
             else
-                c.count:SetText(items(n))
+                c.count:SetText(K.PickFit(c:GetWidth() - PAD * 2 - K.OwnWidth(c.name) - 17, 11, items(n), tostring(n)))
                 c.value:SetText(money(totals[c.v]))
             end
         end
@@ -773,7 +803,6 @@ function Addon.CreateBagsPage(view, kit)
             if #g > 0 and (st.only == nil or st.only == v) then
                 any = true
                 local sum = items(#g)
-                if not (v == "KEEP" or v == "CHECK" or totals[v] <= 0) then sum = sum .. "   |cffffffff" .. money(totals[v]) .. "|r" end
                 local card = list:Section(HEAD[v], sum, "list" .. v, A.RGB[v])
                 if v == "AUCTION" then
                     exportB.rows = g
@@ -788,9 +817,9 @@ function Addon.CreateBagsPage(view, kit)
                     shown[key] = r
                     local name = qname(r.name, r.quality) .. (r.count > 1 and (DIM .. "  x" .. r.count .. "|r") or "")
                         .. (r.where == "bank" and (DIM .. "  bank|r") or "")
-                    local sub = (r.part and "More than you need. " or "") .. (a.why or "")
+                    local sub = (r.part and "More than you need.") or (v == "KEEP" and a.why) or nil
                     local value = r.value and (((not a.sure) and (DIM .. "~|r") or "") .. money(r.value)) or ""
-                    list:Row({ icon = PG.ItemIcon(r.id), text = name, sub = sub, right = value, rightW = widest, item = r.id,
+                    list:Row({ icon = PG.ItemIcon(r.id), text = name, sub = sub, right = value, rightW = widest, item = r.id, small = true,
                         selected = st.selKey == key,
                         onClick = function(button, row)
                             if button == "RightButton" then
@@ -825,9 +854,9 @@ function Addon.CreateBagsPage(view, kit)
         if AH.UseTSM and AH.UseTSM() then text = K.PickFit(room, 11, "Prices from TradeSkillMaster", "Prices from TSM")
         elseif AH.AuctionatorLatest and AH.AuctionatorLatest() then text = K.PickFit(room, 11, "Prices from Auctionator", "Auctionator")
         elseif not A.HasPrices() then text = K.PickFit(room, 11, "No auction prices yet", "No prices yet")
-        else text = K.PickFit(room, 11, "Prices from your auction scan " .. AH.Ago(AH.LastScan()), "Scanned " .. AH.Ago(AH.LastScan())) end
+        else text = K.PickFit(room, 11, Addon.Tr("Prices from your auction scan %s"):format(AH.Ago(AH.LastScan())), Addon.Tr("Scanned %s"):format(AH.Ago(AH.LastScan()))) end
         info:SetText(text)
-        showDetail(groups, totals)
+        showDetail(groups)
     end
     exportB:SetScript("OnClick", function(self)
         local parts = { "FojjiCore to auction" }
@@ -897,7 +926,7 @@ local function buildSellWindow()
     f.title = K.T(f, 16, "white")
     f.title:SetPoint("TOPLEFT", 12 + PAD, -14)
     f.title:SetText("Sell to this vendor")
-    local close = K.Button(f, "", 22, 22, nil, "close-cross")
+    local close = K.WindowControl(f, "close-cross", 22)
     close:SetPoint("TOPRIGHT", -8, -8)
     close:SetScript("OnClick", function() f:Hide() end)
     local L = Sections(f, { Scroll = K.ScrollFrame }, ROW_H)
@@ -924,7 +953,7 @@ local function buildSellWindow()
             local key = rowKey(r)
             local on = not self.off[key]
             L:Row({ icon = PG.ItemIcon(r.id), item = r.id, rightW = widest,
-                text = (on and TICK or CROSS) .. "  " .. (on and qname(r.name, r.quality) or (DIM .. r.name .. "|r")) .. (r.count > 1 and (DIM .. "  x" .. r.count .. "|r") or ""),
+                text = (on and TICK or CROSS)(12) .. "  " .. (on and qname(r.name, r.quality) or (DIM .. r.name .. "|r")) .. (r.count > 1 and (DIM .. "  x" .. r.count .. "|r") or ""),
                 sub = r.bound and "Soulbound" or r.advice.why, right = on and money(r.value) or (DIM .. "kept|r"),
                 onClick = function()
                     self.off[key] = on and true or false
@@ -963,7 +992,7 @@ local function buildSellWindow()
         end
         local sold, total = sellRows(chosen)
         if sold > 0 and Addon.Print then
-            Addon.Print(("Sold %s for %s."):format(items(sold), Addon.Money(math.floor(total + 0.5), 0, true)))
+            Addon.Print(Addon.Tr("Sold %s for %s."):format(items(sold), Addon.Money(math.floor(total + 0.5), 0, true)))
         end
         f:Hide()
     end)
@@ -977,7 +1006,6 @@ local function paintMerchant()
         if sellWin then sellWin:Hide() end
         return
     end
-    K = Addon.UIKit
     local v = A.VendorList()
     if v.count == 0 then
         if sellBtn then sellBtn:Hide() end
@@ -1000,7 +1028,7 @@ local function paintMerchant()
         local paintButton = sellBtn.Paint
         function sellBtn:Paint(hover)
             paintButton(self, hover)
-            local r, g, b = K.InkOn(K.C("accent"))
+            local r, g, b = self.label:GetTextColor()
             self.sum:SetTextColor(r, g, b)
             self.sum:SetShadowColor(0, 0, 0, 0)
             self.rule:SetVertexColor(r, g, b, 0.35)

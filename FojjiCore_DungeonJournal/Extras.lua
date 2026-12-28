@@ -15,18 +15,18 @@ local function addSources(tooltip, itemID)
     local wished = FDJ.char and FDJ.char.wishes[itemID]
     if not sources and not needs and not reward and not g and not wished then return end
     tooltip:AddLine(" ")
-    tooltip:AddLine(("|T%s:12:12:0:0|t %s"):format(FDJ.icon, FDJ.Paint("accent", "Dungeon Journal")))
+    tooltip:AddLine(Addon.TrText(("|T%s:12:12:0:0|t %s"):format(FDJ.icon, FDJ.Paint("accent", "Dungeon Journal"))))
     if reward and not sources then
         tooltip:AddLine(L.PLAN_QUEST_SHORT:format(FDJ.Q(reward.t)), C.text[1], C.text[2], C.text[3])
     end
     for i, src in ipairs(sources or {}) do
         if i > 3 then
-            tooltip:AddLine(FDJ.Paint("dim", L.MORE_SOURCES:format(#sources - 3)))
+            tooltip:AddLine(Addon.TrText(FDJ.Paint("dim", L.MORE_SOURCES:format(#sources - 3))))
             break
         end
         local boss = src.boss
-        tooltip:AddDoubleLine(boss.n .. FDJ.Paint("dim", "  " .. FDJ.DungeonTitle(boss.dungeon)),
-            src.odds and (src.odds .. "%") or "", C.text[1], C.text[2], C.text[3], C.muted[1], C.muted[2], C.muted[3])
+        tooltip:AddDoubleLine(Addon.TrText(boss.n .. FDJ.Paint("dim", "  " .. FDJ.DungeonTitle(boss.dungeon))),
+            Addon.TrText(src.odds and (src.odds .. "%") or ""), C.text[1], C.text[2], C.text[3], C.muted[1], C.muted[2], C.muted[3])
     end
     local told, lines = {}, 0
     for _, qid in ipairs(needs or {}) do
@@ -38,14 +38,14 @@ local function addSources(tooltip, itemID)
     end
     if g then
         local a = C.accent
-        local mark = ("|T%s:13:13:0:0:64:64:0:64:0:64:%d:%d:%d|t "):format(FDJ.Glyph("fc:mark-plan"), math.floor(a[1] * 255), math.floor(a[2] * 255), math.floor(a[3] * 255))
+        local mark = Addon.UIKit.Inline("gui-star", 13, a[1], a[2], a[3]) .. " "
         local label = FDJ.Gear.SlotName(g)
         if rank > #g.slots then label = label .. "  (" .. L.PLAN_BACKUP .. ")" end
         local sets = FDJ.Gear.SetsWith and FDJ.Gear.SetsWith(itemID) or {}
         local names = #sets > 0 and table.concat(sets, ", ") or L.PLAN_MARK
-        tooltip:AddLine(mark .. FDJ.Paint("accent", L.ON_BIS:format(names, label)))
+        tooltip:AddLine(Addon.TrText(mark .. FDJ.Paint("accent", L.ON_BIS:format(names, label))))
     elseif wished then
-        tooltip:AddLine(FDJ.Paint("amber", L.ON_WISHLIST))
+        tooltip:AddLine(Addon.TrText(FDJ.Paint("amber", L.ON_WISHLIST)))
     end
 end
 

@@ -2,7 +2,7 @@
 ## Title: |cff66b3ffFojji|r|cffff4444Core|r: Games
 ## Notes: A games menu with arcade, multiplayer, classic and daily games: Chess, Deathroll, Ember Pool, Starglass, the Daily Word, Jewelcrafter, Starfall, Siegebreaker, Darkmoon Solitaire, Goblin Minefield, Krillion and more, with other FojjiCore players.
 ## Author: Fojji
-## Version: 4.1.33
+## Version: 4.1.39
 ## X-Curse-Project-ID: 899951
 ## Dependencies: FojjiCore
 ## OptionalDeps: FojjiCore_DungeonJournal
@@ -43,9 +43,11 @@ HiLo.lua
 Sudoku.lua
 Wyrm.lua
 Runestack.lua
-Totems.lua
-Reversi.lua
+Tables.lua
+TablesUI.lua
 Draughts.lua
+Reversi.lua
+Totems.lua
 Broadside.lua
 Gryphon.lua
 RunnerSim.lua
@@ -72,4 +74,12 @@ DailyRanks.lua
 Starglass.lua
 IceLevels.lua
 Icebound.lua
+BrawlClasses.lua
+BrawlSim.lua
+BrawlBot.lua
+BrawlLink.lua
+BrawlScene.lua
+BrawlNet.lua
+BrawlHud.lua
+BrawlUI.lua
 Hub.lua

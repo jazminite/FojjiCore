@@ -254,10 +254,11 @@ local function fitText(fs)
     local font, size, flags = fs:GetFont()
     if not font then return end
     fs.nativeSize = fs.nativeSize or size
-    local want = fs.nativeSize
+    local u = Addon.UIKit and Addon.UIKit.PixelUnit(owner) or 1
+    local want = math.max(1, math.floor(fs.nativeSize / u + 0.5001)) * u
     if size ~= want then fs:SetFont(font, want, flags) end
     while want > 9 and (fs:GetStringWidth() or 0) > w - 14 do
-        want = want - 1
+        want = want - u
         fs:SetFont(font, want, flags)
     end
 end

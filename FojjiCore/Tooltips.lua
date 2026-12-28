@@ -147,9 +147,9 @@ end
 function TT.Line(tooltip, left, right)
     local r, g, b = accent()
     if right then
-        tooltip:AddDoubleLine(left, right, r, g, b, 0.85, 0.87, 0.9)
+        tooltip:AddDoubleLine(Addon.TrText(left), Addon.TrText(right), r, g, b, 0.85, 0.87, 0.9)
     else
-        tooltip:AddLine(left, r, g, b)
+        tooltip:AddLine(Addon.TrText(left), r, g, b)
     end
     return true
 end

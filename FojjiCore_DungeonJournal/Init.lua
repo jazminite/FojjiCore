@@ -10,6 +10,7 @@ FDJ.title = "Dungeon Journal"
 FDJ.media = "Interface\\AddOns\\FojjiCore\\textures\\DungeonJournal\\"
 FDJ.coreMedia = "Interface\\AddOns\\FojjiCore\\textures\\UI\\"
 FDJ.icon = "Interface\\AddOns\\FojjiCore\\textures\\F_icon_teal.png"
+FDJ.TRASH_ICON = 1542860
 
 FDJ.Colors = {
     frame = { 0.071, 0.075, 0.082 },
@@ -126,7 +127,7 @@ end
 function FDJ.PrintAs(label, text)
     if Addon.ChatPrefix then
         local head = (label and label ~= "Dungeon Journal" and label ~= "FojjiCore") and FDJ.Paint(FDJ.Colors.accent, label) .. " " or ""
-        DEFAULT_CHAT_FRAME:AddMessage(Addon.ChatPrefix() .. head .. tostring(text))
+        DEFAULT_CHAT_FRAME:AddMessage(Addon.ChatPrefix() .. head .. tostring(Addon.TrText(text)))
         return
     end
     DEFAULT_CHAT_FRAME:AddMessage(tostring(label) .. ": " .. tostring(text))
@@ -382,10 +383,10 @@ end
 function FDJ.Ago(stamp)
     if not stamp then return "" end
     local secs = time() - stamp
-    if secs < 90 then return "just now" end
-    if secs < 5400 then return ("%d min ago"):format(math.floor(secs / 60)) end
-    if secs < 129600 then return ("%d h ago"):format(math.floor(secs / 3600)) end
-    return ("%d days ago"):format(math.floor(secs / 86400))
+    if secs < 90 then return Addon.Tr("just now") end
+    if secs < 5400 then return Addon.Tr("%d min ago"):format(math.floor(secs / 60)) end
+    if secs < 129600 then return Addon.Tr("%d h ago"):format(math.floor(secs / 3600)) end
+    return Addon.Tr("%d days ago"):format(math.floor(secs / 86400))
 end
 
 function FDJ.Secret(value)

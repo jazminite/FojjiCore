@@ -74,20 +74,22 @@ local function collide(g,a,b)
     b.vx,b.vy=b.vx+dx*j,b.vy+dy*j
     if j>70 and g.sound==0 then g.sound=1 end
 end
+local function pocket(x,y)
+    local edge=min(y,H-y)
+    if edge>=19 then return false end
+    return min(x,W-x)^2+edge*edge<=18.5^2 or (x-320)^2+(edge+4)^2<=18.5^2
+end
+P.Pocket=pocket
 local function tick(g)
     local moving=false
     for i=1,10 do
         local b=g[i]
         if not b.out and (b.vx~=0 or b.vy~=0) then
             local x,y=b.x+b.vx*DT,b.y+b.vy*DT
-            local edge=min(y,H-y)
-            if edge<19 then
-                local dx=min(x,W-x)
-                if dx*dx+edge*edge<=18.5^2 or (x-320)^2+(edge+4)^2<=18.5^2 then
-                    b.out=true
-                    if b.side==g.turn then g.potted=g.potted+1 end
-                    g.sound=2
-                end
+            if pocket(x,y) then
+                b.out=true
+                if b.side==g.turn then g.potted=g.potted+1 end
+                g.sound=2
             end
             if not b.out then
                 if x<R then x=R; b.vx=abs(b.vx)*0.82
@@ -188,9 +190,7 @@ function P.Angle(dx,dy)
     local a=dx==0 and (dy>=0 and 900 or -900) or math.atan(dy/dx)/rad+(dx<0 and 1800 or 0)
     return floor(a+0.5)%3600
 end
-function P.Trace(g,angle)
-    local x,y=g[1].x,g[1].y
-    local dx,dy=cos(angle*rad),sin(angle*rad)
+local function ray(g,x,y,dx,dy)
     local l=min(abs(dx)<0.00001 and 10000 or ((dx>0 and W-R or R)-x)/dx,
                 abs(dy)<0.00001 and 10000 or ((dy>0 and H-R or R)-y)/dy)
     local hit
@@ -206,6 +206,32 @@ function P.Trace(g,angle)
         end
     end
     return x+dx*l,y+dy*l,hit,dx,dy,l
+end
+function P.Trace(g,angle)
+    return ray(g,g[1].x,g[1].y,cos(angle*rad),sin(angle*rad))
+end
+function P.Bank(g,x,y,dx,dy)
+    if dx<0 and x<=R+.001 or dx>0 and x>=W-R-.001 then dx=-dx*.82
+    else dy=-dy*.82 end
+    local loss=sqrt(dx*dx+dy*dy)
+    local a,b,hit,u,v,d=ray(g,x,y,dx/loss,dy/loss)
+    return a,b,hit,u,v,d,loss
+end
+local function travel(speed)
+    local offset=145/.36
+    return (speed-offset*math.log(1+speed/offset))/.36
+end
+local function required(d)
+    local lo,hi=0,1200
+    for i=1,12 do
+        local v=(lo+hi)/2
+        if travel(v)<d then lo=v else hi=v end
+    end
+    return hi
+end
+function P.ContactPower(d,second,loss)
+    if second then d=d+travel(required(second)/loss) end
+    return max(1,math.ceil((required(d)-105)/8.5))
 end
 local function clear(g,a,x,y,omit)
     local u,v=x-a.x,y-a.y

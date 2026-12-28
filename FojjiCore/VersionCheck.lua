@@ -60,6 +60,19 @@ local function note(name, version)
     return true
 end
 
+local function raidNote()
+    local RN = Addon.RaidNote
+    if not (RN and RN.AskHashes and RN.InGroup()) then return nil end
+    return RN
+end
+
+local function noteOf(e, RN)
+    local own, hash = RN.LiveHash(), RN.HashOf(e.name)
+    if not hash or (own == "0" and hash == "0") then return nil end
+    if hash == own then return "Same note", TONE.good end
+    return hash == "0" and "No note" or "Other note", TONE.old
+end
+
 local function repaintSoon()
     if state.paintDue or not (win and win:IsShown()) then return end
     state.paintDue = true
@@ -139,9 +152,11 @@ local function row(i)
     r.version = K.T(r, 12, "dim", "RIGHT")
     r.version:SetPoint("RIGHT", -8, 0)
     r.version:SetWidth(84)
+    r.note = K.T(r, 12, "dim", "RIGHT")
+    r.note:SetPoint("RIGHT", r.version, "LEFT", -4, 0)
     r.name = K.T(r, 13, "text")
     r.name:SetPoint("LEFT", 8, 0)
-    r.name:SetPoint("RIGHT", r.version, "LEFT", -8, 0)
+    r.name:SetPoint("RIGHT", r.note, "LEFT", -8, 0)
     win.rows[i] = r
     return r
 end
@@ -195,7 +210,7 @@ local function build()
     pill.text:SetPoint("CENTER")
     f.pill = pill
 
-    local x = K.Button(f, "", 26, 26, "danger", "close-cross")
+    local x = K.WindowControl(f, "close-cross", 26)
     x:SetPoint("TOPRIGHT", -12, -12)
     x:SetScript("OnClick", function() f:Hide() end)
 
@@ -225,6 +240,14 @@ local function build()
     f.refresh = K.Button(f, "Refresh", 104, 28, "primary")
     f.refresh:SetPoint("BOTTOMRIGHT", -20, 16)
     f.refresh:SetScript("OnClick", function() V.Check() end)
+    f.again = K.Button(f, "Send note again", 132, 28)
+    f.again:SetPoint("RIGHT", f.refresh, "LEFT", -8, 0)
+    f.again:SetScript("OnClick", function()
+        local RN = raidNote()
+        if not RN then return end
+        RN.Send(RN.DB().main)
+        V.Paint()
+    end)
 
     f:SetScript("OnEvent", function()
         if state.rosterDue then return end
@@ -284,6 +307,8 @@ function V.Paint()
     if not win then return end
     local f = win
     local own = myVersion()
+    local RN = raidNote()
+    f.again:SetShown(RN and RN.CanResend() and RN.CanSend() and true or false)
     f.pill:SetShown(own ~= nil)
     if own then
         f.pill.text:SetText(own)
@@ -330,8 +355,12 @@ function V.Paint()
             local tone = e.rank == 1 and TONE.good or TONE.old
             r.version:SetTextColor(tone[1], tone[2], tone[3])
         end
+        local said, tint
+        if RN then said, tint = noteOf(e, RN) end
+        r.note:SetText(said and Tr(said) or "")
+        if said then r.note:SetTextColor(tint[1], tint[2], tint[3]) end
         r:Show()
-        V.shown[i] = { name = e.name, version = e.version, rank = e.rank, text = e.rank == 3 and none or e.version }
+        V.shown[i] = { name = e.name, version = e.version, rank = e.rank, text = e.rank == 3 and none or e.version, note = said }
     end
     for i = #list + 1, #f.rows do f.rows[i]:Hide() end
     f.child:SetHeight(math.max(1, #list * ROW))
@@ -369,6 +398,14 @@ function V.Check()
     if not active() then
         local own = myVersion()
         if own and Messages.Send(QUERY, own, "GUILD") then begin() end
+    end
+    local RN = raidNote()
+    if RN then
+        if not state.noteHook then
+            state.noteHook = true
+            RN.OnChange(function(what) if what == "hashes" then repaintSoon() end end)
+        end
+        RN.AskHashes()
     end
     V.Paint()
 

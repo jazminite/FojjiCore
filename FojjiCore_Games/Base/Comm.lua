@@ -27,7 +27,7 @@ for i, prefix in ipairs(BULK) do
     ours[prefix] = true
     bulk.lanes[i] = { prefix = prefix, n = LANE_CAP, every = LANE_EVERY, at = 0 }
 end
-local lanes = { [false] = { q = queue, ticking = false, prefix = PREFIX } }
+local lanes = { [false] = { q = queue, ticking = false, prefix = PREFIX, n = LANE_CAP, every = LANE_EVERY, at = 0 } }
 local bytes = { n = BYTES_CAP, at = 0 }
 
 local function now() return GetTime and GetTime() or 0 end
@@ -73,9 +73,14 @@ local function pumpLane(lane)
     local item = q[1]
     if item.invite and not item.invite.valid() then
         table.remove(q, 1)
-    elseif not FDJ.ChatLocked() then
+    elseif not FDJ.ChatLocked() and laneLeft(lane) >= 1 and bytesLeft() >= costOf(item, lane.prefix) then
         item.tries = (item.tries or 0) + 1
         local done, accepted = send(item, lane.prefix)
+        if accepted then
+            lane.n = lane.n - 1
+        elseif done == "full" then
+            lane.n, lane.every = 0, math.min(4, lane.every * 1.25)
+        end
         if done == true or item.tries >= 20 then
             table.remove(q, 1)
             if item.invite and not accepted then pcall(item.invite.failed) end
@@ -107,7 +112,9 @@ local function pumpBulk()
             local item = q[1]
             if not item then break end
             local lane = bestLane()
-            if not lane or bytesLeft() < costOf(item, lane.prefix) then break end
+            local front = queue[1]
+            local reserve = front and costOf(front, PREFIX) or 0
+            if not lane or bytesLeft() < costOf(item, lane.prefix) + reserve then break end
             local went = send(item, lane.prefix)
             if went == true then
                 lane.n = lane.n - 1
@@ -172,12 +179,16 @@ end
 local CHANNELS = { PARTY = true, RAID = true, INSTANCE_CHAT = true, GUILD = true, WHISPER = true }
 local receivePart = Addon.NewMessageInbox(50, 120)
 
+local function readable(value)
+    if not FDJ.Secret(value) then return value end
+end
+
 local guild, compact = {}, {}
 local function readGuild()
     wipe(guild)
     wipe(compact)
-    if not (IsInGuild and IsInGuild()) or not GetNumGuildMembers or not GetGuildRosterInfo then return end
-    for i = 1, GetNumGuildMembers() or 0 do
+    if not (IsInGuild and readable(IsInGuild())) or not GetNumGuildMembers or not GetGuildRosterInfo then return end
+    for i = 1, readable(GetNumGuildMembers()) or 0 do
         local name = GetGuildRosterInfo(i)
         if type(name) == "string" and not FDJ.Secret(name) then
             if FDJ.CrossRealm and FDJ.RealmName then
@@ -201,7 +212,7 @@ local function askRoster()
 end
 local guildDirty = true
 function Comm.GuildMember(who, cachedOnly)
-    if not who or FDJ.Secret(who) then return end
+    if FDJ.Secret(who) or type(who) ~= "string" then return end
     if cachedOnly and guildDirty then return end
     -- the guild list is only read when a whisper actually needs checking, not on every roster update
     if guildDirty then
@@ -212,43 +223,69 @@ function Comm.GuildMember(who, cachedOnly)
     if not member and Addon.ForeverClient and not who:find("%s") then member = compact[who:lower()] end
     return member and (type(member) == "string" and member or who) or nil
 end
-local function trusted(sender, who)
+function Comm.InGroup(who)
+    return (UnitInParty and readable(UnitInParty(who))) or (UnitInRaid and readable(UnitInRaid(who)))
+end
+local function trusted(sender, who, circleOnly)
     local member = Comm.GuildMember(who)
     if member then return true, member end
-    if UnitInParty and (UnitInParty(sender) or UnitInParty(who)) then return true end
-    if UnitInRaid and (UnitInRaid(sender) or UnitInRaid(who)) then return true end
+    if Comm.InGroup(sender) or (who ~= sender and Comm.InGroup(who)) then return true end
+    if circleOnly then return false end
     -- friends, and people you've played games with before
     if FDJ.TrustAlso and FDJ.TrustAlso(sender, who) then return true end
     return false
 end
 
--- A first invite can arrive before the guild list. Recheck a small batch once,
--- without allowing an unknown whisper to reach a game.
 local receive
 local waiting, nextRequest = nil, 0
 local function recheck(batch, final)
     if waiting ~= batch then return end
-    if not final and (not GetNumGuildMembers or (GetNumGuildMembers() or 0) < 1) then return end
-    waiting, guildDirty = nil, true
-    for _, m in ipairs(batch) do receive(m[1], m[2], "WHISPER", m[3], true) end
+    if not final and (batch.checks >= 3 or not GetNumGuildMembers or (readable(GetNumGuildMembers()) or 0) < 1) then return end
+    batch.checks, guildDirty = batch.checks + 1, true
+    local kept = 0
+    for _, m in ipairs(batch) do
+        if now() - m.t < 7 and receive(m.prefix, m.text, "WHISPER", m.sender, m.t) == false and not final then
+            kept = kept + 1
+            batch[kept] = m
+        end
+    end
+    for i = #batch, kept + 1, -1 do batch[i] = nil end
+    if kept == 0 then waiting = nil end
 end
 local function waitForGuild(prefix, text, sender)
-    if not (IsInGuild and IsInGuild()) then return end
-    if not ((FDJ.IsLobbyPacket and FDJ.IsLobbyPacket(text)) or (#text <= 96 and text:match("^DR~%x+~1~1~C~%d+~%d+~"))) then return end
+    if #text > 96 or not (IsInGuild and readable(IsInGuild())) then return end
+    local kind, payload = text:match("^(%w+)~%x+~1~1~(.*)$")
+    if not kind then return end
+    local id
+    local lobby = FDJ.IsLobbyPacket and FDJ.IsLobbyPacket(text)
+    if lobby then
+        id = payload:match("^O~(%x+)")
+    elseif kind == "DR" or kind == "CH" then
+        id = payload:match("^C~(%d+)~%d+~")
+        if not id then return end
+    elseif FDJ.IsDuelKind and FDJ.IsDuelKind(kind) then
+        id = payload:match("^C~(%d+)~") or payload:match("^W~%d+~(%d+)~")
+        if not id then return end
+    else return end
     if not waiting then
-        waiting = {}
+        waiting = { checks = 0 }
         local batch = waiting
         C_Timer.After(1, function() recheck(batch) end)
         C_Timer.After(6, function() recheck(batch, true) end)
     end
-    if #waiting < 16 then waiting[#waiting + 1] = { prefix, text, sender } end
+    for _, m in ipairs(waiting) do
+        if m.sender == sender and (m.text == text or (not lobby and m.kind == kind and m.id == id)) then return end
+    end
+    if #waiting < 16 then
+        waiting[#waiting + 1] = { prefix = prefix, text = text, sender = sender, kind = kind, id = id, cancel = lobby and "Z" or "X", t = now() }
+    end
     if now() >= nextRequest then
         nextRequest = now() + 15
         pcall(askRoster)
     end
 end
 
-receive = function(prefix, text, channel, sender, retried)
+receive = function(prefix, text, channel, sender, received)
     if FDJ.Secret(prefix) or not ours[prefix] or FDJ.Secret(text) or FDJ.Secret(sender) or FDJ.Secret(channel) then return end
     if type(text) ~= "string" or type(sender) ~= "string" or not CHANNELS[channel] then return end
     if channel == "GUILD" and FDJ.Quiet() then return end
@@ -256,20 +293,30 @@ receive = function(prefix, text, channel, sender, retried)
     local who = FDJ.Short(sender)
     if not who or who == "" then return end
     if channel == "WHISPER" then
-        local ok, full = trusted(sender, who)
+        if waiting and not received then
+            local kind, op, id = text:match("^(%w+)~%x+~1~1~([XZ])~(%x+)$")
+            if kind then
+                for i = #waiting, 1, -1 do
+                    local m = waiting[i]
+                    if m.cancel == op and m.sender == sender and m.kind == kind and m.id == id then table.remove(waiting, i) end
+                end
+                if #waiting == 0 then waiting = nil end
+            end
+        end
+        local ok, full = trusted(sender, who, text:match("^CH~%x+~1~1~C~"))
         if not ok then
-            if not retried then waitForGuild(prefix, text, sender) end
-            return
+            if not received then waitForGuild(prefix, text, sender) end
+            return false
         end
         who = full or who
     end
     if FDJ.CrossRealm and FDJ.RealmName then
-        if who == UnitName("player") then return end
+        if who == readable(UnitName("player")) then return end
     else
-        local me = FDJ.PlayerName()
+        local me = readable(FDJ.PlayerName())
         if me and (who == me or sender == me or sender:gsub("%-.*$", "") == me) then return end
-        if UnitIsUnit and UnitExists and UnitExists(sender) and UnitIsUnit(sender, "player") then return end
-        local full = GetUnitName and GetUnitName("player", true)
+        if UnitIsUnit and UnitExists and readable(UnitExists(sender)) and readable(UnitIsUnit(sender, "player")) then return end
+        local full = GetUnitName and readable(GetUnitName("player", true))
         if full and (sender == full or who == full or sender:gsub("%-.*$", "") == full:gsub("%-.*$", "")) then return end
     end
     local kind, id, index, total, slice = text:match("^(%w+)~(%x+)~(%x+)~(%x+)~(.*)$")
@@ -277,7 +324,7 @@ receive = function(prefix, text, channel, sender, retried)
     index, total = tonumber(index, 16), tonumber(total, 16)
     if not index or not total or total < 1 or total > 400 or index < 1 or index > total then return end
     if total == 1 then
-        FDJ:Emit("FDJ_COMM", kind, slice, who, channel, prefix ~= PREFIX)
+        FDJ:Emit("FDJ_COMM", kind, slice, who, channel, prefix ~= PREFIX, received)
         return
     end
     local key = sender .. ":" .. channel .. ":" .. kind .. ":" .. id

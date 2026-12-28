@@ -118,7 +118,7 @@ function Cards.Set(tex, fit, i)
 end
 
 -- On-demand move previews. The actual rules and stack limits come from the current game.
-function Cards.Guide(t, f, stop, width, height, current, eligible, canDrop, pileXY)
+function Cards.Guide(t, f, stop, width, height, current, eligible, canDrop, pileXY, priority)
     local Kit = Games.Base.Kit
     local function marker(rgb)
         local m = CreateFrame("Frame", nil, t)
@@ -163,20 +163,18 @@ function Cards.Guide(t, f, stop, width, height, current, eligible, canDrop, pile
                             if not (#q == 0 and (empty[q.kind] or (i == 1 and p.kind == q.kind)))
                                 and canDrop(c, n, q, p) then
                                 if #q == 0 then empty[q.kind] = true end
-                                local rank = q.kind == "found" and 60 or q.kind == "cell" and 0 or #q == 0 and 10 or 20
-                                if p.kind == "cell" or p.kind == "waste" then rank = rank + 20 end
-                                if p.kind == "tab" and i > 1 then
-                                    if piles.stock and not p[i-1].up then rank = rank + 60
-                                    elseif not piles.stock and p[i-1].r <= 2 then rank = rank + 25 end
-                                end
+                                local rank = priority(p, i, q)
+                                if c == piles.lastCard and q == piles.lastPile then rank = rank - 300 end
                                 list[#list + 1] = { c, q, p[#p].ty - c.ty, rank + n, #list }
                             end
                         end
                     end
                 end
             end
+            if piles.stock and (#piles.stock > 0 or #piles.waste > 0) then
+                list[#list + 1] = { nil, nil, nil, 25, #list }
+            end
             table.sort(list, function(a, b) if a[4] == b[4] then return a[5] < b[5] end return a[4] > b[4] end)
-            if piles.stock and (#piles.stock > 0 or #piles.waste > 0) then list[#list + 1] = {} end
         end
         if #list == 0 then return end
         index = index % #list + 1

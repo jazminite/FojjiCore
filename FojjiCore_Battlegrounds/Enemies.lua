@@ -406,7 +406,7 @@ function E.Refresh(S, now)
             r.name:SetText(BG.Fit(e.name, NAME, room))
             r.name:SetTextColor(cr, cg, cb, (live or carried) and 1 or 0.72)
         else
-            r.name:SetText(K.PickFit(room, NAME, (E.names[key] or "?") .. " (left)", "(left)"))
+            r.name:SetText(K.PickFit(room, NAME, Addon.Tr("%s (left)"):format(E.names[key] or "?"), "(left)"))
             r.name:SetTextColor(0.45, 0.47, 0.5, 1)
         end
         local isTarget

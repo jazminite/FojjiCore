@@ -246,7 +246,7 @@ local function buildPicker()
 
     function p:Open(owner, o)
         self.current, self.text, self.channel, self.onPick = o.current, o.text or "", o.channel, o.onPick
-        self.sub:SetText(o.name and ("for " .. o.name) or "")
+        self.sub:SetText(o.name and Addon.Tr("for %s"):format(o.name) or "")
         self.title:SetText(o.title or "Choose a sound")
         self.noPlay = o.items ~= nil
         local cues, seen = {}, {}
@@ -621,7 +621,7 @@ local function LoadPills(parent, items, onChange)
         b = CreateFrame("Button", nil, c)
         Surface(b, "frame", 1, "border", 1)
         b.ic = b:CreateTexture(nil, "ARTWORK")
-        K.SnapTexture(b.ic)
+        K.Crispen(b.ic)
         b.ic:SetSize(K.Style.icon.small, K.Style.icon.small)
         b.ic:SetPoint("LEFT", K.Style.gap.control, 0)
         b.t = T(b, K.Style.type.body, "dim", nil, true)
@@ -636,7 +636,7 @@ local function LoadPills(parent, items, onChange)
             else
                 local r, g, bl = C("frame")
                 self.bg:SetVertexColor(r, g, bl, 1)
-                self.bd:Set(self.hover and "accent" or "border", self.hover and 0.7 or 1)
+                self.bd:Set(self.hover and "dim" or "border", self.hover and 0.6 or 1)
                 self.t:SetColorName(self.hover and "text" or "dim")
                 self.ic:SetDesaturated(not self.hover); self.ic:SetAlpha(self.hover and 0.9 or 0.6)
             end
@@ -664,7 +664,7 @@ local function LoadPills(parent, items, onChange)
             local b = button(i)
             b.key = it.key
             b.ic:SetTexture(it.tex)
-            b.ic:SetTexCoord(unpack(it.coords or { 0, 1, 0, 1 }))
+            if it.coords then b.ic:SetTexCoord(unpack(it.coords)) end
             b.t:SetText(it.name)
             b:Show()
         end
@@ -727,7 +727,7 @@ local function ClassSpecGrid(parent, onChange)
             else
                 local r, g, bl = C("frame")
                 self.bg:SetVertexColor(r, g, bl, 1)
-                self.bd:Set(self.hover and "accent" or "border", self.hover and 0.7 or 1)
+                self.bd:Set(self.hover and "dim" or "border", self.hover and 0.6 or 1)
                 self.t:SetColorName(self.hover and "text" or "dim")
                 self.ic:SetDesaturated(not self.hover); self.ic:SetAlpha(self.hover and 0.9 or 0.6)
             end
@@ -1188,8 +1188,8 @@ function Addon.CreateRaidPackPage(page, UI)
     -- The page's three views, as tabs in the top bar beside the pack: Abilities, Aura sounds and
     -- Pack settings. The open one is white with a line under it.
     local modeSeg = CreateFrame("Frame", nil, page)
-    modeSeg:SetHeight(28)
-    modeSeg:SetPoint("LEFT", packDD, "RIGHT", 16, 0)
+    modeSeg:SetHeight(72 - CTRL_H)
+    modeSeg:SetPoint("LEFT", packDD, "RIGHT", 20, 0)
     modeSeg.buttons = {}
     function modeSeg:Paint() for _, b in ipairs(self.buttons) do b:Paint() end end
     function modeSeg:SetValue(v) self.value = v; self:Paint() end
@@ -1217,29 +1217,24 @@ function Addon.CreateRaidPackPage(page, UI)
         local ICONS = { "rp-list", "rp-speaker", "rp-gear" }
         for i, name in ipairs({ "Abilities", "Aura sounds", "Pack settings" }) do
             local b = CreateFrame("Button", nil, modeSeg)
-            Surface(b, "frame", 1, "border", 1)
             b.glyph = Glyph(b, ICONS[i], 14, "dim")
-            b.glyph:SetPoint("LEFT", 11, 0)
+            b.glyph:SetPoint("LEFT", 0, 0)
             b.t = T(b, 13, "dim")
-            b.t:SetPoint("LEFT", 32, 0)
+            b.t:SetPoint("LEFT", 21, 0)
             b.t:SetText(name)
-            b:SetSize(math.ceil((b.t:GetStringWidth() or 70) + 32 + 13), 28)
-            b:SetPoint("LEFT", x, 0)
-            x = x + b:GetWidth() + 4
+            b.line = solid(b:CreateTexture(nil, "ARTWORK"), "accent", 1)
+            K.PixelLine(b.line, false, 2)
+            b.line:SetPoint("BOTTOMLEFT")
+            b.line:SetPoint("BOTTOMRIGHT")
+            b:SetPoint("TOPLEFT", x, 0)
+            b:SetPoint("BOTTOMLEFT", x, 0)
+            b:SetWidth(math.ceil((b.t:GetStringWidth() or 70) + 21))
+            x = x + b:GetWidth() + (i < 3 and 24 or 0)
             function b:Paint()
                 local on = modeSeg.value == i
-                local r, g, bl = C("accent")
-                local fr, fg, fb = C("frame")
-                if on then
-                    self.bg:SetVertexColor(fr + (r - fr) * 0.22, fg + (g - fg) * 0.22, fb + (bl - fb) * 0.22, 1)
-                    self.bd:Set("accent", 1)
-                else
-                    self.bg:SetVertexColor(fr, fg, fb, 1)
-                    self.bd:Set(self.hover and "accent" or "border", self.hover and 0.7 or 1)
-                end
-                local tone = on and "white" or (self.hover and "text" or "dim")
-                self.t:SetColorName(tone)
-                self.glyph:SetColorName(tone)
+                self.line:SetShown(on)
+                self.t:SetColorName((on or self.hover) and "white" or "dim")
+                self.glyph:SetColorName(on and "accent" or self.hover and "white" or "dim")
             end
             b:SetScript("OnEnter", function(self) self.hover = true; self:Paint() end)
             b:SetScript("OnLeave", function(self) self.hover = false; self:Paint() end)
@@ -1276,13 +1271,13 @@ function Addon.CreateRaidPackPage(page, UI)
         local entries = {
             { text = "Demo this boss", onClick = function() RP:StartDemo(st.pack, boss.key) end },
             { text = "Reset this boss", onClick = function()
-                W.AskBox("Reset boss", "Every ability and aura sound of " .. (boss.name or boss.key) .. " goes back to the pack's defaults.", "Reset",
+                W.AskBox("Reset boss", Addon.Tr("Every ability and aura sound of %s goes back to the pack's defaults."):format(boss.name or boss.key), "Reset",
                     function() RP:ResetBoss(st.pack, boss.key); RP:ResetBoss(st.pack, boss.key, true) end)
             end },
         }
         if p and boss.dynamic then
             entries[#entries + 1] = { text = "Forget this boss", onClick = function()
-                W.AskBox("Forget boss", "Removes " .. (boss.name or boss.key) .. ", its learned timers and your names for them. It comes back the next time you pull it.", "Forget",
+                W.AskBox("Forget boss", Addon.Tr("Removes %s, its learned timers and your names for them. It comes back the next time you pull it."):format(boss.name or boss.key), "Forget",
                     function() RP:ForgetBoss(st.pack, boss.key); st.sel = nil; refresh() end)
             end }
         end
@@ -1299,15 +1294,9 @@ function Addon.CreateRaidPackPage(page, UI)
         r.hl = r:CreateTexture(nil, "BACKGROUND", nil, 1)
         r.hl:SetTexture(WHITE)
         r.hl:SetAllPoints(r.bg)
-        r.bd = Border(r, "accent", 0)
-        for i_ = 1, 4 do r.bd[i_]:ClearAllPoints() end
-        r.bd[1]:SetPoint("TOPLEFT", r.bg); r.bd[1]:SetPoint("TOPRIGHT", r.bg)
-        r.bd[2]:SetPoint("BOTTOMLEFT", r.bg); r.bd[2]:SetPoint("BOTTOMRIGHT", r.bg)
-        r.bd[3]:SetPoint("TOPLEFT", r.bg); r.bd[3]:SetPoint("BOTTOMLEFT", r.bg)
-        r.bd[4]:SetPoint("TOPRIGHT", r.bg); r.bd[4]:SetPoint("BOTTOMRIGHT", r.bg)
         r.stripe = r:CreateTexture(nil, "ARTWORK")
         r.stripe:SetTexture(WHITE)
-        r.stripe:SetWidth(2)
+        K.PixelLine(r.stripe, true, 2)
         r.stripe:SetPoint("TOPLEFT", r.bg, "TOPLEFT")
         r.stripe:SetPoint("BOTTOMLEFT", r.bg, "BOTTOMLEFT")
         r.guide = solid(listBody:CreateTexture(nil, "ARTWORK"), "borderDim", 1)
@@ -1335,7 +1324,7 @@ function Addon.CreateRaidPackPage(page, UI)
             local kind = self.kind
             local folder = kind == "boss" or kind == "all"
             if kind == "head" then
-                self.bg:Hide(); self.hl:SetVertexColor(0, 0, 0, 0); self.bd:Set("accent", 0)
+                self.bg:Hide(); self.stripe:Hide(); self.hl:SetVertexColor(0, 0, 0, 0)
                 self.name:SetColorName("dim")
                 return
             end
@@ -1344,10 +1333,12 @@ function Addon.CreateRaidPackPage(page, UI)
             self.bg:SetShown(not folder and kind ~= "dsounds")
             local pr, pg, pb = C("panel")
             self.bg:SetVertexColor(pr, pg, pb, 0.5)
-            if sel then self.hl:SetVertexColor(1, 1, 1, 0.11)
+            local ar, ag, ab = C("accent")
+            if sel then self.hl:SetVertexColor(ar, ag, ab, 0.16)
             elseif self.hover then self.hl:SetVertexColor(1, 1, 1, 0.05)
             else self.hl:SetVertexColor(0, 0, 0, 0) end
-            self.bd:Set("accent", sel and 0.75 or 0)
+            self.stripe:SetVertexColor(ar, ag, ab, 1)
+            self.stripe:SetShown(sel and true or false)
             if kind == "boss" then
                 self.name:SetColorName((sel or self.hover) and "white" or (self.dim and "dim" or "text"))
             elseif kind == "all" then
@@ -1370,9 +1361,9 @@ function Addon.CreateRaidPackPage(page, UI)
                 local nA, nD = #RP:GetAbilities(st.pack, key), #RP:GetDebuffs(st.pack, key)
                 local changed = RP:CountCustomized(st.pack, key) + RP:CountCustomizedDebuffs(st.pack, key)
                 GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-                GameTooltip:AddLine(self.item.name or key, 1, 1, 1)
-                GameTooltip:AddLine(nA .. (nA == 1 and " ability" or " abilities") .. ", " .. nD .. (nD == 1 and " aura sound" or " aura sounds"), 0.75, 0.78, 0.82)
-                if changed > 0 then GameTooltip:AddLine(changed .. " changed", 1, 0.88, 0.4) end
+                GameTooltip:AddLine(Addon.TrText(self.item.name or key), 1, 1, 1)
+                GameTooltip:AddLine(Addon.TrText(nA .. (nA == 1 and " ability" or " abilities") .. ", " .. nD .. (nD == 1 and " aura sound" or " aura sounds")), 0.75, 0.78, 0.82)
+                if changed > 0 then GameTooltip:AddLine(Addon.TrText(changed .. " changed"), 1, 0.88, 0.4) end
                 GameTooltip:Show()
             end
         end)
@@ -1456,7 +1447,7 @@ function Addon.CreateRaidPackPage(page, UI)
             r:SetPoint("TOPLEFT", x, -y)
             r:SetSize(w - x, h)
             for _, part in ipairs({ r.icon, r.name, r.tag, r.changed, r.speaker, r.chev }) do part:ClearAllPoints() end
-            r.chev:Hide(); r.icon:Show(); r.changed:Hide(); r.speaker:Hide(); r.stripe:Hide(); r.dim = false
+            r.chev:Hide(); r.icon:Show(); r.changed:Hide(); r.speaker:Hide(); r.dim = false
             r.fold:Hide()
             r.tag:SetText("")
             setFont(r.name, 11)
@@ -1629,7 +1620,7 @@ function Addon.CreateRaidPackPage(page, UI)
     resetDs:SetScript("OnClick", function()
         local boss = selectedBoss()
         if not boss then return end
-        W.AskBox("Reset aura sounds", "Every aura sound of " .. (boss.name or boss.key) .. " goes back to the pack's defaults.", "Reset",
+        W.AskBox("Reset aura sounds", Addon.Tr("Every aura sound of %s goes back to the pack's defaults."):format(boss.name or boss.key), "Reset",
             function() RP:ResetBoss(st.pack, boss.key, true) end)
     end)
     Tip(resetOne, "Reset ability", "Restore all pack defaults for this ability, including its cast rules.")
@@ -2761,7 +2752,7 @@ function Addon.CreateRaidPackPage(page, UI)
         dbf.on:SetPoint("TOPLEFT", P + CAP_W, -42)
         dbf.on:SetPoint("RIGHT", -P, 0)
         dbf.on.onReset = function() if dbf.d then RP:Set(st.pack, dbf.d.key, "enabled", RP:GetDefault(st.pack, dbf.d.key, "enabled")) end end
-        dbf.soundCap = cap("Play", 80)
+        dbf.soundCap = cap(Addon.TrAs("Play", "sound"), 80)
         dbf.pick = W.Dropdown(dbf, 220, function(self)
             local d = dbf.d
             if not d then return end
@@ -3362,7 +3353,7 @@ function Addon.CreateRaidPackPage(page, UI)
             self.t:SetColorName("accent")
             if GameTooltip then
                 GameTooltip:SetOwner(self, "ANCHOR_TOP")
-                GameTooltip:AddLine("Reset", 1, 1, 1)
+                GameTooltip:AddLine(Addon.TrText("Reset"), 1, 1, 1)
                 GameTooltip:Show()
             end
         end)
@@ -3640,7 +3631,7 @@ function Addon.CreateRaidPackPage(page, UI)
         if st.all or not p then return end
         commitFocus()
         local name = p.name or pack
-        W.PasteBox("Import pack settings", "Paste the settings exported from " .. name .. ".", "Review", function(text)
+        W.PasteBox("Import pack settings", Addon.Tr("Paste the settings exported from %s."):format(name), "Review", function(text)
             local summary, err = RP:ReviewImport(pack, text)
             if not summary then
                 local box = _G.FojjiCoreCopyBox
@@ -3659,7 +3650,7 @@ function Addon.CreateRaidPackPage(page, UI)
                         for key in pairs(rules) do if p.abilities[key] then rules[key] = nil end end
                     end
                 end
-                if Addon.Print then Addon.Print(ok and ("Imported settings for " .. name .. ".") or reason) end
+                if Addon.Print then Addon.Print(ok and Addon.Tr("Imported settings for %s."):format(name) or reason) end
             end)
             -- The confirmation reuses the paste window.
             return false
@@ -4013,7 +4004,7 @@ function Addon.CreateRaidPackPage(page, UI)
                     bits[#bits + 1] = ("|cFF%02x%02x%02x%s|r"):format(math.floor(tc[1] * 255), math.floor(tc[2] * 255), math.floor(tc[3] * 255), TYPE_NAMES[kind] or kind)
                 end
                 if ab.mythic then bits[#bits + 1] = "|cFFff9a3dMythic|r" end
-                if castTime(ab) then bits[#bits + 1] = ("Cast %.1fs"):format(castTime(ab)) end
+                if castTime(ab) then bits[#bits + 1] = Addon.Tr("Cast %.1fs"):format(castTime(ab)) end
                 c.sub:SetShown(#bits > 0)
                 c.sub:SetWidth(nameW)
                 c.sub:SetText(table.concat(bits, "  ·  "))
@@ -4348,10 +4339,8 @@ function Addon.CreateRaidPackPage(page, UI)
         local LSM = LibStub and LibStub("LibSharedMedia-3.0", true)
         local path = LSM and name and LSM:Fetch("font", name, true) or STANDARD_TEXT_FONT
         if flags == "None" then flags = "" end
-        if not fs:SetFont(path, size or 12, flags or "") then fs:SetFont(STANDARD_TEXT_FONT, size or 12, flags or "") end
+    Addon.UIKit.Type(fs, size or 12, 1, path, flags or "")
         if color then fs:SetTextColor(color[1] or 1, color[2] or 1, color[3] or 1, color[4] or 1) end
-        fs:SetShadowColor(0, 0, 0, 1)
-        fs:SetShadowOffset(1, -1)
     end
     -- the texts an aura puts on or around a bar, icon or ring
     function strip.subtexts(host, d, words)
@@ -4769,7 +4758,7 @@ function Addon.CreateRaidPackPage(page, UI)
         st.laying = false
         if not any then
             local mapped = ab.duration and RP:GetDurationMap(st.pack, ab.boss, ab.duration)
-            bossView.text:SetText(mapped and ("This timer is |cFFffffff" .. RP:GetName(st.pack, mapped) .. "|r: it uses that ability's settings (Timer tab).") or "Nothing to set here for this ability.")
+            bossView.text:SetText(mapped and Addon.Tr("This timer is %s: it uses that ability's settings (Timer tab)."):format("|cFFffffff" .. RP:GetName(st.pack, mapped) .. "|r") or "Nothing to set here for this ability.")
             bossView:ClearAllPoints()
             bossView:SetPoint("TOPLEFT", x0, -y)
             bossView:SetSize(width, 40)
@@ -4906,7 +4895,7 @@ function Addon.CreateRaidPackPage(page, UI)
             local kind = RP:GetKind(pack, ab.key)
             if not (ab.discovered and kind == "UNKNOWN") then tags[#tags + 1] = { text = TYPE_NAMES[kind] or kind, color = RP:GetTypeColor(pack, kind) } end
             if ab.mythic then tags[#tags + 1] = { text = "Mythic", color = ORANGE } end
-            if castTime(ab) then tags[#tags + 1] = { text = ("Cast %.1fs"):format(castTime(ab)) } end
+            if castTime(ab) then tags[#tags + 1] = { text = Addon.Tr("Cast %.1fs"):format(castTime(ab)) } end
             if RP:IsCustomized(pack, ab.key) then tags[#tags + 1] = { text = "Changed", color = YELLOW } end
             head.sub:SetTags(tags)
             local off = RP:IsOff(pack, ab.key)
@@ -5077,8 +5066,8 @@ function Addon.CreateRaidPackPage(page, UI)
         if not rule then return end
         local scope = tab == "prewarn" and "Pre-Warning" or "Display"
         local label = st.timesLabel(rule.casts)
-        W.AskBox("Reset cast rule", "Reset " .. scope .. " for " .. label .. " on " .. RP:GetName(pack, ab.key) ..
-            "?\n\nThis restores the All casts settings for this tab. Other tabs are unchanged.", "Reset cast rule", function()
+        W.AskBox("Reset cast rule", Addon.Tr("Reset %s for %s on %s?"):format(Addon.Tr(scope), label, RP:GetName(pack, ab.key)) .. "\n\n" ..
+            Addon.Tr("This restores the All casts settings for this tab. Other tabs are unchanged."), "Reset cast rule", function()
             if st.pack ~= pack or current() ~= ab or st.tab ~= tab or layer(ab) ~= vi or RP:GetVariants(pack, ab.key)[vi] ~= rule then return end
             for _, field in ipairs(st.tabFields[tab]) do
                 if rule.set[field] ~= nil then RP:SetVariantField(pack, ab.key, vi, field, nil) end
@@ -5132,8 +5121,8 @@ function Addon.CreateRaidPackPage(page, UI)
         if sel.kind == "debuff" then RP:ResetAbility(pack, sel.key); return end
         local ab = current()
         if not ab then return end
-        W.AskBox("Reset ability", "Restore the pack defaults for " .. RP:GetName(pack, ab.key) ..
-            "?\n\nThis clears all changes to this ability, including every cast rule.", "Reset ability", function()
+        W.AskBox("Reset ability", Addon.Tr("Restore the pack defaults for %s?"):format(RP:GetName(pack, ab.key)) .. "\n\n" ..
+            Addon.Tr("This clears all changes to this ability, including every cast rule."), "Reset ability", function()
             if st.pack ~= pack or current() ~= ab then return end
             for _, selected in pairs(st.varTabs) do selected[ab.key] = nil end
             st.addingRule = nil
@@ -5151,13 +5140,13 @@ function Addon.CreateRaidPackPage(page, UI)
     resetBoss:SetScript("OnClick", function()
         local boss = selectedBoss()
         if not boss then return end
-        W.AskBox("Reset boss", "Every ability and aura sound of " .. (boss.name or boss.key) .. " goes back to the pack's defaults.", "Reset",
+        W.AskBox("Reset boss", Addon.Tr("Every ability and aura sound of %s goes back to the pack's defaults."):format(boss.name or boss.key), "Reset",
             function() RP:ResetBoss(st.pack, boss.key); RP:ResetBoss(st.pack, boss.key, true) end)
     end)
     forgetBoss:SetScript("OnClick", function()
         local boss = selectedBoss()
         if not boss then return end
-        W.AskBox("Forget boss", "Removes " .. (boss.name or boss.key) .. ", its learned timers and your names for them. It comes back the next time you pull it.", "Forget",
+        W.AskBox("Forget boss", Addon.Tr("Removes %s, its learned timers and your names for them. It comes back the next time you pull it."):format(boss.name or boss.key), "Forget",
             function() RP:ForgetBoss(st.pack, boss.key); st.sel = nil; refresh() end)
     end)
 

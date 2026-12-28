@@ -19,11 +19,11 @@ Games.Wyrm = WY
 local floor, min, max, abs, sin, cos, pi = math.floor, math.min, math.max, math.abs, math.sin, math.cos, math.pi
 local rand = math.random
 
-local COLS, ROWS, CELL = 24, 18, 20
+local COLS, ROWS, CELL = 24, 18, 24
 local NCELL = COLS * ROWS
 local FW, FH = COLS * CELL, ROWS * CELL
 local CAP = 512            -- ring buffer size for the body (the field only holds 432)
-local SEG, HEAD = 24, 34   -- drawn sizes
+local SEG, HEAD = 29, 39
 local SLOW = 0.7           -- how fast time runs after a mana crystal
 local SLOW_TIME, COMBO_TIME, RAM_TIME, CRYSTAL_TIME, EGG_TIME, WARN_TIME = 6, 3, 6, 9, 10, 2
 local LIFE = { 0, RAM_TIME, CRYSTAL_TIME, EGG_TIME }
@@ -49,7 +49,7 @@ local DIFFS = {
 }
 local SHEEP, RAM, CRYSTAL, EGG = 1, 2, 3, 4
 local ITEM_ART = { "wy-sheep", "wy-ram", "wy-crystal", "wy-egg" }
-local ITEM_SIZE = { 25, 28, 24, 23 }
+local ITEM_SIZE = { 28, 31, 26, 26 }
 local ITEM_PTS = { 10, 50, 0, 25 }
 local ITEM_GLOW = { false, { 1, 0.80, 0.25 }, { 0.35, 0.65, 1 }, { 0.70, 0.45, 1 } }
 local CAUSE = { wall = "You hit the wall", rock = "You hit a rock", self = "You bit your own tail", full = "You filled the whole field!" }
@@ -206,9 +206,9 @@ local function newGame(mode, diff)
     game = {
         mode = mode, diff = diff, state = "ready", mouse = s.mouse and true or false,
         dir = RIGHT, len = 4, head = 4, grow = 0,
-        q1 = 0, q2 = 0, qn = 0, acc = 1,
+        q1 = 0, q2 = 0, qn = 0, acc = 0,
         meals = 0, score = 0, combo = 0, comboT = 0, bestCombo = 0, slowT = 0, longest = 4,
-        tailX = 6, tailY = 9, time = 0, chomp = 0, ang = 0,
+        time = 0, chomp = 0, ang = 0, turnX = 0, turnY = 0,
         layout = 0, rockN = 0, arriving = 0, warnT = 0,
         dieT = 0, dieI = 0, cause = nil, newBest = false, paint = true,
     }
@@ -225,20 +225,10 @@ local function newGame(mode, diff)
     return g
 end
 
-local function go()
-    local g = game
-    if not g or g.state ~= "ready" then return false end
-    g.state = "play"
-    g.acc = 1       -- the first move starts on the very next frame
-    fx.state()
-    loop:Start()
-    return true
-end
-
 -- two turns can wait in line, so a quick double tap round a corner is never lost
 local function pushTurn(d)
     local g = game
-    if not g or g.qn >= 2 then return false end
+    if not g or g.state ~= "play" or g.qn >= 2 or not DX[d] then return false end
     local last = g.qn == 0 and g.dir or (g.qn == 1 and g.q1 or g.q2)
     if d == last or d == OPP[last] then return false end
     if g.qn == 0 then g.q1 = d else g.q2 = d end
@@ -263,8 +253,57 @@ local function mouseTurn()
     if ax >= ay then want, other = h, v else want, other = v, h end
     local d = g.dir
     if want == d then return end
-    if want == OPP[d] then want = other end
+    if want == OPP[d] then
+        if min(ax, ay) < .35 then return end
+        want = other
+    end
     if want ~= d and want ~= OPP[d] then pushTurn(want) end
+end
+
+local function destination(g, d)
+    local hs = g.head
+    local nx, ny = bx[hs] + DX[d], by[hs] + DY[d]
+    if g.mode == "sky" then
+        nx, ny = (nx - 1) % COLS + 1, (ny - 1) % ROWS + 1
+    elseif nx < 1 or nx > COLS or ny < 1 or ny > ROWS then
+        return nx, ny, "wall"
+    end
+    local c = cellOf(nx, ny)
+    if rock[c] == 1 then return nx, ny, "rock" end
+    if occ[c] > 0 then
+        local tail = (hs - g.len) % CAP + 1
+        if g.grow > 0 or occ[c] > 1 or c ~= cellOf(bx[tail], by[tail]) then return nx, ny, "self" end
+    end
+    return nx, ny
+end
+
+local function steer(g, fresh)
+    if g.mouse then mouseTurn() end
+    if g.qn > 0 then
+        local d = g.q1
+        g.q1, g.qn = g.q2, g.qn - 1
+        if not fresh then
+            local _, _, blocked = destination(g, d)
+            if blocked then
+                g.qn = 0
+                return
+            end
+            g.turnX, g.turnY = DX[g.dir] * g.acc * .38, DY[g.dir] * g.acc * .38
+            g.acc = 0
+        end
+        g.dir = d
+    end
+    g.nextX, g.nextY, g.danger = destination(g, g.dir)
+end
+
+local function go()
+    local g = game
+    if not g or g.state ~= "ready" then return false end
+    g.state = "play"
+    steer(g, true)
+    fx.state()
+    loop:Start()
+    return true
 end
 
 local endGame
@@ -272,7 +311,7 @@ local endGame
 local function die(cause)
     local g = game
     g.state, g.cause = "dying", cause
-    g.dieT, g.dieI, g.acc, g.qn = 0, 0, 1, 0
+    g.dieT, g.dieI, g.qn = 0, 0, 0
     fx.die()
 end
 
@@ -284,7 +323,6 @@ local function shrink(n)
         local c = cellOf(x, y)
         occ[c] = occ[c] - 1
         g.len = g.len - 1
-        g.tailX, g.tailY = x, y
         fx.puff(x, y)
         n = n - 1
     end
@@ -339,26 +377,15 @@ end
 -- one move
 local function advance()
     local g = game
-    if g.mouse then mouseTurn() end
-    if g.qn > 0 then
-        g.dir, g.q1, g.qn = g.q1, g.q2, g.qn - 1
-    end
     local hs = g.head
-    local nx, ny = bx[hs] + DX[g.dir], by[hs] + DY[g.dir]
-    if g.mode == "sky" then
-        if nx < 1 then nx = COLS elseif nx > COLS then nx = 1 end
-        if ny < 1 then ny = ROWS elseif ny > ROWS then ny = 1 end
-    elseif nx < 1 or nx > COLS or ny < 1 or ny > ROWS then
-        return die("wall")
-    end
+    local nx, ny, cause = destination(g, g.dir)
+    if cause then return die(cause) end
     local c = cellOf(nx, ny)
-    if rock[c] == 1 then return die("rock") end
     local ts = (hs - g.len) % CAP + 1
     local tx, ty = bx[ts], by[ts]
     local growing = g.grow > 0
-    -- the cell the tail is leaving is safe to move into
-    if occ[c] > 0 and not (not growing and occ[c] == 1 and c == cellOf(tx, ty)) then return die("self") end
-    g.tailX, g.tailY = tx, ty
+    if abs(nx - bx[hs]) > 1 or abs(ny - by[hs]) > 1 then fx.wrap(bx[hs], by[hs], nx, ny) end
+    g.acc, g.turnX, g.turnY = 0, 0, 0
     if growing then
         g.grow, g.len = g.grow - 1, g.len + 1
         if g.len > g.longest then g.longest = g.len end
@@ -373,7 +400,10 @@ local function advance()
     for k = 1, 4 do
         if itemC[k] == c then eat(k, nx, ny) break end
     end
-    if g.state == "play" and g.arriving > 0 and g.warnT <= 0 then settleRocks() end
+    if g.state == "play" then
+        if g.arriving > 0 and g.warnT <= 0 then settleRocks() end
+        steer(g, true)
+    end
 end
 
 endGame = function()
@@ -390,7 +420,6 @@ endGame = function()
     fx.over()
     Games.Notify("wyrm")
 end
-
 -- ---------------------------------------------------------------- every frame while something moves
 local spX, spY, spVX, spVY, spL, spD = {}, {}, {}, {}, {}, {}
 local chL, chX, chY = {}, {}, {}
@@ -404,67 +433,67 @@ local function frame(dt)
     end
     local st = g.state
     if st == "play" then
-        local slow = g.slowT > 0
-        local sdt = slow and dt * SLOW or dt
-        g.time = g.time + dt
-        if slow then
-            g.slowT = g.slowT - dt
-            if g.slowT <= 0 then
-                g.slowT, g.paint = 0, true
-                fx.slowEnd()
-            else
-                V.slowBar:SetWidth(max(1, FW * g.slowT / SLOW_TIME))
-            end
-        end
-        if g.comboT > 0 then
-            g.comboT = g.comboT - sdt
-            if g.comboT <= 0 then
-                g.comboT, g.combo = 0, 0
-                fx.combo()
-            else
-                V.comboBar:SetWidth(max(1, FW * g.comboT / COMBO_TIME))
-            end
-        end
-        for k = 2, 4 do
-            if itemC[k] ~= 0 then
-                local t = itemT[k] - sdt
-                itemT[k] = t
-                if t <= 0 then
-                    removeItem(k, true)
+        local left = dt
+        while left > 0 and g.state == "play" do
+            if g.danger then steer(g, false) end
+            local slow = g.slowT > 0
+            local speed = g.speed * (slow and SLOW or 1)
+            local target = g.danger and .5 or 1
+            local span = min(left, (target - g.acc) / speed)
+            if slow then span = min(span, g.slowT) end
+            local sdt = slow and span * SLOW or span
+            g.time = g.time + span
+            if slow then
+                g.slowT = g.slowT - span
+                if g.slowT <= 0 then
+                    g.slowT, g.paint = 0, true
+                    fx.slowEnd()
                 else
-                    if k == RAM then
-                        local d = 26 + 34 * t / RAM_TIME
-                        V.ring:SetSize(d, d)
-                    end
-                    local a = V.lifetime[k]
-                    local width = max(1, floor(20 * t / LIFE[k] + .5))
-                    if a.width ~= width then
-                        a.width = width
-                        a.fill:SetWidth(width)
-                        a.fill:SetVertexColor(unpack(t < 1.5 and V.urgent or ITEM_GLOW[k]))
+                    V.slowBar:SetWidth(max(1, FW * g.slowT / SLOW_TIME))
+                end
+            end
+            if g.comboT > 0 then
+                g.comboT = g.comboT - sdt
+                if g.comboT <= 0 then
+                    g.comboT, g.combo = 0, 0
+                    fx.combo()
+                else
+                    V.comboBar:SetWidth(max(1, FW * g.comboT / COMBO_TIME))
+                end
+            end
+            for k = 2, 4 do
+                if itemC[k] ~= 0 then
+                    local t = itemT[k] - sdt
+                    itemT[k] = t
+                    if t <= 0 then
+                        removeItem(k, true)
+                    else
+                        if k == RAM then
+                            local d = 28 + 26 * t / RAM_TIME
+                            V.ring:SetSize(d, d)
+                        end
+                        local a = V.lifetime[k]
+                        local width = max(1, floor(20 * t / LIFE[k] + .5))
+                        if a.width ~= width then
+                            a.width = width
+                            a.fill:SetWidth(width)
+                            a.fill:SetVertexColor(unpack(t < 1.5 and V.urgent or ITEM_GLOW[k]))
+                        end
                     end
                 end
             end
-        end
-        if g.arriving > 0 then
-            if g.warnT > 0 then
-                g.warnT = g.warnT - sdt
-                if g.warnT <= 0 then settleRocks() end
+            if g.arriving > 0 then
+                if g.warnT > 0 then
+                    g.warnT = g.warnT - sdt
+                    if g.warnT <= 0 then settleRocks() end
+                end
             end
-            local a = Games.Motion() and (0.38 + 0.22 * sin(g.time * 11)) or .44
-            for k = 1, g.rockN do
-                if rockS[k] == 2 then V.rock[k]:SetAlpha(a) end
-            end
+            left = left - span
+            g.acc = g.acc + span * speed
+            if g.acc >= target - 1e-8 then advance() end
         end
-        g.acc = g.acc + dt * g.speed * (slow and SLOW or 1)
-        if g.acc >= 1 then
-            g.acc = g.acc - 1
-            advance()
-            g = game
-            if not g then return end
-            if g.state ~= "play" then g.acc = 1 end
-        end
-        -- bulges run down the body
+        if g.state == "over" then return end
+        if g.arriving > 0 then fx.warn() end
         for b = 1, 4 do
             local p = bulge[b]
             if p >= 0 then
@@ -473,16 +502,21 @@ local function frame(dt)
             end
         end
         if g.chomp > 0 then g.chomp = max(0, g.chomp - dt * 5) end
-        -- the head swings round to face the way it is going
         local want = ANG[g.dir]
-        local diff = want - g.ang
-        if diff > pi then diff = diff - 2 * pi elseif diff < -pi then diff = diff + 2 * pi end
-        if diff ~= 0 then
-            if abs(diff) < 0.02 or not Games.Motion() then g.ang = want else g.ang = g.ang + diff * min(1, dt * 26) end
-            if g.ang > pi then g.ang = g.ang - 2 * pi elseif g.ang < -pi then g.ang = g.ang + 2 * pi end
+        if g.qn > 0 and g.acc > .64 then
+            local turn = (ANG[g.q1] - want + pi) % (2 * pi) - pi
+            want = want + turn * (g.acc - .64) * 1.65
+        end
+        local diff = (want - g.ang + pi) % (2 * pi) - pi
+        if abs(diff) > .001 then
+            if abs(diff) < .02 or not Games.Motion() then
+                g.ang = want
+            else
+                g.ang = (g.ang + diff * (1 - math.exp(-40 * dt)) + pi) % (2 * pi) - pi
+            end
             V.head:SetRotation(g.ang)
         end
-        if g.state ~= "over" then fx.render() end
+        fx.render()
     elseif st == "dying" then
         g.dieT = g.dieT + dt
         local gap = min(0.04, 0.9 / g.len)
@@ -504,7 +538,7 @@ local function frame(dt)
         loop:Stop()
         return
     end
-    -- sparks
+    fx.effects(dt)
     if V.sparkLive > 0 then
         local world, sparks = V.world, V.spark
         for k = 1, NSPARK do
@@ -544,7 +578,7 @@ local function frame(dt)
     end
     if V.bannerT > 0 then
         V.bannerT = V.bannerT - dt
-        if V.bannerT <= 0 then V.banner:Hide() else V.banner:SetAlpha(V.bannerT > 0.4 and 1 or V.bannerT / 0.4) end
+        if V.bannerT <= 0 then V.banner:Hide() win.help:Show() else V.banner:SetAlpha(V.bannerT > 0.4 and 1 or V.bannerT / 0.4) end
     end
 end
 
@@ -589,7 +623,8 @@ local function floatText(px, py, text, r, g, b)
     local width = max(34, (chip.text:GetStringWidth() or 30) + 14)
     chX[k] = max(width/2+1, min(FW-width/2-1, px))
     chip:SetWidth(width)
-    chip:SetEdge(r, g, b, 0.8)
+    chip.flare:SetVertexColor(r, g, b, .58)
+    Games.Pop(chip.text, 1.21, .22)
     chip:SetAlpha(1)
     chip:SetPoint("CENTER", V.field, "TOPLEFT", chX[k], chY[k])
     chip:Show()
@@ -598,18 +633,40 @@ end
 local function banner(text, r, g, b)
     V.banner.text:SetText(text)
     V.banner.text:SetTextColor(r or 1, g or 1, b or 1)
-    V.banner:SetWidth(max(120, (V.banner.text:GetStringWidth() or 100) + 28))
+    win.help:Hide()
     V.banner:SetAlpha(1)
     V.banner:Show()
     V.bannerT = 1.8
 end
 
+local function art(parent, name, layer, sub, add)
+    local t = parent:CreateTexture(nil, layer or "ARTWORK", nil, sub or 0)
+    t:SetTexture(MEDIA .. name, nil, nil, "TRILINEAR")
+    if t.SetSnapToPixelGrid then t:SetSnapToPixelGrid(false) end
+    if t.SetTexelSnappingBias then t:SetTexelSnappingBias(0) end
+    if add then t:SetBlendMode("ADD") end
+    return t
+end
+
 local function makeSeg(k)
-    local t = V.world:CreateTexture(nil, "ARTWORK", nil, 1)
-    t:SetTexture(MEDIA .. "wy-seg", nil, nil, "TRILINEAR")
+    local t = art(V.world, "wy-seg", "ARTWORK", 1)
     t:SetSize(SEG, SEG)
+    V.links[k] = art(V.world, "wy-seg", "ARTWORK", 0)
     V.seg[k], V.segSz[k], V.segBase[k], V.segOn[k] = t, SEG, SEG, true
     return t
+end
+
+local function hideSegment(k)
+    V.segOn[k] = false
+    V.seg[k]:Hide()
+    V.links[k]:Hide()
+    if V.seg[k].echo then V.seg[k].echo:Hide() end
+    if V.links[k].echo then V.links[k].echo:Hide() end
+end
+
+local function tint(t, r, g, b)
+    t:SetVertexColor(r, g, b)
+    if t.echo then t.echo:SetVertexColor(r, g, b) end
 end
 
 -- colours and sizes of the body, head (ember) to tail (deep red). Texture k is the k-th segment from the tail.
@@ -621,125 +678,181 @@ local function dressBody()
         local t = V.seg[k] or makeSeg(k)
         local i = n - k
         local u = n > 2 and (i - 1) / (n - 2) or 0
-        local r, gr, b = 1.00 - 0.42 * u, 0.50 - 0.40 * u, 0.14 - 0.08 * u
-        if i % 2 == 0 then r, gr, b = r * 0.84, gr * 0.84, b * 0.84 end
+        local r, gr, b = 1 - .25 * u, .55 - .40 * u, .18 - .09 * u
+        if i % 2 == 0 then r, gr, b = r * .93, gr * .86, b * .8 end
         if slow then r, gr, b = r * 0.5 + 0.18, gr * 0.5 + 0.36, b * 0.5 + 0.52 end
-        t:SetVertexColor(r, gr, b)
+        local link = V.links[k]
+        tint(t, r, gr, b)
+        tint(link, r * .84, gr * .70, b * .75)
         if not V.segOn[k] then
             V.segOn[k] = true
             t:Show()
+            link:Show()
         end
-        V.segBase[k] = SEG * (k >= 5 and 1 or (0.58 + 0.105 * (k - 1)))
+        V.segBase[k] = SEG * min(1, .60 + .12 * (k - 1))
+        link:SetSize(V.segBase[k] * .92, V.segBase[k] * .92)
     end
     for k = max(1, n), V.segShown do
-        if V.segOn[k] then
-            V.segOn[k] = false
-            V.seg[k]:Hide()
-        end
+        if V.segOn[k] then hideSegment(k) end
     end
     V.segShown = n - 1
     g.paint = false
 end
 
--- Mark the opposite exit just before a wrap. Check the first queued turn
--- instead of suggesting a wrap the rider has already steered away from.
+local function bodyAhead(g, c)
+    if occ[c] == 0 then return false end
+    local nextCell = cellOf(g.nextX, g.nextY)
+    local free = g.grow == 0 and 1 or 0
+    if nextCell == itemC[EGG] then
+        free = free + min(3, g.len - free - 2)
+    end
+    if g.grow <= 1 and nextCell ~= itemC[SHEEP] and nextCell ~= itemC[RAM] then
+        free = free + 1
+    end
+    for i = 0, free - 1 do
+        local tail = (g.head - g.len + i) % CAP + 1
+        if c == cellOf(bx[tail], by[tail]) then return false end
+    end
+    return true
+end
+
 local function edgeCue(g)
-    local v = V.exit
-    local c
-    if g.mode == "sky" and g.state == "play" then
-        local d = g.qn > 0 and g.q1 or g.dir
-        local x, y = bx[g.head]+DX[d], by[g.head]+DY[d]
-        if x < 1 or x > COLS or y < 1 or y > ROWS then
-            c = cellOf((x-1)%COLS+1, (y-1)%ROWS+1)
+    local c, danger
+    if g.state == "play" then
+        local x, y = g.nextX, g.nextY
+        if g.danger then
+            danger = true
+            c = cellOf(min(COLS,max(1,x)), min(ROWS,max(1,y)))
+        elseif abs(x - bx[g.head]) > 1 or abs(y - by[g.head]) > 1 then
+            c = cellOf(x, y)
+        else
+            local d = g.qn > 0 and g.q1 or g.dir
+            x, y = x + DX[d], y + DY[d]
+            if x < 1 or x > COLS or y < 1 or y > ROWS then
+                if g.mode == "sky" then
+                    c = cellOf((x - 1) % COLS + 1, (y - 1) % ROWS + 1)
+                    danger = bodyAhead(g, c)
+                else
+                    c, danger = cellOf(g.nextX, g.nextY), true
+                end
+            elseif rock[cellOf(x,y)] == 1 or bodyAhead(g, cellOf(x,y)) then
+                c, danger = cellOf(x,y), true
+            end
         end
     end
-    if v.cell == c then return end
-    v.cell = c
+    local v = V.exit
+    if v.cell == c and v.danger == danger then return end
+    v.cell, v.danger = c, danger
     v:SetShown(c ~= nil)
+    V.exitLight:SetShown(c ~= nil)
     if c then
         v:SetPoint("CENTER", V.world, "TOPLEFT", cellXY(c))
-        local i = (g.head - g.len) % CAP + 1
-        local blocked = occ[c] > 0 and not (g.grow == 0 and occ[c] == 1 and c == cellOf(bx[i],by[i]))
-        if blocked then v:SetVertexColor(1,.25,.16) else v:SetVertexColor(.4,1,.88) end
+        if danger then
+            v:SetVertexColor(1,.27,.15)
+            V.exitLight:SetVertexColor(1,.10,.01)
+        else
+            v:SetVertexColor(.49,1,.95)
+            V.exitLight:SetVertexColor(.03,.85,1)
+        end
     end
+end
+
+local function delta(v)
+    if v > 1 then return -1 elseif v < -1 then return 1 end
+    return v
+end
+
+local function draw(t, x, y, depth, wrap)
+    t:SetPoint("CENTER", V.world, "TOPLEFT", x, y)
+    local echo = t.echo
+    if wrap then
+        if not echo then
+            echo = art(V.world, "wy-seg", "ARTWORK", depth)
+            echo:SetVertexColor(t:GetVertexColor())
+            t.echo = echo
+        end
+        if wrap == 1 then x = x - FW elseif wrap == -1 then x = x + FW
+        elseif wrap == 2 then y = y + FH else y = y - FH end
+        echo:SetPoint("CENTER", V.world, "TOPLEFT", x, y)
+        echo:SetSize(t:GetWidth(), t:GetHeight())
+        if depth == 5 then echo:SetRotation(game.ang) end
+        if not echo:IsShown() then echo:Show() end
+    elseif echo and echo:IsShown() then echo:Hide() end
 end
 
 function fx.render()
     local g = game
     if g.paint then dressBody() end
     edgeCue(g)
-    local t = g.acc
-    if t > 1 or g.state ~= "play" then t = 1 end
-    local n = g.len
-    local world, segs, segSz, segBase = V.world, V.seg, V.segSz, V.segBase
+    local t = g.danger and .38 * g.acc or g.acc
+    local motion = Games.Motion()
+    local n, world = g.len, V.world
     local b1, b2, b3, b4 = bulge[1], bulge[2], bulge[3], bulge[4]
-    local anyBulge = Games.Motion() and (b1 >= 0 or b2 >= 0 or b3 >= 0 or b4 >= 0)
-    local s = g.head
-    local cx, cy = bx[s], by[s]
-    local headGhost, tailGhost = false, false
+    local anyBulge = motion and (b1 >= 0 or b2 >= 0 or b3 >= 0 or b4 >= 0)
+    local head, dx, dy = g.head, DX[g.dir], DY[g.dir]
+    local turn = g.qn > 0 and g.q1 or g.dir
+    local nextX, nextY = DX[turn], DY[turn]
+    local early = max(0, .34 - t)^2 / 1.36
+    local late = max(0, t - .66)^2 / 1.36
+    local aboveX, aboveY
     for i = 0, n - 1 do
-        local px, py
+        local x, y = bx[head], by[head]
+        local prev = head > 1 and head - 1 or CAP
+        local lastX, lastY = dx, dy
         if i < n - 1 then
-            s = s - 1
-            if s < 1 then s = CAP end
-            px, py = bx[s], by[s]
-        else
-            px, py = g.tailX, g.tailY
+            lastX, lastY = delta(x - bx[prev]), delta(y - by[prev])
         end
-        local rx, ry = px, py
-        local dx, dy = cx - px, cy - py
-        local wrapped = false
-        -- a move across the edge comes in from just outside the field
-        if dx > 1 then px, wrapped = cx + 1, true elseif dx < -1 then px, wrapped = cx - 1, true end
-        if dy > 1 then py, wrapped = cy + 1, true elseif dy < -1 then py, wrapped = cy - 1, true end
-        local X = (px + (cx - px) * t - 0.5) * CELL
-        local Y = -(py + (cy - py) * t - 0.5) * CELL
+        local u = x + t * dx + early * (dx - lastX) + late * (nextX - dx)
+        local v = y + t * dy + early * (dy - lastY) + late * (nextY - dy)
         if i == 0 then
-            V.head:SetPoint("CENTER", world, "TOPLEFT", X, Y)
-            local hs = HEAD * (1 + 0.22 * g.chomp)
+            local correction = max(0, 1 - t * 3)
+            u, v = u + g.turnX * correction, v + g.turnY * correction
+        end
+        local X, Y = (u - .5) * CELL, -(v - .5) * CELL
+        local warp
+        if g.mode == "sky" then
+            if x + dx < 1 or x + dx > COLS then warp = dx elseif y + dy < 1 or y + dy > ROWS then warp = 2 * dy end
+        end
+        if i == 0 then
+            local hs = HEAD * (1 + (motion and .18 * g.chomp or 0))
             if hs ~= V.headSz then
                 V.headSz = hs
                 V.head:SetSize(hs, hs)
             end
-            if wrapped and t < 1 then
-                headGhost = true
-                V.headGhost:SetPoint("CENTER", world, "TOPLEFT", (rx + (px - cx) * -t - 0.5) * CELL, -(ry + (py - cy) * -t - 0.5) * CELL)
-            end
+            draw(V.head, X, Y, 5, warp)
         else
             local k = n - i
-            local tex = segs[k]
-            tex:SetPoint("CENTER", world, "TOPLEFT", X, Y)
-            local size = segBase[k]
+            local tex = V.seg[k]
+            local size = V.segBase[k]
             if anyBulge then
                 local m = 0
                 if b1 >= 0 then local d = 1 - abs(i - b1) / 1.7 if d > m then m = d end end
                 if b2 >= 0 then local d = 1 - abs(i - b2) / 1.7 if d > m then m = d end end
                 if b3 >= 0 then local d = 1 - abs(i - b3) / 1.7 if d > m then m = d end end
                 if b4 >= 0 then local d = 1 - abs(i - b4) / 1.7 if d > m then m = d end end
-                if m > 0 then size = size * (1 + 0.42 * m) end
+                if m > 0 then size = size * (1 + .26 * m) end
             end
-            if size ~= segSz[k] then
-                segSz[k] = size
+            if size ~= V.segSz[k] then
+                V.segSz[k] = size
                 tex:SetSize(size, size)
             end
-            if i == n - 1 and wrapped and t < 1 then
-                tailGhost = true
-                V.tailGhost:SetPoint("CENTER", world, "TOPLEFT", (rx + (px - cx) * -t - 0.5) * CELL, -(ry + (py - cy) * -t - 0.5) * CELL)
+            draw(tex, X, Y, 1, warp)
+            if warp then
+                aboveX, aboveY = aboveX + dx * FW, aboveY - dy * FH
+            end
+            draw(V.links[k], (X + aboveX) / 2, (Y + aboveY) / 2, 0, warp)
+            if i == n - 1 and g.grow > 0 then
+                local z = max(1, SEG * .6 * min(1, t * 1.4))
+                V.sprout:SetSize(z, z)
+                V.sprout:SetPoint("CENTER", world, "TOPLEFT", (x-.5)*CELL, -(y-.5)*CELL)
             end
         end
-        cx, cy = bx[s], by[s]
+        aboveX, aboveY = X, Y
+        nextX, nextY, dx, dy = dx, dy, lastX, lastY
+        head = prev
     end
-    if headGhost ~= V.headGhostOn then
-        V.headGhostOn = headGhost
-        V.headGhost:SetShown(headGhost)
-        if headGhost then V.headGhost:SetRotation(g.ang) end
-    end
-    if tailGhost ~= V.tailGhostOn then
-        V.tailGhostOn = tailGhost
-        V.tailGhost:SetShown(tailGhost)
-    end
+    V.sprout:SetShown(g.grow > 0 and g.state == "play")
 end
-
 local COMBO_COLORS = { { 0.72, 0.74, 0.78 }, { 1, 1, 1 }, { 0.55, 0.95, 0.55 }, { 0.45, 0.80, 1 }, { 0.85, 0.60, 1 }, { 1, 0.82, 0.20 } }
 function fx.combo()
     local g = game
@@ -776,7 +889,8 @@ function fx.item(k, c)
     t:SetPoint("CENTER", V.world, "TOPLEFT", x, y)
     t:SetAlpha(1)
     t:Show()
-    if Games.Motion() then Games.Pop(t, 1.5, 0.28) end
+    if k == SHEEP then V.target:Show() end
+    if Games.Motion() then Games.Pop(t, 1.34, .24) end
     local bar = V.lifetime[k]
     if bar then
         bar.width = nil
@@ -789,21 +903,21 @@ function fx.item(k, c)
     if glow then
         glow:SetPoint("CENTER", V.world, "TOPLEFT", x, y)
         glow:Show()
-        if Games.Motion() and not glow.pulse:IsPlaying() then glow.pulse:Play() end
+        glow:SetAlpha(.7)
     end
     if k == RAM then
         V.ring:SetPoint("CENTER", V.world, "TOPLEFT", x, y)
-        V.ring:SetSize(60, 60)
+        V.ring:SetSize(54, 54)
         V.ring:Show()
         snd.Play("jewel-swap")
     end
 end
 function fx.itemGone(k, c, fizzle)
     V.item[k]:Hide()
+    if k == SHEEP then V.target:Hide() end
     if V.lifetime[k] then V.lifetime[k]:Hide(); V.lifetime[k].fill:Hide() end
     local glow = V.glow[k]
     if glow then
-        glow.pulse:Stop()
         glow:Hide()
     end
     if k == RAM then V.ring:Hide() end
@@ -825,6 +939,8 @@ function fx.rocksGone()
             end
         end
         t:Hide()
+        t.mark:Hide()
+        t.heat:Hide()
     end
     V.rockShown = 0
 end
@@ -833,35 +949,154 @@ function fx.rocks()
     for k = 1, g.rockN do
         local t = V.rock[k]
         if not t then
-            t = V.world:CreateTexture(nil, "ARTWORK", nil, 0)
-            t:SetTexture(MEDIA .. "wy-rock", nil, nil, "TRILINEAR")
+            t = art(V.world, "wy-rock", "ARTWORK", -1)
             t:SetSize(CELL + 3, CELL + 3)
+            t.heat = art(V.world, "sb-glow", "BORDER", -1, true)
+            t.heat:SetVertexColor(1,.22,.025,.75)
+            t.heat:SetSize(47,47)
+            t.heat:SetPoint("CENTER",t,"CENTER")
+            t.mark = art(V.world, "ice-brackets", "ARTWORK", -2, true)
+            t.mark:SetPoint("CENTER",t,"CENTER")
+            t.mark:SetSize(CELL-2,CELL-2)
             V.rock[k] = t
         end
-        local x, y = cellXY(rockC[k])
+        local x,y = cellXY(rockC[k])
         t:SetPoint("CENTER", V.world, "TOPLEFT", x, y)
-        t:SetAlpha(rockS[k] == 1 and 1 or 0.4)
+        t.heat:Show()
         t:Show()
+        if rockS[k] == 1 then
+            fx.rockSolid(k, true)
+        else
+            t:SetVertexColor(1,.57,.30)
+            t:SetAlpha(.32)
+            t.mark:Show()
+            t.mark:SetAlpha(1)
+        end
     end
     V.rockShown = g.rockN
 end
-function fx.rockSolid(k)
+function fx.warn()
+    local g = game
+    local motion = Games.Motion()
+    local a = motion and (.55 + .35 * sin(g.time * 12)) or .86
+    for k=1,g.rockN do
+        if rockS[k] == 2 then
+            local t = V.rock[k]
+            t.mark:SetAlpha(a)
+            t.heat:SetAlpha(.42*a)
+        end
+    end
+end
+function fx.rockSolid(k, initial)
     local t = V.rock[k]
+    t.mark:Hide()
+    t.heat:SetAlpha(.91)
+    t:SetVertexColor(1, .84, .70)
     t:SetAlpha(1)
-    if Games.Motion() then Games.Pop(t, 1.3, 0.2) end
+    if not initial and Games.Motion() then
+        Games.Pop(t, 1.3, .2)
+        if k%2 == 0 then
+            local x,y = cellXY(rockC[k])
+            burst(x,y,1,.55,.09,2,64,10)
+        end
+    end
 end
 function fx.shift()
-    banner("The rocks are moving! " .. LAYOUTS[game.layout].name, 1, 0.82, 0.45)
+    banner(Addon.Tr("The rocks are moving!") .. " " .. Addon.Tr(LAYOUTS[game.layout].name), 1, 0.82, 0.45)
     snd.Play("sb-metal")
 end
 
 function fx.puff(x, y)
     burst((x - 0.5) * CELL, -(y - 0.5) * CELL, 0.80, 0.55, 1, 4, 70, 10)
 end
+function fx.wave(x, y, r, g, b, size)
+    if not Games.Motion() then return end
+    V.waveAt = V.waveAt % #V.waves + 1
+    local t = V.waves[V.waveAt]
+    t.age, t.finish = 0, size
+    t:SetPoint("CENTER", V.world, "TOPLEFT", x, y)
+    t:SetVertexColor(r,g,b)
+    t:SetSize(16,16)
+    t:SetAlpha(1)
+    t:Show()
+end
 
+function fx.wrap(x, y, nx, ny)
+    if not Games.Motion() then return end
+    fx.wave((x-.5)*CELL, -(y-.5)*CELL, .33,.97,1,69)
+    fx.wave((nx-.5)*CELL, -(ny-.5)*CELL, .33,.97,1,69)
+end
+
+function fx.resetEffects()
+    V.target:Hide()
+    for i=1,#V.waves do
+        V.waves[i].age = nil
+        V.waves[i]:Hide()
+    end
+    V.aura:SetSize(72,72)
+    V.aura:SetVertexColor(1,.32,.05,.46)
+    V.aura.slow, V.aura.d = nil, 72
+    V.dust = 0
+end
+
+function fx.effects(dt)
+    local g = game
+    local motion = Games.Motion()
+    for i=1,#V.waves do
+        local t = V.waves[i]
+        if t.age then
+            local p = t.age + dt * 2.8
+            if p >= 1 or not motion then
+                t.age = nil
+                t:Hide()
+            else
+                local d = 16 + (t.finish-16) * p * (2-p)
+                t:SetSize(d,d)
+                t:SetAlpha((1-p)^2)
+                t.age = p
+            end
+        end
+    end
+    if g.state ~= "play" then return end
+    local slow = g.slowT > 0
+    if V.aura.slow ~= slow then
+        if slow then V.aura:SetVertexColor(.26,.65,1,.7) else V.aura:SetVertexColor(1,.32,.05,.46) end
+        V.aura.slow = slow
+    end
+    local d = 72 + 9 * g.combo + (motion and 32 * g.chomp or 0)
+    if d ~= V.aura.d then V.aura:SetSize(d,d) V.aura.d = d end
+    V.dust = V.dust - dt
+    if V.dust > 0 then return end
+    V.dust = .033
+    if not motion then
+        if not V.quiet then
+            for i=1,#V.glints do V.glints[i]:SetAlpha(.36) end
+            for i=2,4 do V.glow[i]:SetAlpha(.66) end
+            V.target:SetAlpha(.66)
+            V.quiet = true
+        end
+        return
+    end
+    V.quiet = false
+    local time = g.time
+    local rise = V.arena.rise
+    for i=1,#V.glints do
+        local t = V.glints[i]
+        local q = (t.y + time * rise * (6+i%4)) % (FH-20)
+        t:SetPoint("CENTER",V.field,"TOPLEFT", t.x + 7*sin(time*.8+i), -FH+10+q)
+        t:SetAlpha(min(1,q*.08,(FH-20-q)*.08) * (.44+.22*sin(time*2+i)))
+    end
+    V.target:SetAlpha(.73 + .24 * sin(time*4))
+    for k=2,4 do
+        if itemC[k] ~= 0 then V.glow[k]:SetAlpha(.7+.24*sin(time*5+k)) end
+    end
+end
 function fx.eat(k, x, y, pts)
     local g = game
     local px, py = (x - 0.5) * CELL, -(y - 0.5) * CELL
+    local c = ITEM_GLOW[k] or C.white
+    fx.wave(px,py,c[1],c[2],c[3], k==SHEEP and 66 + g.combo * 8 or 118)
+    Games.Pop(win.hud.emblem, 1.22, .21)
     if k == SHEEP then
         burst(px, py, 1, 0.96, 0.86, 7, 95, 9)
         snd.Play("jewel-match" .. min(5, g.combo))
@@ -896,10 +1131,12 @@ function fx.slowEnd()
 end
 
 function fx.die()
-    V.exit:Hide(); V.exit.cell = nil
+    V.exit:Hide()
+    V.exitLight:Hide()
+    V.exit.cell = nil
     V.shaken = true
-    if V.headGhostOn then V.headGhostOn = false V.headGhost:Hide() end
-    if V.tailGhostOn then V.tailGhostOn = false V.tailGhost:Hide() end
+    V.sprout:Hide()
+    fx.wave((bx[game.head] - .5) * CELL, -(by[game.head] - .5) * CELL, 1, .18, .04, 124)
     V.comboBar:Hide()
     fx.slowEnd()
     snd.Play("sb-explode")
@@ -912,13 +1149,12 @@ function fx.burstSeg(i)
     local px, py = (bx[s] - 0.5) * CELL, -(by[s] - 0.5) * CELL
     if i == 0 then
         V.head:Hide()
+        V.headGhost:Hide()
+        V.aura:Hide()
         burst(px, py, 1, 0.75, 0.30, 12, 150, 13)
     else
         local k = g.len - i
-        if V.segOn[k] then
-            V.segOn[k] = false
-            V.seg[k]:Hide()
-        end
+        if V.segOn[k] then hideSegment(k) end
         local u = i / g.len
         if g.len < 40 or i % 2 == 0 then burst(px, py, 1 - 0.3 * u, 0.45 - 0.3 * u, 0.12, 2, 90, 10) end
     end
@@ -926,24 +1162,27 @@ end
 
 -- wipe the field: used for a new game and for the menu
 function fx.clear()
-    V.exit:Hide(); V.exit.cell = nil
+    V.exit:Hide()
+    V.exitLight:Hide()
+    V.exit.cell = nil
     for k = 1, V.segShown do
-        if V.segOn[k] then
-            V.segOn[k] = false
-            V.seg[k]:Hide()
-        end
+        if V.segOn[k] then hideSegment(k) end
     end
     V.segShown = 0
     for k = 1, 4 do
         V.item[k]:Hide()
         if V.lifetime[k] then V.lifetime[k]:Hide(); V.lifetime[k].fill:Hide() end
         if V.glow[k] then
-            V.glow[k].pulse:Stop()
             V.glow[k]:Hide()
         end
     end
     V.ring:Hide()
-    for k = 1, V.rockShown do V.rock[k]:Hide() end
+    for k=1,V.rockShown do
+        local t = V.rock[k]
+        t:Hide()
+        t.mark:Hide()
+        t.heat:Hide()
+    end
     V.rockShown = 0
     for k = 1, NSPARK do
         spL[k] = 0
@@ -959,8 +1198,9 @@ function fx.clear()
     V.bannerT = 0
     V.head:Hide()
     V.headGhost:Hide()
-    V.tailGhost:Hide()
-    V.headGhostOn, V.tailGhostOn = false, false
+    V.sprout:Hide()
+    V.aura:Hide()
+    fx.resetEffects()
     V.comboBar:Hide()
     V.slowBar:Hide()
     V.slowTint:Hide()
@@ -972,6 +1212,7 @@ function fx.newGame()
     local g = game
     V.head:SetRotation(0)
     V.head:Show()
+    V.aura:Show()
     fx.render()
     fx.hud()
     fx.combo()
@@ -982,15 +1223,105 @@ function fx.newGame()
     fx.state()
 end
 
--- the frame round the field shows whether the edges are open or solid
-function fx.walls(mode)
-    local open = mode == "sky"
-    for i = 1, 4 do
-        local t = V.wall[i]
-        if open then t:SetColorTexture(0.45, 0.78, 1, 0.55) else t:SetColorTexture(0.56, 0.50, 0.42, 1) end
+local ARENAS = {
+    sky = { light = {.39, .87, 1}, glint = {1, .77, .35}, bg = "kr-sky-bb", tone = {.54, .50, .72}, rise = 0.6 },
+    cavern = { light = {.25, .96, .72}, glint = {.33, 1, .74}, bg = "ice-world", tone = {.32, .91, .67}, rise = 1 },
+    gauntlet = { light = {1, .47, .12}, glint = {1, .42, .04}, bg = "sb-bg", tone = {.58,.36,.33}, rise = 2.4 },
+}
+
+local function arena(field, rim)
+    V.scene = art(field, "kr-sky-bb", "BACKGROUND")
+    V.scene:SetAllPoints()
+    V.furnace = art(field, "kr-sky-br", "BACKGROUND", 1, true)
+    V.furnace:SetAllPoints()
+    V.furnace:SetVertexColor(.27,.20,.11,.73)
+    V.ridge = art(field, "gd-mountains", "BACKGROUND", 1)
+    V.ridge:SetPoint("BOTTOM", 0, 0)
+    V.ceiling = art(field, "gd-spires", "BACKGROUND", 2)
+    V.ceiling:SetPoint("TOP", 0, 0)
+    V.ceiling:SetSize(FW, 92)
+    V.ceiling:SetTexCoord(0, 1, 1, 0)
+    V.ceiling:SetVertexColor(.06,.18,.20,.67)
+    local shade = art(field, "sb-vignette", "BACKGROUND", 3)
+    shade:SetAllPoints()
+    shade:SetAlpha(.72)
+    for i = 1, COLS - 1 do
+        local line = field:CreateTexture(nil, "BORDER")
+        line:SetColorTexture(1,1,1,i%4==0 and .06 or .03)
+        line:SetPoint("TOPLEFT", i * CELL, 0)
+        line:SetSize(1, FH)
     end
-    local w = open and 1 or 4
-    V.wall[1]:SetHeight(w) V.wall[2]:SetHeight(w) V.wall[3]:SetWidth(w) V.wall[4]:SetWidth(w)
+    for i = 1, ROWS - 1 do
+        local line = field:CreateTexture(nil, "BORDER")
+        line:SetColorTexture(1,1,1,i%3==0 and .06 or .03)
+        line:SetPoint("TOPLEFT", 0, -i * CELL)
+        line:SetSize(FW, 1)
+    end
+    V.corners, V.gates, V.glints = {}, {}, {}
+    for i, side in ipairs({"TOPLEFT", "TOPRIGHT", "BOTTOMLEFT", "BOTTOMRIGHT"}) do
+        local left, top = i%2 == 1, i <= 2
+        local t = art(rim, "arc-spark", "OVERLAY", 1, true)
+        t:SetSize(22,22)
+        t:SetPoint("CENTER", field, side, left and -2 or 2, top and 2 or -2)
+        V.corners[i] = t
+    end
+    for i, side in ipairs({"TOP", "RIGHT", "BOTTOM", "LEFT"}) do
+        for j = -1, 1 do
+            local t = art(rim, "gd-chevron", "OVERLAY", 2, true)
+            local x, y = 0, 0
+            if i%2==1 then x,y = j * FW/3, i==1 and 2 or -2
+            else x,y = i==2 and 2 or -2, j * FH/3 end
+            t:SetPoint("CENTER", field, side, x, y)
+            t:SetSize(12,12)
+            t:SetRotation((1-i)*pi*.5)
+            t:SetVertexColor(.34,.91,1,.95)
+            V.gates[#V.gates+1] = t
+        end
+    end
+    for k=1,16 do
+        local t = art(field, k%3 == 0 and "arc-spark" or "wy-spark", "BORDER", 1, true)
+        t.x, t.y = 12 + (k * 73) % (FW - 24), 12 + (k * 127) % (FH - 24)
+        t:SetPoint("CENTER", field, "TOPLEFT", t.x, -t.y)
+        local d = 3 + k % 5
+        t:SetSize(d,d)
+        V.glints[k] = t
+    end
+end
+
+function fx.walls(mode)
+    local open, cave = mode == "sky", mode == "cavern"
+    local a = ARENAS[mode]
+    V.arena = a
+    V.scene:SetTexture(MEDIA .. a.bg, nil, nil, "TRILINEAR")
+    V.scene:SetTexCoord(open and .08 or 0, open and .92 or 1, cave and .15 or 0, open and .86 or 1)
+    V.scene:SetVertexColor(unpack(a.tone))
+    V.furnace:SetShown(mode == "gauntlet")
+    V.ridge:SetShown(open or cave)
+    V.ceiling:SetShown(cave)
+    if open then
+        V.ridge:SetTexture(MEDIA .. "gd-mountains")
+        V.ridge:SetVertexColor(.26,.17,.35)
+        V.ridge:SetSize(FW,145)
+    elseif cave then
+        V.ridge:SetTexture(MEDIA .. "gd-spires")
+        V.ridge:SetVertexColor(.05,.21,.23)
+        V.ridge:SetSize(FW,74)
+    end
+    local c = a.light
+    for i=1,4 do
+        local t = V.wall[i]
+        t:SetColorTexture(c[1],c[2],c[3],open and .60 or .82)
+        if i<=2 then t:SetHeight(open and 1 or 3) else t:SetWidth(open and 1 or 3) end
+        V.corners[i]:SetVertexColor(unpack(c))
+    end
+    for _, t in ipairs(V.gates) do t:SetShown(open) end
+    for _, t in ipairs(V.glints) do
+        t:SetVertexColor(unpack(a.glint))
+        t:SetAlpha(.42)
+    end
+    win.menu.title:SetTone(c)
+    win.menu.line:SetVertexColor(unpack(c))
+    win.hud.seal:SetVertexColor(unpack(c))
 end
 
 local HINT_KEYS = "Press an arrow key or WASD to start."
@@ -1012,12 +1343,13 @@ function fx.state()
         win.helpShown = text
         win.help:SetText(text)
     end
+    win.help:SetShown(st ~= "ready" and V.bannerT <= 0)
     if st == "ready" then
         local hint = g.mouse and HINT_MOUSE or (Games.Fighting() and HINT_FIGHT or HINT_KEYS)
         if win.readyShown ~= hint then
             win.readyShown = hint
             win.ready.text:SetText(hint)
-                    end
+        end
         win.ready:Show()
     else
         win.ready:Hide()
@@ -1071,6 +1403,14 @@ function fx.over()
     local g = game
     V.world:SetPoint("TOPLEFT", V.field, "TOPLEFT", 0, 0)
     V.shaken = false
+    fx.resetEffects()
+    V.banner:Hide()
+    V.bannerT = 0
+    for k=1,NCHIP do
+        chL[k] = 0
+        V.chip[k]:Hide()
+    end
+    V.chipLive = 0
     for k = 1, NSPARK do
         spL[k] = 0
         V.spark[k]:Hide()
@@ -1086,9 +1426,9 @@ function fx.over()
         tone = (g.newBest or full) and "win" or "lose",
         big = commas(g.score),
         lines = {
-            ("Length %d after %d %s"):format(g.longest, g.meals, g.meals == 1 and "meal" or "meals"),
+            Addon.Tr(g.meals == 1 and "Length %d after %d meal" or "Length %d after %d meals"):format(g.longest, g.meals),
             g.bestCombo > 1 and ("Best combo x" .. g.bestCombo) or "Eat fast for a combo",
-            not g.newBest and (s.best[g.mode] or 0) > 0 and ("Your best in " .. MODES[g.mode].name .. ": " .. commas(s.best[g.mode])) or nil,
+            not g.newBest and (s.best[g.mode] or 0) > 0 and Addon.Tr("Your best in %s: %s"):format(Addon.Tr(MODES[g.mode].name), commas(s.best[g.mode])) or nil,
         },
         best = g.newBest,
         buttons = { { "Menu", function() toMenu(g.mode) end }, { "Play again", function() start(g.mode, g.diff) end } },
@@ -1136,15 +1476,10 @@ local function buildField(play)
     for i = 1, CAP do bx[i], by[i] = 0, 0 end   -- sized once, so moving never grows a table
     local field = CreateFrame("Frame", nil, play)
     field:SetSize(FW, FH)
-    field:SetPoint("TOP", play, "TOP", 0, -48)
+    field:SetPoint("TOP", play, "TOP", 0, -58)
     if field.SetClipsChildren then field:SetClipsChildren(true) end
     field:EnableMouse(true)
     V.field = field
-    local bg = field:CreateTexture(nil, "BACKGROUND")
-    bg:SetAllPoints()
-    bg:SetTexture(MEDIA .. "wy-bg")
-    bg:SetTexCoord(0, FW / 512, 0, FH / 512)
-    -- the frame round the field sits just outside it
     local rim = CreateFrame("Frame", nil, play)
     rim:SetPoint("TOPLEFT", field, "TOPLEFT", -4, 4)
     rim:SetPoint("BOTTOMRIGHT", field, "BOTTOMRIGHT", 4, -4)
@@ -1153,7 +1488,7 @@ local function buildField(play)
     V.wall[2]:SetPoint("TOPLEFT", field, "BOTTOMLEFT", -4, 0) V.wall[2]:SetPoint("TOPRIGHT", field, "BOTTOMRIGHT", 4, 0)
     V.wall[3]:SetPoint("TOPRIGHT", field, "TOPLEFT", 0, 0) V.wall[3]:SetPoint("BOTTOMRIGHT", field, "BOTTOMLEFT", 0, 0)
     V.wall[4]:SetPoint("TOPLEFT", field, "TOPRIGHT", 0, 0) V.wall[4]:SetPoint("BOTTOMLEFT", field, "BOTTOMRIGHT", 0, 0)
-
+    arena(field, rim)
     -- everything that shakes when the wyrm dies lives in "world"
     local world = CreateFrame("Frame", nil, field)
     world:SetSize(FW, FH)
@@ -1167,18 +1502,10 @@ local function buildField(play)
     for k = 1, 4 do
         local glowCol = ITEM_GLOW[k]
         if glowCol then
-            local gl = world:CreateTexture(nil, "BORDER")
-            gl:SetTexture(MEDIA .. "wy-spark")
-            gl:SetBlendMode("ADD")
+            local gl = art(world, "wy-spark", "BORDER", 0, true)
             gl:SetVertexColor(glowCol[1], glowCol[2], glowCol[3], 0.75)
-            gl:SetSize(52, 52)
+            gl:SetSize(57, 57)
             gl:Hide()
-            gl.pulse = gl:CreateAnimationGroup()
-            gl.pulse:SetLooping("BOUNCE")
-            local a = gl.pulse:CreateAnimation("Alpha")
-            a:SetFromAlpha(1)
-            a:SetToAlpha(0.45)
-            a:SetDuration(0.55)
             V.glow[k] = gl
             local bar = world:CreateTexture(nil, "OVERLAY", nil, 1)
             bar:SetSize(22, 4)
@@ -1191,37 +1518,50 @@ local function buildField(play)
             bar.fill:Hide()
             V.lifetime[k] = bar
         end
-        local t = world:CreateTexture(nil, "ARTWORK", nil, 2)
-        t:SetTexture(MEDIA .. ITEM_ART[k], nil, nil, "TRILINEAR")
+        local t = art(world, ITEM_ART[k], "ARTWORK", 2)
         t:SetSize(ITEM_SIZE[k], ITEM_SIZE[k])
         t:Hide()
         V.item[k] = t
     end
-    V.exit = world:CreateTexture(nil, "OVERLAY", nil, 1)
-    V.exit:SetTexture(MEDIA .. "wy-ring", nil, nil, "TRILINEAR")
-    V.exit:SetSize(21,21)
+    V.exit = art(world, "arc-pulse", "OVERLAY", 1, true)
+    V.exit:SetSize(38,38)
     V.exit:Hide()
+    V.exitLight = art(world, "sb-glow", "BORDER", 1, true)
+    V.exitLight:SetSize(74,74)
+    V.exitLight:SetPoint("CENTER", V.exit, "CENTER")
+    V.exitLight:Hide()
+    V.waves, V.waveAt = {}, 0
+    for i=1,5 do
+        local t = art(world, "arc-pulse", "OVERLAY", 2, true)
+        t:Hide()
+        V.waves[i] = t
+    end
+    V.target = art(world, "sb-glow", "BORDER", 1, true)
+    V.target:SetVertexColor(.65,1,.62,.34)
+    V.target:SetPoint("CENTER", V.item[SHEEP], "CENTER")
+    V.target:SetSize(60,60)
+    V.target:Hide()
     V.ring = world:CreateTexture(nil, "ARTWORK", nil, 3)
     V.ring:SetTexture(MEDIA .. "wy-ring", nil, nil, "TRILINEAR")
     V.ring:SetVertexColor(1, 0.85, 0.30, 0.9)
     V.ring:Hide()
-    V.tailGhost = world:CreateTexture(nil, "ARTWORK", nil, 1)
-    V.tailGhost:SetTexture(MEDIA .. "wy-seg", nil, nil, "TRILINEAR")
-    V.tailGhost:SetVertexColor(0.58, 0.10, 0.06)
-    V.tailGhost:SetSize(SEG * 0.58, SEG * 0.58)
-    V.tailGhost:Hide()
-    V.head = world:CreateTexture(nil, "ARTWORK", nil, 5)
-    V.head:SetTexture(MEDIA .. "wy-head", nil, nil, "TRILINEAR")
+    V.links = {}
+    V.sprout = art(world, "wy-seg", "ARTWORK", 0)
+    V.sprout:SetVertexColor(.75,.15,.09)
+    V.sprout:Hide()
+    V.head = art(world, "wy-head", "ARTWORK", 5)
     V.head:SetSize(HEAD, HEAD)
     V.head:Hide()
-    V.headGhost = world:CreateTexture(nil, "ARTWORK", nil, 5)
-    V.headGhost:SetTexture(MEDIA .. "wy-head", nil, nil, "TRILINEAR")
-    V.headGhost:SetSize(HEAD, HEAD)
+    V.headGhost = art(world, "wy-head", "ARTWORK", 5)
     V.headGhost:Hide()
+    V.head.echo = V.headGhost
+    V.aura = art(world, "sb-glow", "BORDER", -1, true)
+    V.aura:SetSize(72,72)
+    V.aura:SetVertexColor(1,.32,.05,.46)
+    V.aura:SetPoint("CENTER", V.head, "CENTER")
+    V.aura:Hide()
     for k = 1, NSPARK do
-        local t = world:CreateTexture(nil, "OVERLAY")
-        t:SetTexture(MEDIA .. "wy-spark")
-        t:SetBlendMode("ADD")
+        local t = art(world, k % 3 == 0 and "arc-spark" or "wy-spark", "OVERLAY", 3, true)
         t:Hide()
         V.spark[k], spL[k], spD[k], spX[k], spY[k], spVX[k], spVY[k] = t, 0, 1, 0, 0, 0, 0
     end
@@ -1231,59 +1571,91 @@ local function buildField(play)
     over:SetAllPoints(field)
     over:SetFrameLevel(field:GetFrameLevel() + 8)
     V.over = over
-    V.comboBar = over:CreateTexture(nil, "ARTWORK")
-    V.comboBar:SetColorTexture(1, 1, 1, 0.9)
-    V.comboBar:SetPoint("TOPLEFT", field, "TOPLEFT", 0, 0)
-    V.comboBar:SetSize(FW, 3)
+    V.comboBar = play:CreateTexture(nil, "ARTWORK")
+    V.comboBar:SetColorTexture(1, 1, 1, .95)
+    V.comboBar:SetPoint("TOPLEFT", win.hud, "BOTTOMLEFT", 0, 0)
+    V.comboBar:SetSize(FW, 2)
     V.comboBar:Hide()
-    V.slowBar = over:CreateTexture(nil, "ARTWORK")
-    V.slowBar:SetColorTexture(0.40, 0.70, 1, 0.9)
-    V.slowBar:SetPoint("BOTTOMLEFT", field, "BOTTOMLEFT", 0, 0)
-    V.slowBar:SetSize(FW, 3)
+    V.slowBar = play:CreateTexture(nil, "ARTWORK")
+    V.slowBar:SetColorTexture(.40, .80, 1, .95)
+    V.slowBar:SetPoint("TOPLEFT", field, "BOTTOMLEFT", 0, -5)
+    V.slowBar:SetSize(FW, 2)
     V.slowBar:Hide()
     for k = 1, NCHIP do
-        local chip = Games.Chip(over, 44, 20)
-        chip.text:SetTextColor(1, 1, 1)
+        local chip = CreateFrame("Frame", nil, over)
+        chip:SetSize(44,20)
+        local shadow = art(chip, "sb-glow", "BACKGROUND")
+        shadow:SetPoint("TOPLEFT",-18,12)
+        shadow:SetPoint("BOTTOMRIGHT",18,-12)
+        shadow:SetVertexColor(.01,.01,.03,.92)
+        chip.flare = art(chip, "arc-sheen", "BORDER", 1, true)
+        chip.flare:SetPoint("BOTTOMLEFT",-7,-3)
+        chip.flare:SetPoint("BOTTOMRIGHT",7,-3)
+        chip.flare:SetHeight(8)
+        chip.text = Kit.Text(chip, 14, C.white, "CENTER")
+        chip.text:SetPoint("CENTER")
+        chip.text:SetShadowColor(0,0,0,1)
+        chip.text:SetShadowOffset(1,-1)
         chip:Hide()
         V.chip[k], chL[k], chX[k], chY[k] = chip, 0, 0, 0
     end
-    V.banner = Games.Chip(over, 220, 26)
-    Kit.SetFont(V.banner.text, 13)
-    V.banner:SetPoint("BOTTOM", field, "BOTTOM", 0, 14)
+    V.banner = CreateFrame("Frame", nil, play)
+    V.banner:SetPoint("BOTTOMLEFT", 24, 6)
+    V.banner:SetSize(FW - 206, 34)
+    V.banner.text = Kit.Text(V.banner, 12, {1,.8,.42}, "LEFT")
+    V.banner.text:SetAllPoints()
+    V.banner.text:SetWordWrap(true)
     V.banner:Hide()
     return field
 end
 
 local function buildMenu(f, field)
     local m = CreateFrame("Frame", nil, field)
-    m:SetSize(330, 250)
+    m:SetSize(348, 268)
     m:SetPoint("CENTER")
     m:SetFrameLevel(field:GetFrameLevel() + 20)
     m:EnableMouse(true)
     Games.Panel(m, "dark")
+    local light = art(m, "sb-glow", "BORDER", 1, true)
+    light:SetPoint("TOP",0,16)
+    light:SetSize(218,98)
+    light:SetVertexColor(1,.26,.06,.36)
+    local icon = art(m, "wy-head", "ARTWORK", 3)
+    icon:SetSize(54,54)
+    icon:SetPoint("TOP",0,0)
+    icon:SetRotation(-.4)
+    for i=1,2 do
+        local t = art(m, "arc-sheen", "BORDER", 2, true)
+        t:SetPoint("TOP", i==1 and -80 or 80,-21)
+        t:SetSize(122,9)
+        t:SetVertexColor(1,.61,.15,.86)
+    end
+    m.line = m:CreateTexture(nil,"OVERLAY")
+    m.line:SetPoint("TOPLEFT",1,-1)
+    m.line:SetPoint("TOPRIGHT",-1,-1)
+    m.line:SetHeight(2)
+    m.line:SetColorTexture(1,1,1,.84)
     m.title = Kit.Text(m, "huge", C.white, "CENTER")
-    m.title:SetPoint("TOP", 0, -16)
-    m.rule = Kit.Text(m, "small", { 0.82, 0.84, 0.88 }, "CENTER")
-    m.rule:SetPoint("TOP", 0, -48)
-    m.rule:SetWidth(290)
+    m.title:SetPoint("TOP",0,-55)
+    m.rule = Kit.Text(m, "small", { .86,.88,.92 }, "CENTER")
+    m.rule:SetPoint("TOP",0,-82)
+    m.rule:SetWidth(324)
     m.rule:SetWordWrap(true)
-    local cap = Kit.Text(m, 11, { 0.68, 0.70, 0.74 }, "CENTER")
-    cap:SetPoint("TOP", 0, -92)
-    cap:SetText("HOW HARD")
     m.diff = Kit.Segmented(m, { { 1, DIFFS[1].name }, { 2, DIFFS[2].name }, { 3, DIFFS[3].name } }, function(k)
         store().diff = k
         m.note:SetText(DIFFS[k].note)
     end)
-    m.diff:SetSize(280, 26)
-    m.diff:SetPoint("TOP", 0, -108)
+    m.diff:SetSize(310, 28)
+    m.diff:SetPoint("TOP", 0, -122)
     m.diff:Layout()
-    m.note = Kit.Text(m, "small", { 0.82, 0.84, 0.88 }, "CENTER")
-    m.note:SetPoint("TOP", 0, -142)
-    m.note:SetWidth(300)
-    m.best = Kit.Text(m, "small", { 0.82, 0.84, 0.88 }, "CENTER")
-    m.best:SetPoint("TOP", 0, -168)
-    m.go = Kit.Button(m, "Start", 150, 28, function() start(f.mode) end, "primary")
-    m.go:SetPoint("BOTTOM", 0, 16)
+    m.note = Kit.Text(m, "small", { .82,.84,.88 }, "CENTER")
+    m.note:SetPoint("TOP", 0, -159)
+    m.note:SetWidth(320)
+    m.note:SetWordWrap(true)
+    m.best = Kit.Text(m, "small", { .82,.84,.88 }, "CENTER")
+    m.best:SetPoint("TOP", 0, -194)
+    m.go = Kit.Button(m, "Start", 170, 30, function() start(f.mode) end, "primary")
+    m.go:SetPoint("BOTTOM", 0, 15)
     m:Hide()
     return m
 end
@@ -1306,7 +1678,7 @@ local function buildBoard(page)
 end
 
 local function build()
-    local f = Kit.Window("FojjiCoreWyrm", "Wyrm", 544, 520)
+    local f = Kit.Window("FojjiCoreWyrm", "Wyrm", FW + 48, FH + 180)
     f:SetFrameStrata("DIALOG")
     win = f
     WY.win = f
@@ -1324,49 +1696,48 @@ local function build()
     f.board = board
 
     f.hud = Games.Hud(play, { { "SCORE", "score", "LEFT" }, { "BEST", "best", "LEFT" }, { "LENGTH", "length", "RIGHT" }, { "COMBO", "combo", "RIGHT" } })
-    f.hud:SetPoint("TOPLEFT", 32, 0)
-    f.hud:SetPoint("TOPRIGHT", -32, 0)
-
+    f.hud:SetPoint("TOPLEFT", 24, -4)
+    f.hud:SetPoint("TOPRIGHT", -24, -4)
+    local seal = art(f.hud, "su-rune", "BORDER", 1, true)
+    seal:SetSize(40,40)
+    seal:SetPoint("CENTER")
+    seal:SetAlpha(.62)
+    f.hud.seal = seal
+    local emblem = art(f.hud, "wy-head", "ARTWORK", 1)
+    emblem:SetPoint("CENTER",1,0)
+    emblem:SetSize(28,28)
+    emblem:SetRotation(.4)
+    f.hud.emblem = emblem
     local field = buildField(play)
     f.field = field
     f.menu = buildMenu(f, field)
     f.card = Games.ResultCard(field)
 
-    -- "set off" plate at the foot of the field
-    f.ready = CreateFrame("Frame", nil, field)
-    f.ready:SetSize(430, 30)
-    f.ready:SetPoint("BOTTOM", field, "BOTTOM", 0, 44)
-    f.ready:SetFrameLevel(field:GetFrameLevel() + 12)
-    Games.Panel(f.ready, "dark")
-    f.ready.text = Kit.Text(f.ready, "small", C.white, "CENTER")
-    f.ready.text:SetPoint("CENTER")
-    f.ready.text:SetWidth(410)
-    f.ready.text:SetWordWrap(true)
-    f.ready:Hide()
     field:SetScript("OnMouseDown", function()
         if game and game.state == "ready" and game.mouse then go() end
     end)
 
-    -- footer: a help line on its own dark plate, buttons on the right
     local foot = CreateFrame("Frame", nil, play)
-    foot:SetPoint("BOTTOMLEFT", 32, 6)
-    foot:SetSize(322, 30)
-    local plate = foot:CreateTexture(nil, "BACKGROUND")
-    plate:SetAllPoints()
-    plate:SetColorTexture(Games.Plate[1], Games.Plate[2], Games.Plate[3], 0.85)
-    f.help = Kit.Text(foot, 11, { 0.78, 0.80, 0.84 }, "LEFT")
-    f.help:SetPoint("TOPLEFT", 6, -2)
-    f.help:SetPoint("BOTTOMRIGHT", -6, 2)
+    foot:SetPoint("BOTTOMLEFT", 24, 6)
+    foot:SetSize(FW - 206, 34)
+    f.help = Kit.Text(foot, 12, { .78,.80,.84 }, "LEFT")
+    f.help:SetAllPoints()
     f.help:SetWordWrap(true)
-    if f.help.SetMaxLines then f.help:SetMaxLines(2) end
-    f.restart = Kit.Button(play, "Restart", 76, 24, function() if game then start(game.mode, game.diff) end end)
-    f.restart:SetPoint("BOTTOMRIGHT", -32, 9)
-    f.toMenu = Kit.Button(play, "Menu", 64, 24, function() toMenu(f.mode) end)
+    f.ready = CreateFrame("Frame", nil, foot)
+    f.ready:SetAllPoints()
+    f.ready.text = Kit.Text(f.ready, 12, {1,.86,.54}, "LEFT")
+    f.ready.text:SetAllPoints()
+    f.ready.text:SetWordWrap(true)
+    f.ready:Hide()
+    f.restart = Kit.Button(play, "Restart", 108, 26, function() if game then start(game.mode, game.diff) end end)
+    f.restart:SetPoint("BOTTOMRIGHT", -24, 10)
+    f.toMenu = Kit.Button(play, "Menu", 80, 26, function() toMenu(f.mode) end)
     f.toMenu:SetPoint("RIGHT", f.restart, "LEFT", -6, 0)
 
     buildBoard(board)
 
     loop = Games.Loop(f, frame)
+    loop.maxStep = .125
     Games.Pausable(f, {
         running = function() return game ~= nil and game.state == "play" end,
         cover = field, countdown = 3, loop = loop,
@@ -1406,7 +1777,7 @@ local function build()
             tip = "Stop this game and go back to the menu. It won't be scored.",
         },
     })
-    f.steer = tools:Add(MEDIA .. "wy-steer", function()
+    f.steer = tools:Add("fc:icon-mouse", function()
         local on = store().mouse
         return "Steer with the mouse: " .. (on and "on" or "off"),
             "The wyrm follows your mouse. Handy in combat."
@@ -1462,7 +1833,7 @@ local function build()
         end
         toMenu(k)
     end)
-    f.tabs.first:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -38)
+    f.tabs.first:SetPoint("TOPLEFT", f, "TOPLEFT", Kit.TabX(), -38)
     local rule = f:CreateTexture(nil, "ARTWORK")
     rule:SetPoint("TOPLEFT", 12, -70)
     rule:SetPoint("TOPRIGHT", -12, -70)

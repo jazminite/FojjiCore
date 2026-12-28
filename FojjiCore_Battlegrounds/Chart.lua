@@ -178,16 +178,16 @@ local function tipFor(nd, S, now)
     local lines = {}
     if nd.kind == "home" or nd.kind == "flag" then
         local f = S.flags[nd.kind == "flag" and "M" or nd.home]
-        if f and f.state == "held" then lines[1] = "Carried by " .. tostring(f.name or "someone")
+        if f and f.state == "held" then lines[1] = Addon.Tr("Carried by %s"):format(tostring(f.name or Addon.Tr("someone")))
         elseif f and f.state == "down" then lines[1] = "On the ground"
         elseif f and f.state == "away" then lines[1] = S.flagBackAt and ("Back in about " .. BG.Clock(S.flagBackAt - now)) or "Not back yet"
         else lines[1] = "Flag at its base" end
     elseif nd.destroyed then
-        lines[1] = "Destroyed" .. (nd.by and (" by the " .. BG.SideName(nd.by)) or "")
+        lines[1] = nd.by and Addon.Tr("Destroyed by the %s"):format(Addon.Tr(BG.SideName(nd.by))) or "Destroyed"
     elseif nd.assault or nd.contested then
-        lines[1] = (nd.assault and (BG.SideName(nd.assault) .. " attacking") or "Contested")
+        lines[1] = (nd.assault and Addon.Tr("%s attacking"):format(Addon.Tr(BG.SideName(nd.assault))) or "Contested")
         if nd.ends then lines[2] = (nd.loose and "Under " or "") .. BG.Clock(nd.ends - now) .. " left" end
-        if nd.owner then lines[#lines + 1] = "Held by the " .. BG.SideName(nd.owner) end
+        if nd.owner then lines[#lines + 1] = Addon.Tr("Held by the %s"):format(Addon.Tr(BG.SideName(nd.owner))) end
     elseif nd.owner then
         lines[1] = BG.SideName(nd.owner)
     else
@@ -250,8 +250,8 @@ function Chart:Pin(i)
         local S = BG.state
         if not (S and self.nd and GameTooltip) then return end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:AddLine(self.nd.name, 1, 1, 1)
-        for _, line in ipairs(tipFor(self.nd, S, GetTime())) do GameTooltip:AddLine(line, 0.75, 0.78, 0.82) end
+        GameTooltip:AddLine(Addon.TrText(self.nd.name), 1, 1, 1)
+        for _, line in ipairs(tipFor(self.nd, S, GetTime())) do GameTooltip:AddLine(Addon.TrText(line), 0.75, 0.78, 0.82) end
         GameTooltip:Show()
     end)
     p:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)

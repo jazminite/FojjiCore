@@ -16,12 +16,12 @@ local DEFAULTS = {
     timerSize = 19, textSize = 12, headerSize = 13, rowHeight = 22, maxRows = 12,
     font = "Expressway", timerFont = "Expressway", accent = "theme", colors = "classic", rowStyle = "clean",
     colorEngaged = true, engagedColor = "theme",
-    order = "route", showUnkilled = true, icons = true, deltas = true, attempts = true,
+    order = "kills", showUnkilled = true, icons = true, deltas = true, attempts = true,
     statusLine = true, footer = true, instanceArt = true, decimals = 0, label = "",
 }
 
 -- the version of the saved times; raising it clears them once (see below)
-local TIMES_VERSION = 2
+local TIMES_VERSION = 3
 Addon.SpeedrunTimesVersion = TIMES_VERSION
 
 local function Initialize(db)
@@ -106,16 +106,20 @@ local function Initialize(db)
         end
         db.dbv = 11
     end
+    if (db.dbv or 0) < 13 then
+        db.order = DEFAULTS.order
+        if db.font == "Fojji Sans" then db.font = DEFAULTS.font end
+        if db.timerFont == "Fojji Sans" then db.timerFont = DEFAULTS.timerFont end
+        db.dbv = 13
+    end
     for key, value in pairs(DEFAULTS) do
         if db[key] == nil then db[key] = value end
     end
     for _, name in ipairs({ "bests", "imports", "history", "learned", "seen", "rules", "pinned", "bossOrder" }) do
         db[name] = db[name] or {}
     end
-    -- Times from before the run timer stopped starting over after a wipe could be far too short, so
-    -- they were cleared once: best times, run history and the pinned and imported runs to compare
-    -- against. Settings, boss order, the bosses seen and a run in progress stay.
-    if (db.timesVersion or 0) < TIMES_VERSION then
+    if (tonumber(db.timesVersion) or 0) < TIMES_VERSION then
+        db.active = nil
         db.bests, db.history, db.pinned, db.imports = {}, {}, {}, {}
         if db.compare == "pinned" or db.compare == "import" then db.compare = DEFAULTS.compare end
         db.timesVersion = TIMES_VERSION

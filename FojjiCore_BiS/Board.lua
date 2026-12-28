@@ -32,6 +32,29 @@ local function iconFrame(parent, icon)
     return edge
 end
 
+local function levelPlate(parent, icon)
+    local plate = parent:CreateTexture(nil, "OVERLAY", nil, 5)
+    plate:SetColorTexture(0, 0, 0, 0.78)
+    plate:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", 0, 0)
+    plate:SetHeight(12)
+    local text = Kit.Text(parent, 10, C.white, "CENTER")
+    text:SetPoint("CENTER", plate, "CENTER", 0.5, 0)
+    if text.SetDrawLayer then text:SetDrawLayer("OVERLAY", 6) end
+    local shown
+    return function(itemID)
+        local level = itemID and select(4, C_Item.GetItemInfo(itemID)) or false
+        if level == shown then return end
+        shown = level
+        local on = type(level) == "number" and level > 1
+        plate:SetShown(on)
+        text:SetShown(on)
+        if on then
+            text:SetText(level)
+            plate:SetWidth(math.ceil(text:GetStringWidth() or 12) + 4)
+        end
+    end
+end
+
 local SLOT_ART_NAME = {
     [1] = "HeadSlot", [2] = "NeckSlot", [3] = "ShoulderSlot", [15] = "BackSlot", [5] = "ChestSlot", [4] = "ShirtSlot", [19] = "TabardSlot",
     [9] = "WristSlot", [10] = "HandsSlot", [6] = "WaistSlot", [7] = "LegsSlot", [8] = "FeetSlot", [11] = "Finger0Slot",
@@ -110,17 +133,6 @@ local function slotLabel(g, index)
     return tostring(label):upper()
 end
 
-local function wornScore(g, weights)
-    local low
-    for _, slot in ipairs(g.slots) do
-        local id = GetInventoryItemID("player", slot)
-        local s = id and Measure.ItemValue(id, weights) or 0
-        if id and Ench then s = s + Ench.Value(Ench.Worn(slot), weights, id, slot) end
-        if not low or s < low then low = s end
-    end
-    return low or 0
-end
-
 -- the first of the texts that fits in the width, so nothing is ever cut off; false when none does
 local function fitText(fs, avail, ...)
     for i = 1, select("#", ...) do
@@ -135,36 +147,10 @@ local function fitText(fs, avail, ...)
     return false
 end
 
--- an item's points in a slot of the plan, with the slot's planned enchant when it can go on the item
-local function plannedValue(g, index, id, weights, view)
-    local v = Measure.ItemValue(id, weights)
-    if v and Ench then
-        local row = Ench.BySpell(Ench.PlannedSpell(g, index, view))
-        if row and Ench.Fits(row, g, id, Plan.ClassOf(view)) then
-            v = v + Ench.Value(row, weights, id, g.slots[index] or g.slots[1], Plan.ClassOf(view))
-        end
-    end
-    return v
-end
-
--- a two-handed weapon replaces the off hand too, so it's measured against both
-local function wornFor(g, weights, itemID, base)
-    base = base or wornScore(g, weights)
-    if g.key == "mainhand" and itemID then
-        local _, _, _, loc = C_Item.GetItemInfoInstant(itemID)
-        local oh = loc == "INVTYPE_2HWEAPON" and GetInventoryItemID("player", 17)
-        if oh then
-            base = base + (Measure.ItemValue(oh, weights) or 0)
-            if Ench then base = base + Ench.Value(Ench.Worn(17), weights, oh, 17) end
-        end
-    end
-    return base
-end
-
 -- always in points (the same score the list sorts by), whether the slot is empty or not
-local function upgradeText(from, to)
-    if not to or to <= 0 then return nil end
-    local pts = math.floor(to - from + 0.5)
+local function upgradeText(gain)
+    if not gain then return nil end
+    local pts = math.floor(gain + 0.5)
     if pts == 0 then return nil end
     return ("%+d"):format(pts), pts > 0 and "good" or "bad"
 end
@@ -175,11 +161,11 @@ local function itemTip(owner, itemID)
         FDJ.ItemTip(itemID)
     else
         C_Item.RequestLoadItemDataByID(itemID)
-        GameTooltip:SetText(Plan.ItemNames and Plan.ItemNames[itemID] or ("Item " .. itemID), 1, 1, 1)
+        GameTooltip:SetText(Addon.TrText(Plan.ItemNames and Plan.ItemNames[itemID] or ("Item " .. itemID)), 1, 1, 1)
         local g = Plan.SlotFor and Plan.SlotFor(itemID)
-        if g then GameTooltip:AddLine(Plan.SlotName(g), C.muted[1], C.muted[2], C.muted[3]) end
+        if g then GameTooltip:AddLine(Addon.TrText(Plan.SlotName(g)), C.muted[1], C.muted[2], C.muted[3]) end
         local from = shortFrom(itemID)
-        if from then GameTooltip:AddLine(from, C.text[1], C.text[2], C.text[3]) end
+        if from then GameTooltip:AddLine(Addon.TrText(from), C.text[1], C.text[2], C.text[3]) end
         GameTooltip:AddLine(L.PLAN_NOT_SENT, C.dim[1], C.dim[2], C.dim[3], true)
     end
     GameTooltip:Show()
@@ -235,7 +221,7 @@ local function buildPlanner(host, top, pad)
         offFrame:SetShown(key == "board" and not on)
         settingsFrame:SetShown(key == "settings")
     end)
-    if Addon.Native then tabs.first:SetPoint("TOPLEFT", 0, -7) else tabs.first:SetPoint("TOPLEFT", -6, 0) end
+    if Addon.Native then tabs.first:SetPoint("TOPLEFT", 0, -7) else tabs.first:SetPoint("TOPLEFT", -14, 0) end
     local rule = root:CreateTexture(nil, "BORDER")
     rule:SetPoint("TOPLEFT", 0, -33)
     rule:SetPoint("TOPRIGHT", 0, -33)
@@ -265,13 +251,7 @@ local function buildPlanner(host, top, pad)
     head:SetHeight(30)
 
     local listBtn = Kit.Button(head, "", 210, 28, nil, "dropdown")
-    if Addon.Native then
-        listBtn:SetPoint("LEFT", 6, 0)
-    else
-        local mark = Kit.Glyph(head, MARK, 16, C.accent)
-        mark:SetPoint("LEFT", 2, 0)
-        listBtn:SetPoint("LEFT", mark, "RIGHT", 8, 0)
-    end
+    listBtn:SetPoint("LEFT", Addon.Native and 6 or 0, 0)
     -- which class you're planning for: yours, or any other class to look at and plan for it
     local CLASSES = { "WARRIOR", "PALADIN", "HUNTER", "ROGUE", "PRIEST", "SHAMAN", "MAGE", "WARLOCK", "DRUID" }
     local function classIcon(cls)
@@ -286,19 +266,30 @@ local function buildPlanner(host, top, pad)
     classBtn:SetPoint(p1, rel, p2, x, y)
     listBtn:ClearAllPoints()
     listBtn:SetPoint("LEFT", classBtn, "RIGHT", 6, 0)
-    classBtn.label:ClearAllPoints()
-    classBtn.label:SetPoint("LEFT", 10, 0)
-    classBtn.label:SetPoint("RIGHT", -24, 0)
-    classBtn.label:SetJustifyH("LEFT")
+    for _, button in ipairs({classBtn, listBtn}) do
+        button.portrait = button:CreateTexture(nil, "ARTWORK")
+        button.portrait:SetPoint("LEFT", 9, 0)
+        button.portrait:SetSize(16, 16)
+        button.label:ClearAllPoints()
+        button.label:SetPoint("LEFT", button.portrait, "RIGHT", 7, 0)
+        button.label:SetPoint("RIGHT", -26, 0)
+        button.label:SetJustifyH("LEFT")
+    end
+    classBtn.portrait:SetTexture("Interface\\WorldStateFrame\\Icons-Classes")
+    Addon.UIKit.Crop(listBtn.portrait)
     local function paintClass()
         local cls = Plan.ClassOf(state.view)
-        classBtn:SetLabel(classIcon(cls) .. "  " .. FDJ.Paint(FDJ.Party.ClassColor(cls), className(cls)))
+        local t = CLASS_ICON_TCOORDS and CLASS_ICON_TCOORDS[cls]
+        if t then classBtn.portrait:SetTexCoord(t[1], t[2], t[3], t[4]) end
+        classBtn.portrait:SetShown(t ~= nil)
+        classBtn:SetLabel(FDJ.Paint(FDJ.Party.ClassColor(cls), className(cls)))
+        classBtn:SetWidth(math.max(124, math.ceil(Addon.UIKit.FullWidth(classBtn.label)) + 64))
     end
     classBtn:SetScript("OnClick", function(self)
         local _, myCls = UnitClass("player")
         local items = { { head = L.BIS_CLASS_HEAD } }
         for _, cls in ipairs(CLASSES) do
-            local key = cls == myCls and nil or ("#browse:" .. cls)
+            local key = cls ~= myCls and ("#browse:" .. cls) or nil
             local on = (Plan.ClassOf(state.view) == cls) and (mine() or Plan.IsBrowse(state.view))
             items[#items + 1] = { text = classIcon(cls) .. "  " .. FDJ.Paint(FDJ.Party.ClassColor(cls), className(cls)),
                 tag = cls == myCls and L.BIS_BROWSE_YOURS or nil,
@@ -310,10 +301,6 @@ local function buildPlanner(host, top, pad)
         local Lev = Addon.Levelling
         if Lev and Lev.Menu then Lev.Menu(self, items, 176) end
     end)
-    listBtn.label:ClearAllPoints()
-    listBtn.label:SetPoint("LEFT", 10, 0)
-    listBtn.label:SetPoint("RIGHT", -24, 0)
-    listBtn.label:SetJustifyH("LEFT")
 
     local suggestBtn = Kit.Button(head, L.BIS_SUGGEST, nil, 28, nil, nil, "fc:icon-spark")
     if suggestBtn.glyph then suggestBtn.keepColor = true suggestBtn.glyph:SetVertexColor(RGB(C.accent)) end
@@ -335,12 +322,13 @@ local function buildPlanner(host, top, pad)
     local MOB_TYPES = { { nil, L.PLAN_MOB_ALL }, { "UNDEAD", "Undead" }, { "DEMON", "Demons" }, { "HUMANOID", "Humanoids" },
         { "BEAST", "Beasts" }, { "DRAGONKIN", "Dragonkin" }, { "ELEMENTAL", "Elementals" }, { "GIANT", "Giants" } }
     -- this and Hit Cap sit on the plan row next to the phases (placed below, once that row exists)
-    local mobBtn = Kit.Button(head, "", 136, 24)
+    local mobBtn = Kit.Button(head, "", 136, 24, nil, "dropdown")
     local function paintMob()
         local cur = Plan.Options().vsType
         local label = L.PLAN_MOB_ALL
         for _, m in ipairs(MOB_TYPES) do if m[1] == cur then label = m[2] end end
-        mobBtn.label:SetText(L.PLAN_MOB:format(label))
+        mobBtn.label:SetText(L.PLAN_MOB:format(Addon.Tr(label)))
+        mobBtn:SetWidth(math.max(120, math.ceil(Addon.UIKit.FullWidth(mobBtn.label)) + 40))
         Kit.EdgeColor(mobBtn, cur and C.accent or C.borderDim)
     end
     paintMob()
@@ -456,9 +444,6 @@ local function buildPlanner(host, top, pad)
     local function autoPlan(replace, level)
         if start(level) then Advisor.Assemble(replace, busy, { level = level }) end
     end
-    local function newPlanFor(level, name)
-        if start(level) then Advisor.Assemble(true, busy, { level = level, list = name }) end
-    end
     suggestBtn:SetScript("OnClick", function(self)
         if not canEdit() then return end
         local v = state.view
@@ -479,23 +464,10 @@ local function buildPlanner(host, top, pad)
         local cls, spec = Plan.ClassOf(v), Plan.SpecOf(v)
         local key = tostring(cls) .. ":" .. tostring(spec)
         local preRaid, presetKey = Plan.PreRaidPicksFor(cls, spec)
-        -- At level 60 the automatic plan already uses the Wowhead pre-raid list.
-        if me and (me < 60 or not preRaid) then
-            items[#items + 1] = { text = L.BIS_BY_LEVEL, title = true }
-            items[#items + 1] = { text = L.BIS_PRESET_CURRENT:format(me), onClick = function()
-                newPlanFor(me, L.BIS_PRESET_LEVEL:format(me))
-            end }
-            for _, p in ipairs(Advisor.PRESETS) do
-                if p.level > me and not p.raid and (p.level < 60 or not preRaid) then
-                    local name = L.BIS_PRESET_LEVEL:format(p.level)
-                    items[#items + 1] = { text = name, onClick = function() newPlanFor(p.level, name) end }
-                end
-            end
-        end
-        local function apply(list, name, enchants, guide)
+        local function apply(list, name, enchants, guide, raid)
             if mine() and FDJ.char then FDJ.char.planTarget = (GetMaxPlayerLevel and GetMaxPlayerLevel()) or 60 end
             name = Plan.UnusedName(name, v)
-            Plan.NewList(name, false, v)
+            Plan.NewList(name, false, v, raid)
             local phase = Plan.PhaseOf(v) or 1
             for _, g in ipairs(Plan.GROUPS) do
                 for i, id in ipairs(list[g.key] or {}) do
@@ -522,23 +494,23 @@ local function buildPlanner(host, top, pad)
             FDJ.Print(L.BIS_PRESET_MADE:format(name))
             FDJ:Emit("FDJ_WISHES")
         end
-        local function section(title, guide, sim, guideName, simName)
+        local function section(title, guide, sim, guideName, simName, raid)
             if not guide and not sim then return end
             items[#items + 1] = { text = title, title = true }
             if guide then
                 items[#items + 1] = { text = "Wowhead", onClick = function()
-                    apply(guide, guideName, nil, true)
+                    apply(guide, guideName, nil, true, raid)
                 end }
             end
             if sim then
                 items[#items + 1] = { text = "WoWSims", onClick = function()
-                    apply(Plan.ResolvePicks(sim.items, presetKey), simName, sim.enchants)
+                    apply(Plan.ResolvePicks(sim.items, presetKey), simName, sim.enchants, false, raid)
                 end }
             end
         end
-        section(L.BIS_PRE_RAID, preRaid, Plan.SimsSets and Plan.SimsSets[key], L.BIS_BROWSE_CLASSIC, L.BIS_PRESET_SIMS_NAME)
+        section(L.BIS_PRE_RAID, preRaid, Plan.SimsSets and Plan.SimsSets[key], L.BIS_BROWSE_CLASSIC, L.BIS_PRESET_SIMS_NAME, false)
         section(L.BIS_PHASE_ONE, Plan.PreRaidPicksFor(cls, spec, true), Plan.SimsRaidSets[key],
-            "Phase 1 (Wowhead)", "Phase 1 (WoWSims)")
+            "Phase 1 (Wowhead)", "Phase 1 (WoWSims)", true)
         Kit.Menu(self, items, 248)
     end)
 
@@ -549,7 +521,7 @@ local function buildPlanner(host, top, pad)
             end },
             { text = "Export all plans", onClick = function()
                 local text, n = Plan.AllToText(state.view)
-                Kit.TextWindow(("Export all plans (%d)"):format(n or 0), text, nil, L.BIS_EXPORT_HINT)
+                Kit.TextWindow(Addon.Tr("Export all plans (%d)"):format(n or 0), text, nil, L.BIS_EXPORT_HINT)
             end },
         }, 190)
     end)
@@ -579,8 +551,7 @@ local function buildPlanner(host, top, pad)
 
     local track = CreateFrame("Frame", nil, board)
     track:SetHeight(32)
-    Kit.Fill(track, C.panel, 0.6)
-    Kit.Edge(track, C.borderDim, 0.7)
+    Kit.Line(track, "BOTTOM", C.borderDim)
     track.line = track:CreateTexture(nil, "BORDER")
     track.line:SetHeight(2)
     local phases = CreateFrame("Frame", nil, track)
@@ -594,13 +565,9 @@ local function buildPlanner(host, top, pad)
     for n = 1, Plan.PHASES do
         local b = CreateFrame("Button", nil, phases)
         b:SetSize(DOT, DOT)
-        b:SetPoint("LEFT", phases.label, "RIGHT", 8 + (n - 1) * (DOT + 5), 0)
-        b.disc = b:CreateTexture(nil, "BACKGROUND")
-        b.disc:SetAllPoints()
-        b.disc:SetTexture(FDJ.Glyph("fc:ui-disc"))
-        b.ring = b:CreateTexture(nil, "BORDER")
-        b.ring:SetAllPoints()
-        b.ring:SetTexture(FDJ.Glyph("fc:ui-ring"))
+        b:SetPoint("LEFT", phases.label, "RIGHT", 8 + (n - 1) * (DOT + 4), 0)
+        b.face = Kit.Fill(b, C.field)
+        Kit.Edge(b, C.border)
         b.num = Kit.Text(b, "tiny", C.muted, "CENTER")
         b.num:SetPoint("CENTER", 0, 0)
         b.num:SetText(n)
@@ -611,24 +578,29 @@ local function buildPlanner(host, top, pad)
         end)
         b:SetScript("OnEnter", function(self)
             Kit.Tip(self, L.PLAN_PHASE_N:format(self.n), L.PLAN_PHASE_TIP)
-            if self.n ~= phases.current then self.ring:SetVertexColor(RGB(C.text)) end
+            if self.n ~= phases.current then
+                Kit.EdgeColor(self, C.muted, 0.6)
+                self.num:SetTextColor(RGB(C.white))
+            end
         end)
         b:SetScript("OnLeave", function(self)
             Kit.HideTip()
-            if self.n ~= phases.current then self.ring:SetVertexColor(RGB(C.borderDim)) end
+            if self.n ~= phases.current then
+                Kit.EdgeColor(self, C.border)
+                self.num:SetTextColor(RGB(C.muted))
+            end
         end)
         phases.dots[n] = b
     end
-    phases:SetWidth(phases.label:GetStringWidth() + 8 + Plan.PHASES * (DOT + 5))
+    phases:SetWidth(phases.label:GetStringWidth() + 8 + Plan.PHASES * (DOT + 4) - 4)
     local function paintPhases()
         local cur = Plan.PhaseOf(state.view)
         phases.current = cur
-        phases:SetWidth(phases.label:GetStringWidth() + 8 + Plan.PHASES * (DOT + 5))
+        phases:SetWidth(phases.label:GetStringWidth() + 8 + Plan.PHASES * (DOT + 4) - 4)
         for n, b in ipairs(phases.dots) do
             local on = n == cur
-            b.disc:SetVertexColor(RGB(on and C.accent or C.field))
-            b.disc:SetAlpha(on and 0.28 or 1)
-            b.ring:SetVertexColor(RGB(on and C.accent or C.borderDim))
+            Kit.Paint(b.face, on and C.accent or C.field, on and 0.28 or 1)
+            Kit.EdgeColor(b, on and C.accent or C.border, on and 0.85 or 1)
             b.num:SetTextColor(RGB(on and C.white or C.muted))
             b:SetEnabled(canEdit())
         end
@@ -672,27 +644,26 @@ local function buildPlanner(host, top, pad)
         local on, lifted = b.on, dragging == b
         local hot = b.hot and not on and not lifted
         b.text:SetTone((on or lifted) and C.white or hot and C.text or C.muted)
-        b.count:SetTone((on or lifted) and C.muted or C.dim)
         if b.nativeArt then
             Kit.Paint(b.bg, C.white, 0)
             b.active = on
             b:NativeState(false)
             Addon.Skin.ButtonText(b.text, true, on)
-            Kit.Paint(b.fill, C.accent, on and 1 or 0.35)
+            Kit.Paint(b.fill, C.accent, on and 1 or 0.5)
             return
         end
         if lifted then
             Kit.Paint(b.bg, C.buttonHover, 1)
             Kit.EdgeColor(b, C.accent, 0.6)
         elseif on then
-            Kit.Paint(b.bg, C.accent, 0.14)
-            Kit.EdgeColor(b, C.accent, 0.38)
+            Kit.Paint(b.bg, C.white, 0)
+            Kit.EdgeColor(b, C.border, 0)
         else
             Kit.Paint(b.bg, C.white, hot and 0.035 or 0)
             Kit.EdgeColor(b, C.border, 0)
         end
         Kit.Paint(b.fill, C.accent, (on or lifted) and 1 or 0.5)
-        b.fill:SetShown((b.part or 0) > 0 and (on or lifted or hot) and true or false)
+        b.fill:SetShown(on or lifted or false)
     end
 
     local function listMenu(anchor, l)
@@ -728,15 +699,11 @@ local function buildPlanner(host, top, pad)
             b.fill:SetPoint("BOTTOMLEFT", 1, 1)
             b.fill:SetHeight(2)
         else
-            -- sits on the bottom edge, the same one pixel thick
-            b.fill:SetPoint("BOTTOMLEFT")
-            b.fill:SetHeight(1)
-            if Addon.UIKit and Addon.UIKit.PixelLine then Addon.UIKit.PixelLine(b.fill) end
+            b.fill:SetPoint("BOTTOMLEFT", 10, 0)
+            b.fill:SetHeight(2)
         end
         b.text = Kit.Text(b, "small", C.muted)
         b.text:SetPoint("LEFT", 10, 0)
-        b.count = Kit.Text(b, "tiny", C.dim)
-        b.count:SetPoint("LEFT", b.text, "RIGHT", 6, 0)
         b:SetScript("OnEnter", function(self)
             self.hot = true
             track.paintStop(self)
@@ -901,7 +868,7 @@ local function buildPlanner(host, top, pad)
         for _, b in ipairs(stopsOnTrack) do
             local l = b.list
             if l then
-                menu[#menu + 1] = { text = l.name, checked = l.active, tag = b.count:GetText(),
+                menu[#menu + 1] = { text = l.name, checked = l.active,
                     onClick = function() Plan.SetActive(l.index, v) end }
             end
         end
@@ -912,34 +879,18 @@ local function buildPlanner(host, top, pad)
     local function paintTrack()
         if dragging then return end
         local lists = Plan.SpecLists(state.view)
-        local total = 0
-        for _, g in ipairs(Plan.GROUPS) do if not g.optional then total = total + Plan.SlotCount(g) end end
         local active, required = 1, 0
         track.twoHand = nil
         for i, l in ipairs(lists) do
             local b = trackStop(i)
             if l.active then active = i end
-            local twoHand = Plan.TwoHanded(l.picks)
-            if l.active then track.twoHand = twoHand end
-            local slots = twoHand and total - 1 or total
-            local picked = 0
-            for _, g in ipairs(Plan.GROUPS) do
-                local p = l.picks and l.picks[g.key]
-                if p and not g.optional then picked = picked + math.min(#p, Plan.SlotCount(g)) end
-            end
+            if l.active then track.twoHand = Plan.TwoHanded(l.picks) end
             b.list, b.on = l, l.active
             b.text:SetText(l.name)
-            b.count:SetText(picked .. "/" .. slots)
-            -- whole pixels, so the edge stays crisp; sized from the text, so a name is never cut
-            local w = math.floor(b.text:GetUnboundedStringWidth() + b.count:GetUnboundedStringWidth() + 26.5)
+            local w = math.ceil(Addon.UIKit.FullWidth(b.text)) + 20
             b:SetWidth(w)
             required = required + w + track.gap
-            b.part = slots > 0 and math.min(1, picked / slots) or 0
-            if b.nativeArt then
-                b.fill:SetWidth(math.max(1, math.floor((w - 2) * b.part + 0.5)))
-            else
-                b.fill:SetWidth(math.max(1, math.floor(w * b.part + 0.5)))
-            end
+            b.fill:SetWidth(math.max(1, w - (b.nativeArt and 2 or 20)))
             track.paintStop(b)
         end
         for i = #lists + 1, #stopsOnTrack do
@@ -949,7 +900,7 @@ local function buildPlanner(host, top, pad)
         -- Keep whole tabs around the active plan. Never run into the phase controls.
         local space = math.floor(track:GetWidth() - hitBtn:GetWidth() - mobBtn:GetWidth() - phases:GetWidth() - 56)
         if addList.ghost then
-            local width = math.ceil(addList.label:GetUnboundedStringWidth()) + 40
+            local width = math.ceil(Addon.UIKit.FullWidth(addList.label)) + 40
             local compact = required + width + 9 > space
             addList:SetWidth(compact and 30 or width)
             addList.label:SetShown(not compact)
@@ -1021,90 +972,14 @@ local function buildPlanner(host, top, pad)
     local panelRule = body:CreateTexture(nil, "ARTWORK")
     Addon.UIKit.PixelLine(panelRule)
     Kit.Paint(panelRule, C.borderDim, 0.8)
-    local drops = CreateFrame("Frame", nil, colR)
-    Kit.Fill(drops, C.field, 0.45)
-    Kit.Edge(drops, C.borderDim)
-    drops.cap = Kit.Text(drops, "tiny", C.accent)
-    drops.cap:SetPoint("TOPLEFT", 12, -10)
-    drops.cap:SetText(L.PLAN_DROPS_WHERE:upper())
-    drops.none = Kit.Text(drops, "small", C.dim)
-    drops.none:SetPoint("TOPLEFT", 12, -30)
-    drops.none:SetPoint("RIGHT", -12, 0)
-    drops.none:SetJustifyH("LEFT")
-    drops.none:SetText(L.PLAN_DROPS_NONE)
-    drops.rows = {}
-    local function paintDrops()
-        local h = drops.h or 0
-        drops:SetShown(h >= 60)
-        if h < 60 then return end
-        local count, order, info = {}, {}, {}
-        for _, g in ipairs(Plan.GROUPS) do
-            for idx = 1, Plan.SlotCount(g) do
-                local id = Plan.SlotPick(g, idx, state.view)
-                if id then
-                if not mine() or Plan.State(g, id) == "missing" then
-                    local boss = Plan.Source(id)
-                    local key, label, dungeon
-                    local tier, raid = Plan.TierSource(id)
-                    if boss and boss.unverified then
-                        key, label = "unverified", boss.n
-                    elseif tier and raid then
-                        key, label, dungeon = "d:" .. raid.key, FDJ.DungeonTitle(raid), raid
-                    elseif tier then
-                        key, label = "t:" .. tier, tier
-                    elseif boss and boss.dungeon then
-                        key, label, dungeon = "d:" .. boss.dungeon.key, FDJ.DungeonTitle(boss.dungeon), boss.dungeon
-                    elseif Plan.QuestFor(id) then
-                        key, label = "quest", L.PLAN_QUESTS
-                    else
-                        local src = Plan.ItemSource and Plan.ItemSource[id]
-                        local short = src and L["PLAN_SRC_SHORT_" .. src[1]]
-                        label = short and short:format(src[2] or "") or L.PLAN_SRC_SHORT_unknown
-                        key = "s:" .. label
-                    end
-                    if not count[key] then count[key] = 0 order[#order + 1] = key info[key] = { label = label, dungeon = dungeon } end
-                    count[key] = count[key] + 1
-                end
-                end
-            end
-        end
-        table.sort(order, function(a, b)
-            if count[a] ~= count[b] then return count[a] > count[b] end
-            return info[a].label < info[b].label
-        end)
-        local room = math.floor((h - 34) / 20)
-        for _, r in ipairs(drops.rows) do r:Hide() end
-        drops.none:SetShown(#order == 0)
-        for i = 1, math.min(#order, room) do
-            local k = order[i]
-            local r = drops.rows[i]
-            if not r then
-                r = CreateFrame("Button", nil, drops)
-                r:SetHeight(20)
-                r.name = Kit.Text(r, "small", C.white)
-                r.name:SetPoint("LEFT", 12, 0)
-                r.n = Kit.Text(r, "small", C.dim, "RIGHT")
-                r.n:SetPoint("RIGHT", -12, 0)
-                r.name:SetPoint("RIGHT", r.n, "LEFT", -8, 0)
-                r.name:SetJustifyH("LEFT")
-                r.hl = r:CreateTexture(nil, "HIGHLIGHT")
-                r.hl:SetAllPoints()
-                r.hl:SetColorTexture(1, 1, 1, 0.04)
-                r:SetScript("OnClick", function(self)
-                    if self.dungeon and FDJ.Journal and FDJ.Journal.Open then FDJ.Journal.Open(self.dungeon, "overview") end
-                end)
-                drops.rows[i] = r
-            end
-            r:ClearAllPoints()
-            r:SetPoint("TOPLEFT", 0, -(28 + (i - 1) * 20))
-            r:SetPoint("RIGHT")
-            r.dungeon = info[k].dungeon
-            r.name:SetText(info[k].label)
-            r.name:SetTextColor(RGB(info[k].dungeon and C.white or C.muted))
-            r.n:SetText(count[k] == 1 and L.PLAN_DROPS_ONE or L.PLAN_DROPS_N:format(count[k]))
-            r:Show()
-        end
+    local function focusSlot(g, index, mode)
+        state.open = { group = g, index = index }
+        state.page, state.query, state.peek, state.kind = 1, "", nil, nil
+        state.mode, state.peekEnch = mode or "items", nil
+        refresh()
     end
+    local places = Plan.BuildPlaces(body, { mine = mine, focus = focusSlot })
+    local wornGear
 
     local tiles = {}
     local function placeOn(g, index, itemID)
@@ -1153,8 +1028,9 @@ local function buildPlanner(host, top, pad)
         t.empty:SetAllPoints(t.icon)
         t.empty:SetColorTexture(RGB(C.field, 1))
         t.rim = iconFrame(t, t.icon)
+        t.level = levelPlate(t, t.icon)
         t.plus = Kit.Glyph(t, "fc:icon-plus", 13, C.dim)
-        t.name = Kit.Text(t, "small", C.white)
+        t.name = Kit.Text(t, "normal", C.white)
         t.name:SetWordWrap(true)
         t.src = Kit.Text(t, "tiny", C.muted)
         t.ench = Kit.Text(t, "tiny", C.muted)
@@ -1186,7 +1062,7 @@ local function buildPlanner(host, top, pad)
             t.hl:SetAlpha(0.5)
         end
         function t:SetSide(side)
-            self.side = side
+            self.face = side
             local right = side == "R"
             local edge = right and "RIGHT" or "LEFT"
             local inward = right and "LEFT" or "RIGHT"
@@ -1205,10 +1081,11 @@ local function buildPlanner(host, top, pad)
         end
 
         function t:Layout(width, height, enchant, where, narrow)
-            local size = math.min(34, height - 10)
+            local size = math.min(36, height - 8)
+            local line = height < 42 and 2 or 4
             self.icon:SetSize(size, size)
             self.bar:SetHeight(size)
-            local right = self.side == "R"
+            local right = self.face == "R"
             local edge = right and "TOPRIGHT" or "TOPLEFT"
             local inset = size + 20
             local sign = right and -1 or 1
@@ -1217,33 +1094,40 @@ local function buildPlanner(host, top, pad)
             self.name:SetWidth(math.max(1, avail - (self.itemID and 0 or 20)))
             local nameH = math.ceil(self.name:GetStringHeight() or 13)
             local gain = self.gain:GetText()
-            local reserve = gain and gain ~= "" and math.ceil(self.gain:GetUnboundedStringWidth()) + 9 or 0
+            local reserve = gain and gain ~= "" and math.ceil(Addon.UIKit.FullWidth(self.gain)) + 9 or 0
             if not self.itemID and not where then
                 self.name:SetPoint(edge, inset * sign, -math.floor((height - nameH) * 0.5))
                 self.src:Hide()
                 self.ench:Hide()
                 return
             end
-            local src = where and height - nameH >= 17 and fitText(self.src, avail - reserve, where, narrow)
-            local srcH = src and math.ceil(self.src:GetStringHeight()) + 2 or 0
-            local ench = enchant and height - nameH - srcH >= 17
-            local enchH = ench and math.ceil(self.ench:GetStringHeight()) + 2 or 0
-            if height < nameH + srcH + enchH + 4 then ench, enchH = false, 0 end
+            local src = where and height - nameH >= 16 and fitText(self.src, avail - reserve, where, narrow)
+            local srcH = src and math.ceil(self.src:GetStringHeight()) + line or 0
+            local ench = not src and enchant and height - nameH >= 17
+            local enchH = ench and math.ceil(self.ench:GetStringHeight()) + line or 0
             local y = math.max(1, math.floor((height - nameH - srcH - enchH) * 0.5))
-            if not src and reserve > 0 then
+            if not src and not ench and reserve > 0 then
                 if nameH + 16 < height then y = 5
-                elseif self.name:GetUnboundedStringWidth() > avail - reserve then self.gain:SetText("") end
+                elseif Addon.UIKit.FullWidth(self.name) > avail - reserve then self.gain:SetText("") end
             end
             self.name:SetPoint(edge, inset * sign, -y)
             self.ench:SetShown(ench and true or false)
             self.src:SetShown(src and true or false)
+            if reserve > 0 and (src or ench) then
+                self.gain:ClearAllPoints()
+                local side = right and "LEFT" or "RIGHT"
+                self.gain:SetPoint("TOP" .. side, right and 9 or -9, -y - nameH - line + 1)
+            elseif reserve > 0 then
+                self.gain:ClearAllPoints()
+                self.gain:SetPoint(right and "BOTTOMLEFT" or "BOTTOMRIGHT", right and 9 or -9, 5)
+            end
             if ench then
                 self.ench:ClearAllPoints()
-                self.ench:SetPoint(edge, inset * sign, -y - nameH - 2)
+                self.ench:SetPoint(edge, inset * sign, -y - nameH - line)
             end
             if src then
                 self.src:ClearAllPoints()
-                self.src:SetPoint(edge, inset * sign, -y - nameH - 2 - enchH)
+                self.src:SetPoint(edge, inset * sign, -y - nameH - line - enchH)
             end
         end
         t:RegisterForClicks("LeftButtonUp", "RightButtonUp")
@@ -1252,10 +1136,14 @@ local function buildPlanner(host, top, pad)
             self.plus:SetVertexColor(RGB(C.accent))
             if self.itemID then
                 itemTip(self, self.itemID)
+                if self.origin then
+                    GameTooltip:AddLine(Addon.TrText(self.origin), C.muted[1], C.muted[2], C.muted[3], true)
+                    GameTooltip:Show()
+                end
                 if self.enchRow then
                     GameTooltip:AddLine(" ")
-                    GameTooltip:AddLine(L.ENCH_TIP:format(Ench.Name(self.enchRow)), C.good[1], C.good[2], C.good[3], true)
-                    GameTooltip:AddLine(Ench.Text(self.enchRow), C.text[1], C.text[2], C.text[3], true)
+                    GameTooltip:AddLine(Addon.TrText(Addon.Tr(L.ENCH_TIP):format(Ench.Name(self.enchRow))), C.good[1], C.good[2], C.good[3], true)
+                    GameTooltip:AddLine(Addon.TrText(Ench.Text(self.enchRow)), C.text[1], C.text[2], C.text[3], true)
                     GameTooltip:Show()
                 end
             end
@@ -1295,14 +1183,14 @@ local function buildPlanner(host, top, pad)
             local g = groupByKey(entry[1])
             if g then
                 local t = makeTile()
-                t.group, t.index, t.row = g, entry[2], row
+                t.group, t.index, t.row, t.side = g, entry[2], row, side
                 t:SetSide(side)
                 tiles[#tiles + 1] = t
             end
         end
     end
 
-    local function paintTile(t, weights, worn, tileW, tileH)
+    local function paintTile(t, weights, tileW, tileH)
         local id = Plan.SlotPick(t.group, t.index, state.view)
         t.itemID = id
         local enchLine = false
@@ -1331,34 +1219,30 @@ local function buildPlanner(host, top, pad)
             end
             if status == "equipped" then where = L.PLAN_EQUIPPED else where, narrow = shortFrom(id) end
             if status == "owned" then
-                narrow = "Stored"
+                narrow = Addon.Tr("Stored")
                 where = narrow .. (where and ("  ·  " .. where) or "")
             end
             t.src:SetTone(status == "equipped" and C.good or status == "owned" and C.amber or C.muted)
             local txt, tone
             if mine() and status ~= "equipped" then
-                txt, tone = upgradeText(wornFor(t.group, weights, id, worn[t.group] or 0), plannedValue(t.group, t.index, id, weights, state.view))
+                txt, tone = upgradeText(wornGear:Gain(t.group, t.index, id))
+            elseif mine() then
+                txt, tone = upgradeText(wornGear:EnchantGain(t.group, t.index)), "amber"
             elseif Plan.IsBrowse(state.view) then
                 -- another class: no gear to compare with, so the item's own points (not an upgrade)
-                local v = plannedValue(t.group, t.index, id, weights, state.view)
+                local v = Plan.PlannedValue(t.group, t.index, id, weights, state.view)
                 if v and v > 0 then txt, tone = tostring(math.floor(v + 0.5)), "muted" end
             end
-            -- the enchant planned on it, between the name and the source (when the tile is tall
-            -- enough for three lines; it is in the tooltip either way)
             t.enchRow = Ench and Ench.Planned(t.group, t.index, state.view) or nil
-            if Ench and tileH and tileH >= 42 and Ench.Any(t.group, t.index, state.view, id) then
+            if t.enchRow and (status == "equipped" or not where) then
                 local row = t.enchRow
-                local avail = (tileW or 0) - 62
-                if row then
-                    enchLine = fitText(t.ench, avail, Ench.Text(row), Ench.ShortName(row))
-                    local slot = t.group.slots[t.index] or t.group.slots[1]
-                    local on = mine() and status == "equipped" and Ench.Worn(slot)
-                    local have = on and on.effect == row.effect
-                    t.ench:SetTextColor(RGB(have and C.good or (status == "equipped" and C.amber or C.text)))
-                else
-                    enchLine = fitText(t.ench, avail, L.ENCH_NONE)
-                    t.ench:SetTextColor(RGB(C.dim))
-                end
+                local avail = (tileW or 0) - 62 - (txt and 45 or 0)
+                enchLine = fitText(t.ench, avail, Ench.Text(row), Ench.ShortName(row))
+                local slot = t.group.slots[t.index] or t.group.slots[1]
+                local on = mine() and status == "equipped" and Ench.Worn(slot)
+                local have = on and on.effect == row.effect
+                t.ench:SetTextColor(RGB(have and C.good or (status == "equipped" and C.amber or C.text)))
+                if enchLine then where = nil end
             end
             t.gain:SetText(txt or "")
             if tone then t.gain:SetTextColor(RGB(C[tone])) end
@@ -1381,7 +1265,9 @@ local function buildPlanner(host, top, pad)
             t.enchRow = nil
         end
         t.status = status
+        t.level(id and not t.group.flavour and id or nil)
         t:Layout(tileW, tileH, enchLine, where, narrow)
+        t.origin = id and where and (not t.src:IsShown() or t.src:GetText() ~= where) and where or nil
         local open = state.open and state.open.group == t.group and state.open.index == t.index
         t.plus:SetShown(not id and canEdit() and not where)
         t.bar:SetShown(id and mine() and status ~= "missing" and not open or false)
@@ -1515,16 +1401,23 @@ local function buildPlanner(host, top, pad)
         card.statLines[i] = l
         return l
     end
-    local function wornStats(g, index, itemID)
-        local total = {}
-        local function add(slot)
-            local id = GetInventoryItemID("player", slot)
-            local item = id and Measure.Item(id)
-            for k, v in pairs(item and item.stats or {}) do total[k] = (total[k] or 0) + v end
+    local function addStats(total, item, slot, class)
+        for k, v in pairs(item and item.stats or {}) do
+            if k == "DPS" then k = Measure.DpsStat(slot, class) or k end
+            total[k] = (total[k] or 0) + v
         end
-        add(g.slots[index] or g.slots[1])
-        if g.key == "mainhand" and itemID and select(4, C_Item.GetItemInfoInstant(itemID)) == "INVTYPE_2HWEAPON" then add(17) end
-        return total
+    end
+    local function bothStats(g, index, itemID, item)
+        local slot, class = g.slots[index] or g.slots[1], Plan.ClassOf(state.view)
+        local with, worn = {}, {}
+        addStats(with, item, slot, class)
+        if mine() then
+            local also, partner = wornGear:Pair(g, itemID)
+            addStats(worn, Measure.WornItem(wornGear:Replaces(g, index, itemID)), slot, class)
+            if also then addStats(worn, Measure.WornItem(also), also, class) end
+            if partner then addStats(with, Measure.Item(partner), slot == 16 and 17 or 16, class) end
+        end
+        return with, worn
     end
     local function fmt(id, v)
         local s = Measure.BY_ID[id]
@@ -1534,15 +1427,16 @@ local function buildPlanner(host, top, pad)
     local function paintStats(id, y)
         for _, l in ipairs(card.statLines) do l.name:Hide() l.value:Hide() l.delta:Hide() end
         card.statHead:Hide()
-        local item = id and Measure.Item(id)
-        if not item then return end
         local open = state.open
         local compare = mine() and open
-        local worn = compare and wornStats(open.group, open.index, id) or {}
+        local item = compare and wornGear:Same(open.group, id) or id and Measure.Item(id)
+        if not item then return end
+        local with, worn = item.stats, {}
+        if open then with, worn = bothStats(open.group, open.index, id, item) end
         local weights = Measure.StatValues(Plan.ClassOf(state.view), Plan.SpecOf(state.view))
         local rows = {}
         for _, s in ipairs(Measure.LIST) do
-            local a, b = item.stats[s.id] or 0, worn[s.id] or 0
+            local a, b = with[s.id] or 0, worn[s.id] or 0
             if a ~= 0 or b ~= 0 then rows[#rows + 1] = { s, a, a - b } end
         end
         if #rows == 0 then return end
@@ -1559,7 +1453,7 @@ local function buildPlanner(host, top, pad)
             l.name:SetPoint("TOPLEFT", statBox, "TOPLEFT", 0, -y)
             -- stats that don't count for your spec (Shadow damage for an Arcane mage) are greyed out
             local counts = (weights[r[1].id] or 0) > 0
-            l.name:SetText(counts and r[1].label or FDJ.Paint("dim", r[1].label))
+            l.name:SetText(counts and r[1].label or FDJ.Paint("dim", Addon.Tr(r[1].label)))
             l.delta:ClearAllPoints()
             l.delta:SetPoint("TOPRIGHT", statBox, "TOPRIGHT", 0, -y)
             l.delta:SetWidth(54)
@@ -1643,12 +1537,15 @@ local function buildPlanner(host, top, pad)
     optsBox:SetPoint("TOPLEFT", topRule, "BOTTOMLEFT", 0, -10)
     optsBox:SetPoint("BOTTOMRIGHT", -12, 12)
 
+    drawer.tail = CreateFrame("Frame", nil, optsBox)
+    drawer.tail:SetSize(1, 20)
+    drawer.tail:SetPoint("TOPRIGHT")
     drawer.any = Kit.Button(optsBox, L.PLAN_ANY_LEVEL, nil, 20, function()
         state.any = not state.any
         state.page = 1
         refresh()
     end)
-    drawer.any:SetPoint("TOPRIGHT")
+    drawer.any:SetPoint("TOPRIGHT", drawer.tail, "TOPLEFT")
     drawer.any:HookScript("OnEnter", function(self)
         Kit.Tip(self, L.PLAN_ANY_LEVEL, L.PLAN_ANY_LEVEL_TIP:format(target()))
         GameTooltip:Show()
@@ -1685,26 +1582,39 @@ local function buildPlanner(host, top, pad)
         table.sort(names)
         for _, k in ipairs(names) do choice(k, k, state.kinds[k]) end
         Kit.Menu(self, items, 200)
-    end)
+    end, "dropdown")
     drawer.none = Kit.Text(optsBox, "small", C.dim)
     drawer.none:SetPoint("TOPLEFT", 0, -36)
     drawer.none:SetText(L.PLAN_NO_OPTIONS)
     drawer.pageText = Kit.Text(optsBox, "tiny", C.dim, "RIGHT")
-    drawer.pageText:SetPoint("BOTTOMRIGHT", -52, 4)
     drawer.prev = Kit.IconButton(optsBox, "fc:icon-chevron-up", 20, nil, function()
         state.page = math.max(1, state.page - 1)
         refresh()
     end)
-    drawer.prev:SetPoint("BOTTOMRIGHT", -24, 0)
     drawer.next = Kit.IconButton(optsBox, "fc:icon-chevron-down", 20, nil, function()
         state.page = state.page + 1
         refresh()
     end)
-    drawer.next:SetPoint("BOTTOMRIGHT")
+    local function paintPager(pages, at)
+        drawer.next:ClearAllPoints()
+        drawer.next:SetPoint(at)
+        drawer.prev:ClearAllPoints()
+        drawer.prev:SetPoint(at, -22, 0)
+        drawer.pageText:ClearAllPoints()
+        drawer.pageText:SetPoint("RIGHT", drawer.prev, "LEFT", -4, 0)
+        drawer.pageText:SetText(pages > 1 and (state.page .. " / " .. pages) or "")
+        drawer.tail:SetWidth(pages > 1 and at == "TOPRIGHT" and 56 + math.ceil(Addon.UIKit.FullWidth(drawer.pageText)) or 1)
+        drawer.prev:SetShown(pages > 1)
+        drawer.next:SetShown(pages > 1)
+        drawer.prev:SetEnabled(state.page > 1)
+        drawer.next:SetEnabled(state.page < pages)
+        drawer.prev:SetAlpha(state.page > 1 and 1 or 0.5)
+        drawer.next:SetAlpha(state.page < pages and 1 or 0.5)
+    end
     optsBox:EnableMouseWheel(true)
     optsBox:SetScript("OnMouseWheel", function(_, delta)
-        if delta > 0 and drawer.prev:IsShown() then drawer.prev:Click()
-        elseif delta < 0 and drawer.next:IsShown() then drawer.next:Click() end
+        if delta > 0 and drawer.prev:IsShown() and drawer.prev:IsEnabled() then drawer.prev:Click()
+        elseif delta < 0 and drawer.next:IsShown() and drawer.next:IsEnabled() then drawer.next:Click() end
     end)
 
     local OPT_H = 46
@@ -1726,6 +1636,7 @@ local function buildPlanner(host, top, pad)
         b.icon:SetSize(28, 28)
         b.icon:SetPoint("LEFT", 8, 0)
         b.rim = iconFrame(b, b.icon)
+        b.level = levelPlate(b, b.icon)
         Addon.UIKit.Crop(b.icon)
         b.name = Kit.Text(b, "small", C.white)
         b.name:SetPoint("TOPLEFT", 45, -4)
@@ -1733,7 +1644,7 @@ local function buildPlanner(host, top, pad)
         b.name:SetJustifyH("LEFT")
         b.name:SetWordWrap(true)
         b.from = Kit.Text(b, "tiny", C.muted)
-        b.from:SetPoint("BOTTOMLEFT", 45, 4)
+        b.from:SetPoint("TOPLEFT", b.name, "BOTTOMLEFT", 0, -3)
         b.from:SetPoint("RIGHT", -56, 0)
         b.from:SetJustifyH("LEFT")
         b.from:SetWordWrap(false)
@@ -1980,8 +1891,10 @@ local function buildPlanner(host, top, pad)
         -- the biggest upgrade first (a two-hander counts against the off hand too)
         local gain, at = {}, {}
         for i, id in ipairs(out) do
-            local v = C_Item.GetItemInfo(id) and plannedValue(g, state.open and state.open.index or 1, id, weights, state.view)
-            gain[id] = v and (v - (mine() and wornFor(g, weights, id, 0) or 0)) or nil
+            local index = state.open and state.open.index or 1
+            if C_Item.GetItemInfo(id) then
+                gain[id] = mine() and wornGear:Gain(g, index, id, true) or not mine() and Plan.PlannedValue(g, index, id, weights, state.view) or nil
+            end
             at[id] = i
         end
         table.sort(out, function(a, b)
@@ -1998,7 +1911,7 @@ local function buildPlanner(host, top, pad)
         if special then return special end
         local boss, odds = sourceFor(itemID, (state.query or ""):lower())
         if boss and boss.unverified then
-            return { steps = { { "Source unverified", "Possible drop in " .. FDJ.DungeonTitle(boss.dungeon) } } }
+            return { steps = { { "Source unverified", Addon.Tr("Possible drop in %s"):format(FDJ.DungeonTitle(boss.dungeon)) } } }
         end
         if boss and boss.dungeon then
             local d = boss.dungeon
@@ -2059,7 +1972,7 @@ local function buildPlanner(host, top, pad)
             if kind == "craft" then
                 -- the recipe first, then the craft
                 if where ~= "" then steps[#steps + 1] = { L.PLAN_SRC_RECIPE, where } end
-                steps[#steps + 1] = { L.PLAN_SRC_CRAFT:format(what), "" }
+                steps[#steps + 1] = { L.PLAN_SRC_CRAFT:format(Addon.TrText(what)), "" }
             elseif kind == "world" then
                 steps[1] = { L.PLAN_SRC_WORLD, where ~= "" and where or L.PLAN_SRC_WORLD_SUB }
                 -- what it goes for on the Auction House, from your last scan
@@ -2142,7 +2055,7 @@ local function buildPlanner(host, top, pad)
             st.fill:Hide()
             st:Show()
             local used = (st.title:GetStringHeight() or 12) + 3 + (st.detail:GetStringHeight() or 10) + 10
-            local h = math.max(STEP_H, math.ceil(used))
+            local h = math.max(s[2] and s[2] ~= "" and STEP_H or 26, math.ceil(used))
             -- only the steps there is room for; the tooltip has them all
             if y + h > ENCH_TOP + 8 and i > 1 then
                 st:Hide()
@@ -2186,7 +2099,7 @@ local function buildPlanner(host, top, pad)
         end
         drawer.none:SetText(item and L.ENCH_NO_OPTIONS or L.ENCH_NEEDS_ITEM)
         local rows = math.max(1, math.floor((optsH - 24) / (ENCH_H + 2)))
-        local cols = available >= 580 and 2 or 1
+        local cols = available >= 560 and 2 or 1
         local per = rows * cols
         local colW = math.floor((available - (cols - 1) * 10) / cols)
         local pages = math.max(1, math.ceil(#list / per))
@@ -2248,9 +2161,7 @@ local function buildPlanner(host, top, pad)
         end
         for i = shown + 1, #drawer.enchOptions do drawer.enchOptions[i]:Hide() end
         drawer.none:SetShown(shown == 0)
-        drawer.prev:SetShown(state.page > 1)
-        drawer.next:SetShown(state.page < pages)
-        drawer.pageText:SetText(pages > 1 and (state.page .. " / " .. pages) or "")
+        paintPager(pages, "BOTTOMRIGHT")
         paintCard()
     end
 
@@ -2287,12 +2198,12 @@ local function buildPlanner(host, top, pad)
         card.name:SetTextColor(RGB(qc or C.text))
         local status = mine() and Plan.State(open.group, id) or "missing"
         local statusText = status == "equipped" and FDJ.Paint("good", L.PLAN_EQUIPPED)
-            or status == "owned" and FDJ.Paint("amber", "Stored") or FDJ.Paint("muted", L.PLAN_TO_GET)
+            or status == "owned" and FDJ.Paint("amber", Addon.Tr("Stored")) or FDJ.Paint("muted", L.PLAN_TO_GET)
         card.sub:SetText(mine() and statusText or slotLabel(open.group, open.index))
         local weights = Measure.StatValues(Plan.ClassOf(state.view), Plan.SpecOf(state.view))
         local txt, tone
         if mine() and status ~= "equipped" then
-            txt, tone = upgradeText(wornFor(open.group, weights, id), plannedValue(open.group, open.index, id, weights, state.view))
+            txt, tone = upgradeText(wornGear:Gain(open.group, open.index, id, true))
         end
         card.gain:SetText(txt or "")
         if tone then card.gain:SetTextColor(RGB(C[tone])) end
@@ -2305,32 +2216,50 @@ local function buildPlanner(host, top, pad)
             paintStats(id, 36 + 16 + math.ceil(card.none:GetStringHeight() or 14) + 18)
             return
         end
-        local y = math.max(46, math.ceil(card.name:GetStringHeight() or 13) + 30)
-        for i, s in ipairs(route.steps) do
-            local st = routeStep(i)
-            st:ClearAllPoints()
-            st:SetPoint("TOPLEFT", 0, -y)
-            st:SetPoint("RIGHT")
-            st.num:SetText(i)
-            st.title:SetText(s[1])
-            st.detail:SetText(s[2] or "")
-            local last = i == #route.steps
-            st.dot:SetVertexColor(RGB(last and C.accent or C.muted))
-            st.track:SetShown(s.odds ~= nil)
-            st.fill:SetShown(s.odds ~= nil)
-            if s.odds then
-                st.fill:SetWidth(math.max(2, 120 * math.min(1, s.odds / 100)))
+        local top = math.max(46, math.ceil(card.name:GetStringHeight() or 13) + 30)
+        local function laySteps(tight)
+            local y = top
+            for i, s in ipairs(route.steps) do
+                local st = routeStep(i)
+                local detail = s[2] or ""
+                st:ClearAllPoints()
+                st:SetPoint("TOPLEFT", 0, -y)
+                st:SetPoint("RIGHT")
+                st.num:SetText(i)
+                st.title:SetText(tight and detail ~= "" and s[1] .. FDJ.Paint("muted", "  ·  " .. detail) or s[1])
+                st.detail:SetText(tight and "" or detail)
+                local last = i == #route.steps
+                st.dot:SetVertexColor(RGB(last and C.accent or C.muted))
+                local odds = s.odds ~= nil and not tight
+                st.track:SetShown(odds)
+                st.fill:SetShown(odds)
+                if odds then st.fill:SetWidth(math.max(2, 120 * math.min(1, s.odds / 100))) end
+                st:Show()
+                local h
+                if tight then
+                    h = math.ceil(st.title:GetStringHeight() or 12) + 7
+                else
+                    local used = (st.title:GetStringHeight() or 12) + 3 + (st.detail:GetStringHeight() or 10) + (odds and 9 or 0) + 10
+                    h = math.max(detail ~= "" and STEP_H or 26, math.ceil(used))
+                end
+                st:SetHeight(h)
+                y = y + h
             end
-            st:Show()
-            local used = (st.title:GetStringHeight() or 12) + 3 + (st.detail:GetStringHeight() or 10)
-                + (s.odds and 9 or 0) + 10
-            local h = math.max(STEP_H, math.ceil(used))
-            st:SetHeight(h)
-            y = y + h
+            return y
+        end
+        local shown, foot = #route.steps, (route.pin or route.dungeon) and 30 or 0
+        local limit = (card.detailHeight or TOP_H) - foot + 10
+        local y = laySteps(false)
+        if shown > 1 and y > limit then y = laySteps(true) end
+        card.needs = y + foot - 10
+        while shown > 1 and y > limit do
+            y = y - card.steps[shown]:GetHeight()
+            card.steps[shown]:Hide()
+            shown = shown - 1
         end
         card.spine:ClearAllPoints()
         card.spine:SetPoint("TOP", card.steps[1].dot, "CENTER", 0, -2)
-        card.spine:SetPoint("BOTTOM", card.steps[#route.steps].dot, "CENTER", 0, 2)
+        card.spine:SetPoint("BOTTOM", card.steps[shown].dot, "CENTER", 0, 2)
         card.spine:Show()
         card.route = route
         paintStats(id, y + 14)
@@ -2364,8 +2293,15 @@ local function buildPlanner(host, top, pad)
         local picked = Plan.SlotPick(open.group, open.index, state.view)
         local name = picked and itemName(picked)
         fitText(drawer.slot, width - (canEnchant and 350 or 142), name and (slot .. "  ·  " .. name), slot)
-        local cardH = enchMode and ENCH_TOP or (height and height < 540 and 206 or TOP_H)
+        local cardH = enchMode and ENCH_TOP or (height and height < 540 and 184 or TOP_H)
         card.detailHeight = cardH
+        local way = picked and not enchMode and not state.peek and routeFor(picked)
+        if way and #way.steps > 3 then
+            card.needs = nil
+            paintCard()
+            cardH = math.max(cardH, math.min(TOP_H + 30, card.needs or 0))
+            card.detailHeight = cardH
+        end
         card:SetHeight(cardH)
         statBox:SetHeight(cardH)
         -- the room under the card, worked out here (the frame's own height lags a frame behind)
@@ -2386,8 +2322,9 @@ local function buildPlanner(host, top, pad)
         if not showFilter or (not raidLevel() and (state.kind == RAID or state.kind == TIER)) then state.kind = nil end
         drawer.kind:SetShown(showFilter)
         drawer.kind:ClearAllPoints()
-        if capped then drawer.kind:SetPoint("TOPRIGHT", drawer.any, "TOPLEFT", -6, 0) else drawer.kind:SetPoint("TOPRIGHT") end
+        if capped then drawer.kind:SetPoint("TOPRIGHT", drawer.any, "TOPLEFT", -6, 0) else drawer.kind:SetPoint("TOPRIGHT", drawer.tail, "TOPLEFT") end
         drawer.kind.label:SetText(state.kind or ALL)
+        drawer.kind:SetWidth(math.max(126, math.ceil(Addon.UIKit.FullWidth(drawer.kind.label)) + 40))
         Kit.EdgeColor(drawer.kind, state.kind and C.accent or C.borderDim)
         drawer.search:ClearAllPoints()
         drawer.search:SetPoint("TOPLEFT")
@@ -2396,7 +2333,7 @@ local function buildPlanner(host, top, pad)
         elseif capped then
             drawer.search:SetPoint("RIGHT", drawer.any, "LEFT", -6, 0)
         else
-            drawer.search:SetPoint("RIGHT")
+            drawer.search:SetPoint("RIGHT", drawer.tail, "LEFT")
         end
         Kit.EdgeColor(drawer.any, state.any and C.accent or C.borderDim)
         drawer.any.label:SetTextColor(RGB(state.any and C.white or C.muted))
@@ -2416,15 +2353,14 @@ local function buildPlanner(host, top, pad)
             drawer.none:SetText(L.PLAN_NO_OPTIONS)
         end
         state.firstOption = list[1]
-        local rows = math.max(1, math.floor((optsH - 30 - 24) / (OPT_H + 2)))
+        local rows = math.max(1, math.floor((optsH - 28) / (OPT_H + 2)))
         local available = width - 24
-        local cols = available >= 590 and 2 or 1
+        local cols = available >= 560 and 2 or 1
         local per = rows * cols
         local colW = math.floor((available - (cols - 1) * 10) / cols)
         local pages = math.max(1, math.ceil(#list / per))
         state.page = math.min(state.page, pages)
         local weights = Measure.StatValues(Plan.ClassOf(state.view), Plan.SpecOf(state.view))
-        local worn = mine() and wornScore(open.group, weights) or 0
         local first = (state.page - 1) * per
         local shown = 0
         for i = 1, per do
@@ -2441,6 +2377,11 @@ local function buildPlanner(host, top, pad)
                 b.icon:SetTexture(C_Item.GetItemIconByID(id) or 134400)
                 b.name:SetText(name or L.LOADING)
                 b.name:SetTextColor(RGB(qc or C.text))
+                b.level(not open.group.flavour and id or nil)
+                local nameH = math.ceil(b.name:GetStringHeight() or 13)
+                b.name:ClearAllPoints()
+                b.name:SetPoint("TOPLEFT", 45, -math.max(2, math.floor((OPT_H - nameH - 15) / 2)))
+                b.name:SetPoint("RIGHT", -56, 0)
                 if b.quality then
                     local qn = C_Item.GetItemQualityByID and C_Item.GetItemQualityByID(id)
                     local qcol = qn and qn >= 2 and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[qn]
@@ -2457,9 +2398,9 @@ local function buildPlanner(host, top, pad)
                 b.gain:ClearAllPoints()
                 b.gain:SetPoint("RIGHT", -8, 0)
                 local txt, tone
-                if mine() then txt, tone = upgradeText(wornFor(open.group, weights, id, worn), plannedValue(open.group, open.index, id, weights, state.view))
+                if mine() then txt, tone = upgradeText(wornGear:Gain(open.group, open.index, id, true))
                 elseif Plan.IsBrowse(state.view) then
-                    local val = plannedValue(open.group, open.index, id, weights, state.view)
+                    local val = Plan.PlannedValue(open.group, open.index, id, weights, state.view)
                     if val and val > 0 then txt, tone = tostring(math.floor(val + 0.5)), "muted" end
                 end
                 b.gain:SetText(txt or "")
@@ -2473,9 +2414,7 @@ local function buildPlanner(host, top, pad)
         end
         for i = shown + 1, #drawer.options do drawer.options[i]:Hide() end
         drawer.none:SetShown(shown == 0)
-        drawer.prev:SetShown(state.page > 1)
-        drawer.next:SetShown(state.page < pages)
-        drawer.pageText:SetText(pages > 1 and (state.page .. " / " .. pages) or "")
+        paintPager(pages, "TOPRIGHT")
         paintCard()
     end
 
@@ -2607,12 +2546,7 @@ local function buildPlanner(host, top, pad)
     local showcase = Plan.BoardStats and Plan.BoardStats(colL, colR, {
         view = function() return state.view end,
         mine = mine,
-        focus = function(g, index)
-            state.open = { group = g, index = index }
-            state.page, state.query, state.peek, state.kind = 1, "", nil, nil
-            state.mode, state.peekEnch = "items", nil
-            refresh()
-        end,
+        focus = focusSlot,
     })
 
     refresh = function()
@@ -2642,30 +2576,33 @@ local function buildPlanner(host, top, pad)
             if sp.key == cur then specName, specIcon = sp.name, sp.icon end
         end
         local listName = Plan.ActiveName(state.view)
-        -- the spec alone: the plan's name is on its tab just below
-        listBtn:SetLabel(specIcon and ("|T%s:14:14:0:0:64:64:5:59:5:59|t  %s"):format(tostring(specIcon), specName)
-            or L.PLAN_LIST:format(listName))
-        local labelW = specIcon and Addon.UIKit.TextWidth(specName, 12) + 25 or listBtn.label:GetUnboundedStringWidth()
-        listBtn:SetWidth(math.max(120, math.ceil(labelW) + 40))
+        listBtn.portrait:SetTexture(specIcon or 134400)
+        listBtn:SetLabel(specIcon and specName or L.PLAN_LIST:format(listName))
+        listBtn:SetWidth(math.max(124, math.ceil(Addon.UIKit.FullWidth(listBtn.label)) + 64))
         suggestBtn:SetEnabled(canEdit())
         paintClass()
         if weightsPanel and weightsPanel:IsShown() then weightsPanel:Refill() end
 
         local weights = Measure.StatValues(Plan.ClassOf(state.view), Plan.SpecOf(state.view))
-        local worn = {}
-        if isMine then
-            for _, g in ipairs(Plan.GROUPS) do worn[g] = wornScore(g, weights) end
-        end
+        wornGear = Plan.WornGear(weights, state.view)
+        local todo = Plan.Todo(state.view, isMine, wornGear)
         local W, H = body:GetWidth() or 0, body:GetHeight() or 0
         if W < 10 or H < 10 then return end
         local SPACING = 10
-        local centreW = math.floor(math.max(300, math.min(520, W * 0.38)))
+        local centreW = math.floor(math.max(300, math.min(520, W * 0.35)))
         local colW = math.floor((W - centreW - SPACING * 2) / 2)
         -- eight rows of slots down each side with the model between them; the weapons get their own
         -- row underneath, centred and a touch narrower than the side slots, like the game's character
         -- window; the three panels sit under that, all at the same height
         local rowsH = H
-        local tileH = math.max(34, math.min(TILE_H + 6, math.floor((rowsH - 8 * TILE_GAP) / 9)))
+        local gap = rowsH < 460 and 4 or TILE_GAP
+        local PANEL_GAP = 25
+        local fill = math.floor((rowsH - 8 * gap) / 9)
+        local tileH = math.max(34, math.min(TILE_H + 6, fill))
+        local spare = rowsH - 9 * tileH - 8 * gap - PANEL_GAP
+        local panels = spare >= 60
+        if not panels then tileH = math.max(34, math.min(64, fill))
+        elseif spare < 150 then tileH = TILE_H end
         colL:ClearAllPoints()
         colL:SetPoint("TOPLEFT")
         colL:SetSize(colW, rowsH)
@@ -2676,18 +2613,23 @@ local function buildPlanner(host, top, pad)
         centre:SetPoint("TOPLEFT", colL, "TOPRIGHT", SPACING, 0)
         centre:SetPoint("BOTTOMRIGHT", colR, "BOTTOMLEFT", -SPACING, 0)
         bottom:Hide()
-        local modelH = 8 * (tileH + TILE_GAP) - TILE_GAP
+        local modelH = 8 * (tileH + gap) - gap
         if stage then
             stage:ClearAllPoints()
             stage:SetPoint("TOPLEFT", centre, "TOPLEFT")
             stage:SetPoint("TOPRIGHT", centre, "TOPRIGHT")
             stage:SetHeight(modelH)
         end
-        local weaponsTop = 8 * (tileH + TILE_GAP)
-        local weaponW = math.floor(math.min(colW * 0.92, (W - 2 * TILE_GAP) / 3))
-        local weaponsX = math.floor((W - (3 * weaponW + 2 * TILE_GAP)) / 2)
-        -- a bit of room and a faint line between the gear and the panels underneath
-        local PANEL_GAP = 25
+        local weaponsTop = 8 * (tileH + gap)
+        local weaponW = math.floor(math.min(colW, (W - 2 * gap) / 3))
+        local openSide
+        if state.open then
+            for _, t in ipairs(tiles) do
+                if state.open.group == t.group and state.open.index == t.index then openSide = t.side end
+            end
+        end
+        local beside = openSide == "L" and 1 or openSide == "R" and 3
+        local weaponsX = math.floor((W - (3 * weaponW + 2 * gap)) / 2)
         local below = weaponsTop + tileH + PANEL_GAP
         panelRule:ClearAllPoints()
         panelRule:SetPoint("TOPLEFT", body, "TOPLEFT", 0, -(weaponsTop + tileH + math.floor(PANEL_GAP / 2)))
@@ -2704,25 +2646,30 @@ local function buildPlanner(host, top, pad)
         rowM:SetHeight(tileH)
         -- the panels get their height worked out here rather than read back from the frames, which
         -- lag a frame behind while the window is being resized (that made them flicker)
-        local panelH = math.floor(H - below)
+        local panelH = panels and math.floor(H - below) or 0
         panelRule:SetShown(panelH >= 60)
-        drops.h = panelH
-        drops:ClearAllPoints()
-        drops:SetPoint("TOPLEFT", rowR, "BOTTOMLEFT", 0, -PANEL_GAP)
-        drops:SetPoint("TOPRIGHT", rowR, "BOTTOMRIGHT", 0, -PANEL_GAP)
-        drops:SetHeight(math.max(1, panelH))
-        paintDrops()
+        places:ClearAllPoints()
+        places:SetPoint("TOPLEFT", isMine and rowR or rowM, "BOTTOMLEFT", 0, -PANEL_GAP)
+        places:SetPoint("TOPRIGHT", rowR, "BOTTOMRIGHT", 0, -PANEL_GAP)
+        places:SetHeight(math.max(1, panelH))
+        places.Update(panelH, todo, isMine and colW or colW + SPACING + centreW)
 
         local openTile, lastL, lastR
         for _, t in ipairs(tiles) do
-            paintTile(t, weights, worn, t.side == "B" and weaponW or colW, tileH)
+            if t.side == "B" and t.face ~= (beside == 3 and "R" or "B") then t:SetSide(beside == 3 and "R" or "B") end
+            paintTile(t, weights, t.side == "B" and not beside and weaponW or colW, tileH)
             t:ClearAllPoints()
             if t.side == "B" then
-                t:SetPoint("TOPLEFT", body, "TOPLEFT", weaponsX + (t.row - 1) * (weaponW + TILE_GAP), -weaponsTop)
-                t:SetSize(weaponW, tileH)
+                t:SetShown(not beside or t.row == beside)
+                if beside then
+                    t:SetPoint("TOPLEFT", beside == 1 and colL or colR, "TOPLEFT", 0, -weaponsTop)
+                else
+                    t:SetPoint("TOPLEFT", body, "TOPLEFT", weaponsX + (t.row - 1) * (weaponW + gap), -weaponsTop)
+                end
+                t:SetSize(beside and colW or weaponW, tileH)
             else
                 local col = t.side == "L" and colL or colR
-                t:SetPoint("TOPLEFT", col, "TOPLEFT", 0, -((t.row - 1) * (tileH + TILE_GAP)))
+                t:SetPoint("TOPLEFT", col, "TOPLEFT", 0, -((t.row - 1) * (tileH + gap)))
                 t:SetSize(colW, tileH)
                 if t:IsShown() then
                     if t.side == "L" and (not lastL or t.row > lastL.row) then lastL = t end
@@ -2751,12 +2698,12 @@ local function buildPlanner(host, top, pad)
             drawer:Hide()
         end
         if stage then
-            stage.Progress(tiles, W - colW * 2 - SPACING * 2, track.twoHand)
+            stage.Progress(tiles, W - colW * 2 - SPACING * 2, track.twoHand, todo)
             stage.Update()
         end
         if showcase and lastL and lastR then
-            showcase.Place(rowL, rowM, PANEL_GAP, math.floor(H - below))
-            showcase.Update()
+            showcase.Place(rowL, rowM, PANEL_GAP, panelH)
+            showcase.Update(weights, todo)
         end
     end
 
@@ -2917,7 +2864,7 @@ buildSettings = function(parent, showBoard)
             end)
             r.export:SetScript("OnClick", function() Kit.TextWindow("Export: " .. (e.list.name or ""), Plan.ListToText(e.list)) end)
             r.del:SetScript("OnClick", function()
-                Kit.Confirm(("Delete \"%s\" (%s, phase %d)?"):format(e.list.name or "?", sname, e.list.phase or 1), function()
+                Kit.Confirm(Addon.Tr("Delete \"%s\" (%s, phase %d)?"):format(e.list.name or "?", sname, e.list.phase or 1), function()
                     if e.me then Plan.DeleteListAt(e.index)
                     else
                         local data = FDJ.db.chars[e.charKey]
@@ -2987,19 +2934,20 @@ function Plan.ToggleWindow()
         end
         Kit.Minimizable(window, L.PLAN_TITLE)
         local pos = FDJ.db and FDJ.db.window
-        -- tall enough by default to show the panels along the bottom (but never taller than the screen)
-        local maxH = math.floor((UIParent:GetHeight() or 1000) - 40)
-        if pos and not pos.planTall then
-            pos.planTall = true
-            if pos.planH and pos.planH < 960 then pos.planH = 960 end
-            if pos.planW and pos.planW < 1100 then pos.planW = 1100 end
+        local scale = Addon.WindowScale()
+        if pos and not pos.planScaled then
+            for _, k in ipairs({ "planW", "planH", "planX", "planY" }) do
+                if pos[k] then pos[k] = pos[k] / scale end
+            end
+            pos.planScaled = true
         end
-        window:SetSize(1100, math.min(960, maxH))
-        if pos and pos.planW then window:SetSize(math.max(pos.planW, 900), math.min(math.max(pos.planH, 620), maxH)) end
-        if pos and pos.planX then
+        window:SetScale(scale)
+        window:SetSize(math.max(pos and pos.planW or 1100, 900), math.max(pos and pos.planH or 840, 620))
+        if pos and pos.planX and pos.planY then
             window:ClearAllPoints()
             window:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", pos.planX, pos.planY)
         end
+        Addon.UIKit.FollowDisplay(window, 900, 620)()
         function window:OnMoved()
             if pos then pos.planX, pos.planY = self:GetLeft(), self:GetTop() end
         end

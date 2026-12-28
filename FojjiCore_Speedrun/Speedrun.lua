@@ -12,24 +12,32 @@ local EXPORT_TAG = "FCSR1:"
 local MAX_IMPORT_CHARS = 4000
 local MAX_SEEN = 30
 -- a run string says which version of the times it holds; older ones are not taken (see SpeedrunSettings)
-local TIMES_VERSION = Addon.SpeedrunTimesVersion or 2
+local TIMES_VERSION = Addon.SpeedrunTimesVersion or 3
 
 local Store = Addon.GetSpeedrunStore
 
 local frame
 -- for a few seconds after a loading screen the game's answers about the group and the place aren't settled
 local graceUntil = math.huge
-local leaveTimer
+local leaveTimer, transition, loading, dead
 local function cancelLeave()
     if leaveTimer then leaveTimer:Cancel(); leaveTimer = nil end
 end
 function SR:IsEnabled() return not Store().disabled end
 
 local function Secret(...)
-    return hasanysecretvalues ~= nil and hasanysecretvalues(...) or false
+    if hasanysecretvalues then return hasanysecretvalues(...) end
+    if issecretvalue then
+        for i = 1, select("#", ...) do if issecretvalue((select(i, ...))) then return true end end
+    end
+    return false
 end
 
--- Older integrations may still ask whether a raid is excluded.
+local function recovering()
+    if loading or dead then return true end
+    local down = UnitIsDeadOrGhost and UnitIsDeadOrGhost("player")
+    return Secret(down) or down
+end
 function SR:IsBlockedHere() return false end
 
 function SR:GetStore() return Store() end
@@ -98,17 +106,120 @@ end
 
 local function InstanceInfo()
     local inInstance, kind = IsInInstance()
-    if not inInstance then return nil end
+    if Secret(inInstance, kind) or not inInstance then return nil end
     local name, _, difficulty, _, _, _, _, id = GetInstanceInfo()
     -- right after a /reload the game can answer before it knows where you are: no number yet
-    if Secret(name, id, kind) or type(id) ~= "number" or id <= 0 then return nil end
+    if Secret(name, id, kind, difficulty) or type(id) ~= "number" or id <= 0 then return nil end
     if not D.raids[id] and D.byName and type(name) == "string" then id = D.byName[name:lower()] or id end
     return id, name, kind, difficulty
+end
+
+local prompt, askedFor, askedAt
+
+local function SameDifficulty(a, b)
+    return not a or not b or a == 0 or b == 0 or a == b
+end
+
+local function SavedRaid(id, name, difficulty)
+    if not GetNumSavedInstances or not GetSavedInstanceInfo then return end
+    local ok, n = pcall(GetNumSavedInstances)
+    if not ok or Secret(n) or type(n) ~= "number" or n > 1000 then return end
+    for i = 1, n do
+        local read, zone, _, reset, diff, locked, extended, _, raid, _, _, total, done, _, map = pcall(GetSavedInstanceInfo, i)
+        if read and not Secret(zone, reset, diff, locked, extended, raid, total, done, map)
+            and raid and (locked or extended) and type(reset) == "number" and reset > 0
+            and type(done) == "number" and done > 0
+            and SameDifficulty(difficulty, diff) then
+            local match = map == id
+            if (not map or map == 0) and type(zone) == "string" and zone ~= "" then
+                match = zone == name or (D.byName and D.byName[zone:lower()] == id)
+            end
+            if match then return done, total, i end
+        end
+    end
+end
+
+local function RecordPrior(run, route, pending, done, total, index)
+    if type(done) ~= "number" or done <= 0 or done > 100 or done % 1 ~= 0 then return end
+    if total ~= nil and (type(total) ~= "number" or total < done or total > 100 or total % 1 ~= 0) then return end
+    local recorded = 0
+    for id in pairs(run.splits) do recorded = recorded + 1 end
+    local extra = done - recorded
+    if extra <= 0 then return end
+    local n = extra - (pending and 1 or 0)
+    local changed
+    local read = index and GetSavedInstanceEncounterInfo or (not index and GetInstanceLockTimeRemainingEncounter)
+    local known = 0
+    if run.prior then for id in pairs(run.prior) do known = known + 1 end end
+    if total and read and known < extra then
+        for j = 1, total do
+            local ok, name, _, dead
+            if index then ok, name, _, dead = pcall(read, index, j)
+            else ok, name, _, dead = pcall(read, j) end
+            if ok and not Secret(name, dead) and dead and type(name) == "string" then
+                local key = D.Norm(name)
+                local boss = key ~= "" and route.byName[key]
+                if boss and boss.id ~= pending and not run.splits[boss.id] and not boss.extra then
+                    run.prior = run.prior or {}
+                    if not run.prior[boss.id] then
+                        run.prior[boss.id] = true
+                        known = known + 1
+                        changed = true
+                        if known >= extra then break end
+                    end
+                end
+            end
+        end
+    end
+    n = math.max(n, math.min(known, extra))
+    if n > (run.priorCount or 0) then
+        run.priorCount = n
+        run.late, run.ref, run.refKind = "lockout", nil, nil
+        changed = true
+    end
+    return changed
+end
+
+local function ReadRaid(self, ask, onPrompt)
+    local route, run = self.route, self.run
+    if loading or not route or (run and (run.demo or self.state ~= "running")) then return end
+    if D.raids[route.key] and D.raids[route.key].expansion == "Dungeon" then return end
+    if not run and not onPrompt then return end
+    local id, name, kind, difficulty = InstanceInfo()
+    if kind ~= "raid" or id ~= D.PhysicalKey(route.key) then return end
+    if ask and RequestRaidInfo and (id ~= askedFor or GetTime() - askedAt > 10) then
+        askedFor, askedAt = id, GetTime()
+        pcall(RequestRaidInfo)
+    end
+    local changed
+    if not run then
+        run = { key = route.key, difficulty = difficulty, splits = {} }
+    elseif prompt then
+        if prompt.key == run.key and SameDifficulty(difficulty, prompt.difficulty) and not run.priorCount and not next(run.splits) then
+            run.prior, run.priorCount = prompt.prior, prompt.priorCount
+            run.late, run.ref, run.refKind = "lockout", nil, nil
+            changed = true
+        end
+        prompt = nil
+    end
+    local pending = self.engaged and not run.splits[self.engaged.id] and self.engaged.id
+    if GetInstanceLockTimeRemaining then
+        local ok, left, extending, total, done = pcall(GetInstanceLockTimeRemaining)
+        if ok and not Secret(left, extending, total, done) and not extending and type(left) == "number" and left >= 0 then
+            changed = RecordPrior(run, route, pending, done, total) or changed
+        end
+    end
+    if not self.run then
+        if changed then prompt = run end
+        return
+    end
+    return RecordPrior(run, route, pending, SavedRaid(id, name, difficulty)) or changed
 end
 
 local function RouteKeyForInstance()
     local id, name, kind, difficulty = InstanceInfo()
     if not id then return nil end
+    if D.heroic[id] and difficulty ~= 1 and difficulty ~= 2 then return nil end
     if D.wings[id] and SR.route and D.PhysicalKey(SR.route.key) == id then
         id = SR.route.key
     else
@@ -170,6 +281,10 @@ function SR:MoveBoss(key, id, delta)
     self:SetBossOrder(key, list)
 end
 
+local function benchmarkRaid(key)
+    return Addon.ForeverClient and (key == 3052 or key == 2981) and D.raids[key]
+end
+
 function SR:Persist()
     -- nothing is written until the saved run has been read back at login, so an early call can't lose it
     if not self.restored then return end
@@ -182,12 +297,103 @@ function SR:Persist()
         attempts = run.attempts, order = run.order, extra = run.extra, grouped = run.grouped,
         wipes = run.wipes, isPB = run.isPB, owner = UnitGUID("player"), mode = run.mode,
         zoneName = run.zoneName, resetOnExit = run.resetOnExit,
-        late = run.late,
+        late = run.late, exitAfter = run.exitAfter,
+        prior = run.prior, priorCount = run.priorCount,
+        refKind = benchmarkRaid(run.key) and run.refKind or nil,
+        ref = benchmarkRaid(run.key) and run.ref or nil,
     }
 end
 
+function SR:ComparisonTitle(key, kind, label)
+    if not benchmarkRaid(key) then return end
+    if kind == "custom" then return label end
+    if kind == "best" then return Addon.Tr("Personal Best") end
+    if kind == "pinned" then return Addon.Tr("Pinned") end
+    if kind == "import" then return label and label ~= "" and label or Addon.Tr("Imported") end
+end
+
+function SR:GetBenchmark(key)
+    if not benchmarkRaid(key) then return end
+    local saved = Store().benchmarks
+    return saved and saved[key]
+end
+
+function SR.ParseBenchmarkTime(text)
+    local s = strtrim(tostring(text or "")):gsub(",", ".")
+    if s == "" then return nil end
+    local whole, fraction = s:match("^(.-)%.(%d+)$")
+    if fraction and #fraction > 3 then return false end
+    s = whole or s
+    local h, m, sec = s:match("^(%d+):(%d%d?):(%d%d?)$")
+    if not h then m, sec = s:match("^(%d+):(%d%d?)$") end
+    if not m then sec = s:match("^%d+$") end
+    if not sec or m and tonumber(sec) >= 60 or h and tonumber(m) >= 60 then return false end
+    local t = (tonumber(h) or 0) * 3600 + (tonumber(m) or 0) * 60 + tonumber(sec)
+    if t >= 86400 then return false end
+    return t + (fraction and tonumber("0." .. fraction) or 0)
+end
+
+function SR:SetBenchmark(key, title, pulls, splits)
+    local raid = benchmarkRaid(key)
+    if not raid then return false, "Choose a raid" end
+    local label = type(title) == "string" and strtrim((title:gsub("[%c|]", ""))) or ""
+    if label == "" or #label > 160 then return false, "Enter a run title." end
+    local record = { label = label, enabled = true, pulls = {}, splits = {} }
+    local total, last = 0, 0
+    for _, boss in ipairs(raid.bosses) do
+        local id = boss.id
+        local pull = SR.ParseBenchmarkTime(pulls and pulls[id])
+        local kill = SR.ParseBenchmarkTime(splits and splits[id])
+        if pull == false then return false, "Check the pull time.", id, "pull" end
+        if kill == false or kill == 0 then return false, "Check the kill time.", id, "kill" end
+        if pull and kill and kill <= pull then return false, "The kill must be after the pull.", id, "kill" end
+        record.pulls[id], record.splits[id] = pull, kill
+        if kill then total, last = total + 1, math.max(last, kill) end
+    end
+    if total == 0 and not next(record.pulls) then return false, "Enter at least one pull or kill time." end
+    if total == #raid.bosses then record.final = last end
+    local db = Store()
+    db.benchmarks = db.benchmarks or {}
+    db.benchmarks[key] = record
+    Changed(false)
+    return true
+end
+
+function SR:UseBenchmark(key, enabled)
+    local record = self:GetBenchmark(key)
+    if not record then return false end
+    record.enabled = not not enabled
+    Changed(false)
+    return true
+end
+
+function SR:ClearBenchmark(key)
+    if not self:GetBenchmark(key) then return false end
+    Store().benchmarks[key] = nil
+    Changed(false)
+    return true
+end
+
+-- 4.1.38 stopped at Sonya. Keep those splits in history, but the total
+-- cannot be a personal best or a target for an Umbrinoth finish.
+local function endedAtSonya(key, record)
+    local splits = key == 3052 and record and record.splits
+    return splits and splits[3490] and not splits[3488]
+end
+
+local function comparison(key, ref, kind)
+    if kind == "custom" and ref then
+        ref = Copy(ref)
+        if key == 3052 and Store().finishMode == "final" then ref.final = ref.splits[D.raids[key].final] end
+    elseif endedAtSonya(key, ref) then
+        ref = Copy(ref)
+        ref.final = nil
+    end
+    return ref, kind
+end
+
 function SR:GetReference(key, demo)
-    if demo then return self.demoRef end
+    if demo then return self.demoRef, "demo" end
     local db = Store()
     local route = self.route
     if route and route.key == key then
@@ -199,23 +405,25 @@ function SR:GetReference(key, demo)
         if self.run and self.run.key == key then D.NormalizeRecord(route, self.run) end
     end
     local mode = db.compare
-    if mode == "none" then return nil end
-    if mode == "import" then return db.imports[key] or db.bests[key] end
+    if mode == "none" then return nil, "none" end
+    local custom = self:GetBenchmark(key)
+    if custom and custom.enabled then return comparison(key, custom, "custom") end
+    if mode == "import" and db.imports[key] then return comparison(key, db.imports[key], "import") end
     if mode == "pinned" then
         local id = db.pinned[key]
         if id then
             for _, entry in ipairs(db.history) do
                 if entry.id == id then
-                    return { final = entry.final, splits = entry.splits, pulls = entry.pulls, label = date("%d %b %H:%M", entry.date or 0) }
+                    return comparison(key, { final = entry.final, splits = entry.splits, pulls = entry.pulls, label = date("%d %b %H:%M", entry.date or 0) }, "pinned")
                 end
             end
         end
     end
-    return db.bests[key]
+    return db.bests[key], "best"
 end
 
 function SR:GetActiveReference()
-    if self.run then return self.run.ref end
+    if self.run then return self.run.ref, self.run.refKind end
     if self.route then return self:GetReference(self.route.key) end
 end
 
@@ -235,6 +443,7 @@ local function SplitDelta(run, ref, id)
     local t = run and run.splits[id]
     local target = ref and ref.splits and ref.splits[id]
     if not t or not target then return nil end
+    if run.refKind == "custom" then return t - target end
     -- Completed splits are fixed. Cache misses too, until the wing changes.
     local gaps = run.gaps
     if not gaps or gaps.ref ~= ref then
@@ -257,7 +466,47 @@ function SR:MatchesPull(id)
     local ref = run.ref
     if not ref or not ref.splits then return false end
     local at = (ref.pulls and ref.pulls[id]) or ref.splits[id]
-    return at ~= nil and SameProgress(run.splits, math.huge, ref.splits, at)
+    return at ~= nil and (run.refKind == "custom" or SameProgress(run.splits, math.huge, ref.splits, at))
+end
+
+local function otherInstance(key, run)
+    return key and (D.PhysicalKey(key) ~= D.PhysicalKey(run.key) or D.Difficulty(key) ~= D.Difficulty(run.key))
+end
+
+local function changeDungeon(t, encounter)
+    local mode = Store().startMode
+    local since = t and (mode == "instance" and t.entered or mode == "combat" and t.combat)
+    SR:Reset(true, true)
+    Addon.Print("Run timer reset: you entered a different instance or difficulty.")
+    if not Store().routeOverride and mode ~= "manual" and (since or encounter) then
+        SR:Start("auto", since and GetTime() - since or 0, { mode = since and mode or "pull" })
+    end
+end
+
+local function arrival(run, key)
+    local prior = run.interrupted
+    if prior and prior.key == key and GetTime() - prior.combat < 300 then
+        return { run = run, key = key, entered = prior.entered, combat = prior.combat }
+    end
+    return { run = run, key = key, entered = run.entered, combat = run.earlyCombat }
+end
+
+local function confirmChange(run, key, combat)
+    if recovering() then transition = nil; return end
+    local now = GetTime()
+    local t = transition
+    if not t or t.run ~= run or t.key ~= key then
+        t = arrival(run, key)
+        transition = t
+        local wait = math.max(1.5, graceUntil - now)
+        C_Timer.After(wait + .05, function()
+            if transition ~= t or SR.run ~= run or not SR:IsEnabled() then return end
+            transition = nil
+            if recovering() or not Store().resetOnZone or RouteKeyForInstance() ~= key then return end
+            changeDungeon(t)
+        end)
+    end
+    if combat then t.combat = t.combat or now end
 end
 
 function SR:RefreshRoute(entering)
@@ -267,22 +516,35 @@ function SR:RefreshRoute(entering)
         self.seenCleaned = true
         D.CleanSeen(db.seen)
     end
-    local key, name = RouteKeyForInstance()
+    local key, name, kind = RouteKeyForInstance()
+    local raidEntry = kind == "raid" and (entering or key ~= self.lastInstanceKey)
     if key and (entering or key ~= self.lastInstanceKey) and not self.showOnly then self.preview = nil end
     if entering then
-        self.arrivalUntil = GetTime() + 10
+        self.arrivalUntil = self.state == "idle" and GetTime() + 10 or nil
         self.manuallyHidden, self.dismissedKey = nil, nil
     end
     self.lastInstanceKey = key
 
-    if self.state ~= "idle" and self.run and self.run.resetOnExit and not key and not IsInInstance() and GetTime() > graceUntil then
+    local run = self.run
+    if run and entering then run.entered, run.earlyCombat = GetTime(), nil end
+    local outside = run and not key and not loading and (entering or GetTime() > graceUntil) and not IsInInstance()
+    if outside and not run.demo and run.exitAfter ~= #run.order then
+        run.exitAfter = #run.order
+        self:Persist()
+    end
+    if outside and run.resetOnExit and db.resetOnZone then
         self:Reset(true, true)
         Addon.Print("Run timer reset: the dungeon was reset.")
+        return
     end
-    if self.state ~= "idle" and self.run and not self.run.demo and key
-        and (D.PhysicalKey(key) ~= D.PhysicalKey(self.run.key) or D.Difficulty(key) ~= D.Difficulty(self.run.key)) and db.resetOnZone then
-        self:Reset(true, true)
-        Addon.Print("Run timer reset: you entered a different instance or difficulty.")
+    if run and not run.demo and db.resetOnZone and otherInstance(key, run) then
+        confirmChange(run, key)
+    else
+        if run and (key or outside) and GetTime() > graceUntil then
+            run.entered, run.earlyCombat = nil, nil
+            if not recovering() then run.interrupted = nil end
+        end
+        transition = nil
     end
     if self.state == "idle" then
         local want = db.routeOverride or key
@@ -293,13 +555,15 @@ function SR:RefreshRoute(entering)
             self.route = nil
         end
 
-        if db.startMode == "instance" and key and self.arrivalUntil and GetTime() < self.arrivalUntil and not db.routeOverride then
+        if db.startMode == "instance" and key and not recovering() and self.arrivalUntil and GetTime() < self.arrivalUntil and not db.routeOverride then
             self.arrivalUntil = nil
             self:Start("auto")
             return
         end
     end
+    if raidEntry and ReadRaid(self, true, true) then self:Persist() end
     Changed(false)
+    if key and self.route and Addon.SRUI and Addon.SRUI.Prepare then Addon.SRUI.Prepare(self.route.expectedBosses or #self.route.bosses) end
 end
 
 function SR:SetRouteOverride(key)
@@ -375,14 +639,14 @@ local function OnSync(prefix, message, channel, sender)
     if message == "R" then
         if SR.state ~= "idle" then
             SR:Reset(true, true)
-            Addon.Print(Ambiguate(sender, "short") .. " reset the run timer.")
+            Addon.Print(Addon.Tr("%s reset the run timer."):format(Ambiguate(sender, "short")))
         end
         return
     end
     local offset = tonumber(message:match("^S:(%d+%.?%d*)$"))
     if offset and offset < MAX_RUN_AGE and SR.state ~= "running" then
         SR:Start("sync", offset)
-        Addon.Print(Ambiguate(sender, "short") .. " started the run timer.")
+        Addon.Print(Addon.Tr("%s started the run timer."):format(Ambiguate(sender, "short")))
     end
 end
 
@@ -424,8 +688,9 @@ function SR:Start(source, offset, opts)
         mode = source == "auto" and (opts and opts.mode or db.startMode) or nil,
     }
     if not self.showOnly then self.preview = nil end
-    self.run.ref = self:GetReference(self.route.key, demo)
+    self.run.ref, self.run.refKind = self:GetReference(self.route.key, demo)
     self.state = "running"
+    ReadRaid(self, true)
     self.manuallyHidden, self.dismissedKey = nil, nil
     Emit("FOJJI_CORE_SPEEDRUN_START", self.run.key, self.run.startEpoch)
     if source == "manual" then SendSync(string.format("S:%.1f", offset)) end
@@ -452,7 +717,7 @@ local function RecomputeBest(key)
     local db = Store()
     local best
     for _, entry in ipairs(db.history) do
-        if entry.key == key and (not best or entry.final < best.final) then best = entry end
+        if entry.key == key and not endedAtSonya(key, entry) and (not best or entry.final < best.final) then best = entry end
     end
     if best then
         db.bests[key] = { id = best.id, final = best.final, splits = Copy(best.splits), pulls = Copy(best.pulls), date = best.date, name = best.name }
@@ -469,7 +734,7 @@ function SR:Finish(at)
     self.state = "finished"
     self.engaged = nil
     local isPB = false
-    if not run.demo then
+    if not run.demo and run.late ~= "lockout" then
         local db = Store()
         local best = db.bests[run.key]
         local id = db.nextRunId
@@ -502,6 +767,7 @@ function SR:Reset(silent, fromSync)
     if self.dismissedKey then self.manuallyHidden, self.dismissedKey = nil, nil end
     if self._dropParked then self._dropParked() end
     cancelLeave()
+    transition, self.arrivalUntil, prompt = nil, nil, nil
     self.run = nil
     self.route = nil
     self.state = "idle"
@@ -559,13 +825,14 @@ end
 function SR:PinRun(key, id)
     local db = Store()
     db.pinned[key] = id
+    if db.benchmarks and db.benchmarks[key] then db.benchmarks[key].enabled = false end
     db.compare = "pinned"
     Changed(false)
 end
 
 function SR:GetKillCount()
-    local count = 0
-    if not self.run then return count end
+    if not self.run then return 0 end
+    local count = self.run.priorCount or 0
     if self.route and self.route.key == 2981 then
         for _, boss in ipairs(self.route.bosses) do
             if not boss.extra and self.run.splits[boss.id] then count = count + 1 end
@@ -584,6 +851,8 @@ end
 function SR:CheckFinish(boss, at)
     local run, route = self.run, self.route
     local mode = Store().finishMode
+    -- A lockout count alone cannot confirm Umbrinoth died in this run.
+    if route.key == 3052 and not run.splits[route.final] then return end
     -- "final", for the dungeons with a set end boss: the run ends when it dies, even if some were skipped
     if mode == "final" and route.endEarly and not route.dynamic and route.final and boss.id == route.final then
         self:Finish(at)
@@ -598,11 +867,12 @@ function SR:CheckFinish(boss, at)
         if not route.dynamic and boss.id == route.final then self:Finish(at) end
     elseif mode == "all" then
         if route.dynamic then return end
+        if run.priorCount and self:GetKillCount() >= #route.bosses then self:Finish(at); return end
         local counted = 0
         for _, b in ipairs(route.bosses) do
             if not b.optional then
                 counted = counted + 1
-                if not run.splits[b.id] then return end
+                if not run.splits[b.id] and not (run.prior and run.prior[b.id]) then return end
             end
         end
         if counted > 0 then self:Finish(at) end
@@ -615,6 +885,7 @@ function SR:RecordSplit(boss)
     local t = self:GetElapsed()
     run.splits[boss.id] = t
     run.order[#run.order + 1] = boss.id
+    ReadRaid(self)
     local engaged = self.engaged
     if engaged and engaged.id == boss.id and engaged.pull then run.pulls[boss.id] = engaged.pull end
     Emit("FOJJI_CORE_SPEEDRUN_SPLIT", boss.id, boss.name, t, self:GetDelta(boss.id))
@@ -628,12 +899,12 @@ function SR:BossFor(id, name)
     boss = D.AddExtra(self.route, id, name)
     if not boss then return nil end
     if self.run then self.run.extra[#self.run.extra + 1] = { id = id, name = boss.name } end
-    Addon.Print(("Unlisted encounter added to this run: %s (ID %s)."):format(boss.name, tostring(id)))
+    Addon.Print(Addon.Tr("Unlisted encounter added to this run: %s (ID %s)."):format(boss.name, tostring(id)))
     return boss
 end
 
 function SR:SelectDungeonWing(id, name)
-    if Store().routeOverride or not self.route then return end
+    if Store().routeOverride or not self.route or self.run and self.run.demo then return end
     local physical = InstanceInfo()
     local moved
     if not D.wings[self.route.key] then
@@ -646,7 +917,7 @@ function SR:SelectDungeonWing(id, name)
         moved = self.state ~= "idle"
         self:Reset(true)
         if not self.route or self.route.key ~= physical then return end
-        Addon.Print(("Run timer: now timing %s."):format(D.raids[other].name))
+        Addon.Print(Addon.Tr("Run timer: now timing %s."):format(D.raids[other].name))
     end
     if self.state ~= "idle" and self.state ~= "running" then return end
     if physical ~= self.route.key then return end
@@ -656,32 +927,56 @@ function SR:SelectDungeonWing(id, name)
     if self.run then
         self.run.key = key
         for _, extra in ipairs(self.run.extra) do D.AddExtra(self.route, extra.id, extra.name) end
-        self.run.ref = self:GetReference(key)
+        self.run.ref, self.run.refKind = self:GetReference(key)
     end
     -- a run was going in the old wing, so the new wing's run starts on this pull
     local nextWing = self.dismissedKey and self.dismissedKey ~= key and Store().startMode == "combat"
-    if (moved or nextWing) and self.state == "idle" then self:Start("auto", 0, { mode = "pull" }) end
+    if (moved or nextWing) and self.state == "idle" and Store().startMode ~= "manual" then self:Start("auto", 0, { mode = "pull" }) end
     Changed()
 end
 
--- A run carries on through wipes, deaths, the run back and loading screens. Besides a reset by hand,
--- the game's own "has been reset" line and leaving the group, one thing proves a new copy of the
--- dungeon: a boss this run has already killed is fought again. The old run is over then, and a new
--- one starts on that pull (it began part way, so it is not one for the leaderboard).
 local AGAIN_AFTER = 60
 function SR:FoughtAgain(id, name)
     local run, route = self.run, self.route
     if not run or run.demo or self.state == "idle" or not route or not Store().resetOnZone then return false end
+    if not run.exitAfter or recovering() or InstanceInfo() ~= D.PhysicalKey(run.key) then return false end
     local boss = D.FindBoss(route, id, name)
     local at = boss and run.splits[boss.id]
-    if type(at) ~= "number" then return false end
+    if type(at) ~= "number" or boss.extra or route.byName[D.Norm(name)] ~= boss then return false end
+    local prior = false
+    for i = 1, math.min(#run.order, run.exitAfter) do
+        if run.order[i] == boss.id then prior = true; break end
+    end
     local since = (self.state == "running" and self:GetElapsed() or time() - (run.startEpoch or time())) - at
-    if since < AGAIN_AFTER then return false end
+    if not prior or since < AGAIN_AFTER then return false end
     self:Reset(true, true)
-    Addon.Print(("Run timer reset: %s is alive again, so the dungeon was reset."):format(boss.name))
+    Addon.Print(Addon.Tr("Run timer reset: %s is alive again, so the dungeon was reset."):format(boss.name))
     if self.state == "idle" and self.route and Store().startMode ~= "manual" then
         self:Start("auto", 0, { mode = "pull" })
     end
+    return true
+end
+
+local function acceptEncounter(self, id, name, starting)
+    local run, route = self.run, self.route
+    if not route or run and run.demo then return true end
+    local current = route.key
+    local physical = D.PhysicalKey(current)
+    local wing = D.WingForEncounter(physical, id, name)
+    if wing and wing ~= current and not D.wings[current] then
+        if not starting or recovering() or InstanceInfo() ~= physical then return false end
+    end
+    if not run or not Store().resetOnZone then return true end
+    local key = RouteKeyForInstance()
+    if not otherInstance(key, run) then return true end
+    if route.byName[D.Norm(name)] or route.byID[id] then return true end
+    if not starting or recovering() then return false end
+    local destination = D.NewRoute(key, nil, SeenList(key), Store().bossOrder[key])
+    if not D.FindBoss(destination, id, name) and not D.WingForEncounter(D.PhysicalKey(key), id, name) then
+        confirmChange(run, key)
+        return false
+    end
+    changeDungeon(transition and transition.key == key and transition or arrival(run, key), true)
     return true
 end
 
@@ -689,6 +984,7 @@ function SR:OnEncounterStart(id, name)
     if not self:IsEnabled() then return false end
     if Secret(id, name) or type(id) ~= "number" or type(name) ~= "string" then return end
     if D.IsExcluded((self.route and self.route.key) or RouteKeyForInstance(), id, name) then return end
+    if not acceptEncounter(self, id, name, true) then return end
     self:FoughtAgain(id, name)
     self:SelectDungeonWing(id, name)
     local db = Store()
@@ -707,6 +1003,7 @@ function SR:OnEncounterStart(id, name)
     if self.state == "running" and self.route then
         boss = self:BossFor(id, name)
         if not boss then return end
+        if ReadRaid(self) then self:Persist() end
         attempt = (self.run.attempts[boss.id] or 0) + 1
         self.run.attempts[boss.id] = attempt
     end
@@ -723,7 +1020,7 @@ function SR:OnEncounterEnd(id, name, _, _, success)
     if Secret(id, name, success) then return end
     if D.IsExcluded((self.route and self.route.key) or RouteKeyForInstance(), id, name) then return end
     local killed = success == 1 or success == true
-    if killed and type(id) == "number" and type(name) == "string" then self:FoughtAgain(id, name) end
+    if not acceptEncounter(self, id, name, false) then return end
     if type(id) == "number" and type(name) == "string" then self:SelectDungeonWing(id, name) end
     local db = Store()
     if type(id) == "number" and type(name) == "string" then db.learned[id] = name end
@@ -741,6 +1038,7 @@ function SR:OnEncounterEnd(id, name, _, _, success)
         self.run.wipes = self.run.wipes + 1
         Emit("FOJJI_CORE_SPEEDRUN_WIPE", boss and boss.id or id, name, self:GetElapsed(), boss and self.run.attempts[boss.id] or 1)
         self.engaged = nil
+        ReadRaid(self)
         Changed()
         return
     end
@@ -762,13 +1060,14 @@ local function buildRows(self, ref, order, unkilled, sampleTime)
     local now = sampleTime or GetTime()
     for index, boss in ipairs(route.bosses) do
         local t = run and run.splits[boss.id]
+        local prior = run and run.prior and run.prior[boss.id] and not t or false
         local pull = run and run.pulls[boss.id]
         local refTime = ref and ref.splits and ref.splits[boss.id]
         local engagedNow = self.engaged and self.engaged.id == boss.id and not t
         rows[#rows + 1] = {
             index = index, id = boss.id, name = boss.name, icon = D.IconPath(boss, route),
-            optional = boss.optional and true or false, extra = boss.extra and true or false,
-            killed = t ~= nil, time = t, pull = pull, fight = (t and pull) and (t - pull) or nil,
+            optional = boss.optional and true or false, rare = D.RARE[boss.name] or false, extra = boss.extra and true or false,
+            prior = prior, killed = t ~= nil, time = t, pull = pull, fight = (t and pull) and (t - pull) or nil,
             attempts = run and run.attempts[boss.id] or 0,
             refTime = refTime, refPull = ref and ref.pulls and ref.pulls[boss.id] or nil,
             delta = t and SplitDelta(run, ref, boss.id) or nil,
@@ -779,14 +1078,17 @@ local function buildRows(self, ref, order, unkilled, sampleTime)
     end
     if unkilled == false then
         local kept = {}
-        for _, row in ipairs(rows) do if row.killed or row.engaged then kept[#kept + 1] = row end end
+        for _, row in ipairs(rows) do if row.killed or row.prior or row.engaged then kept[#kept + 1] = row end end
         rows = kept
     end
     if order == "kills" then
         table.sort(rows, function(a, b)
+            if a.prior ~= b.prior then return a.prior end
             if a.killed ~= b.killed then return a.killed end
             if a.killed then return a.time < b.time end
             if a.engaged ~= b.engaged then return a.engaged end
+            local tried, other = a.attempts > 0, b.attempts > 0
+            if tried ~= other then return tried end
             return a.index < b.index
         end)
     end
@@ -841,12 +1143,15 @@ end
 -- Without arguments the public snapshot still includes all bosses in route order.
 function SR:GetSnapshot(order, unkilled)
     local route, run = self.route, self.run
-    local ref = self:GetActiveReference()
+    local ref, refKind = self:GetActiveReference()
     local killed = self:GetKillCount()
     local engaged = self.engaged
     local lastDelta, differentRoute
     if run and ref and ref.splits then
-        if self.state == "finished" then
+        if run.refKind == "custom" then
+            local last = run.order[#run.order]
+            if self.state == "running" and last then lastDelta = SplitDelta(run, ref, last) end
+        elseif self.state == "finished" then
             differentRoute = not SameProgress(run.splits, math.huge, ref.splits, math.huge)
         elseif self.state == "running" then
             local last = run.order[#run.order]
@@ -865,7 +1170,8 @@ function SR:GetSnapshot(order, unkilled)
         bossCount = route and (route.expectedBosses or #route.bosses) or 0, killed = killed,
         wipes = run and run.wipes or 0, isPB = run and run.isPB or false,
         refFinal = ref and ref.final, refLabel = ref and (ref.label or ref.name),
-        refKind = (run and run.demo) and "demo" or Store().compare,
+        partial = run and run.late == "lockout" or false,
+        refKind = refKind or (run and run.late == "lockout" and "none" or Store().compare),
         engaged = engaged and { id = engaged.id, name = engaged.name, attempt = engaged.attempt, fightTime = GetTime() - engaged.startTime } or nil,
         rows = buildRows(self, ref, order, unkilled),
     }
@@ -913,11 +1219,11 @@ local function Clean(text, limit)
     return text:sub(1, limit or 40)
 end
 
-function SR:Export(which)
+function SR:Export(which, selectedKey)
     local Serialize, Deflate = Libs()
     if not Serialize or not Deflate then return nil, "Compression libraries are not available." end
     local db = Store()
-    local key = self.route and self.route.key
+    local key = selectedKey or (self.route and self.route.key)
     local source
     if type(which) == "number" then
         for _, entry in ipairs(db.history) do if entry.id == which then source = entry; break end end
@@ -968,8 +1274,8 @@ function SR:Import(text)
     local pulls = CleanTimes(data.pulls, 40)
     local final = type(data.final) == "number" and data.final > 0 and data.final < 86400 and data.final or nil
     local db = Store()
-    local override = Clean(db.label, 40)
-    local label = override ~= "" and override or Clean(data.name, 40)
+    local label = Clean(data.name, 40)
+    if db.benchmarks and db.benchmarks[key] then db.benchmarks[key].enabled = false end
     db.imports[key] = { final = final, splits = splits, pulls = pulls, date = tonumber(data.date), name = label, label = label }
     Changed(false)
     return true, D.raids[key].name, key
@@ -977,9 +1283,7 @@ end
 
 frame = CreateFrame("Frame")
 
--- The group list can read empty for a moment (a loading screen, a party made into a raid), so the
--- run only ends once you have been out of a group for a few seconds.
-local LEFT_FOR = 5
+local LEFT_FOR = 10
 local function CheckGroupLeft()
     local run = SR.run
     if not run or SR.state == "idle" or IsInGroup() then
@@ -987,13 +1291,13 @@ local function CheckGroupLeft()
         if run and SR.state ~= "idle" then run.grouped = true end
         return
     end
-    if not (run.grouped and Store().resetOnLeave) then cancelLeave(); return end
+    if not (run.grouped and Store().resetOnLeave) or recovering() then cancelLeave(); return end
     if leaveTimer then return end
     -- Roster changes often arrive in bursts. Only the current run can be reset.
-    local wait = math.max(LEFT_FOR, graceUntil - GetTime()) + 0.5
+    local wait = math.max(0, graceUntil - GetTime()) + LEFT_FOR
     leaveTimer = C_Timer.NewTimer(wait, function()
         leaveTimer = nil
-        if SR.run ~= run or not SR:IsEnabled() or IsInGroup() or not Store().resetOnLeave then return end
+        if SR.run ~= run or not SR:IsEnabled() or IsInGroup() or not Store().resetOnLeave or recovering() then return end
         SR:Reset(true, true)
         Addon.Print("Run timer reset: you left the group.")
     end)
@@ -1007,6 +1311,7 @@ local lastGroup
 
 local function Restore()
     local db = Store()
+    if endedAtSonya(3052, db.bests[3052]) then RecomputeBest(3052) end
     local a = db.active
     db.active = nil
     if db.disabled then return end
@@ -1026,12 +1331,19 @@ local function Restore()
         elapsed = SR.state ~= "running" and elapsed or nil, endedAt = SR.state ~= "running" and GetTime() or nil,
         splits = a.splits or {}, pulls = a.pulls or {}, attempts = a.attempts or {}, order = a.order or {},
         extra = a.extra or {}, wipes = a.wipes or 0, grouped = a.grouped, source = "restored", isPB = a.isPB,
-        mode = a.mode, late = a.late,
+        mode = a.mode, late = a.late, exitAfter = type(a.exitAfter) == "number" and a.exitAfter or nil,
+        prior = a.late == "lockout" and type(a.prior) == "table" and a.prior or nil,
+        priorCount = a.late == "lockout" and tonumber(a.priorCount) or nil,
         zoneName = type(a.zoneName) == "string" and a.zoneName or nil, resetOnExit = a.resetOnExit and true or nil,
     }
     D.NormalizeRecord(SR.route, SR.run)
-    SR.run.ref = SR:GetReference(a.key)
+    if SR.run.late ~= "lockout" then
+        if benchmarkRaid(a.key) and a.refKind then
+            SR.run.ref, SR.run.refKind = comparison(a.key, a.ref, a.refKind)
+        else SR.run.ref, SR.run.refKind = SR:GetReference(a.key) end
+    end
     if SR.state == "running" then
+        ReadRaid(SR, true)
         local lastID, lastT
         for id, t in pairs(SR.run.splits) do
             if type(t) == "number" and (not lastT or t > lastT) then lastID, lastT = id, t end
@@ -1042,23 +1354,16 @@ local function Restore()
     SR:Persist()
 end
 
--- The game's line when the leader resets: "<dungeon> has been reset.", or "Cannot reset <dungeon>.
--- There are players still inside the instance.", which resets it all the same for everyone outside
--- and for those inside once they leave. Gives the dungeon's name.
-local resetLines
+local resetPattern
 local function ResetLine(text)
-    if not resetLines then
-        resetLines = {}
-        for _, line in ipairs({ INSTANCE_RESET_SUCCESS, INSTANCE_RESET_FAILED }) do
-            if type(line) == "string" and line:find("%%s") then
-                resetLines[#resetLines + 1] = "^" .. line:gsub("([%%%(%)%.%+%-%*%?%[%]%^%$])", "%%%1"):gsub("%%%%s", "(.+)") .. "$"
-            end
-        end
+    if not resetPattern then
+        local line = INSTANCE_RESET_SUCCESS
+        if type(line) ~= "string" then return end
+        line = line:gsub("%%1%$s", "%%s")
+        if not line:find("%%s") then return end
+        resetPattern = "^" .. line:gsub("([%%%(%)%.%+%-%*%?%[%]%^%$])", "%%%1"):gsub("%%%%s", "(.+)") .. "$"
     end
-    for _, pattern in ipairs(resetLines) do
-        local place = text:match(pattern)
-        if place then return place end
-    end
+    return text:match(resetPattern)
 end
 
 -- The dungeon this run is in was reset: by the game's own line (place, its name) or by the leader's
@@ -1074,8 +1379,7 @@ function SR:DungeonReset(dungeon, place)
         if dungeon ~= mine then return false end
     elseif run.zoneName then
         if place ~= run.zoneName then return false end
-    elseif IsInInstance() then
-        -- a run started by hand outside has no name to go by: only a reset heard outside counts
+    else
         return false
     end
     if place and type(mine) == "number" then SendSync("D:" .. mine) end
@@ -1087,6 +1391,15 @@ function SR:DungeonReset(dungeon, place)
     self:Reset(true, true)
     Addon.Print("Run timer reset: the dungeon was reset.")
     return true
+end
+
+local function UpdateRaid(onPrompt)
+    if not ReadRaid(SR, false, onPrompt) then return end
+    local run = SR.run
+    local last = run.order[#run.order]
+    local boss = last and SR.route.byID[last]
+    if boss and not SR.engaged then SR:CheckFinish(boss, run.splits[last]) end
+    Changed()
 end
 
 SR._frame = frame
@@ -1110,16 +1423,45 @@ frame:SetScript("OnEvent", function(_, event, ...)
         C_Timer.After(4, function() SR:RefreshRoute() end)
     elseif event == "PLAYER_LOGOUT" then
         SR:Persist()
+    elseif event == "PLAYER_LEAVING_WORLD" then
+        loading, transition, prompt = true, nil, nil
+        cancelLeave()
+    elseif event == "PLAYER_DEAD" then
+        if transition and transition.run == SR.run and transition.combat then
+            SR.run.interrupted = { key = transition.key, entered = transition.entered, combat = transition.combat }
+        end
+        dead, transition = true, nil
+        cancelLeave()
+    elseif event == "PLAYER_ALIVE" or event == "PLAYER_UNGHOST" then
+        dead = nil
+        graceUntil = GetTime() + 6
+        cancelLeave()
+        CheckGroupLeft()
+        SR:RefreshRoute()
     elseif event == "PLAYER_ENTERING_WORLD" then
         local initial, reloading = ...
         graceUntil = GetTime() + 6
-        if leaveTimer then cancelLeave(); CheckGroupLeft() end
+        loading, transition = nil, nil
+        dead = nil
+        cancelLeave()
+        CheckGroupLeft()
         SR:RefreshRoute(not initial and not reloading)
         -- once more when the loading screen has settled (a dungeon reset while you were inside ends the run here)
-        C_Timer.After(7, function() SR:RefreshRoute() end)
+        C_Timer.After(7, function() SR:RefreshRoute(); CheckGroupLeft() end)
         C_Timer.After(1.5, function() SR:RefreshRoute() end)
     elseif event == "ZONE_CHANGED_NEW_AREA" or event == "LOADING_SCREEN_DISABLED" then
         SR:RefreshRoute()
+    elseif event == "INSTANCE_LOCK_START" then
+        UpdateRaid(true)
+    elseif event == "UPDATE_INSTANCE_INFO" then
+        local run = SR.run
+        if run and SR.state == "running" and not run.raidQueued and not run.demo then
+            run.raidQueued = true
+            C_Timer.After(0, function()
+                run.raidQueued = nil
+                if SR.run == run then UpdateRaid() end
+            end)
+        end
     elseif event == "PLAYER_DIFFICULTY_CHANGED" or event == "ZONE_CHANGED" or event == "ZONE_CHANGED_INDOORS" then
         Poll()
     elseif event == "GROUP_ROSTER_UPDATE" then
@@ -1131,7 +1473,14 @@ frame:SetScript("OnEvent", function(_, event, ...)
             Changed(false)
         end
     elseif event == "PLAYER_REGEN_DISABLED" then
-        if SR.state == "idle" and Store().startMode == "combat" and SR.route and SR.route.key == RouteKeyForInstance() then
+        local key = RouteKeyForInstance()
+        local run = SR.run
+        if run and not run.demo and Store().resetOnZone then
+            if run.entered and GetTime() <= graceUntil and not recovering() and IsInInstance() then
+                run.earlyCombat = run.earlyCombat or GetTime()
+            end
+            if otherInstance(key, run) then confirmChange(run, key, true) end
+        elseif SR.state == "idle" and Store().startMode == "combat" and SR.route and SR.route.key == key and not recovering() then
             SR:Start("auto")
         end
     elseif event == "CHAT_MSG_SYSTEM" then
@@ -1150,7 +1499,9 @@ frame:SetScript("OnEvent", function(_, event, ...)
         OnSync(...)
     end
 end)
-local events = { "PLAYER_LOGOUT", "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "LOADING_SCREEN_DISABLED", "CHAT_MSG_SYSTEM",
+local events = { "PLAYER_LOGOUT", "PLAYER_ENTERING_WORLD", "PLAYER_LEAVING_WORLD", "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST",
+    "UPDATE_INSTANCE_INFO", "INSTANCE_LOCK_START",
+    "ZONE_CHANGED_NEW_AREA", "LOADING_SCREEN_DISABLED", "CHAT_MSG_SYSTEM",
     "PLAYER_DIFFICULTY_CHANGED", "ZONE_CHANGED", "ZONE_CHANGED_INDOORS",
     "GROUP_ROSTER_UPDATE", "PLAYER_REGEN_DISABLED", "ENCOUNTER_START", "ENCOUNTER_END", "CHAT_MSG_ADDON", "CHAT_MSG_ADDON_LOGGED" }
 function Poll()
@@ -1164,6 +1515,7 @@ function SR:SetDisabled(disabled, initializing)
     db.disabled = not not disabled
     frame:UnregisterAllEvents()
     cancelLeave()
+    transition, loading, dead, prompt = nil, nil, nil, nil
     lastGroup = groupKind()
     if db.disabled then
         self.run, self.route, self.engaged, self.demoRef = nil, nil, nil, nil

@@ -2,6 +2,44 @@ local _, Addon = ...
 
 -- shown once, a short while after logging in on a new version
 Addon.WhatsNew = {
+    ["4.1.39"] = {
+        "The Barrow Deeps timer now stops when you defeat Umbrinoth",
+    },
+    ["4.1.38"] = {
+        "This update resets speedrun records and the guild dungeon leaderboard once. Your settings and boss order are preserved.",
+        "Set target pull and kill times for Barrow Deeps and Mount Hyjal in Speedrun Timer > Comparison",
+        "Find all 22 bosses on the Barrow Deeps and Mount Hyjal maps",
+        "Choose Full scan for live auctions or Import prices for Auctionator’s saved prices",
+        "Preview the Might of Stormwind and Onyxia countdowns with /fc worldbuffs",
+    },
+    ["4.1.37"] = {
+        "When the Onyxia announcement starts, a bar counts down to Rallying Cry of the Dragonslayer",
+        "The Dungeon Journal now shows just the current pre-quest and where to pick it up",
+    },
+    ["4.1.36"] = {
+        "Duck high shots, jump over low shots and throw jabs in Class Brawl",
+        "Practise against the computer without affecting your record",
+        "Game challenges now appear in chat during combat",
+        "The speedrun timer keeps running when you die and run back",
+        "Find updated gear and enchants in BiS Manager > Templates",
+        "Codex and the Dungeon Journal sort boss armor from helm to boots",
+    },
+    ["4.1.35"] = {
+        "Track Onyxia attunement, dungeon keys and secrets in Guides",
+        "See boss abilities and loot together in the Dungeon Journal",
+        "Filter My Recipes by profit or materials you already have",
+        "Run guild scans from Professions > Guild",
+        "Check each character’s crafting cooldowns in Trackers > Characters",
+        "Class Brawl now has cooldowns for each move",
+    },
+    ["4.1.34"] = {
+        "Class Brawl: fight a friend or the computer with your class",
+        "Raid Note shows your raid leader's note, with timers and phases",
+        "World markers, timers and ready check on the raid button",
+        "See the characters and cooldowns of your second WoW account",
+        "War Table, Light and Shadow and Four Totems are now one game",
+        "Search everything at once in the redesigned Codex",
+    },
     ["4.1.33"] = {
         "Spectators can place side bets on a Deathroll",
         "Switch between items and abilities in the Dungeon Journal Overview",
@@ -281,7 +319,7 @@ Addon.WhatsNew = {
         "Stormwind Run: better ramps",
     },
     ["4.0.84"] = {
-        "Tooltips: green and blue weapons and armour show what they're worth disenchanted, from the auction prices of the dust, essence and shards",
+        "Tooltips: green and blue weapons and armor show what they're worth disenchanted, from the auction prices of the dust, essence and shards",
         "Search: clicking a result takes you to the setting and lights it up",
     },
     ["4.0.83"] = {

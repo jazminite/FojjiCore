@@ -25,53 +25,53 @@ Guide.STARTS = {
 local startByKey = {}
 for _, st in ipairs(Guide.STARTS) do startByKey[st[1]] = st end
 
+local function playerWorld()
+    if not (C_Map.GetBestMapForUnit and C_Map.GetPlayerMapPosition and C_Map.GetWorldPosFromMapPos) then return nil end
+    local m = C_Map.GetBestMapForUnit("player")
+    if FDJ.Secret(m) or not m then return nil end
+    local p = C_Map.GetPlayerMapPosition(m, "player")
+    if FDJ.Secret(p) or not p then return nil end
+    local ok, inst, pos = pcall(C_Map.GetWorldPosFromMapPos, m, p)
+    if not ok or FDJ.Secret(inst) or FDJ.Secret(pos) or not inst or not pos then return nil end
+    local px, py = pos.x, pos.y
+    if pos.GetXY then px, py = pos:GetXY() end
+    if FDJ.Secret(px) or FDJ.Secret(py) or type(px) ~= "number" or type(py) ~= "number" then return nil end
+    return { inst = inst, x = px, y = py }
+end
+
 Guide.HERE = { "HERE", "My location", nil }
 function Guide.Start(g)
     FDJ.char.guideStart = FDJ.char.guideStart or {}
     local key = FDJ.char.guideStart[g.key]
-    if key == "HERE" then
+    local at = (not key or key == "HERE") and playerWorld()
+    if at then
         local st = Guide.HERE
         st[3] = FDJ.Faction() == "Horde" and "Horde" or "Alliance"
-        return st, true
+        return st, key == "HERE", at
     end
     if key and startByKey[key] then return startByKey[key], true end
-    local _, race = UnitRace and UnitRace("player")
+    local race = UnitRace and select(2, UnitRace("player"))
     if race and startByKey[race] then return startByKey[race], false end
     return startByKey[FDJ.Faction() == "Horde" and "Orc" or "Human"], false
+end
+
+local function updateRoute(g)
+    local id = FDJ.db.guideRoutes and FDJ.db.guideRoutes[g.key]
+    if id and Routes.Get(id) then
+        local route = Guide.Route(g)
+        if Guide.IsShown(g) then FDJ.WorldLayer.ShowRoute(route, false) end
+    end
 end
 
 function Guide.SetStart(g, key)
     FDJ.char.guideStart = FDJ.char.guideStart or {}
     FDJ.char.guideStart[g.key] = key
+    Guide.Filter(g).nearest = true
     g.order = nil
-    if Guide.IsShown(g) then FDJ.WorldLayer.ShowRoute(Guide.Route(g), false) else Guide.Route(g) end
+    updateRoute(g)
     FDJ:Emit("FDJ_GUIDE")
 end
 
-local RACE_TC = { Human = { 0, 0.125, 0, 0.25 }, Dwarf = { 0.125, 0.25, 0, 0.25 }, Gnome = { 0.25, 0.375, 0, 0.25 }, NightElf = { 0.375, 0.5, 0, 0.25 },
-    Tauren = { 0, 0.125, 0.25, 0.5 }, Scourge = { 0.125, 0.25, 0.25, 0.5 }, Troll = { 0.25, 0.375, 0.25, 0.5 }, Orc = { 0.375, 0.5, 0.25, 0.5 } }
-local RACE_ATLAS = { Human = "human", Dwarf = "dwarf", Gnome = "gnome", NightElf = "nightelf", Tauren = "tauren", Scourge = "undead", Troll = "troll", Orc = "orc" }
-function Guide.RaceIcon(key, size)
-    size = size or 16
-    -- your own gender, so the icons look like you
-    local female = UnitSex and UnitSex("player") == 3
-    local atlas = RACE_ATLAS[key] and ("raceicon-" .. RACE_ATLAS[key] .. (female and "-female" or "-male"))
-    if atlas and C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(atlas) then
-        return ("|A:%s:%d:%d|a"):format(atlas, size, size)
-    end
-    local tc = RACE_TC[key]
-    if not tc then return "" end
-    local v = female and 0.5 or 0
-    return ("|TInterface\\Glues\\CharacterCreate\\UI-CharacterCreate-Races:%d:%d:0:0:512:256:%d:%d:%d:%d|t"):format(size, size, tc[1] * 512, tc[2] * 512, (tc[3] + v) * 256, (tc[4] + v) * 256)
-end
--- "where I stand": the addon's own navigation arrow, from the sharp icon strip, in the accent colour
-function Guide.HereIcon(size)
-    size = size or 16
-    local r, g, b = 0.43, 0.72, 1
-    if FDJ.Colors and FDJ.Colors.accent then r, g, b = FDJ.Colors.accent[1], FDJ.Colors.accent[2], FDJ.Colors.accent[3] end
-    return ("|TInterface\\AddOns\\FojjiCore\\textures\\UI\\crisp\\crisp-16:%d:%d:0:0:528:16:240:256:0:16:%d:%d:%d|t"):format(size, size,
-        math.floor(r * 255), math.floor(g * 255), math.floor(b * 255))
-end
 function Guide.FactionIcon(side, size)
     size = size or 14
     if side ~= "Alliance" and side ~= "Horde" then return "" end
@@ -84,18 +84,6 @@ function Guide.FactionIcon(side, size)
         end
     end
     return ("|TInterface\\TargetingFrame\\UI-PVP-%s:%d:%d:0:0:64:64:6:35:3:32|t"):format(side, size, size)
-end
-
-local function playerWorld()
-    if not (C_Map.GetBestMapForUnit and C_Map.GetPlayerMapPosition and C_Map.GetWorldPosFromMapPos) then return nil end
-    local m = C_Map.GetBestMapForUnit("player")
-    local p = m and C_Map.GetPlayerMapPosition(m, "player")
-    if not p then return nil end
-    local ok, inst, pos = pcall(C_Map.GetWorldPosFromMapPos, m, p)
-    if not (ok and inst and pos) then return nil end
-    local px, py = pos.x, pos.y
-    if pos.GetXY then px, py = pos:GetXY() end
-    return { inst = inst, x = px, y = py }
 end
 
 local function worldAt(zone, x, y)
@@ -135,7 +123,7 @@ end
 function Guide.SetFilter(g, key, value)
     Guide.Filter(g)[key] = value
     g.order = nil
-    if Guide.IsShown(g) then FDJ.WorldLayer.ShowRoute(Guide.Route(g), false) else Guide.Route(g) end
+    updateRoute(g)
     FDJ:Emit("FDJ_GUIDE")
 end
 local function passes(g, step)
@@ -147,8 +135,8 @@ end
 
 local SEA = 6000
 local function buildOrder(g)
-    local st = Guide.Start(g)
-    local side = st[3]
+    local st, _, at = Guide.Start(g)
+    local side = FDJ.Faction() == "Horde" and "Horde" or "Alliance"
     local f = Guide.Filter(g)
     local byLevel, nearest = f.byLevel, f.nearest
     local mine = Guide.Level(g)
@@ -170,8 +158,7 @@ local function buildOrder(g)
         end
         return order
     end
-    local at
-    if st[1] == "HERE" then at = playerWorld() else at = worldAt(st[4], st[5], st[6]) end
+    if not at then at = worldAt(st[4], st[5], st[6]) end
     if not at then return nil end
     local bands, keys = {}, {}
     for i, step in ipairs(g.steps) do
@@ -213,6 +200,27 @@ local function buildOrder(g)
     return order
 end
 
+local NONE = {}
+local function mySide() return FDJ.Faction() == "Horde" and "Horde" or "Alliance" end
+local function pick(v)
+    if type(v) == "table" then return v[mySide()] end
+    return v
+end
+Guide.Pick = pick
+
+function Guide.List(g)
+    return g.steps or g.sides and g.sides[mySide()] or NONE
+end
+
+function Guide.Title(step)
+    local q = not step.named and pick(step.q)
+    local title = q and C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(q)
+    if not title and step.item and not q and not step.quest then title = C_Item.GetItemNameByID and C_Item.GetItemNameByID(step.item) end
+    if type(title) == "string" and not FDJ.Secret(title) and title ~= "" then return title end
+    if q then FDJ.Quests.Ask(q) end
+    return Addon.Tr(pick(step.t) or step.title or "")
+end
+
 function Guide.Steps(g)
     local list = {}
     if g.optimize then
@@ -224,29 +232,13 @@ function Guide.Steps(g)
         for i, step in ipairs(g.steps) do if passes(g, step) then list[#list + 1] = { index = i, step = step } end end
         return list
     end
-    for i, step in ipairs(g.steps) do list[i] = { index = i, step = step } end
-    if FDJ.Faction() == "Horde" and list[1] and list[2] and list[1].step.side == "Alliance" and list[2].step.side == "Horde" then
-        list[1], list[2] = list[2], list[1]
-    end
+    for i, step in ipairs(Guide.List(g)) do list[i] = { index = i, step = step } end
     return list
 end
 
--- a step can read differently for each side (the chain starts on the other continent for Horde)
-function Guide.StepText(step)
-    local horde = FDJ.Faction() == "Horde"
-    return (horde and step.textH) or (not horde and step.textA) or step.text or ""
-end
-
-function Guide.Library(g)
-    return g.library and g.library[FDJ.Faction() == "Horde" and "Horde" or "Alliance"]
-end
-function Guide.PinLibrary(g)
-    local lib = Guide.Library(g)
-    if not lib then return end
-    Guide.PinStep(lib)
-end
-
+function Guide.Library(g) return pick(g.library) end
 function Guide.Done(g)
+    if g.chain then return Guide.Track(g) end
     if g.account then
         FDJ.db.guideAccount = FDJ.db.guideAccount or {}
         local acc = FDJ.db.guideAccount[g.key]
@@ -269,30 +261,37 @@ function Guide.Done(g)
 end
 
 function Guide.Progress(g)
-    local done, n = Guide.Done(g), 0
-    for i in ipairs(g.steps) do if done[i] then n = n + 1 end end
-    return n, #g.steps
+    local done, n, total = Guide.Done(g), 0, 0
+    for i, step in ipairs(Guide.List(g)) do
+        if not step.optional then
+            total = total + 1
+            if done[i] then n = n + 1 end
+        end
+    end
+    return n, total
 end
 
 function Guide.Next(g)
     local done = Guide.Done(g)
     for n, entry in ipairs(Guide.Steps(g)) do
-        if not done[entry.index] then return entry, n end
+        if not done[entry.index] and not entry.step.optional then return entry, n end
     end
     return nil
 end
 
 local function spotOf(step)
-    local m = FDJ.ZoneMap(step.zone)
-    if not m then return nil end
-    return m, step.x / 100, step.y / 100
+    local x, y = pick(step.x), pick(step.y)
+    local m = pick(step.m) or step.zone and FDJ.ZoneMap(pick(step.zone))
+    if not (m and x and y) then return nil end
+    return m, x / 100, y / 100
 end
+Guide.Spot = spotOf
 
 function Guide.Route(g)
     FDJ.db.guideRoutes = FDJ.db.guideRoutes or {}
     local route = Routes.Get(FDJ.db.guideRoutes[g.key])
     if not route then
-        route = Routes.Create("world", nil, L.GUIDE_ROUTE:format(g.name))
+        route = Routes.Create("world", nil, L.GUIDE_ROUTE:format(Addon.Tr(g.name)))
         FDJ.db.guideRoutes[g.key] = route.id
     end
     route.points = {}
@@ -300,7 +299,7 @@ function Guide.Route(g)
     for n, entry in ipairs(Guide.Steps(g)) do
         local m, x, y = spotOf(entry.step)
         if m and not done[entry.index] then
-            route.points[#route.points + 1] = { m = m, x = x, y = y, label = n .. ". " .. entry.step.title }
+            route.points[#route.points + 1] = { m = m, x = x, y = y, label = n .. ". " .. Guide.Title(entry.step) }
         end
     end
     FDJ:Emit("FDJ_ROUTES")
@@ -322,6 +321,7 @@ local function continentOf(mapID)
 end
 
 function Guide.Show(g)
+    if g.chain then Guide.shown[g.key] = g end
     local route = Guide.Route(g)
     local entry = Guide.Next(g)
     local m = entry and spotOf(entry.step)
@@ -338,19 +338,15 @@ end
 
 function Guide.SetDone(g, index, on)
     if not on and g.itemSteps and Guide.Status(g, index) then return end
-    Guide.Done(g)[index] = on and true or nil
-    if Guide.IsShown(g) then
-        FDJ.WorldLayer.ShowRoute(Guide.Route(g), false)
-    else
-        Guide.Route(g)
-    end
+    if g.chain then Guide.Mark(g, index, on) else Guide.Done(g)[index] = on and true or nil end
+    updateRoute(g)
     FDJ:Emit("FDJ_GUIDE")
 end
 
 local function pinnedAt(step)
     local m, x, y = spotOf(step)
     local pm, px, py = Pins.Native()
-    return m and pm == m and math.abs(px - x) < 0.0005 and math.abs(py - y) < 0.0005
+    return m and x and pm == m and math.abs(px - x) < 0.0005 and math.abs(py - y) < 0.0005
 end
 
 function Guide.PinStep(step)
@@ -410,13 +406,7 @@ local function completed(id)
 end
 
 local inBags = {}
-local activeSteps = {}
 function Guide.Status(g, i)
-    if g.questSteps then
-        if Guide.Done(g)[i] then return "done" end
-        if activeSteps[g.key] and activeSteps[g.key][i] then return "active" end
-        return nil
-    end
     if handed(g)[i] then return "handed" end
     if inBags[g.key] and inBags[g.key][i] then return "bags" end
     return nil
@@ -491,47 +481,73 @@ local function logTitles()
     return out
 end
 
-function Guide.CheckQuests(turnedTitle)
-    local log
+local function known(id) return id and (completed(id) and "done" or FDJ.Quests.InLog(id) and "log") or nil end
+local function questState(step)
+    local state = known(pick(step.q) or step.quest and questIds()[norm(step.quest)])
+    for _, id in ipairs(step.alt or NONE) do
+        if state ~= "done" then state = known(id) or state end
+    end
+    return state
+end
+local function itemCount(id) return C_Item and C_Item.GetItemCount and C_Item.GetItemCount(id, true) or 0 end
+Guide.ItemCount = itemCount
+local function gathered(step)
+    for _, n in ipairs(step.need or NONE) do if itemCount(n[1]) < (n[2] or 1) then return false end end
+    return step.need ~= nil
+end
+local function stepId(step) return pick(step.q) or pick(step.t) end
+local function marksOf(g)
+    FDJ.char.guideMarks = FDJ.char.guideMarks or {}
+    FDJ.char.guideMarks[g.key] = FDJ.char.guideMarks[g.key] or {}
+    return FDJ.char.guideMarks[g.key]
+end
+
+function Guide.Has(g)
+    if g.item and itemCount(g.item) > 0 then return true end
+    for _, id in ipairs(g.have or NONE) do if completed(id) or g.early and FDJ.Quests.InLog(id) then return true end end
+    return false
+end
+
+function Guide.Track(g)
+    local list, marks, done, active, auto = Guide.List(g), marksOf(g), {}, {}, {}
+    local whole = Guide.Has(g)
+    for i, step in ipairs(list) do
+        local state, id = questState(step), stepId(step)
+        if state then
+            for k = i - 1, 1, -1 do if not (list[k].optional or step.par and list[k].par == step.par) then done[k], auto[k] = true, true end end
+        end
+        if whole and not step.optional or state == "done" or step.item and itemCount(step.item) > 0 or step.collect and gathered(step) then
+            done[i], auto[i] = true, true
+            if not whole and state ~= "done" and step.item ~= g.item then marks[id] = true end
+        elseif marks[id] then done[i] = true
+        elseif state == "log" then active[i] = true end
+    end
+    return done, active, auto
+end
+
+function Guide.Mark(g, index, on)
+    local step = Guide.List(g)[index]
+    if step then marksOf(g)[stepId(step)] = on and true or nil end
+end
+
+function Guide.CheckQuests()
+    local log, ids = nil, questIds()
     for _, g in ipairs(FDJ.Guides or {}) do
-        if g.questSteps then
-            log = log or logTitles()
-            local ids = questIds()
-            local done, any = Guide.Done(g), false
-            local active, last = {}, 0
-            for i, step in ipairs(g.steps) do
-                if step.quest then
-                    local key = norm(step.quest)
-                    local inLog = log[key]
-                    if type(inLog) == "number" then ids[key] = inLog end
-                    local id = ids[key]
-                    local finished = (turnedTitle and norm(turnedTitle) == key)
-                        or (id and C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted and C_QuestLog.IsQuestFlaggedCompleted(id))
-                    if finished then
-                        if not done[i] then done[i] = true any = true end
-                        last = math.max(last, i)
-                    elseif inLog then
-                        active[i] = true
-                        last = math.max(last, i - 1)
-                    end
+        if g.chain then
+            for _, step in ipairs(Guide.List(g)) do
+                local key = step.quest and not step.q and norm(step.quest)
+                if key and not ids[key] then
+                    log = log or logTitles()
+                    if type(log[key]) == "number" then ids[key] = log[key] end
                 end
-            end
-            local reward = g.rewards and g.rewards[1]
-            local rname = reward and ((C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(reward)) or (GetItemInfo and GetItemInfo(reward)))
-            if type(rname) == "string" and bagNames()[rname:lower()] then last = #g.steps end
-            for i = 1, last do if not done[i] then done[i] = true any = true end end
-            local before = activeSteps[g.key] or {}
-            for i in pairs(active) do if not before[i] then any = true end end
-            for i in pairs(before) do if not active[i] then any = true end end
-            activeSteps[g.key] = active
-            if any then
-                if Guide.IsShown(g) then FDJ.WorldLayer.ShowRoute(Guide.Route(g), false) end
-                FDJ:Emit("FDJ_GUIDE")
             end
         end
     end
+    for _, g in pairs(Guide.shown) do if Guide.IsShown(g) then FDJ.WorldLayer.ShowRoute(Guide.Route(g), false) end end
+    FDJ:Emit("FDJ_GUIDE")
 end
 -- guide steps only change when a quest is picked up, dropped or handed in, not on objective progress
+Guide.shown = {}
 local function questsChanged() if FDJ.char then pcall(Guide.CheckQuests) end end
 FDJ:On("QUEST_REMOVED", function() FDJ.Calm("guidequests", 0.5, questsChanged) end)
 FDJ:On("QUEST_ACCEPTED", function() FDJ.Calm("guidequests", 0.3, questsChanged) end)
@@ -569,62 +585,414 @@ FDJ:On("QUEST_TURNED_IN", function(questID)
     local qtitle = (C_QuestLog and C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(questID)) or title
     if type(qtitle) == "string" and not FDJ.Secret(qtitle) and FDJ.char then
         for _, g in ipairs(FDJ.Guides or {}) do
-            if g.questSteps then
-                for _, step in ipairs(g.steps) do
+            if g.chain then
+                for _, step in ipairs(Guide.List(g)) do
                     if step.quest and norm(step.quest) == norm(qtitle) then questIds()[norm(step.quest)] = questID end
                 end
             end
         end
-        pcall(Guide.CheckQuests, qtitle)
+        questsChanged()
     end
 end)
 
-function Guide.PinNext(g)
-    local entry = Guide.Next(g)
-    if entry then Guide.PinStep(entry.step) else FDJ.Print(g.allDone or L.GUIDE_ALL_DONE) end
+local ROW_H, HEAD_PAD, GUTTER, TILE, GAP, TEXT_X = 44, 12, 18, 26, 6, 46
+Guide.GUTTER = GUTTER
+local function placeLine(at, text, dim)
+    local x, y = pick(at.x), pick(at.y)
+    local zone = at.zone and Addon.Tr(pick(at.zone)) or at.m and FDJ.MapName(pick(at.m)) or nil
+    local line = zone and FDJ.Paint(dim and "dim" or "accent", zone) or ""
+    if x and y then line = line .. FDJ.Paint(dim and "dim" or "muted", ("  %.1f, %.1f"):format(x, y)) end
+    if not text or text == "" then return line end
+    return (line ~= "" and line .. "   " or "") .. FDJ.Paint(dim and "dim" or "text", text)
+end
+Guide.PlaceLine = placeLine
+
+function Guide.MakeHead(view)
+    local top = CreateFrame("Frame", nil, view)
+    top:SetPoint("TOPLEFT")
+    top:SetPoint("TOPRIGHT", -GUTTER, 0)
+    top:SetHeight(110)
+    local fill = Kit.Fill(top, C.panel, 0.9)
+    if Addon.Skin and Addon.Skin.Group(top) then fill:Hide() end
+    return top
 end
 
-local function stepRow(parent, g, view)
-    local row = CreateFrame("Frame", nil, parent)
+function Guide.MakeRow(parent, kind)
+    local row = CreateFrame(kind or "Frame", nil, parent)
     row.bg = Kit.Fill(row, C.white, 0)
     row.edge = row:CreateTexture(nil, "ARTWORK")
     row.edge:SetPoint("TOPLEFT")
     row.edge:SetPoint("BOTTOMLEFT")
     row.edge:SetWidth(2)
-    row.rule = Kit.Line(row, "BOTTOM", C.borderDim, 0.6)
-    row.num = CreateFrame("Frame", nil, row)
-    row.num:SetSize(28, 28)
-    row.num:SetPoint("TOPLEFT", 12, -12)
-    row.num.dot = row.num:CreateTexture(nil, "ARTWORK")
-    row.num.dot:SetAllPoints()
-    row.num.dot:SetTexture(FDJ.Glyph("ui-dot"))
-    row.num.text = Kit.Text(row.num, "small", C.shadow, "CENTER")
-    row.num.text:SetShadowOffset(0, 0)
-    row.num.text:SetPoint("CENTER")
-    row.num.check = row.num:CreateTexture(nil, "OVERLAY")
-    row.num.check:SetSize(16, 16)
-    row.num.check:SetPoint("CENTER")
-    row.num.check:SetTexture("Interface\\RaidFrame\\ReadyCheck-Ready")
-    row.num.badge = CreateFrame("Frame", nil, row.num)
-    row.num.badge:SetSize(16, 14)
-    row.num.badge:SetPoint("BOTTOMRIGHT", 5, -4)
-    row.num.badge:SetFrameLevel(row.num:GetFrameLevel() + 2)
-    Kit.Fill(row.num.badge, C.shadow, 0.9)
-    row.num.badge.edge = Kit.Edge(row.num.badge, C.borderDim)
-    row.num.badge.text = Kit.Text(row.num.badge, "tiny", C.white, "CENTER")
-    row.num.badge.text:SetPoint("CENTER", 0, 0)
-    row.num.badge:Hide()
+    row.rule = Kit.Line(row, "BOTTOM", C.borderDim, 0.5)
+    row.picture = row:CreateTexture(nil, "ARTWORK")
+    row.picture:SetSize(24, 24)
+    row.picture:SetPoint("TOPLEFT", 11, -10)
+    row.picture:SetTexture(FDJ.Glyph("ui-dot"))
+    row.number = Kit.Text(row, 11, C.muted, "CENTER")
+    row.number:SetPoint("CENTER", row.picture)
+    row.shade = select(4, row.number:GetShadowColor()) or 0
+    row.tick = Kit.Glyph(row, "fc:icon-check", 14, C.white, "OVERLAY")
+    row.tick:SetPoint("CENTER", row.picture)
+    return row
+end
+function Guide.PaintRow(row, label, finished, isNext, even)
+    row.number:SetText(finished and "" or label or "")
+    row.number:SetTone(isNext and C.shadow or C.white)
+    row.number:SetShadowColor(0, 0, 0, isNext and not row.overPicture and 0 or row.shade)
+    row.tick:SetShown(finished and true or false)
+    row.tick:SetAlpha(1)
+    row.picture:SetVertexColor(RGB(finished and C.good or isNext and C.accent or C.edge, finished and not row.overPicture and 0.14 or 1))
+    row.tick:SetVertexColor(RGB(finished and not row.overPicture and C.good or C.white))
+    row.edge:SetColorTexture(RGB(C.accent, isNext and 1 or 0))
+    row.bg:SetColorTexture(1, 1, 1, isNext and 0.05 or even and 0.018 or 0)
+end
+function Guide.Tickable(row, toggle)
+    local hit = CreateFrame("Button", nil, row)
+    hit:SetPoint("TOPLEFT", row.picture, -4, 4)
+    hit:SetPoint("BOTTOMRIGHT", row.picture, 4, -4)
+    hit:SetScript("OnEnter", function()
+        if row.finished then return end
+        row.number:SetAlpha(row.overPicture and 1 or 0)
+        row.tick:SetAlpha(0.6)
+        row.tick:Show()
+    end)
+    hit:SetScript("OnLeave", function()
+        row.number:SetAlpha(1)
+        row.tick:SetAlpha(1)
+        row.tick:SetShown(row.finished and true or false)
+    end)
+    hit:SetScript("OnClick", function() if row.index then toggle(row) end end)
+    row.hit = hit
+end
+
+local Draw, P = {}, nil
+Guide.Draw = Draw
+
+local function pool(make, reset)
+    local p = { used = 0, list = {} }
+    function p:Get(parent)
+        self.used = self.used + 1
+        local f = self.list[self.used]
+        if not f then
+            f = make(parent)
+            self.list[self.used] = f
+        end
+        f:SetParent(parent)
+        f:ClearAllPoints()
+        f:SetAlpha(1)
+        f:Show()
+        if reset then reset(f) end
+        return f
+    end
+    function p:Reset()
+        for _, f in ipairs(self.list) do f:Hide() end
+        self.used = 0
+    end
+    return p
+end
+
+local function makeBox(parent)
+    local f = CreateFrame("Frame", nil, parent)
+    f.bg = f:CreateTexture(nil, "BACKGROUND")
+    f.bg:SetAllPoints()
+    f.track = f:CreateTexture(nil, "ARTWORK")
+    f.track:SetPoint("BOTTOMLEFT", 1, 1)
+    f.track:SetPoint("BOTTOMRIGHT", -1, 1)
+    Addon.UIKit.PixelLine(f.track, false)
+    f.fill = f:CreateTexture(nil, "ARTWORK", nil, 1)
+    f.fill:SetPoint("BOTTOMLEFT", 1, 1)
+    Addon.UIKit.PixelLine(f.fill, false)
+    return f
+end
+local function resetBox(f)
+    f.track:Hide()
+    f.fill:Hide()
+    f.meter = nil
+end
+local function makeSpot(parent)
+    local f = CreateFrame("Frame", nil, parent)
+    f:SetSize(50, 24)
+    f.way = Kit.WaypointButton(f, 24, function() return f.m, f.x, f.y, f.label end)
+    f.way:SetPoint("LEFT")
+    f.pin = Kit.MapPinButton(f, 24, function() return f.m, f.x, f.y, f.label end)
+    f.pin:SetPoint("LEFT", f.way, "RIGHT", 2, 0)
+    return f
+end
+
+local POOLS = { "boxes", "rows", "texts", "tiles", "hairs", "arrows", "marks", "spots" }
+function Draw.New(view, dressRow)
+    local c = { ruler = Kit.Text(view, "small", C.text) }
+    c.ruler:Hide()
+    c.boxes = pool(makeBox, resetBox)
+    c.rows = pool(function(parent)
+        local row = Guide.MakeRow(parent)
+        if dressRow then dressRow(row) end
+        return row
+    end)
+    c.texts = pool(function(parent)
+        local fs = Kit.Text(parent, "small", C.text)
+        fs:SetWordWrap(true)
+        fs:SetNonSpaceWrap(true)
+        return fs
+    end)
+    c.tiles = pool(function(parent)
+        local t = Kit.ItemIcon(parent, TILE)
+        t:HookScript("OnClick", function(self, button)
+            if self.jump and button == "LeftButton" and not IsModifiedClick() then self.jump() end
+        end)
+        return t
+    end, function(t)
+        t.icon:SetDesaturated(false)
+        t.icon:SetAlpha(1)
+        t.jump = nil
+    end)
+    c.hairs = pool(function(parent)
+        local t = parent:CreateTexture(nil, "ARTWORK")
+        t:SetHeight(1)
+        Addon.UIKit.PixelLine(t, false)
+        return t
+    end)
+    c.arrows = pool(function(parent) return Kit.Glyph(parent, "fc:icon-chevron-right", 12, C.dim) end)
+    c.marks = pool(function(parent) return Kit.Glyph(parent, "fc:icon-check", 14, C.good, "OVERLAY") end)
+    c.spots = pool(makeSpot)
+    return c
+end
+function Draw.Begin(c)
+    P = c
+    for _, key in ipairs(POOLS) do c[key]:Reset() end
+end
+
+function Draw.SetText(fs, s, width)
+    fs:SetWidth(math.max(20, width))
+    fs:SetText(s or "")
+    return math.ceil(fs:GetStringHeight())
+end
+function Draw.Natural(fs)
+    local w = fs.GetUnboundedStringWidth and fs:GetUnboundedStringWidth() or fs:GetStringWidth()
+    return math.ceil(w or 0) + 2
+end
+function Draw.Measure(s, size)
+    Kit.SetFont(P.ruler, size or "tiny")
+    P.ruler:SetText(s or "")
+    return Draw.Natural(P.ruler)
+end
+function Draw.Put(parent, x, y, w, s, size, color, justify)
+    local fs = P.texts:Get(parent)
+    Kit.SetFont(fs, size or "small")
+    fs:SetTone(color or C.text)
+    fs:SetJustifyH(justify or "LEFT")
+    fs:SetPoint("TOPLEFT", x, -y)
+    return Draw.SetText(fs, s, w), fs
+end
+local put, measure = Draw.Put, Draw.Measure
+function Draw.Caption(parent, x, y, w, s) return put(parent, x, y, w, Addon.Tr(s):upper(), "tiny", C.muted) + 5 end
+function Draw.Hair(parent, x, y, w)
+    local t = P.hairs:Get(parent)
+    t:SetColorTexture(RGB(C.borderDim, 0.8))
+    t:SetPoint("TOPLEFT", x, -y)
+    t:SetWidth(w)
+end
+function Draw.Titled(parent, x, y, w, title, tone, flag, flagTone)
+    local h, fs = put(parent, x, y, w, title, "normal", tone or C.white)
+    if flag then
+        local used, need = Draw.Natural(fs), measure(flag, "tiny")
+        if used + 10 + need <= w then put(parent, x + used + 8, y + 2, need + 2, flag, "tiny", flagTone or C.amber)
+        else h = h + 3 + put(parent, x, y + h + 3, w, flag, "tiny", flagTone or C.amber) end
+    end
+    return h
+end
+function Draw.Tile(parent, x, y, id, size, grey, ticked)
+    local t = P.tiles:Get(parent)
+    t:SetSize(size or TILE, size or TILE)
+    t:SetItem(id)
+    t:SetPoint("TOPLEFT", x, -y)
+    if grey then
+        t.icon:SetDesaturated(true)
+        t.icon:SetAlpha(0.45)
+        Kit.EdgeColor(t, C.borderDim)
+    end
+    if ticked then P.marks:Get(t):SetPoint("BOTTOMRIGHT", 4, -4) end
+    return t
+end
+function Draw.Box(parent, x, y, w, tone, alpha)
+    local f = P.boxes:Get(parent)
+    f:SetPoint("TOPLEFT", x, -y)
+    f:SetWidth(w)
+    f.bg:SetColorTexture(RGB(tone or C.white, alpha or 0))
+    return f
+end
+function Draw.SpotAt(f, name, y, m, x, sy, dim)
+    if not (m and x and sy) then return false end
+    local sp = P.spots:Get(f)
+    if dim then sp:SetAlpha(0.45) end
+    sp.m, sp.x, sp.y, sp.label = m, x, sy, name
+    sp:SetPoint("TOPRIGHT", -8, -y)
+    return true
+end
+
+local function chip(parent, x, y, w, spec)
+    local b = Draw.Box(parent, x, y, w, spec.mine and C.accent, spec.mine and 0.07)
+    local icon = spec.id or spec.icon
+    if icon then
+        local t = Draw.Tile(b, 0, 5, spec.id, TILE, spec.grey)
+        if spec.icon then t.icon:SetTexture(spec.icon) end
+    end
+    local tx = icon and TILE + 8 or 0
+    local tw, side, lines, sw = w - tx - 9, {}, {}, 0
+    if spec.tag then side[1] = spec.tag end
+    if spec.state then side[#side + 1] = spec.state end
+    for _, note in ipairs(side) do sw = math.max(sw, measure(note[1], "tiny")) end
+    if sw > 0 and tw - sw - 10 < math.min(90, measure(spec.name, spec.size or "small")) then side, lines, sw = {}, side, 0 end
+    for _, ln in ipairs(spec.lines or {}) do lines[#lines + 1] = ln end
+    local nameW = tw - (sw > 0 and sw + 10 or 0)
+    local ty = (#lines == 0 and #side < 2) and 11 or 5
+    for i, note in ipairs(side) do put(b, w - 9 - sw, ty + (i - 1) * 14 + 1, sw, note[1], "tiny", note[2], "RIGHT") end
+    ty = ty + put(b, tx, ty, nameW, spec.name, spec.size or "small", spec.grey and C.muted or spec.tone or C.white) + 3
+    for _, ln in ipairs(lines) do ty = ty + put(b, tx, ty, nameW, ln[1], "tiny", spec.grey and C.dim or ln[2] or C.muted) + 2 end
+    b.meter, b.met = spec.frac, spec.met
+    if spec.dim then b:SetAlpha(0.5) end
+    return b, math.max(TILE + 10, ty + 4) + (spec.frac and 1 or 0)
+end
+local function seal(f, h, w)
+    f:SetHeight(h)
+    if not f.meter then return end
+    f.track:SetColorTexture(1, 1, 1, 0.07)
+    f.track:Show()
+    local fw = math.floor((w - 2) * math.max(0, math.min(1, f.meter)) + 0.5)
+    if fw > 0 then
+        f.fill:SetColorTexture(RGB(f.met and C.good or C.accent))
+        f.fill:SetWidth(fw)
+        f.fill:Show()
+    end
+end
+function Draw.Grid(parent, x, y, inner, specs, minW, maxCols)
+    local n = #specs
+    if n == 0 then return 0 end
+    local fit = math.max(1, math.min(maxCols or 3, math.floor((inner + GAP) / (minW + GAP))))
+    local rows = math.ceil(n / fit)
+    local cols = math.max(math.ceil(n / rows), math.min(2, fit))
+    local w = (inner - GAP * (cols - 1)) / cols
+    local total, rowH, row = 0, 0, {}
+    for i, spec in ipairs(specs) do
+        local col = (i - 1) % cols
+        local b, h = chip(parent, x + col * (w + GAP), y + total, w, spec)
+        row[#row + 1] = b
+        rowH = math.max(rowH, h)
+        if col == cols - 1 or i == n then
+            for _, rb in ipairs(row) do seal(rb, rowH, w) end
+            total = total + rowH + GAP
+            rowH, row = 0, {}
+        end
+    end
+    return total - GAP
+end
+
+function Draw.MakeBar(parent, h)
+    local f = CreateFrame("Frame", nil, parent)
+    f:SetHeight(h)
+    f.track = f:CreateTexture(nil, "BACKGROUND")
+    f.track:SetAllPoints()
+    f.fill = f:CreateTexture(nil, "ARTWORK")
+    f.fill:SetPoint("TOPLEFT")
+    f.fill:SetPoint("BOTTOMLEFT")
+    return f
+end
+function Draw.SetBar(f, w, frac, color)
+    f:SetWidth(w)
+    f.track:SetColorTexture(1, 1, 1, 0.08)
+    frac = math.max(0, math.min(1, frac or 0))
+    local fw = frac > 0 and math.max(2, math.floor(w * frac + 0.5)) or 0
+    f.fill:SetShown(fw > 0)
+    if fw > 0 then
+        f.fill:SetColorTexture(RGB(color or C.accent))
+        f.fill:SetWidth(fw)
+    end
+end
+
+function Draw.NavDivider(nav)
+    local line = nav:GetParent():CreateTexture(nil, "BORDER")
+    line:SetPoint("TOP", nav, "TOPRIGHT", 1, 0)
+    line:SetPoint("BOTTOM", nav, "BOTTOMRIGHT", 1, 0)
+    Addon.UIKit.PixelLine(line, true)
+    Kit.Paint(line, C.border, 0.7)
+end
+
+function Draw.NavRow(parent, onPick, glyph)
+    local b = CreateFrame("Button", nil, parent)
+    b.bg = Kit.Fill(b, C.white, 0)
+    b.bar = b:CreateTexture(nil, "ARTWORK")
+    b.bar:SetPoint("TOPLEFT")
+    b.bar:SetPoint("BOTTOMLEFT")
+    Addon.UIKit.PixelLine(b.bar, true, 2)
+    b.label = Kit.Text(b, "small", C.text)
+    b.label:SetWordWrap(true)
+    b.label:SetNonSpaceWrap(true)
+    b.label:SetPoint("LEFT", 42, 0)
+    b.count = Kit.Text(b, "tiny", C.muted, "RIGHT")
+    b.count:SetPoint("RIGHT", -10, 0)
+    b.number = Kit.Text(b, "tiny", C.muted, "CENTER")
+    b.number:SetPoint("CENTER", b, "LEFT", 24, 0)
+    b.glyph = Kit.Glyph(b, glyph or "fc:icon-check", 14, glyph and C.muted or C.good)
+    b.glyph:SetPoint("CENTER", b, "LEFT", 24, 0)
+    b.face = b:CreateTexture(nil, "ARTWORK")
+    b.face:SetSize(22, 22)
+    b.face:SetPoint("CENTER", b, "LEFT", 21, 0)
+    Addon.UIKit.Crop(b.face)
+    b.tick = Kit.Glyph(b, "fc:icon-check", 14, C.good, "OVERLAY")
+    b.tick:SetPoint("RIGHT", -9, 0)
+    b.meter = Draw.MakeBar(b, 2)
+    b.meter:SetPoint("BOTTOMLEFT")
+    b:SetScript("OnClick", onPick)
+    function b:Paint()
+        Kit.Paint(self.bg, self.active and C.accent or C.white, self.active and 0.14 or self.hover and 0.055 or 0)
+        self.bar:SetColorTexture(RGB(C.accent, self.active and 1 or 0))
+        self.label:SetTone((self.active or self.hover) and C.white or C.text)
+    end
+    b:SetScript("OnEnter", function(self) self.hover = true self:Paint() end)
+    b:SetScript("OnLeave", function(self) self.hover = nil self:Paint() end)
+    return b
+end
+function Draw.LayNavRow(b, y, w, spec)
+    b.active = spec.active
+    b.number:SetText(spec.number or "")
+    b.number:SetTone(spec.numberTone or C.muted)
+    b.glyph:SetShown(spec.glyph and true or false)
+    b.face:SetShown(spec.face ~= nil)
+    if spec.face then b.face:SetTexture(spec.face) end
+    b.tick:SetShown(spec.ticked and true or false)
+    b.count:SetText(spec.count or "")
+    b.count:SetTone(spec.countTone or C.muted)
+    b.meter:SetShown(spec.frac ~= nil)
+    if spec.frac then Draw.SetBar(b.meter, w, spec.frac) end
+    local side = spec.ticked and 28 or spec.count and spec.count ~= "" and Draw.Natural(b.count) + 18 or 10
+    local h = math.max(36, Draw.SetText(b.label, spec.label, w - 42 - side) + 14)
+    b:ClearAllPoints()
+    b:SetPoint("TOPLEFT", 0, -y)
+    b:SetSize(w, h)
+    b:Paint()
+    return h
+end
+
+local BOOKS = { "01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11" }
+local function bookRow(parent, g, choose)
+    local row = Guide.MakeRow(parent)
+    row.overPicture = true
+    row.picture:SetSize(22, 22)
+    row.picture:SetPoint("TOPLEFT", 30, -10)
+    row.number:ClearAllPoints()
+    row.number:SetPoint("CENTER", row, "TOPLEFT", 15, -21)
 
     row.pin = CreateFrame("Button", nil, row)
-    row.pin:SetSize(30, 28)
-    row.pin:SetPoint("TOPRIGHT", -8, -10)
+    row.pin:SetSize(24, 24)
+    row.pin:SetPoint("RIGHT", -26, 0)
     row.pin.hl = Kit.Fill(row.pin, C.buttonHover, 0, "BACKGROUND", 2)
-    row.pin.icon = Kit.PinIcon(row.pin, 20)
+    row.pin.icon = Kit.PinIcon(row.pin, 17)
     row.pin.icon:SetPoint("CENTER")
     row.pin:SetScript("OnEnter", function(self)
         self.hl:SetColorTexture(RGB(C.buttonHover, 1))
         Kit.CancelHover(self, true)
-        Kit.Tip(self, pinnedAt(row.step) and L.PINNED or L.PIN_ON_MAP, L.GUIDE_PIN_TIP)
+        Kit.Tip(self, pinnedAt(row.step) and L.PINNED or L.PIN_ON_MAP)
     end)
     row.pin:SetScript("OnLeave", function(self)
         self.hl:SetColorTexture(RGB(C.buttonHover, 0))
@@ -639,511 +1007,693 @@ local function stepRow(parent, g, view)
             Guide.PinStep(row.step)
         end
     end)
-    row.way = Kit.WaypointButton(row, 28, function()
+    row.way = Kit.WaypointButton(row, 24, function()
         local m, x, y = spotOf(row.step)
         return m, x, y, row.step and row.step.title
     end)
     row.way:SetPoint("RIGHT", row.pin, "LEFT", -2, 0)
-    row.share = Kit.IconButton(row, "fc:icon-gossip", 28, L.SHARE_PIN, function() Pins.Share(nil, IsShiftKeyDown()) end)
+    row.share = Kit.IconButton(row, "fc:icon-gossip", 24, L.SHARE_PIN, function() Pins.Share(nil, IsShiftKeyDown()) end)
     row.share.tipBody = L.SHARE_PIN_TIP
     row.share:SetPoint("RIGHT", row.way, "LEFT", -2, 0)
-
-    row.check = Kit.Check(row, L.GUIDE_DONE, function() return Guide.Done(g)[row.index] end, function(v)
-        Guide.SetDone(g, row.index, v)
-    end)
-    row.check:SetPoint("RIGHT", row.share, "LEFT", -12, 0)
-
-    row.status = CreateFrame("Frame", nil, row)
-    row.status:SetSize(110, 22)
-    row.status:SetPoint("RIGHT", row.share, "LEFT", -12, 0)
-    row.status.text = Kit.Text(row.status, "small", C.muted, "RIGHT")
-    row.status.text:SetPoint("RIGHT")
-    row.status:SetScript("OnEnter", function(self)
-        Kit.Tip(self, L.GUIDE_DONE, g.questSteps and "Ticks itself off from your quest log: done once the step's quest is handed in (or a later one started). Right-click the row to mark it yourself."
-            or "Ticks itself off when the book is in your bags or you hand it in. Right-click the row to mark it yourself.")
-    end)
-    row.status:SetScript("OnLeave", Kit.HideTip)
-    row.status:Hide()
+    row.status = Kit.Text(row, 11, C.muted, "RIGHT")
+    local function toggle() Guide.SetDone(g, row.index, not Guide.Done(g)[row.index]) end
+    Guide.Tickable(row, toggle)
     row:EnableMouse(true)
     row:SetScript("OnMouseUp", function(self, button)
-        if button == "RightButton" and (g.itemSteps or g.questSteps) and self.index then
-            Guide.SetDone(g, self.index, not Guide.Done(g)[self.index])
-        end
+        if button == "RightButton" and self.index then toggle()
+        elseif button == "LeftButton" and self.index then choose(self) end
     end)
-
-    row.title = Kit.Text(row, "normal", C.white)
-    row.title:SetPoint("TOPLEFT", row.num, "TOPRIGHT", 12, 0)
-    row.title:SetPoint("RIGHT", row.check, "LEFT", -12, 0)
-    row.where = Kit.Text(row, "small", C.accent)
-    row.where:SetPoint("TOPLEFT", row.title, "BOTTOMLEFT", 0, -4)
-    row.flag = Kit.Text(row, "small", C.amber)
-    row.flag:SetPoint("LEFT", row.where, "RIGHT", 10, 0)
-    row.text = Kit.Text(row, "small", C.text)
-    row.text:SetPoint("TOPLEFT", row.where, "BOTTOMLEFT", 0, -6)
+    row.title = Kit.Text(row, 12, C.white)
+    row.title:SetWordWrap(true)
+    row.title:SetNonSpaceWrap(true)
+    row.title:SetSpacing(2)
+    row.flag = Kit.Text(row, 11, C.accent)
+    row.place = Kit.Text(row, 11, C.muted, "RIGHT")
+    row.place:SetWordWrap(true)
+    row.coords = Kit.Text(row, 10, C.dim, "RIGHT")
+    row.text = Kit.Text(row, 12, C.text)
     row.text:SetWordWrap(true)
     row.text:SetJustifyV("TOP")
-    row.text:SetSpacing(2)
+    row.arrow = Kit.Glyph(row, "fc:icon-chevron-right", 12, C.muted)
+    row.arrow:SetPoint("RIGHT", -8, 0)
+    row.hl = Kit.Fill(row, C.white, 0.04, "BACKGROUND", 2)
+    row.hl:Hide()
+    row:SetScript("OnEnter", function(self) self.hl:Show() end)
+    row:SetScript("OnLeave", function(self) self.hl:Hide() end)
+    row:SetScript("OnHide", function(self) self.hl:Hide() end)
     return row
 end
 
+local function tierHead(parent, g, tiles)
+    local cells, head = {}, {}
+    for i, tier in ipairs(g.tiers) do
+        local t = CreateFrame("Frame", nil, parent)
+        Kit.Fill(t, C.white, 0.025)
+        t.line = Kit.Line(t, "LEFT", C.borderDim, 1, 0, 2)
+        local last
+        for j = #tier.items, 1, -1 do
+            local itemID = tier.items[j]
+            local b = Kit.ItemIcon(t, 26)
+            if last then b:SetPoint("RIGHT", last, "LEFT", -4, 0) else b:SetPoint("RIGHT", -10, 0) end
+            if C_Item.GetItemInfo(itemID) == nil then C_Item.RequestLoadItemDataByID(itemID) end
+            b:SetItem(itemID)
+            tiles[#tiles + 1] = b
+            last = b
+        end
+        t.count = Kit.Text(t, 12, C.text)
+        t.count:SetWordWrap(true)
+        t.count:SetPoint("TOPLEFT", 10, -8)
+        t.level = Kit.Text(t, 11, C.muted)
+        t.level:SetWordWrap(true)
+        t.level:SetPoint("TOPLEFT", t.count, "BOTTOMLEFT", 0, -4)
+        t.tier = tier
+        cells[i] = t
+    end
+    function head.Paint()
+        local hand, found = handed(g), 0
+        for i in ipairs(g.steps) do if hand[i] then found = found + 1 end end
+        for _, t in ipairs(cells) do
+            local tier = t.tier
+            local turned = completed(tier.quest)
+            local active = not turned and found >= tier.books
+            t.count:SetText(Addon.Tr("%d books"):format(tier.books))
+            t.count:SetTone(turned and C.good or active and C.accent or C.text)
+            t.level:SetText(turned and Addon.Tr("Done") or L.LEVEL .. " " .. tier.level .. "+ · " .. math.min(found, tier.books) .. "/" .. tier.books)
+            Kit.Paint(t.line, turned and C.good or active and C.accent or C.borderDim)
+        end
+    end
+    function head.Lay(width, y)
+        for _, t in ipairs(cells) do
+            t:ClearAllPoints()
+            t:SetPoint("TOPLEFT", 0, -y)
+            local room = width - 25 - #t.tier.items * 30
+            t.count:SetWidth(room)
+            t.level:SetWidth(room)
+            local h = math.max(48, 20 + math.ceil(t.count:GetStringHeight() + t.level:GetStringHeight()))
+            t:SetSize(width, h)
+            y = y + h + 4
+        end
+        return y
+    end
+    return head
+end
+
+local CONTINENTS = { { "all", "All continents" }, { "ek", "Eastern Kingdoms" }, { "kal", "Kalimdor" } }
+local SIDES = { { "all", "All zones" }, { "Alliance", "Alliance zones" }, { "Horde", "Horde zones" }, { "Contested", "Contested zones" } }
+local function routeBar(top, g)
+    local K = Addon.UIKit
+    local bar = CreateFrame("Frame", nil, top)
+    local start = K.Dropdown(bar, 200, function(self)
+        local current = Guide.Start(g)
+        local items = { { text = "My location", selected = current == Guide.HERE, onClick = function() Guide.SetStart(g, "HERE") end } }
+        local seen = {}
+        for _, st in ipairs(Guide.STARTS) do
+            local zone, key = st[4], st[1]
+            if not seen[zone] then
+                items[#items + 1] = { text = Addon.Tr(zone), selected = current[4] == zone, onClick = function() Guide.SetStart(g, key) end }
+                seen[zone] = true
+            end
+        end
+        K.openMenu(self, items)
+    end)
+    start:SetHeight(26)
+    local function toggle(label, key)
+        local b = Kit.Check(bar, label, function() return Guide.Filter(g)[key] end, function(on) Guide.SetFilter(g, key, on) end)
+        b:SetHeight(26)
+        return b
+    end
+    local byLevel, nearest = toggle("By level", "byLevel"), toggle("Nearest", "nearest")
+    local level = K.Stepper(bar, 1, 60, 1, function(v) Guide.SetFilter(g, "level", v) end, "")
+    level.format = function(v) return "Lvl " .. v end
+    level:SetWidth(100)
+    level:EnableMouse(true)
+    level:SetScript("OnMouseUp", function(_, b) if b == "RightButton" then Guide.SetFilter(g, "level", nil) end end)
+    local function pickFrom(list, key)
+        local d = K.Dropdown(bar, 130, function(self)
+            local items = {}
+            for _, it in ipairs(list) do
+                local icon = key == "side" and (it[1] == "Alliance" or it[1] == "Horde") and Guide.FactionIcon(it[1]) .. " " or ""
+                items[#items + 1] = { text = icon .. it[2], selected = Guide.Filter(g)[key] == it[1], onClick = function() Guide.SetFilter(g, key, it[1]) end }
+            end
+            K.openMenu(self, items)
+        end)
+        d:SetHeight(26)
+        function d:Paint()
+            for _, it in ipairs(list) do if it[1] == Guide.Filter(g)[key] then self:SetText(it[2]) end end
+        end
+        return d
+    end
+    local cont, side = pickFrom(CONTINENTS, "cont"), pickFrom(SIDES, "side")
+    Kit.Section(bar, "Start from"):SetPoint("TOPLEFT")
+    function bar.Paint()
+        cont:Paint()
+        side:Paint()
+        level:SetValue(Guide.Level(g))
+        level:SetAlpha(Guide.Filter(g).byLevel and 1 or 0.45)
+        byLevel:Sync()
+        nearest:Sync()
+    end
+    function bar.Lay(width)
+        local st = Guide.Start(g)
+        start:SetWidth(width)
+        start:SetText(Addon.Tr(st == Guide.HERE and "My location" or st[4]))
+        start:SetPoint("TOPLEFT", 0, -22)
+        byLevel:SetPoint("TOPLEFT", 0, -54)
+        local split = byLevel:GetWidth() + level:GetWidth() + 6 > width
+        level:SetPoint("TOPRIGHT", 0, split and -84 or -54)
+        local y = split and 114 or 84
+        nearest:SetPoint("TOPLEFT", 0, -y)
+        cont:SetPoint("TOPLEFT", 0, -y - 34)
+        side:SetPoint("TOPLEFT", 0, -y - 66)
+        cont:SetWidth(width)
+        side:SetWidth(width)
+        bar:SetHeight(y + 92)
+        return y + 92
+    end
+    return bar
+end
+
+
 function Addon.CreateGuidePage(page, g)
-    g = g or FDJ.Guides[1]
     if not g then return end
     FDJ.SyncTheme()
     local view = CreateFrame("Frame", nil, page)
     view:SetPoint("TOPLEFT", 0, -54)
     view:SetPoint("BOTTOMRIGHT", 0, 0)
 
-    local top = CreateFrame("Frame", nil, view)
-    top:SetPoint("TOPLEFT")
-    top:SetPoint("TOPRIGHT")
-    top:SetHeight(204)
-    local topFill = Kit.Fill(top, C.panel, 0.9)
-    Kit.Edge(top, C.borderDim)
-    if Addon.Skin and Addon.Skin.Group(top) then
-        topFill:Hide()
-        for _, t in ipairs(top.edges or {}) do t:Hide() end
-    end
-    local headH = 92
-    local wash = Kit.Gradient(top, "HORIZONTAL", C.accent, 0.10, 0, "BACKGROUND", 2)
-    wash:SetPoint("TOPLEFT", 1, -1)
-    wash:SetPoint("BOTTOMLEFT", top, "TOPLEFT", 1, -headH)
-    wash:SetWidth(420)
-
+    local rail = Kit.Scroller(view)
+    rail:SetPoint("TOPLEFT")
+    rail:SetPoint("BOTTOMLEFT")
+    Draw.NavDivider(rail)
+    local side = rail.content
     local tiles = {}
-    local main = g.rewards and g.rewards[1]
-    local card = CreateFrame("Frame", nil, top)
-    card:SetPoint("TOPLEFT", 16, -16)
-    card:SetSize(340, 60)
-    local big = Kit.ItemIcon(card, 56)
-    big:SetPoint("LEFT")
-    tiles[#tiles + 1] = big
-    local rewardLabel = Kit.Text(card, "small", C.accent)
-    rewardLabel:SetPoint("TOPLEFT", big, "TOPRIGHT", 12, -4)
-    rewardLabel:SetText(L.GUIDE_REWARD)
-    local rewardName = Kit.Text(card, "large", C.white)
-    rewardName:SetPoint("TOPLEFT", rewardLabel, "BOTTOMLEFT", 0, -4)
-    rewardName:SetPoint("RIGHT", card, "RIGHT")
-    rewardName:SetWordWrap(false)
-    local facts = Kit.Text(card, "small", C.muted)
-    facts:SetPoint("TOPLEFT", rewardName, "BOTTOMLEFT", 0, -5)
-    local _, stepTotal = Guide.Progress(g)
-    local dot = FDJ.Paint("dim", "   ·   ")
-    local sideText = L.GUIDE_BOTH_SIDES
-    for _, st in ipairs(g.steps or {}) do
-        if st.textA or st.textH then
-            local me = FDJ.Faction() == "Horde" and "Horde" or "Alliance"
-            sideText = Guide.FactionIcon(me) .. " " .. me .. " route"
-            break
-        end
-    end
-    facts:SetText(L.LEVEL .. " " .. FDJ.Paint("good", g.level .. "+") .. dot .. L.GUIDE_STEP_COUNT:format(stepTotal)  .. dot .. sideText)
-
-    local function paintReward()
-        if not main then return end
-        big:SetItem(main)
-        local name, _, quality = C_Item.GetItemInfo(main)
-        local qc = quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality]
-        rewardName:SetText(name or g.reward or "")
-        if qc then rewardName:SetTextColor(qc.r, qc.g, qc.b) end
-    end
-    if main and C_Item.GetItemInfo(main) == nil then C_Item.RequestLoadItemDataByID(main) end
-    paintReward()
-
-    local tierCards = {}
-    if g.tiers then
-        card:Hide()
-        for i, tier in ipairs(g.tiers) do
-            local t = CreateFrame("Frame", nil, top)
-            t:SetHeight(104)
-            Kit.Fill(t, C.field, 0.8)
-            t.edge = Kit.Edge(t, C.borderDim)
-            t.count = Kit.Text(t, "large", C.white)
-            t.count:SetPoint("TOPLEFT", 12, -10)
-            t.count:SetText(tier.books .. " books")
-            t.level = Kit.Text(t, "small", C.accent)
-            t.level:SetPoint("BOTTOMRIGHT", -10, 22)
-            t.level:SetText(L.LEVEL .. " " .. tier.level .. "+")
-            t.state = Kit.Text(t, "small", C.muted, "RIGHT")
-            t.state:SetPoint("TOPRIGHT", -12, -12)
-            t.name = Kit.Text(t, "small", C.muted)
-            t.name:SetPoint("TOPLEFT", t.count, "BOTTOMLEFT", 0, -5)
-            t.name:SetPoint("RIGHT", t, "RIGHT", -12, 0)
-            t.name:SetText(tier.name)
-            local last
-            for _, itemID in ipairs(tier.items) do
-                local b = Kit.ItemIcon(t, 34)
-                if last then b:SetPoint("LEFT", last, "RIGHT", 6, 0) else b:SetPoint("BOTTOMLEFT", 12, 12) end
-                if C_Item.GetItemInfo(itemID) == nil then C_Item.RequestLoadItemDataByID(itemID) end
-                b:SetItem(itemID)
-                tiles[#tiles + 1] = b
-                last = b
-            end
-            t.tier = tier
-            tierCards[i] = t
-        end
-    end
-    local function layTiers(width)
-        if #tierCards == 0 then return end
-        local w = math.max(200, (width or top:GetWidth() or 700) - 32)
-        local cols = math.max(1, math.min(#tierCards, math.floor((w + 10) / 218)))
-        if cols == 3 and #tierCards == 4 then cols = 2 end
-        local cw = math.floor((w - (cols - 1) * 10) / cols)
-        for i, t in ipairs(tierCards) do
-            local c, r = (i - 1) % cols, math.floor((i - 1) / cols)
-            t:ClearAllPoints()
-            t:SetPoint("TOPLEFT", 16 + c * (cw + 10), -16 - r * 114)
-            t:SetWidth(cw)
-        end
-        headH = 16 + math.ceil(#tierCards / cols) * 114 + 6
-        wash:SetPoint("BOTTOMLEFT", top, "TOPLEFT", 1, -headH)
-    end
-    local function paintTiers()
-        local hand, found = handed(g), 0
-        for i in ipairs(g.steps) do if hand[i] then found = found + 1 end end
-        for _, t in ipairs(tierCards) do
-            local tier = t.tier
-            local turned = completed(tier.quest)
-            if turned then
-                t.state:SetText(FDJ.Paint("good", "Done"))
-                Kit.EdgeColor(t, C.good, 0.6)
-            else
-                local have = math.min(found, tier.books)
-                t.state:SetText(FDJ.Paint(have >= tier.books and "good" or "dim", have .. " / " .. tier.books))
-                Kit.EdgeColor(t, have >= tier.books and C.accent or C.borderDim, have >= tier.books and 0.8 or 1)
-            end
-        end
-    end
-
-    if g.extras and #g.extras > 0 then
-        local divider = top:CreateTexture(nil, "ARTWORK")
-        divider:SetPoint("TOPLEFT", card, "TOPRIGHT", 14, 2)
-        divider:SetHeight(64)
-        Addon.UIKit.PixelLine(divider, true)
-        divider:SetColorTexture(RGB(C.borderDim))
-        local along = Kit.Text(top, "small", C.accent)
-        along:SetPoint("TOPLEFT", divider, "TOPRIGHT", 18, -2)
-        along:SetText(L.GUIDE_ALONG)
-        local alongSub = Kit.Text(top, "tiny", C.dim)
-        alongSub:SetPoint("LEFT", along, "RIGHT", 8, 0)
-        alongSub:SetText(L.GUIDE_ALONG_SUB)
-        local last
-        for i, itemID in ipairs(g.extras) do
-            local b = Kit.ItemIcon(top, 36)
-            if last then b:SetPoint("LEFT", last, "RIGHT", 6, 0) else b:SetPoint("TOPLEFT", along, "BOTTOMLEFT", 0, -8) end
-            if C_Item.GetItemInfo(itemID) == nil then C_Item.RequestLoadItemDataByID(itemID) end
-            b:SetItem(itemID)
-            tiles[#tiles + 1] = b
-            last = b
-        end
-    end
+    local head = tierHead(side, g, tiles)
+    local top = CreateFrame("Frame", nil, view)
+    top:SetPoint("TOPLEFT", rail, "TOPRIGHT", 8, 0)
+    top:SetPoint("TOPRIGHT", -GUTTER, 0)
+    top:SetHeight(44)
+    Kit.Fill(top, C.panel, 0.85)
     FDJ:On("GET_ITEM_INFO_RECEIVED", function(_, ok)
         if ok == false or not view:IsVisible() then return end
         FDJ.Debounce("guidetiles", 0.2, function()
             if not view:IsVisible() then return end
             for _, b in ipairs(tiles) do if b.itemID then b:SetItem(b.itemID) end end
-            paintReward()
+            head.Paint()
         end)
     end)
-
-    local rule = top:CreateTexture(nil, "ARTWORK")
-    layTiers()
-    rule:SetPoint("TOPLEFT", 16, -headH)
-    rule:SetPoint("TOPRIGHT", -16, -headH)
-    Addon.UIKit.PixelLine(rule)
-    rule:SetColorTexture(RGB(C.borderDim))
-    local intro
-    local startPick, libraryBtn
-    if g.optimize or g.library then
-        intro = CreateFrame("Frame", nil, top)
-        intro:SetPoint("TOPLEFT", rule, "BOTTOMLEFT", 0, -10)
-        intro:SetPoint("RIGHT", -16, 0)
-        -- the route settings read as one filter bar: a small caption over each part
-        local barH = g.optimize and 50 or 28
-        intro:SetHeight(barH)
-        intro.GetStringHeight = function() return barH end
-        local CY = g.optimize and -11 or 0
-        local function caption(over, text)
-            local c = Kit.Text(intro, "small", C.muted)
-            c:SetPoint("BOTTOMLEFT", over, "TOPLEFT", 1, 5)
-            c:SetText(text)
-            return c
-        end
-        local function divider(after)
-            local d = intro:CreateTexture(nil, "ARTWORK")
-            Addon.UIKit.PixelLine(d, true)
-            d:SetHeight(40)
-            d:SetPoint("LEFT", after, "RIGHT", 10, 6)
-            d:SetColorTexture(RGB(C.borderDim))
-            return d
-        end
-        local K = Addon.UIKit
-        if g.optimize and K and K.Dropdown then
-            startPick = K.Dropdown(intro, 190, function(self)
-                local items = {}
-                local _, chosen = Guide.Start(g)
-                local mine = Guide.Start(g)
-                local _, myRace = UnitRace and UnitRace("player")
-                items[#items + 1] = { text = Guide.RaceIcon(myRace) .. "  My race", selected = not chosen, onClick = function() Guide.SetStart(g, nil) end }
-                items[#items + 1] = { text = Guide.HereIcon() .. "  My location  |cff8a8f98where I stand now|r", selected = mine[1] == "HERE",
-                    onClick = function() Guide.SetStart(g, "HERE") end }
-                for _, side in ipairs({ "Alliance", "Horde" }) do
-                    items[#items + 1] = { text = Guide.FactionIcon(side) .. " " .. side, header = true, isTitle = true, disabled = true }
-                    for _, st in ipairs(Guide.STARTS) do
-                        if st[3] == side then
-                            items[#items + 1] = { text = "   " .. Guide.RaceIcon(st[1]) .. "  " .. st[2] .. "  |cff8a8f98" .. st[4] .. "|r", selected = chosen and mine == st,
-                                onClick = function() Guide.SetStart(g, st[1]) end }
-                        end
-                    end
-                end
-                K.openMenu(self, items)
-            end)
-            startPick:SetHeight(26)
-            startPick:SetPoint("LEFT", 0, CY)
-            caption(startPick, "Start from")
-            startPick.tipBody = "Books can be found and handed in in any order. The list is a route from this start: nearest book next, the low-level books first."
-        end
-        if g.optimize and K and K.Segmented and K.Dropdown then
-            local function toggle(label, key, tip)
-                local b = K.Button(intro, label, 84, 26)
-                function b:Sync() self:SetKind(Guide.Filter(g)[key] and "primary" or "ghost") end
-                b:SetScript("OnClick", function(self) Guide.SetFilter(g, key, not Guide.Filter(g)[key]) self:Sync() end)
-                K.Tip(b, label, tip)
-                return b
-            end
-            local lvlBtn = toggle("By level", "byLevel", "Books you can get at your level first, then the rest ten levels at a time.")
-            local d1 = divider(startPick)
-            lvlBtn:SetPoint("LEFT", startPick, "RIGHT", 21, 0)
-            caption(lvlBtn, "Order")
-            local nearBtn = toggle("Nearest", "nearest", "Always the nearest book next, from your start. With By level on too: nearest within each level group.")
-            nearBtn:SetPoint("LEFT", lvlBtn, "RIGHT", 4, 0)
-            intro.lvlBtn, intro.nearBtn = lvlBtn, nearBtn
-            local order = nearBtn
-            if K.Stepper then
-                local lv = K.Stepper(intro, 1, 60, 1, function(v) Guide.SetFilter(g, "level", v) end, "")
-                lv.format = function(v) return "Lvl " .. v end
-                lv:SetWidth(96)
-                divider(order)
-                lv:SetPoint("LEFT", order, "RIGHT", 21, 0)
-                caption(lv, "Plan for level")
-                K.Tip(lv, "Level", "The level the route plans for (with By level on). Starts at yours; right-click to follow your level again.")
-                lv:EnableMouse(true)
-                lv:SetScript("OnMouseUp", function(_, b) if b == "RightButton" then Guide.SetFilter(g, "level", nil) end end)
-                intro.level = lv
-                order = lv
-            end
-            local CONT = { { "all", "All continents" }, { "ek", "Eastern Kingdoms" }, { "kal", "Kalimdor" } }
-            local SIDE = { { "all", "All zones" }, { "Alliance", Guide.FactionIcon("Alliance") .. " Alliance zones" }, { "Horde", Guide.FactionIcon("Horde") .. " Horde zones" }, { "Contested", "Contested zones" } }
-            local function pickFrom(list, key)
-                local d = K.Dropdown(intro, 150, function(self)
-                    local items = {}
-                    for _, it in ipairs(list) do
-                        items[#items + 1] = { text = it[2], selected = Guide.Filter(g)[key] == it[1], onClick = function() Guide.SetFilter(g, key, it[1]) end }
-                    end
-                    K.openMenu(self, items)
-                end)
-                d:SetHeight(26)
-                function d:Paint()
-                    for _, it in ipairs(list) do if it[1] == Guide.Filter(g)[key] then self:SetText(it[2]) end end
-                end
-                return d
-            end
-            intro.cont = pickFrom(CONT, "cont")
-            divider(order)
-            intro.cont:SetPoint("LEFT", order, "RIGHT", 21, 0)
-            caption(intro.cont, "Show books in")
-            intro.side = pickFrom(SIDE, "side")
-            intro.side:SetPoint("LEFT", intro.cont, "RIGHT", 8, 0)
-            intro:SetScript("OnSizeChanged", function(self, w)
-                w = w or 900
-                local fixed = 21 + 84 + 4 + 84 + (intro.level and (21 + 96) or 0) + 21 + 8
-                local spare = w - fixed
-                local pick = math.max(170, math.min(280, spare - 2 * 130))
-                local each = math.max(96, math.min(150, math.floor((spare - pick) / 2)))
-                if startPick then startPick:SetWidth(pick) end
-                intro.cont:SetWidth(each)
-                intro.side:SetWidth(each)
-            end)
-        end
-    else
-        intro = Kit.Text(top, "small", C.muted)
-        intro:SetPoint("TOPLEFT", rule, "BOTTOMLEFT", 0, -10)
-        intro:SetPoint("RIGHT", -16, 0)
-        intro:SetWordWrap(true)
-        intro:SetText(g.summary)
-    end
-
-    local progress = Kit.Text(top, "small", C.white)
-    progress:SetPoint("BOTTOMLEFT", 16, 48)
-    local percent = Kit.Text(top, "small", C.muted, "RIGHT")
-    percent:SetPoint("BOTTOMRIGHT", -16, 48)
-    local track = top:CreateTexture(nil, "ARTWORK")
-    track:SetPoint("BOTTOMLEFT", 16, 40)
-    track:SetPoint("BOTTOMRIGHT", -16, 40)
-    track:SetHeight(4)
-    track:SetColorTexture(1, 1, 1, 0.08)
-    local fill = top:CreateTexture(nil, "OVERLAY")
-    fill:SetPoint("BOTTOMLEFT", track, "BOTTOMLEFT")
-    fill:SetHeight(4)
-
-    local buttons = {}
-    local function button(text, kind, glyph, fn, tip)
-        local b = Kit.Button(top, text, nil, 26, fn, kind, glyph)
-        b.tipBody = tip
-        b.tip = tip and text
-        buttons[#buttons + 1] = b
-        return b
-    end
-    local show = button(L.GUIDE_SHOW_ROUTE, "primary", "ui-route", function()
+    local bar = routeBar(side, g)
+    bar:SetPoint("TOPLEFT")
+    local acts = CreateFrame("Frame", nil, side)
+    local rewards = Kit.Section(side, "Rewards")
+    Kit.Section(acts, "Library"):SetPoint("TOPLEFT", 0, -5)
+    local show = Kit.Button(top, L.GUIDE_SHOW_ROUTE, nil, 26, function()
         if Guide.IsShown(g) then Guide.Hide(g) else Guide.Show(g) end
-    end, L.GUIDE_SHOW_TIP)
-    local reset
-    if not (g.itemSteps or g.questSteps) then
-        reset = button(L.GUIDE_RESET, nil, "fc:icon-reset", function()
-            Kit.Confirm(L.GUIDE_RESET_Q, function()
-                wipe(Guide.Done(g))
-                Guide.SetDone(g, 0, false)
-            end)
-        end)
-        reset:SetPoint("BOTTOMRIGHT", -16, 8)
-    end
-    show:SetPoint("BOTTOMLEFT", 16, 8)
+    end, nil, "ui-route")
+    show:SetPoint("RIGHT", -10, 0)
     local lib = Guide.Library(g)
-    if lib then
-        libraryBtn = button("Library pin", nil, "ui-wowpin", function() Guide.PinLibrary(g) end,
-            ("%s, %s - %s (%.1f, %.1f). Hand each book in here."):format(lib.npc, lib.where, lib.zone, lib.x, lib.y))
-        libraryBtn.tip = "Library: " .. lib.npc
-        if libraryBtn.glyph then
-            libraryBtn.glyph:SetAlpha(0)
-            local pi = Kit.PinIcon(libraryBtn, 18)
-            pi:SetPoint("CENTER", libraryBtn.glyph, "CENTER", 0, 1)
-        end
-        local libWay = Kit.WaypointButton(top, 26, function()
-            local m, x, y = spotOf(lib)
-            return m, x, y, lib.npc
-        end)
-        if reset then libWay:SetPoint("RIGHT", reset, "LEFT", -6, 0) else libWay:SetPoint("BOTTOMRIGHT", -16, 8) end
-        libraryBtn:SetPoint("RIGHT", libWay, "LEFT", -4, 0)
+    local selected, hideDone, refresh, lastNext
+    local hide = Kit.Check(top, "Hide done", function() return hideDone end, function(on) hideDone = on refresh() end)
+    hide:SetPoint("RIGHT", show, "LEFT", -14, 0)
+    local function libSpot()
+        local m, x, y = spotOf(lib)
+        return m, x, y, lib.npc
     end
-
+    local way = Kit.WaypointButton(acts, 24, libSpot)
+    local pin = Kit.MapPinButton(acts, 24, libSpot)
+    pin:SetPoint("TOPRIGHT")
+    way:SetPoint("RIGHT", pin, "LEFT", -2, 0)
+    local place = Kit.Text(acts, 11, C.text)
+    place:SetPoint("TOPLEFT", 0, -28)
+    place:SetWordWrap(true)
+    local progress = Kit.Text(top, 13, C.white)
+    progress:SetPoint("LEFT", 12, 0)
+    progress:SetWordWrap(true)
+    local track = Draw.MakeBar(top, 2)
+    track:SetPoint("BOTTOMLEFT")
     local scroll = Kit.Scroller(view)
-    scroll:SetPoint("TOPLEFT", top, "BOTTOMLEFT", 0, -10)
+    scroll:SetPoint("TOPLEFT", top, "BOTTOMLEFT", 0, -6)
     scroll:SetPoint("BOTTOMRIGHT")
-    -- the Classic look shows stone behind pages, so the list sits in the game's inset like the panel above it
     if Addon.Skin then Addon.Skin.Inset(scroll) end
-    local rows = Kit.Pool(function() return stepRow(scroll.content, g, view) end)
+    local empty = Kit.Text(scroll.content, "normal", C.muted, "CENTER")
+    empty:SetPoint("TOP", 0, -32)
+    local function choose(row)
+        selected = not row.expanded and row.index or false
+        refresh()
+        if selected then
+            local offset = scroll:GetVerticalScroll()
+            local clipped = scroll:GetBottom() - row:GetBottom()
+            if clipped > 0 then scroll:To(offset + math.min(clipped, scroll:GetTop() - row:GetTop()))
+            elseif row:GetTop() > scroll:GetTop() then scroll:To(offset + scroll:GetTop() - row:GetTop()) end
+        end
+    end
+    local rows = {}
 
-    local function refresh()
-        if not view:IsVisible() then return end
-        local n, total = Guide.Progress(g)
-        if g.optimize and g.order == false then g.order = nil end
-        if g.optimize and Guide.Start(g)[1] == "HERE" then g.order = nil end
-        if intro.cont then intro.cont:Paint() intro.side:Paint() end
-        if intro.level then
-            intro.level:SetValue(Guide.Level(g))
-            intro.level:SetAlpha(Guide.Filter(g).byLevel and 1 or 0.45)
-        end
-        if intro.lvlBtn then intro.lvlBtn:Sync() intro.nearBtn:Sync() end
-        if startPick then
-            local st, chosen = Guide.Start(g)
-            if st[1] == "HERE" then
-                startPick:SetText(Guide.HereIcon() .. "  My location")
-            else
-                startPick:SetText(Guide.RaceIcon(st[1]) .. "  " .. (chosen and st[2] or "My race") .. "  |cff8a8f98" .. st[4] .. "|r")
-            end
-        end
-        local listed = #Guide.Steps(g)
-        progress:SetText((g.stepsText or L.GUIDE_STEPS):format(n, total) .. (listed < total and FDJ.Paint("dim", ("   ·   %d shown by your filters"):format(listed)) or ""))
-        percent:SetText(math.floor(100 * n / math.max(1, total) + 0.5) .. "%")
-        if #tierCards > 0 then
-            layTiers(top:GetWidth())
-            rule:SetPoint("TOPLEFT", 16, -headH)
-            rule:SetPoint("TOPRIGHT", -16, -headH)
-            paintTiers()
-        end
-        top:SetHeight(headH + 10 + intro:GetStringHeight() + 14 + 64)
-        local w = track:GetWidth()
-        fill:SetWidth(math.max(1, (w > 0 and w or 400) * n / math.max(1, total)))
-        fill:SetColorTexture(RGB(n == total and C.good or C.accent))
-        fill:SetShown(n > 0)
+    local function layHead(hasNext)
+        local width = math.floor(math.max(222, math.min(258, (view:GetWidth() or 900) * 0.27)))
+        rail:SetWidth(width + 10)
+        side:SetWidth(width)
+        bar:SetWidth(width)
+        bar.Paint()
+        local y = bar.Lay(width) + 16
+        acts:SetPoint("TOPLEFT", 0, -y)
+        place:SetWidth(width)
+        place:SetText(placeLine(lib) .. "\n" .. lib.npc .. ", " .. Addon.Tr(lib.where))
+        local h = 28 + math.ceil(place:GetStringHeight())
+        acts:SetSize(width, h)
+        rewards:SetPoint("TOPLEFT", 0, -y - h - 18)
+        rail:SetContentHeight(head.Lay(width, y + h + 42))
         local shown = Guide.IsShown(g)
         show:SetLabel(shown and L.GUIDE_HIDE_ROUTE or L.GUIDE_SHOW_ROUTE)
-        show:SetKind(shown and "danger" or "primary")
-        rows:Reset()
-        local done = Guide.Done(g)
-        local nextEntry = Guide.Next(g)
-        local y = 0
-        local width = math.max(240, scroll.content:GetWidth())
-        for idx, entry in ipairs(Guide.Steps(g)) do
-            local row = rows:Get()
-            local step = entry.step
-            row.step, row.index = step, entry.index
-            row:SetPoint("TOPLEFT", 0, -y)
-            row:SetPoint("RIGHT", scroll.content, "RIGHT")
-            local finished = done[entry.index]
-            local isNext = nextEntry == entry or (nextEntry and nextEntry.index == entry.index)
-            if g.itemSteps then
-                local BOOKS = { "01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11" }
-                row.num:SetSize(32, 32)
-                row.num.dot:SetTexture("Interface\\Icons\\INV_Misc_Book_" .. BOOKS[(entry.index - 1) % #BOOKS + 1])
-                Addon.UIKit.Crop(row.num.dot)
-                row.num.dot:SetVertexColor(1, 1, 1)
-                row.num.dot:SetDesaturated(finished and true or false)
-                row.num.dot:SetAlpha(finished and 0.55 or 1)
-                row.num.text:SetText("")
-                row.num.badge:Show()
-                row.num.badge.text:SetText(idx)
-                Kit.EdgeColor(row.num.badge, isNext and C.accent or C.borderDim)
-                row.num.check:SetShown(finished and true or false)
-                local st = Guide.Status(g, entry.index)
-                row.check:Hide()
-                row.status:Show()
-                row.status.text:SetText(st == "handed" and FDJ.Paint("good", "Handed in") or st == "bags" and FDJ.Paint("accent", "In your bags")
-                    or finished and FDJ.Paint("good", "Found") or "")
-            else
-                row.num.dot:SetVertexColor(RGB(finished and C.good or (isNext and C.accent or C.edge)))
-                row.num.text:SetText(finished and "" or idx)
-                row.num.check:SetShown(finished and true or false)
-                if g.questSteps then
-                    local st = Guide.Status(g, entry.index)
-                    row.check:Hide()
-                    row.status:Show()
-                    row.status.text:SetText(st == "done" and FDJ.Paint("good", "Done") or st == "active" and FDJ.Paint("accent", "On this quest")
-                        or FDJ.Paint("dim", "Not started"))
-                else
-                    row.status:Hide()
-                    row.check:Show()
-                end
+        show:SetActive(shown)
+        show:SetEnabled(shown or hasNext)
+        local room = top:GetWidth() - hide:GetWidth() - show:GetWidth() - 50
+        hide:ClearAllPoints()
+        local narrow = room < 124
+        if narrow then
+            hide:SetPoint("BOTTOMRIGHT", show, "TOPRIGHT", 0, 4)
+            show:SetPoint("RIGHT", -10, -13)
+            room = top:GetWidth() - math.max(show:GetWidth(), hide:GetWidth()) - 34
+        else
+            show:SetPoint("RIGHT", -10, 0)
+            hide:SetPoint("RIGHT", show, "LEFT", -14, 0)
+        end
+        progress:SetWidth(math.max(80, room))
+        top:SetHeight(math.max(narrow and 72 or 44, math.ceil(progress:GetStringHeight()) + 18))
+    end
+    local function dress(row, entry, idx, done, isNext, width)
+        local step, finished = entry.step, done[entry.index] and true or false
+        row.step, row.index, row.finished = step, entry.index, finished
+        Guide.PaintRow(row, idx, finished, isNext, idx % 2 == 0)
+        row.picture:SetTexture("Interface\\Icons\\INV_Misc_Book_" .. BOOKS[(entry.index - 1) % #BOOKS + 1])
+        Addon.UIKit.Crop(row.picture)
+        row.picture:SetDesaturated(finished)
+        row.picture:SetAlpha(finished and 0.4 or 1)
+        row.picture:SetVertexColor(1, 1, 1)
+        row.number:SetText(idx)
+        row.number:SetTone(isNext and C.accent or finished and C.dim or C.muted)
+        row.title:SetTone(finished and C.muted or C.white)
+        local pinned = pinnedAt(step)
+        row.pin.icon:SetDesaturated(not pinned)
+        row.pin.icon:SetAlpha(pinned and 1 or 0.6)
+        Kit.ShowCancel(row.pin, pinned)
+        row.share:SetShown(pinned and true or false)
+        local st = Guide.Status(g, entry.index)
+        local note = st == "handed" and FDJ.Paint("good", "Handed in") or st == "bags" and FDJ.Paint("accent", "In your bags") or finished and FDJ.Paint("good", "Found") or nil
+        row.flag:SetText(not note and (pinned and L.GUIDE_PINNED or isNext and L.GUIDE_NEXT) or "")
+        row.status:SetText(note or "")
+        row.expanded = selected == entry.index or (selected == nil and isNext)
+        Kit.SetGlyph(row.arrow, row.expanded and "fc:icon-chevron-down" or "fc:icon-chevron-right")
+        local right = width - (pinned and 112 or 86)
+        local location = math.floor(math.max(118, math.min(185, width * 0.27)))
+        local room = math.max(80, right - location - 74)
+        local extra = (note or pinned or isNext) and 16 or 0
+        row.title:ClearAllPoints()
+        row.flag:ClearAllPoints()
+        local titleH = Draw.SetText(row.title, step.title, room)
+        local h = math.max(42, titleH + 16 + extra)
+        row.place:SetText(Addon.Tr(pick(step.zone) or ""))
+        row.place:SetWidth(location)
+        row.coords:SetText(("%.1f, %.1f"):format(pick(step.x), pick(step.y)))
+        local whereH = math.ceil(row.place:GetStringHeight()) + math.ceil(row.coords:GetStringHeight()) + 3
+        h = math.max(h, whereH + 14)
+        row.place:SetPoint("TOPRIGHT", row, "TOPLEFT", right, -math.floor((h - whereH) / 2))
+        row.coords:SetPoint("TOPRIGHT", row.place, "BOTTOMRIGHT", 0, -3)
+        row.title:SetPoint("TOPLEFT", 62, -math.floor((h - titleH - extra) / 2))
+        row.flag:SetPoint("TOPLEFT", row.title, "BOTTOMLEFT", 0, -4)
+        row.status:ClearAllPoints()
+        row.status:SetPoint("TOPLEFT", row.title, "BOTTOMLEFT", 0, -4)
+        row.text:SetPoint("TOPLEFT", 62, row.expanded and -h or -8)
+        row.text:SetWidth(math.max(80, right - 62))
+        row.text:SetText(row.expanded and Addon.Tr(step.text) or "")
+        if row.expanded then h = h + math.ceil(row.text:GetStringHeight()) + 10 end
+        row:SetHeight(h)
+        return h
+    end
+    function refresh()
+        if not view:IsVisible() then return end
+        local n, total = Guide.Progress(g)
+        if g.order == false or not (FDJ.char.guideStart and startByKey[FDJ.char.guideStart[g.key]]) then g.order = nil end
+        local steps = Guide.Steps(g)
+        local done, nextEntry = Guide.Done(g), nil
+        local count, visible = 0, {}
+        for _, entry in ipairs(steps) do
+            if not nextEntry and not done[entry.index] and not entry.step.optional then nextEntry = entry end
+            if not (hideDone and done[entry.index]) then
+                count = count + 1
+                visible[entry.index] = true
             end
-            row.title:SetText(step.title)
-            row.title:SetTone(finished and C.muted or C.white)
-            row.where:SetText(step.zone .. FDJ.Paint(finished and "dim" or "muted", ("   %.1f, %.1f"):format(step.x, step.y)))
-            row.where:SetTone(finished and C.dim or C.accent)
-            local pinned = pinnedAt(step)
-            row.flag:SetText(pinned and L.GUIDE_PINNED or (isNext and L.GUIDE_NEXT or ""))
-            row.pin.icon:SetDesaturated(not pinned)
-            row.pin.icon:SetAlpha(pinned and 1 or 0.6)
-            Kit.ShowCancel(row.pin, pinned)
-            row.share:SetShown(pinned and true or false)
-            row.edge:SetColorTexture(RGB(C.accent, isNext and 1 or 0))
-            row.bg:SetColorTexture(1, 1, 1, isNext and 0.045 or (idx % 2 == 0 and 0.018 or 0))
-            row.check:Sync()
-            row.text:SetWidth(math.min(width - 200, 860))
-            row.text:SetText(Guide.StepText(step))
-            row.text:SetTextColor(RGB(finished and C.dim or C.muted))
-            local height = math.max(64, 50 + row.text:GetStringHeight() + 12)
-            row:SetHeight(height)
-            y = y + height
+        end
+        local nextIndex = nextEntry and nextEntry.index
+        if (selected and not visible[selected]) or ((selected == false or selected == lastNext) and nextIndex ~= lastNext) then selected = nil end
+        lastNext = nextIndex
+        progress:SetText(Addon.Tr(g.stepsText):format(n, total) .. (count < total and "\n" .. FDJ.Paint("muted", Addon.Tr("%d shown by your filters"):format(count)) or ""))
+        head.Paint()
+        layHead(nextEntry ~= nil)
+        Draw.SetBar(track, math.max(1, top:GetWidth()), n / math.max(1, total), n == total and C.good or C.accent)
+        for i, row in pairs(rows) do if not visible[i] then row:Hide() end end
+        local y, width = 0, math.max(240, top:GetWidth())
+        empty:SetText(count == 0 and (n == total and "No books left." or "No books match.") or "")
+        for idx, entry in ipairs(steps) do
+            if visible[entry.index] then
+                local row = rows[entry.index]
+                if not row then
+                    row = bookRow(scroll.content, g, choose)
+                    rows[entry.index] = row
+                end
+                row:Show()
+                row:SetPoint("TOPLEFT", 0, -y)
+                row:SetWidth(width)
+                y = y + dress(row, entry, idx, done, nextEntry ~= nil and nextEntry.index == entry.index, width)
+            end
         end
         scroll:SetContentHeight(y)
     end
     view:SetScript("OnShow", function()
-        if g.itemSteps and FDJ.char then Guide.CheckBags() end
+        if FDJ.char then Guide.CheckBags() end
         refresh()
     end)
     view:SetScript("OnSizeChanged", function() FDJ.Debounce("guideview", 0.05, refresh) end)
+    Kit.OnRepaint(refresh)
     FDJ:On("FDJ_GUIDE", refresh)
     FDJ:On("FDJ_PINS", function() FDJ.Debounce("guidepins", 0.1, refresh) end)
     FDJ:On("FDJ_ROUTES", function() FDJ.Debounce("guideroutes", 0.1, refresh) end)
+    return view
+end
+
+local places
+function Guide.OfKey(key)
+    local entry = FDJ.Access[key][1]
+    if not entry.guide then
+        if not places then
+            places = {}
+            for _, group in ipairs(FDJ.GuideTabs.keys) do for _, k in ipairs(group.keys) do places[k[1]] = k[2] end end
+        end
+        local d = FDJ.ByKey[key]
+        local place = places[key] or d and FDJ.DungeonTitle(d) or entry.name
+        entry.guide = { chain = true, key = "key_" .. key, name = place, place = place, label = entry.name, item = entry.item, note = entry.why, level = entry.level, have = entry.have, early = entry.early,
+            fact = entry.need == "required" and L.ACCESS_REQUIRED or L.ACCESS_OPTIONAL, steps = entry.steps[1] and entry.steps or nil, sides = not entry.steps[1] and entry.steps or nil }
+    end
+    return entry.guide
+end
+
+function Guide.Groups(tab)
+    local groups = FDJ.GuideTabs[tab]
+    for _, group in ipairs(groups) do
+        if not group.guides then
+            group.guides = {}
+            for i, k in ipairs(group.keys) do group.guides[i] = Guide.OfKey(k[1]) end
+        end
+    end
+    return groups
+end
+
+local wanted = {}
+local function nameOf(g)
+    if not Addon.Translated or g.place or not g.item then return Addon.Tr(g.name) end
+    local name = C_Item.GetItemNameByID(g.item)
+    if not name and not wanted[g.item] then
+        wanted[g.item] = true
+        C_Item.RequestLoadItemDataByID(g.item)
+    end
+    return name or Addon.Tr(g.name)
+end
+local function faceOf(g) return g.icon or C_Item.GetItemIconByID(g.item or g.face or 0) or 134400 end
+local function hasSpots(g, done)
+    for i, step in ipairs(Guide.List(g)) do if not done[i] and spotOf(step) then return true end end
+    return false
+end
+
+local HEAD_IN, RAIL, CARD_PAD = 14, 34, 14
+local function chainHead(view, onRoute)
+    local top = Guide.MakeHead(view)
+    top.wash = top:CreateTexture(nil, "BACKGROUND", nil, 2)
+    top.wash:SetPoint("TOPLEFT", 1, -1)
+    top.wash:SetPoint("BOTTOMLEFT", 1, 1)
+    top.cap = top:CreateTexture(nil, "ARTWORK")
+    top.cap:SetPoint("TOPLEFT")
+    Addon.UIKit.PixelLine(top.cap, false)
+    for _, t in ipairs({ top.wash, top.cap }) do t:SetColorTexture(1, 1, 1, 1) end
+    top.icon = Kit.ItemIcon(top, 38)
+    top.icon:SetPoint("TOPLEFT", HEAD_IN, -HEAD_IN)
+    top.name = Kit.Text(top, 15, C.white)
+    top.name:SetPoint("TOPLEFT", top.icon, "TOPRIGHT", 12, -1)
+    top.name:SetWordWrap(true)
+    top.facts = Kit.Text(top, 11, C.muted)
+    top.facts:SetWordWrap(true)
+    top.note = Kit.Text(top, 11, C.text)
+    top.note:SetWordWrap(true)
+    top.route = Kit.Button(top, L.GUIDE_SHOW_ROUTE, nil, 26, onRoute, nil, "ui-route")
+    top.route:SetPoint("TOPRIGHT", -HEAD_IN, -HEAD_IN - 5)
+    top.track = Draw.MakeBar(top, 2)
+    top.track:SetPoint("BOTTOMLEFT")
+    return top
+end
+local function layChainHead(view, g, done)
+    local top = view.top
+    local n, total = Guide.Progress(g)
+    local has, dot = Guide.Has(g), FDJ.Paint("dim", "  ·  ")
+    top.icon:SetItem(g.item)
+    top.icon.icon:SetTexture(faceOf(g))
+    local label, quality, _
+    if g.item then
+        label, _, quality = C_Item.GetItemInfo(g.item)
+        if not label then C_Item.RequestLoadItemDataByID(g.item) end
+    end
+    local qc = quality and quality > 1 and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality]
+    Kit.EdgeColor(top.icon, C.borderDim, 0.65)
+    local open = hasSpots(g, done)
+    local shown = Guide.IsShown(g)
+    top.route:SetLabel(shown and L.GUIDE_HIDE_ROUTE or L.GUIDE_SHOW_ROUTE)
+    top.route:SetActive(shown)
+    top.route:SetShown(open or shown)
+    local width = math.max(160, top:GetWidth() - 2 * HEAD_IN)
+    local room = width - 50 - ((open or shown) and top.route:GetWidth() + 14 or 0)
+    local tone = { r = C.accent[1], g = C.accent[2], b = C.accent[3] }
+    local span = math.floor(math.min(400, top:GetWidth() * 0.62))
+    top.wash:SetWidth(span)
+    top.cap:SetWidth(span)
+    top.wash:SetGradient("HORIZONTAL", CreateColor(tone.r, tone.g, tone.b, 0.11), CreateColor(tone.r, tone.g, tone.b, 0))
+    top.cap:SetGradient("HORIZONTAL", CreateColor(tone.r, tone.g, tone.b, 0.65), CreateColor(tone.r, tone.g, tone.b, 0))
+    local h = Draw.SetText(top.name, label or Addon.Tr(g.label or g.name), room)
+    if qc then top.name:SetTextColor(qc.r, qc.g, qc.b) else top.name:SetTone(C.white) end
+    local bits = {}
+    if g.place and not view.bare then bits[1] = Addon.Tr(g.place) end
+    if g.level then bits[#bits + 1] = L.LEVEL .. " " .. pick(g.level) .. (pick(g.level) < 60 and "+" or "") end
+    if g.fact then bits[#bits + 1] = Addon.Tr(g.fact) end
+    if total > 1 or has or n == total then bits[#bits + 1] = has and FDJ.Paint("good", L.ACCESS_HAVE) or n == total and FDJ.Paint("good", "Done") or Addon.Tr(L.GUIDE_STEPS):format(n, total) end
+    top.facts:ClearAllPoints()
+    top.facts:SetPoint("TOPLEFT", top.icon, "TOPRIGHT", 12, -h - 7)
+    local y = HEAD_IN + math.max(38, h + 7 + Draw.SetText(top.facts, table.concat(bits, dot), room))
+    if g.note then
+        top.note:ClearAllPoints()
+        top.note:SetPoint("TOPLEFT", HEAD_IN, -y - 11)
+        y = y + 11 + Draw.SetText(top.note, Addon.Tr(g.note), width)
+    else top.note:SetText("") end
+    if g.extras then
+        y = y + 9
+        local along = Addon.Tr(g.also or L.GUIDE_ALONG)
+        put(top, HEAD_IN, y + 7, width, along, "tiny", C.muted)
+        local x = HEAD_IN + measure(along, "tiny") + 8
+        for _, id in ipairs(g.extras) do
+            Draw.Tile(top, x, y, id, 24)
+            x = x + 28
+        end
+        y = y + 24
+    end
+    Draw.SetBar(top.track, math.max(1, top:GetWidth()), n / math.max(1, total), n == total and C.good or C.accent)
+    top:SetHeight(y + HEAD_IN + 3)
+end
+
+local opened = setmetatable({}, { __mode = "k" })
+local function chainRow(g, i, step, y, W, done, active, isNext)
+    local f = P.rows:Get(P.content)
+    W = W - RAIL
+    f:SetPoint("TOPLEFT", RAIL, -y)
+    f:SetWidth(W)
+    local finished = done[i] and true or false
+    f.guide, f.index, f.finished, f.step = g, i, finished, step
+    Guide.PaintRow(f, tostring(i), finished, isNext, i % 2 == 0)
+    local title = Guide.Title(step)
+    local folded = finished and not opened[step]
+    f.picture:SetSize(finished and 18 or 22, finished and 18 or 22)
+    f.picture:SetPoint("TOPLEFT", finished and -RAIL + 8 or -RAIL + 6, folded and -5 or -9)
+    local previous = P.rows.list[i - 1]
+    if previous then
+        f.link:SetPoint("TOP", previous.picture, "BOTTOM", 0, -2)
+        Kit.Paint(f.link, previous.finished and C.good or C.muted, previous.finished and 0.45 or 0.24)
+    end
+    f.link:SetShown(previous ~= nil)
+    f.edge:SetColorTexture(RGB(C.accent, isNext and 1 or 0))
+    f.bg:SetColorTexture(1, 1, 1, 0)
+    f.glow:SetShown(isNext)
+    f.glow:SetWidth(math.floor(math.min(420, W * 0.6)))
+    f.rule:SetShown(i > 1 and not isNext and not folded)
+    if folded then
+        local h = math.max(28, put(f, CARD_PAD, 7, W - 2 * CARD_PAD, title, "small", C.muted) + 14)
+        f:SetHeight(h)
+        return h
+    end
+    local m, sx, sy = spotOf(step)
+    local room = W - CARD_PAD - (Draw.SpotAt(f, pick(step.npc) or title, 10, m, sx, sy, finished) and 70 or CARD_PAD)
+    local flag = active[i] and "On this quest" or isNext and "Next step" or step.optional and not finished and L.STEP_OPTIONAL or nil
+    local h = 11 + Draw.Titled(f, CARD_PAD, 11, room, title, finished and C.muted or C.white, flag, active[i] and C.accent or isNext and C.amber or C.muted)
+    local npc, note = pick(step.npc), Addon.Tr(pick(step.note) or "")
+    local place = placeLine(step, npc and Addon.Tr(npc) or "", finished)
+    if place ~= "" then h = h + 7 + put(f, CARD_PAD, h + 7, room, place, "tiny", C.text) end
+    if note ~= "" then h = h + 8 + put(f, CARD_PAD, h + 8, math.min(room, 620), note, "tiny", finished and C.dim or C.text) end
+    if step.need and not finished then
+        local specs = {}
+        for k, n in ipairs(step.need) do
+            local want, have = n[2] or 1, Guide.ItemCount(n[1])
+            specs[k] = { id = n[1], name = C_Item.GetItemNameByID(n[1]) or n[3] or ("Item " .. n[1]), frac = math.min(1, have / want), met = have >= want,
+                state = { ("%d / %d"):format(math.min(have, want), want), have >= want and C.good or C.muted } }
+            if not C_Item.GetItemNameByID(n[1]) then C_Item.RequestLoadItemDataByID(n[1]) end
+        end
+        h = h + 11 + Draw.Grid(f, CARD_PAD, h + 11, W - 2 * CARD_PAD, specs, 180, 3)
+    end
+    h = math.max(ROW_H, h + 13)
+    f:SetHeight(h)
+    return h
+end
+
+function Guide.ChainView(parent, bare)
+    local view = CreateFrame("Frame", nil, parent)
+    view.bare = bare
+    local function toggle(row) Guide.SetDone(row.guide, row.index, not row.finished) end
+    local canvas = Draw.New(view, function(row)
+        Guide.Tickable(row, toggle)
+        row.link = row:CreateTexture(nil, "BORDER")
+        row.link:SetPoint("BOTTOM", row.picture, "TOP", 0, 2)
+        Addon.UIKit.PixelLine(row.link, true)
+        Addon.UIKit.PixelLine(row.edge, true, 2)
+        Kit.Paint(row.rule, C.border, 0.6)
+        row.rule:ClearAllPoints()
+        row.rule:SetPoint("TOPLEFT")
+        row.rule:SetPoint("TOPRIGHT")
+        row.glow = Kit.Gradient(row, "HORIZONTAL", C.accent, 0.085, 0, "BACKGROUND", 1)
+        row.glow:SetPoint("TOPLEFT", 1, -1)
+        row.glow:SetPoint("BOTTOMLEFT", 1, 1)
+        row:EnableMouse(true)
+        row:SetScript("OnMouseUp", function(self, button)
+            if button == "RightButton" then toggle(self)
+            elseif self.finished and self.step then
+                opened[self.step] = not opened[self.step] or nil
+                view:Refresh()
+            end
+        end)
+    end)
+    local top = chainHead(view, function()
+        local g = view.guide
+        if not g then return end
+        if Guide.IsShown(g) then Guide.Hide(g) else Guide.Show(g) end
+    end)
+    local scroll = Kit.Scroller(view)
+    scroll:SetPoint("TOPLEFT", top, "BOTTOMLEFT", 0, -8)
+    scroll:SetPoint("BOTTOMRIGHT")
+    if Addon.Skin then Addon.Skin.Inset(scroll) end
+    canvas.content = scroll.content
+    view.top, view.scroll, view.canvas = top, scroll, canvas
+    function view:Refresh()
+        local g = self.guide
+        if not g or not self:IsVisible() then return end
+        Draw.Begin(canvas)
+        local done, active = Guide.Track(g)
+        local nextStep = Guide.Next(g)
+        layChainHead(self, g, done)
+        local y, W, last, at = 0, math.max(240, top:GetWidth()), 0, 0
+        for i, step in ipairs(Guide.List(g)) do
+            local isNext = nextStep ~= nil and nextStep.index == i
+            if isNext then at = last end
+            last = y
+            y = y + chainRow(g, i, step, y, W, done, active, isNext) + (done[i] and not opened[step] and 0 or 8)
+        end
+        scroll:SetContentHeight(y)
+        if self.fresh then
+            self.fresh = nil
+            scroll:To(at)
+        end
+    end
+    function view:SetGuide(g)
+        if self.guide ~= g then self.guide, self.fresh = g, true end
+        self:Refresh()
+    end
+    local function soon() if view:IsVisible() then FDJ.Debounce(view, 0.3, function() view:Refresh() end) end end
+    view:SetScript("OnShow", function(self) self:Refresh() end)
+    view:SetScript("OnSizeChanged", function(self) if self:IsVisible() then self:Refresh() end end)
+    for _, e in ipairs({ "FDJ_GUIDE", "FDJ_PINS", "FDJ_ROUTES", "QUEST_LOG_UPDATE", "QUEST_DATA_LOAD_RESULT", "BAG_UPDATE_DELAYED" }) do FDJ:On(e, soon) end
+    FDJ:On("GET_ITEM_INFO_RECEIVED", function(_, ok) if ok ~= false then soon() end end)
+    Kit.OnRepaint(soon)
+    return view
+end
+
+function Addon.CreateGuideRail(page, key)
+    FDJ.SyncTheme()
+    local view = CreateFrame("Frame", nil, page)
+    view:SetPoint("TOPLEFT", 0, -54)
+    view:SetPoint("BOTTOMRIGHT", 0, 0)
+    local nav = Kit.Scroller(view)
+    nav:SetPoint("TOPLEFT")
+    nav:SetPoint("BOTTOMLEFT")
+    Draw.NavDivider(nav)
+    local body = Guide.ChainView(view)
+    body:SetPoint("TOPLEFT", nav, "TOPRIGHT", 8, 0)
+    body:SetPoint("BOTTOMRIGHT")
+    local groups, first = Guide.Groups(key), nil
+    FDJ.char.guidePick = FDJ.char.guidePick or {}
+    local layNav
+    for _, group in ipairs(groups) do
+        group.caption = Kit.Text(nav.content, "tiny", C.accent)
+        group.rule = Kit.Gradient(nav.content, "HORIZONTAL", C.border, 0.9, 0.25, "BORDER")
+        Addon.UIKit.PixelLine(group.rule, false)
+        group.rows = {}
+        for i, g in ipairs(group.guides) do
+            first = first or g
+            group.rows[i] = Draw.NavRow(nav.content, function()
+                FDJ.char.guidePick[key] = g.key
+                layNav()
+                body:SetGuide(g)
+            end)
+        end
+    end
+    local function picked()
+        for _, group in ipairs(groups) do for _, g in ipairs(group.guides) do if g.key == FDJ.char.guidePick[key] then return g end end end
+        return first
+    end
+    function layNav()
+        local width = view:GetWidth() < 780 and 200 or 240
+        local w, y, now = width - 10, 0, picked()
+        nav:SetWidth(width)
+        for _, group in ipairs(groups) do
+            group.caption:ClearAllPoints()
+            group.caption:SetPoint("TOPLEFT", 9, -(y + (y > 0 and 14 or 4)))
+            y = y + (y > 0 and 14 or 4) + Draw.SetText(group.caption, Addon.Tr(group.title), w - 18) + 6
+            local x = Draw.Natural(group.caption) + 17
+            group.rule:SetShown(x < w - 21)
+            if x < w - 21 then
+                group.rule:SetPoint("LEFT", group.caption, "LEFT", x - 9, 0)
+                group.rule:SetWidth(w - x - 9)
+            end
+            for i, g in ipairs(group.guides) do
+                local n, total = Guide.Progress(g)
+                local whole = n == total
+                y = y + Draw.LayNavRow(group.rows[i], y, w, { active = g == now, face = faceOf(g), label = nameOf(g), ticked = whole,
+                    count = not whole and ("%d / %d"):format(n, total) or nil }) + 2
+            end
+        end
+        nav.content:SetWidth(w)
+        nav:SetContentHeight(y)
+    end
+    local function refresh()
+        if not view:IsVisible() then return end
+        layNav()
+        body:SetGuide(picked())
+    end
+    view:SetScript("OnShow", refresh)
+    view:SetScript("OnSizeChanged", function() if view:IsVisible() then layNav() end end)
+    local function soon() if view:IsVisible() then FDJ.Debounce(view, 0.3, layNav) end end
+    for _, e in ipairs({ "FDJ_GUIDE", "QUEST_LOG_UPDATE", "BAG_UPDATE_DELAYED" }) do FDJ:On(e, soon) end
+    if Addon.Translated then FDJ:On("GET_ITEM_INFO_RECEIVED", function(_, ok) if ok ~= false then soon() end end) end
+    Kit.OnRepaint(soon)
+    refresh()
     return view
 end

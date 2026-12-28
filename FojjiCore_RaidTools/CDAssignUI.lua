@@ -164,8 +164,8 @@ local function buildCooldowns(view, UI)
     view.refresh = function()
         local plan = CD:GetPlan()
         if plan then
-            status:SetText(("Active: |cffffffff%s|r  |cff8a8f98%d entries%s|r"):format(plan.title or "?", #plan.list,
-                plan.own and "  -  yours" or ("  -  from " .. (plan.by or "?") .. date("  %d/%m %H:%M", plan.t or time()))))
+            status:SetText(Addon.Tr("Active: |cffffffff%s|r  |cff8a8f98%d entries%s|r"):format(plan.title or "?", #plan.list,
+                plan.own and "  -  " .. Addon.Tr("yours") or ("  -  " .. Addon.Tr("from %s"):format(plan.by or "?") .. date("  %d/%m %H:%M", plan.t or time()))))
         else
             status:SetText("|cff8a8f98Nothing imported yet.|r")
         end

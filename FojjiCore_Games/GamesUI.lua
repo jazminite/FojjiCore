@@ -91,13 +91,21 @@ end
 -- mouse way to play as well.
 -- If the window can pause (Games.Pausable), P is handled here: no need to want it.
 -- Calling Games.Keys again on the same frame just swaps the three functions.
+local HELD = { "UP", "DOWN", "LEFT", "RIGHT", "SPACE", "TAB", "NUMPAD0", "NUMPAD1", "NUMPAD2", "NUMPAD3", "NUMPAD4", "NUMPAD5", "NUMPAD6", "NUMPAD7", "NUMPAD8", "NUMPAD9" }
+for c in ("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"):gmatch(".") do HELD[#HELD + 1] = c end
+local function isDown(key)
+    if not IsKeyDown then return nil end
+    local ok, on = pcall(IsKeyDown, key)
+    if not ok or FDJ.Secret(on) then return nil end
+    return on and true or false
+end
 function Games.Keys(f, onDown, onUp, wants)
     local k = f.keys
     if k then
         k.onDown, k.onUp, k.wants = onDown, onUp, wants
         return k
     end
-    k = { down = {}, onDown = onDown, onUp = onUp, wants = wants, live = false }
+    k = { down = {}, passed = {}, sure = {}, onDown = onDown, onUp = onUp, wants = wants, live = false }
     f.keys = k
     local catcher = CreateFrame("Frame", nil, f)
     catcher:SetSize(1, 1)
@@ -105,12 +113,31 @@ function Games.Keys(f, onDown, onUp, wants)
     k.frame = catcher
     function k:Held(key) return self.down[key] == true end
     function k:Live() return self.live end
+    local function lift(key)
+        k.down[key] = nil
+        if k.onUp then k.onUp(key) end
+    end
     local function release()
         k.pauseHeld = nil
-        for key in pairs(k.down) do
-            k.down[key] = nil
-            if k.onUp then k.onUp(key) end
+        wipe(k.passed)
+        for key in pairs(k.down) do lift(key) end
+    end
+    local function gone(key)
+        local on = isDown(key)
+        if on == nil then k.sure[key] = false elseif on then k.sure[key] = true end
+        return k.sure[key] and not on
+    end
+    local function poll(self)
+        for key, at in pairs(k.passed) do
+            if gone(key) or not k.sure[key] and GetTime() - at > .3 then k.passed[key] = nil end
         end
+        for key in pairs(k.down) do if gone(key) then lift(key) end end
+        if k.pauseHeld and gone("P") then k.pauseHeld = nil end
+        if not next(k.passed) and not next(k.down) and not k.pauseHeld then self:SetScript("OnUpdate", nil) end
+    end
+    local function follow(key, taken)
+        k.sure[key] = not taken and isDown(key) == true
+        catcher:SetScript("OnUpdate", poll)
     end
     local function arm()
         if Games.Fighting() then
@@ -120,6 +147,12 @@ function Games.Keys(f, onDown, onUp, wants)
             catcher:EnableKeyboard(true)
             if catcher.SetPropagateKeyboardInput then catcher:SetPropagateKeyboardInput(true) end
             k.live = true
+            for i = 1, #HELD do
+                if isDown(HELD[i]) then
+                    k.passed[HELD[i]] = GetTime()
+                    follow(HELD[i])
+                end
+            end
         end
     end
     local function onShow()
@@ -150,8 +183,18 @@ function Games.Keys(f, onDown, onUp, wants)
         if not focused and C_KeyBindings and C_KeyBindings.GetCurrentKeyBoardFocus then
             focused = C_KeyBindings.GetCurrentKeyBoardFocus()
         end
+        if focused then
+            if self.SetPropagateKeyboardInput then self:SetPropagateKeyboardInput(true) end
+            if k.down[key] then lift(key) end
+            return
+        end
+        if k.passed[key] or k.down[key] or key == "P" and k.pauseHeld then
+            if k.passed[key] then k.passed[key] = GetTime() end
+            if self.SetPropagateKeyboardInput then self:SetPropagateKeyboardInput(k.passed[key] ~= nil) end
+            return
+        end
         local take = false
-        if not focused and key ~= "ESCAPE" then
+        if key ~= "ESCAPE" then
             if key == "P" and f.pauseKey and f.TogglePause and (f.paused or f.pauseRunning()) then
                 take = "pause"
             elseif not f.paused and k.wants and k.wants(key) then
@@ -159,21 +202,26 @@ function Games.Keys(f, onDown, onUp, wants)
             end
         end
         if self.SetPropagateKeyboardInput then self:SetPropagateKeyboardInput(not take) end
-        if k.down[key] or (key == "P" and k.pauseHeld) then return end
         if take == "pause" then
             k.pauseHeld = true
+            follow(key, true)
             f:TogglePause()
         elseif take then
             k.down[key] = true
+            follow(key, true)
             if k.onDown then k.onDown(key) end
+        else
+            k.passed[key] = GetTime()
+            follow(key)
         end
     end)
-    catcher:SetScript("OnKeyUp", function(_, key)
-        if key == "P" then k.pauseHeld = nil end
-        if k.down[key] then
-            k.down[key] = nil
-            if k.onUp then k.onUp(key) end
+    catcher:SetScript("OnKeyUp", function(self, key)
+        if self.SetPropagateKeyboardInput and not (InCombatLockdown and InCombatLockdown()) then
+            self:SetPropagateKeyboardInput(not (k.down[key] or key == "P" and k.pauseHeld))
         end
+        if key == "P" then k.pauseHeld = nil end
+        k.passed[key] = nil
+        if k.down[key] then lift(key) end
     end)
     -- test hooks: press and let go of a key as the game client would
     function k:_press(key) catcher:GetScript("OnKeyDown")(catcher, key) end
@@ -417,15 +465,14 @@ local function toolButton(parent, glyph, tip, onClick)
     b.bg = b:CreateTexture(nil, "BACKGROUND")
     b.bg:SetAllPoints()
     b.bg:SetColorTexture(1, 1, 1, 0)
-    b.icon = b:CreateTexture(nil, "ARTWORK")
+    b.icon = Kit.Glyph(b, glyph, 14, C.tab)
     b.icon:SetPoint("CENTER")
-    b.icon:SetSize(14, 14)
+    b.glyph = glyph
     b.idle = native() and C.tab or C.muted
-    function b:SetGlyph(path)
-        if self.glyph ~= path then
-            self.glyph = path
-            self.icon:SetTexture(path, nil, nil, "TRILINEAR")
-        end
+    function b:SetGlyph(name)
+        if self.glyph == name then return end
+        self.glyph = name
+        Kit.SetGlyph(self.icon, name)
     end
     function b:Paint()
         local c = self.hot and (self.hover or C.white) or (self.lit and C.accent or self.idle)
@@ -457,7 +504,6 @@ local function toolButton(parent, glyph, tip, onClick)
             self:Paint()
         end
     end)
-    b:SetGlyph(glyph)
     b:Paint()
     return b
 end
@@ -491,7 +537,7 @@ function Games.SpectatorNotice(text, actions, lifetime, opts)
         body:SetWordWrap(true)
         f.body = body
         f.Dismiss = function() f:Hide() end
-        local x = Games.ToolButton(f, "Interface\\AddOns\\FojjiCore\\textures\\UI\\close-cross", "Dismiss", f.Dismiss)
+        local x = Games.ToolButton(f, "ui-close", "Dismiss", f.Dismiss)
         x.hover = SOFT_RED
         x:SetPoint("TOPRIGHT", -3, -3)
         f.buttons = {}
@@ -576,9 +622,7 @@ function Games.HeaderTools(f, opts)
     end
     local function place(b)
         b:SetSize(unit, unit)
-        b.icon:SetSize(16, 16)
-        if b.icon.SetSnapToPixelGrid then b.icon:SetSnapToPixelGrid(true) end
-        if b.icon.SetTexelSnappingBias then b.icon:SetTexelSnappingBias(0) end
+        Kit.Crisp(b.icon, b.glyph, 16)
         b.idle = C.tab
         b:Paint()
         tools.list[#tools.list + 1] = b
@@ -591,7 +635,7 @@ function Games.HeaderTools(f, opts)
             snd = Games.Sound(snd)
             if not snd.frame then snd.frame = f end
         end
-        local b = place(toolButton(head, MEDIA .. "gui-sound", function()
+        local b = place(toolButton(head, "gui-sound", function()
             return "Sound: " .. (snd.On() and "on" or "off"), (snd.On() and "Click to mute." or "Click to unmute.")
         end, function(self)
             snd.Set(not snd.On())
@@ -600,19 +644,19 @@ function Games.HeaderTools(f, opts)
         function b:Sync()
             local on = snd.On()
             self.idle = on and C.tab or C.dim
-            self:SetGlyph(MEDIA .. (on and "gui-sound" or "gui-mute"))
+            self:SetGlyph(on and "gui-sound" or "gui-mute")
             self:Paint()
         end
         tools.sound = b
         tools.snd = snd
     end
     if opts.pause then
-        local b = place(toolButton(head, MEDIA .. "gui-pause", function()
+        local b = place(toolButton(head, "gui-pause", function()
             if f.paused then return "Resume", f.pauseKey and "Or press P." or nil end
             return "Pause", f.pauseKey and "Or press P." or nil
         end, function() if f.TogglePause then f:TogglePause() end end))
         function b:Sync()
-            self:SetGlyph(MEDIA .. (f.paused and "gui-play" or "gui-pause"))
+            self:SetGlyph(f.paused and "gui-play" or "gui-pause")
             self.lit = f.paused and true or false
             self:Paint()
         end
@@ -621,7 +665,7 @@ function Games.HeaderTools(f, opts)
     if opts.endGame then
         local e = opts.endGame
         f.endGame = e
-        local b = place(toolButton(head, MEDIA .. "gui-stop", function()
+        local b = place(toolButton(head, "gui-stop", function()
             local body = e.tip
             if type(body) == "function" then body = body() end
             return "End game", body
@@ -645,7 +689,7 @@ function Games.HeaderTools(f, opts)
         local function available()
             return f:IsShown() and IsInGuild and IsInGuild() and share.can() and true or false
         end
-        local b = place(toolButton(head, "Interface\\AddOns\\FojjiCore\\textures\\UI\\icon-export", function()
+        local b = place(toolButton(head, "fc:icon-export", function()
             return share.tip or "Share result to guild", "Post this result in guild chat."
         end, function(self)
             if available() then share.run() end
@@ -665,7 +709,7 @@ function Games.HeaderTools(f, opts)
     end
     if opts.help then
         local help = opts.help
-        local b = place(toolButton(head, MEDIA .. "gui-help", type(help) ~= "function" and function()
+        local b = place(toolButton(head, "gui-help", type(help) ~= "function" and function()
             return "How to play", help
         end or "How to play", type(help) == "function" and help or nil))
         function b:Sync() end

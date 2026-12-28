@@ -376,8 +376,8 @@ end
 
 local function fresh(name)
     name = tidy(name)
-    if not name then print(SAY .. "that name won't do.") return nil end
-    if find(name) then print(SAY .. "there's already a profile called " .. find(name) .. ".") return nil end
+    if not name then print(SAY .. Addon.Tr("that name won't do.")) return nil end
+    if find(name) then print(SAY .. Addon.Tr("there's already a profile called %s."):format(find(name))) return nil end
     return name
 end
 
@@ -426,7 +426,7 @@ function P.Switch(name)
     name = find(name)
     if not name then return false end
     if name == store().profileLive then return true end
-    print(SAY .. "switching to profile " .. name .. ". Reloading to finish.")
+    print(SAY .. Addon.Tr("switching to profile %s. Reloading to finish."):format(name))
     C_Timer.After(1, function() activate(name) reload() end)
     return true
 end
@@ -436,7 +436,7 @@ function P.CopyFrom(name)
     name = find(name)
     local db = store()
     if not name or name == db.profileLive then return false end
-    print(SAY .. "copying profile " .. name .. ". Reloading to finish.")
+    print(SAY .. Addon.Tr("copying profile %s. Reloading to finish."):format(name))
     C_Timer.After(1, function()
         if type(db.profiles[name]) ~= "table" then return end
         clear()
@@ -469,7 +469,7 @@ function P.Import(text, name)
     name = fresh(name)
     if not name then return false end
     store().profiles[name] = data.db
-    print(SAY .. "profile " .. name .. " added.")
+    print(SAY .. Addon.Tr("profile %s added."):format(name))
     changed()
     return true, name
 end
@@ -478,7 +478,7 @@ end
 function P.ShowExport()
     local K = Addon.UIKit
     if not (K and K.CopyBox) then return end
-    K.CopyBox("Export " .. P.Active(), P.Export(), nil, true)
+    K.CopyBox(Addon.Tr("Export %s"):format(P.Active()), P.Export(), nil, true)
 end
 function P.ShowImport()
     local K = Addon.UIKit
@@ -499,9 +499,9 @@ function P.Slash(word, rest)
     if word == "import" or (word == "profile" and low == "import") then P.ShowImport() return true end
     if word ~= "profile" then return false end
     if rest == "" then
-        print(SAY .. "profile " .. P.Active() .. ". You have: " .. table.concat(P.List(), ", ") .. ".")
+        print(SAY .. Addon.Tr("profile %s. You have: %s."):format(P.Active(), table.concat(P.List(), ", ")))
     elseif not P.Switch(rest) then
-        print(SAY .. "there's no profile called " .. rest .. ".")
+        print(SAY .. Addon.Tr("there's no profile called %s."):format(rest))
     end
     return true
 end

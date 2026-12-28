@@ -41,10 +41,10 @@ function Addon.CreateBattlegroundsPage(page, UI)
     local view = sub.views.bg
     local HEAD = 66 + 14   -- the boxes
     head = CreateFrame("Frame", nil, view)
-    head:SetPoint("TOPLEFT", 0, -38)
-    head:SetPoint("TOPRIGHT", -18, -38)
+    head:SetPoint("TOPLEFT", 0, -46)
+    head:SetPoint("TOPRIGHT", -18, -46)
     head:SetHeight(HEAD)
-    local g = K.Grid(view, -(38 + HEAD - 8), UI)
+    local g = K.Grid(view, -(46 + HEAD - 8), UI)
     grids[#grids + 1] = g
 
     -- every per-battleground row: an orange dot when this battleground differs from All, and a
@@ -84,9 +84,9 @@ function Addon.CreateBattlegroundsPage(page, UI)
             if not (differs(key) and GameTooltip) then return end
             if not GameTooltip:IsOwned(self) then
                 GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-                GameTooltip:AddLine(self.label:GetText() or "", 1, 1, 1)
+                GameTooltip:AddLine(Addon.TrText(self.label:GetText() or ""), 1, 1, 1)
             end
-            GameTooltip:AddLine("All uses " .. show(db[key]) .. ". Right-click to match it.", 1, 0.58, 0.25, true)
+            GameTooltip:AddLine(Addon.Tr("All uses %s. Right-click to match it."):format(show(db[key])), 1, 0.58, 0.25, true)
             GameTooltip:Show()
         end)
         marks[#marks + 1] = { r = r, key = key }

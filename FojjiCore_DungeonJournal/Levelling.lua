@@ -509,7 +509,7 @@ end
 
 local function strong(fs, px)
     px = px or 13
-    Addon.UIKit.Type(fs, px, Addon.UIKit.Style.shadow)
+    Addon.UIKit.Type(fs, px, Addon.UIKit.Style.screenShadow)
     return fs
 end
 local boxes = Kit.Pool(function()
@@ -1310,8 +1310,8 @@ function Lev.History()
                 c[5]:SetText(tostring(G.Looted(e)))
                 c[6]:SetText(signed(G, net))
                 row.tip = { e.name or "?", when(e.t) .. (e.ended and (" to " .. date("%H:%M", e.ended)) or ""),
-                    "Earned: " .. ((e.earned or 0) >= 1 and G.Coins(e.earned) or "none"),
-                    "Spent: " .. ((e.spent or 0) >= 1 and G.Coins(e.spent) or "none"),
+                    Addon.Tr("Earned: %s"):format((e.earned or 0) >= 1 and G.Coins(e.earned) or Addon.Tr("none")),
+                    Addon.Tr("Spent: %s"):format((e.spent or 0) >= 1 and G.Coins(e.spent) or Addon.Tr("none")),
                     (e.xp or 0) > 0 and ("XP: " .. e.xp) or nil }
                 y = y + 22
             end
@@ -1328,8 +1328,8 @@ function Lev.History()
             end
             self.scroll:SetContentHeight(y)
             local bits = { #runs .. (#runs == 1 and " visit" or " visits") }
-            if #runs > 0 then bits[#bits + 1] = "Total " .. signed(G, total) end
-            if #runs > 0 then bits[#bits + 1] = "Average " .. signed(G, total / #runs) end
+            if #runs > 0 then bits[#bits + 1] = Addon.Tr("Total") .. " " .. signed(G, total) end
+            if #runs > 0 then bits[#bits + 1] = Addon.Tr("Average") .. " " .. signed(G, total / #runs) end
             bits[#bits + 1] = "Entered in the last hour: " .. (hour + (cur and (cur.t or 0) > time() - 3600 and 1 or 0))
             self.foot:SetText(table.concat(bits, FDJ.Paint("dim", "   ·   ")))
         end
@@ -1391,7 +1391,7 @@ local function goldTexts(G, quick)
         local t = d.today
         local all, chars = G.TodayAll()
         lines[#lines + 1] = { "Today", signed(G, t.net) .. ((t.rate and t.rate >= 1) and (FDJ.Paint("muted", "  ·  ") .. G.Coins(t.rate) .. FDJ.Paint("muted", " /hr")) or ""), sub = true,
-            tip = chars > 1 and { "Today", "This character: " .. signed(G, t.net), "All characters: " .. signed(G, all) } or nil }
+            tip = chars > 1 and { "Today", Addon.Tr("This character: %s"):format(signed(G, t.net)), Addon.Tr("All characters: %s"):format(signed(G, all)) } or nil }
     end
     if G.Show("Money") and d.money then lines[#lines + 1] = { "Your gold", G.Coins(d.money, 14), sub = true } end
     lines[#lines + 1] = foldHead("This session", "Session", FDJ.Paint("muted", shortTime(d.secs)))
@@ -1435,7 +1435,7 @@ local function goldTexts(G, quick)
                 seen = i
             end
         end
-        if #d.loot > seen and not folded("Items") then lines[#lines + 1] = { FDJ.Paint("muted", ("and %d more"):format(#d.loot - seen)), "" } end
+        if #d.loot > seen and not folded("Items") then lines[#lines + 1] = { FDJ.Paint("muted", Addon.Tr("and %d more"):format(#d.loot - seen)), "" } end
     end
     -- earlier days, newest first
     local dayFold = folded("Days")
@@ -1450,11 +1450,11 @@ local function goldTexts(G, quick)
             if not dayFold then
                 for _, e in ipairs(days) do
                     local stamp = dayName(e.key)
-                    local tip = { stamp, "Time played: " .. shortTime(e.secs),
-                        "Earned: " .. ((e.earned or 0) >= 1 and G.Coins(e.earned) or "none") }
-                    if e.items then tip[#tip + 1] = "Items: " .. (e.items >= 1 and G.Coins(e.items) or "none") end
-                    tip[#tip + 1] = "Spent: " .. ((e.spent or 0) >= 1 and G.Coins(e.spent) or "none")
-                    if e.rate and e.rate >= 1 then tip[#tip + 1] = "Per hour: " .. G.Coins(e.rate) end
+                    local tip = { stamp, Addon.Tr("Time played: %s"):format(shortTime(e.secs)),
+                        Addon.Tr("Earned: %s"):format((e.earned or 0) >= 1 and G.Coins(e.earned) or Addon.Tr("none")) }
+                    if e.items then tip[#tip + 1] = Addon.Tr("Items: %s"):format(e.items >= 1 and G.Coins(e.items) or Addon.Tr("none")) end
+                    tip[#tip + 1] = Addon.Tr("Spent: %s"):format((e.spent or 0) >= 1 and G.Coins(e.spent) or Addon.Tr("none"))
+                    if e.rate and e.rate >= 1 then tip[#tip + 1] = Addon.Tr("Per hour: %s"):format(G.Coins(e.rate)) end
                     if e.all and math.abs(e.all - e.net) >= 1 then tip[#tip + 1] = "All characters: " .. signed(G, e.all) end
                     dayRows[#dayRows + 1] = { FDJ.Paint("muted", shortTime(e.secs)) .. "  " .. stamp, signed(G, e.net), tip = tip }
                 end
@@ -1479,9 +1479,9 @@ local function goldTexts(G, quick)
                     local mins = math.max(1, math.floor((e.secs or 0) / 60 + 0.5))
                     runRows[#runRows + 1] = { FDJ.Paint("muted", shortTime(e.secs)) .. "  " .. (e.name or "?"),
                         signed(G, G.RunNet(e)),
-                        tip = { e.name or "?", (e.diff and (e.diff .. "  ·  ") or "") .. when(e.t), "Time inside: " .. shortTime(e.secs),
-                            "Mobs killed: " .. G.Kills(e), "Items looted: " .. G.Looted(e),
-                            "Earned: " .. ((e.earned or 0) >= 1 and G.Coins(e.earned) or "none"), "Spent: " .. ((e.spent or 0) >= 1 and G.Coins(e.spent) or "none") } }
+                        tip = { e.name or "?", (e.diff and (e.diff .. "  ·  ") or "") .. when(e.t), Addon.Tr("Time inside: %s"):format(shortTime(e.secs)),
+                            Addon.Tr("Mobs killed: %s"):format(G.Kills(e)), Addon.Tr("Items looted: %s"):format(G.Looted(e)),
+                            Addon.Tr("Earned: %s"):format((e.earned or 0) >= 1 and G.Coins(e.earned) or Addon.Tr("none")), Addon.Tr("Spent: %s"):format((e.spent or 0) >= 1 and G.Coins(e.spent) or Addon.Tr("none")) } }
                 end
             end
             keepRows("runs", runFold, runRows)
@@ -1528,8 +1528,8 @@ local goldRowPool = Kit.Pool(function()
         if self.item then
             if FDJ.ItemTip then FDJ.ItemTip(self.item) else GameTooltip:SetItemByID(self.item) end
         else
-            GameTooltip:SetText(self.tip[1], 1, 0.82, 0)
-            for k = 2, #self.tip do GameTooltip:AddLine(self.tip[k], 0.85, 0.87, 0.9) end
+            GameTooltip:SetText(Addon.TrText(self.tip[1]), 1, 0.82, 0)
+            for k = 2, #self.tip do GameTooltip:AddLine(Addon.TrText(self.tip[k]), 0.85, 0.87, 0.9) end
         end
         GameTooltip:Show()
     end)

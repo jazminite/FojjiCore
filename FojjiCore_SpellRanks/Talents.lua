@@ -690,7 +690,7 @@ function Talents.Follow(tpl)
     FDJ:Emit("FDJ_TALENTS")
     if tpl then
         local left = unspent({ cfg = cfg }) or 0
-        say("Auto-spend on level-up enabled for " .. tpl.name .. "." .. (left > 0 and "  Spend your " .. (left == 1 and "spare point" or left .. " spare points") .. " first." or ""))
+        say(Addon.Tr("Auto-spend on level-up enabled for %s."):format(tpl.name) .. (left > 0 and "  " .. Addon.Tr(left == 1 and "Spend your spare point first." or "Spend your %d spare points first."):format(left) or ""))
     end
 end
 
@@ -750,7 +750,7 @@ local function skipped(tpl)
         local cfg = configID()
         local left = cfg and unspent({ cfg = cfg }) or 0
         if left > 0 then
-            say(("Auto-spend skipped: %d unspent %s. Spend %s to resume.  /fc talents"):format(left, left == 1 and "point" or "points", left == 1 and "it" or "them"))
+            say(Addon.Tr(left == 1 and "Auto-spend skipped: %d unspent point. Spend it to resume.  /fc talents" or "Auto-spend skipped: %d unspent points. Spend them to resume.  /fc talents"):format(left))
         end
     end)
 end
@@ -795,7 +795,7 @@ local function checkLevel(job)
         -- The player may have spent the point while we waited.
         refreshBuild()
     elseif left and left > 0 and level == job.level then
-        say("Couldn’t learn the next talent in " .. job.tpl.name .. ". Check the plan with /fc talents.")
+        say(Addon.Tr("Couldn’t learn the next talent in %s. Check the plan with /fc talents."):format(job.tpl.name))
     end
 end
 

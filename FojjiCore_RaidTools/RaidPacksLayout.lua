@@ -131,7 +131,7 @@ function RP:StartTimerPreview(pack)
     end
     if L.active then return false end
     if not self:DemoAura() or not (api and api.ScanEvents) then
-        say("The preview is played by the |cFFfbff6d" .. self.DEMO_AURA .. "|r aura. Import it (or enable it) - it can stay loaded everywhere.")
+        say(Addon.Tr("The preview is played by the %s aura. Import it (or enable it) - it can stay loaded everywhere."):format("|cFFfbff6d" .. self.DEMO_AURA .. "|r"))
         return false
     end
     if L.viewPack then self:StopView() end
@@ -160,7 +160,7 @@ end
 function RP:StartSamples(pack)
     if L.timerPack then self:StopTimerPreview() end
     if not self:DemoAura() or not (api and api.ScanEvents) then
-        say("The samples are played by the |cFFfbff6d" .. self.DEMO_AURA .. "|r aura. Import it (or enable it) - it can stay loaded everywhere. You can still move the anchors.")
+        say(Addon.Tr("The samples are played by the %s aura. Import it (or enable it) - it can stay loaded everywhere. You can still move the anchors."):format("|cFFfbff6d" .. self.DEMO_AURA .. "|r"))
         return false
     end
     if self.demoQueue and self.demoQueue[pack] then
@@ -210,7 +210,7 @@ function RP:ViewAbility(pack, key, count)
         say("View is not available in combat."); return false
     end
     if not self:DemoAura() then
-        say("View is played by the |cFFfbff6d" .. self.DEMO_AURA .. "|r aura. Import it (or enable it) - it can stay loaded everywhere.")
+        say(Addon.Tr("View is played by the %s aura. Import it (or enable it) - it can stay loaded everywhere."):format("|cFFfbff6d" .. self.DEMO_AURA .. "|r"))
         return false
     end
     if L.active then return false end
@@ -707,7 +707,7 @@ function RP:ReapplyLayout()
         end
     end
     if now then db.semver = now end
-    if n > 0 then say(("Your positions were put back on the updated anchors (%d change%s)."):format(n, n == 1 and "" or "s")) end
+    if n > 0 then say(Addon.Tr(n == 1 and "Your positions were put back on the updated anchors (%d change)." or "Your positions were put back on the updated anchors (%d changes)."):format(n)) end
     return n
 end
 
@@ -1055,20 +1055,21 @@ local function makeMover(def)
     m:SetClampedToScreen(true)
     m:RegisterForDrag("LeftButton")
     m:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-    Surface(m, "accent", 0.18, "accent", 0.9)
+    Surface(m, "accent", 0.12, "accent", 0.7)
     m.tag = CreateFrame("Frame", nil, m)
     m.tag:SetFrameStrata("FULLSCREEN_DIALOG")
     m.tag:SetToplevel(true)
     m.tag:EnableMouse(false)
-    m.tag:SetHeight(20)
-    m.tag:SetPoint("BOTTOM", m, "TOP", 0, 2)
-    Surface(m.tag, "frame", 0.96, "accent", 1)
-    m.label = T(m.tag, 12, "white", "CENTER")
-    m.label:SetPoint("CENTER", 0, 0)
+    m.tag:SetHeight(18)
+    m.tag:SetPoint("BOTTOM", m, "TOP")
+    m.tag.bg = solid(m.tag:CreateTexture(nil, "BACKGROUND"), "frame", 0.94)
+    m.tag.bg:SetAllPoints()
+    m.label = T(m.tag, 11, "text", "CENTER")
+    m.label:SetPoint("CENTER")
     m.label:SetText(def.name)
-    m.tag:SetWidth(math.ceil((m.label:GetStringWidth() or 60) + 18))
-    m.coords = T(m, 10, "dim", "CENTER")
-    m.coords:SetPoint("TOP", m, "BOTTOM", 0, -2)
+    m.coords = T(m, 11, "text", "CENTER")
+    K.Type(m.coords, 11, K.Style.screenShadow)
+    m.coords:SetPoint("TOP", m, "BOTTOM", 0, -4)
     m.coords:Hide()
     function m:UpdateInfo()
         local x, y = current(def.id, "x"), current(def.id, "y")
@@ -1077,14 +1078,18 @@ local function makeMover(def)
     function m:Paint()
         local sel = selected == self
         local r, g, b = C("accent")
-        self.bg:SetVertexColor(r, g, b, sel and 0.32 or (self.hover and 0.26 or 0.14))
-        self.bd:Set(sel and "white" or "accent", sel and 1 or 0.85)
+        self.bg:SetVertexColor(r, g, b, sel and 0.24 or (self.hover and 0.18 or 0.10))
+        self.bd:Set(sel and "white" or "accent", (sel or self.hover) and 1 or 0.7)
         self.coords:SetShown(sel or self.hover or self.dragging)
-        self.label:SetColorName((sel or self.hover) and "white" or "text")
-        local ar, ag, ab = C("accent")
-        self.tag.bg:SetVertexColor(sel and ar * 0.45 or 0.06, sel and ag * 0.45 or 0.07, sel and ab * 0.45 or 0.09, 0.96)
-        self.tag.bd:Set((sel or self.hover) and "white" or "accent", 1)
-        self.tag:SetWidth(math.ceil((self.label:GetStringWidth() or 60) + 18))
+        if sel then
+            self.tag.bg:SetVertexColor(r, g, b, 1)
+            self.label:SetTextColor(K.InkOn(r, g, b))
+        else
+            local fr, fg, fb = C("frame")
+            self.tag.bg:SetVertexColor(fr, fg, fb, 0.94)
+            self.label:SetColorName(self.hover and "white" or "text")
+        end
+        self.tag:SetWidth(math.ceil((self.label:GetStringWidth() or 60) + 16))
     end
     m:SetScript("OnEnter", function(self)
         self.hover = true
@@ -1092,14 +1097,14 @@ local function makeMover(def)
         self:Paint()
         if GameTooltip then
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:AddLine(def.name, 1, 1, 1)
+            GameTooltip:AddLine(Addon.TrText(def.name), 1, 1, 1)
             GameTooltip:AddLine(" ")
             local k, v = { 0.4, 0.85, 0.8 }, { 0.85, 0.87, 0.9 }
-            GameTooltip:AddDoubleLine("Drag", "Move", k[1], k[2], k[3], v[1], v[2], v[3])
-            if not def.class then GameTooltip:AddDoubleLine("Click", "Spacing, growth, limit", k[1], k[2], k[3], v[1], v[2], v[3]) end
-            GameTooltip:AddDoubleLine("Arrow keys", "Nudge (Shift: 10)", k[1], k[2], k[3], v[1], v[2], v[3])
-            GameTooltip:AddDoubleLine("Right-click", "Reset", k[1], k[2], k[3], v[1], v[2], v[3])
-            GameTooltip:AddDoubleLine("Shift right-click", "Hide", k[1], k[2], k[3], v[1], v[2], v[3])
+            GameTooltip:AddDoubleLine(Addon.TrText("Drag"), Addon.TrText("Move"), k[1], k[2], k[3], v[1], v[2], v[3])
+            if not def.class then GameTooltip:AddDoubleLine(Addon.TrText("Click"), Addon.TrText("Spacing, growth, limit"), k[1], k[2], k[3], v[1], v[2], v[3]) end
+            GameTooltip:AddDoubleLine(Addon.TrText("Arrow keys"), Addon.TrText("Nudge (Shift: 10)"), k[1], k[2], k[3], v[1], v[2], v[3])
+            GameTooltip:AddDoubleLine(Addon.TrText("Right-click"), Addon.TrText("Reset"), k[1], k[2], k[3], v[1], v[2], v[3])
+            GameTooltip:AddDoubleLine(Addon.TrText("Shift right-click"), Addon.TrText("Hide"), k[1], k[2], k[3], v[1], v[2], v[3])
             GameTooltip:Show()
         end
     end)
@@ -1241,10 +1246,9 @@ local function buildBar()
     b:SetScript("OnDragStart", b.StartMoving)
     b:SetScript("OnDragStop", b.StopMovingOrSizing)
     Addon.FreeWindow(b)
-    Surface(b, "frame", 0.97, "accent", 0.9)
-    K.Sheen(b, 30, 0.10)
-    local glyph = Glyph(b, "icon-layout", 18, "accent")
-    glyph:SetPoint("TOPLEFT", 12, -10)
+    Surface(b, "frame", 0.97, "border", 1)
+    local glyph = Glyph(b, "icon-layout", 16, "accent")
+    glyph:SetPoint("TOPLEFT", 12, -13)
     b.title = T(b, 14, "white")
     b.title:SetPoint("LEFT", glyph, "RIGHT", 8, 0)
     b.title:SetText("Edit Positions")
@@ -1312,7 +1316,7 @@ local function buildBar()
             self:SetHeight(64)
             return
         end
-        self.info:SetText("|cFFffffff" .. m.def.name .. "|r - drag it, or nudge it with the arrow keys (SHIFT: 10).")
+        self.info:SetText(Addon.Tr("%s - drag it, or nudge it with the arrow keys (SHIFT: 10)."):format("|cFFffffff" .. Addon.Tr(m.def.name) .. "|r"))
         local own = m.def.class and true or false
         local hasRow = not own or RP:HasLayoutOverride(id)
         row:SetShown(hasRow)
@@ -1332,8 +1336,8 @@ local function buildBar()
         self.resetOne:SetShown(RP:HasLayoutOverride(id))
     end
 
-    local done = W.Button(b, "Done", 76, 24, "primary", "icon-check")
-    done:SetPoint("TOPRIGHT", -10, -8)
+    local done = W.Button(b, "Done", 76, 24, "primary")
+    done:SetPoint("TOPRIGHT", -10, -9)
     done:SetScript("OnClick", function() RP:ExitLayout() end)
     local samples = W.Button(b, "Samples", 92, 24, nil, "icon-eye")
     samples:SetPoint("RIGHT", done, "LEFT", -6, 0)
@@ -1342,7 +1346,7 @@ local function buildBar()
         b:Paint()
     end)
     Tip(samples, "Samples", "Show / hide the sample alerts, bars and debuffs (played by the Raid Pack Anchors pack with your settings).")
-    local lines = W.Button(b, "Grid", 60, 24)
+    local lines = W.Button(b, "Grid", 70, 24, nil, "gui-grid")
     lines:SetScript("OnClick", function()
         local db = layoutDB()
         if db.grid == false then db.grid = nil else db.grid = false end
@@ -1353,10 +1357,12 @@ local function buildBar()
     back:SetScript("OnClick", function() L.bringBack() end)
     function b:Paint()
         samples:SetShown(L.set ~= "class")
-        samples:SetKind(L.ticker and "primary" or "ghost")
+        samples.fcOpen = L.ticker and true or nil
+        samples:Paint(samples:IsMouseOver())
         local any = false
         for _, m in pairs(L.movers) do if m.away and ofSet(m) then any = true end end
-        lines:SetKind(layoutDB().grid ~= false and "primary" or "ghost")
+        lines.fcOpen = layoutDB().grid ~= false or nil
+        lines:Paint(lines:IsMouseOver())
         lines:ClearAllPoints()
         lines:SetPoint("RIGHT", samples:IsShown() and samples or done, "LEFT", -6, 0)
         back:SetShown(any)
@@ -1457,7 +1463,7 @@ function RP:EnterLayout(pack, set, returnTo)
         end
     end
     if #missing > 0 then
-        say("Your Fojji - Raid Pack Anchors aura has no " .. table.concat(missing, " / ") .. " row yet: import its latest version.")
+        say(Addon.Tr("Your Fojji - Raid Pack Anchors aura has no %s row yet: import its latest version."):format(table.concat(missing, " / ")))
     end
     selected = nil
     L.reopen = false

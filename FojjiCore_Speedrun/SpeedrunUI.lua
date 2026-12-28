@@ -61,7 +61,7 @@ local function ThemeColour(dst, key)
 end
 
 local function SetFont(fontString, path, size, flags)
-    K.Type(fontString, size, K.Style.shadow, path, flags or "")
+    K.Type(fontString, size, K.Style.screenShadow, path, flags or "")
 end
 
 local Tip = {}
@@ -153,8 +153,6 @@ end
 local scrollOffset = 0
 local engagedRow, appliedScale, appliedGrow
 
-local GEAR = "Interface\\AddOns\\FojjiCore\\textures\\Speedrun\\gear"
-
 local function PaintButton(b)
     local hot = b.hot
     local c = b.rest or C.tab
@@ -180,15 +178,14 @@ local function GlyphButton(parent, glyph, size, iconSize)
     if b.close then
         b.bg:SetPoint("TOPLEFT", 3, -3)
         b.bg:SetPoint("BOTTOMRIGHT", -3, 3)
-        b.rest = not Addon.Native and C.dim or C.tab
     else
         b.bg:SetAllPoints()
     end
     b.icon = b:CreateTexture(nil, "ARTWORK")
-    if glyph == GEAR then K.SnapTexture(b.icon) else K.Crispen(b.icon) end
+    K.Crispen(b.icon)
     b.icon:SetSize(iconSize or 12, iconSize or 12)
     b.icon:SetPoint("CENTER")
-    b.icon:SetTexture(glyph == GEAR and GEAR or TEX .. glyph, nil, nil, "TRILINEAR")
+    b.icon:SetTexture(TEX .. glyph, nil, nil, "TRILINEAR")
     PaintButton(b)
     b:SetScript("OnEnter", function(self)
         self.hot = true
@@ -297,9 +294,9 @@ local function ShowTooltip(row)
             entries[#entries + 1] = { "Time gained / lost", SR.FormatDelta(info.delta, 1), c[1], c[2], c[3] }
         end
     elseif info.engaged then
-        entries[#entries + 1] = ("Pull %d, %s in"):format(info.attempt or 1, SR.FormatTime(SR.engaged and GetTime() - SR.engaged.startTime or info.fightTime, 0))
+        entries[#entries + 1] = Addon.Tr("Pull %d, %s in"):format(info.attempt or 1, SR.FormatTime(SR.engaged and GetTime() - SR.engaged.startTime or info.fightTime, 0))
     else
-        entries[#entries + 1] = "Not killed yet"
+        entries[#entries + 1] = info.prior and "Killed before this run" or "Not killed yet"
     end
     if info.attempts and info.attempts > 0 then entries[#entries + 1] = { "Pulls", tostring(info.attempts) } end
     if info.refTime then entries[#entries + 1] = { "Comparison kill", SR.FormatTime(info.refTime, 1), 0.7, 0.72, 0.76 } end
@@ -323,7 +320,7 @@ local function Width(fs)
 end
 
 local function Label(parent, side)
-    local fs = parent:CreateFontString(nil, "OVERLAY")
+    local fs = Addon.Localize(parent:CreateFontString(nil, "OVERLAY"))
     fs:SetJustifyH(side or "LEFT")
     fs:SetWordWrap(false)
     return fs
@@ -361,8 +358,27 @@ local function GetRow(index)
     row.name:SetWordWrap(true)
     if row.name.SetNonSpaceWrap then row.name:SetNonSpaceWrap(true) end
     row.att, row.time, row.delta = Label(row), Label(row, "RIGHT"), Label(row, "RIGHT")
+    row.source = Label(row, "RIGHT")
+    row.tick = K.Glyph(row, "icon-check", 12, "text")
     rows[index] = row
     return row
+end
+
+local preparing
+function UI.Prepare(count)
+    if preparing or not frame or type(count) ~= "number" or InCombatLockdown() then return end
+    local db = SR:GetStore()
+    if db.maxRows > 0 then count = math.min(count, db.maxRows) end
+    if db.collapsed then count = 1 end
+    if #rows >= count then return end
+    preparing = C_Timer.NewTicker(0.05, function(self)
+        if #rows >= count or InCombatLockdown() then
+            self:Cancel()
+            preparing = nil
+        else
+            GetRow(#rows + 1):Hide()
+        end
+    end)
 end
 
 local function Portrait(row, info, size, pad, active)
@@ -385,19 +401,33 @@ local function Portrait(row, info, size, pad, active)
             K.Crop(row.icon)
         end
     end
-    row.icon:SetDesaturated(info.killed)
-    row.icon:SetAlpha(info.killed and 0.48 or active and 1 or 0.82)
-    row.rim:SetAlpha(info.killed and 0.5 or 1)
+    row.icon:SetDesaturated(info.killed or info.prior)
+    row.icon:SetAlpha((info.killed or info.prior) and 0.48 or active and 1 or 0.82)
+    row.rim:SetAlpha((info.killed or info.prior) and 0.5 or 1)
 end
 
-local function PrepareRow(row, info, db, path, pal, current, ink)
+local RARE = "|cff85b8f5"
+local sources = { custom = "Target", best = "Best", pinned = "Pinned", import = "Imported", sample = "Preview", demo = "Demo pace" }
+local function PrepareRow(row, info, db, path, pal, current, ink, source)
     local active = info.engaged and (frame.isSample or SR.state == "running")
     local focus = db.collapsed
     row.info = info
     local size = db.textSize
     SetFont(row.name, path, size + ((focus or active) and 1 or 0))
     SetFont(row.att, path, math.max(8, size - 1))
-    SetFont(row.time, path, size + ((focus or active) and 2 or 0))
+    local target = not active and not info.killed and not info.prior and db.deltas and (info.refTime or info.refPull) ~= nil
+    SetFont(row.time, path, target and math.max(8, size - 1) or size + ((focus or active) and 2 or 0))
+    row.tick:SetShown(info.killed)
+    if info.killed then
+        row.tick:SetSize(size, size)
+        row.tick:SetVertexColor(pal.good[1], pal.good[2], pal.good[3])
+    end
+    row.source:SetShown(target)
+    if target then
+        SetFont(row.source, path, math.max(8, size - 2))
+        Set(row.source, C.dim, info.refTime and source or "Pull")
+        row.source:SetAlpha(0.8)
+    end
     SetFont(row.delta, path, focus and math.max(8, size - 1) or size)
     local colour = PaceColour(info.delta, pal)
     local tint = db.rowStyle == "tint" and info.killed and db.deltas and info.delta ~= nil
@@ -413,15 +443,15 @@ local function PrepareRow(row, info, db, path, pal, current, ink)
     K.PixelLine(row.stripe, true, 2)
     K.PixelLine(row.line)
     row.line:SetShown(db.rowStyle ~= "minimal" and not active and not focus)
-    local muted = info.killed and not focus
-    Set(row.name, muted and C.dim or C.text, info.name .. (info.optional and " (optional)" or ""))
+    local muted = (info.killed or info.prior) and not focus
+    Set(row.name, muted and C.dim or C.text, info.name)
     row.name:SetAlpha(muted and 0.83 or (active or focus) and 1 or 0.89)
     row.delta:SetAlpha(muted and 0.85 or 1)
     local note, clock, diff = "", "", ""
     if active then
         engagedRow = row
         if db.attempts and (focus or (info.attempt or 1) > 1) then
-            note = ("Pull %d"):format(info.attempt or 1)
+            note = Addon.Tr("Pull %d"):format(info.attempt or 1)
         end
         -- Reserve the fight clock in the selected font so digits never shift the name.
         row.time:SetText(info.fightTime >= 3600 and "88:88:88" or "88:88")
@@ -429,21 +459,34 @@ local function PrepareRow(row, info, db, path, pal, current, ink)
         clock = SR.FormatTime(info.fightTime, 0)
         diff = focus and "Fight" or ""
     else
-        if db.attempts and info.attempts > 1 then note = ("%d pulls"):format(info.attempts) end
-        if info.killed then
+        if db.attempts and info.attempts > 1 then note = Addon.Tr("%d pulls"):format(info.attempts) end
+        if info.prior then
+            clock = "Earlier"
+        elseif info.killed then
             clock = SR.FormatTime(info.time, db.decimals)
             if db.deltas and info.delta then diff = SR.FormatDelta(info.delta, db.decimals) end
-            if focus and diff == "" then diff = "Split" end
-        elseif info.refTime and db.deltas then
-            clock = SR.FormatTime(info.refTime, db.decimals)
+            if focus and diff == "" then diff = Addon.TrAs("Split", "time") end
+        elseif target then
+            clock = SR.FormatTime(info.refTime or info.refPull, db.decimals)
         end
         if focus and note == "" then note = info.killed and "Last kill" or "Up next" end
     end
+    row.short = nil
+    if not focus then
+        local kind = info.rare and RARE .. Addon.Tr("Rare") .. "|r" or info.optional and not info.killed and Addon.Tr("Optional") or nil
+        local pulls = active and (info.attempt or 1) or info.attempts
+        if note ~= "" then
+            row.short = (kind and kind .. "  " or "") .. "×" .. pulls
+            if not active then note = "×" .. pulls end
+        end
+        if kind then note = note ~= "" and kind .. "  " .. note or kind end
+    end
     Set(row.att, highlight and ink or C.dim, note)
-    Set(row.time, highlight and not focus and ink or (active or (focus and info.killed)) and C.text or C.dim, clock)
+    Set(row.time, highlight and not focus and ink or (target or info.prior) and C.dim or C.text, clock)
+    row.time:SetAlpha(target and 0.88 or 1)
     Set(row.delta, info.killed and colour or C.dim, diff)
     row.hasNote, row.hasDiff = note ~= "", diff ~= ""
-    row.att:SetShown(row.hasNote)
+    row.att:SetShown(focus and row.hasNote)
     row.delta:SetShown(row.hasDiff)
 end
 
@@ -456,16 +499,33 @@ local function LayoutRow(row, db, top, width, diffSpace, pad, gutter)
     Portrait(row, info, icon, pad, active)
     local left = icon > 0 and pad + icon + 7 or pad
     local shift = not focus and info.killed and diffSpace or 0
-    local right = Width(row.time) + shift
+    local extra = info.killed and size + 3 or row.source:IsShown() and Width(row.source) + 5 or 0
+    local right = Width(row.time) + extra + shift
     if active then right = math.max(right, row.clockWidth) end
     if focus and row.hasDiff then right = math.max(right, Width(row.delta)) end
     local space = width - left - pad
     local room = space - (right > 0 and right + 7 or 0)
-    local below = room < math.min(space, math.max(size * 6, row.hasNote and Width(row.att) or 0))
-    local split = below and row.hasDiff and (focus or right > width - 2 * pad)
+    local named, beside = 0, false
+    if not focus then
+        named = Width(row.name)
+        if row.hasNote then
+            beside = named + 8 + Width(row.att) <= room
+            if not beside and row.short then
+                row.att:SetText(row.short)
+                beside = named + 8 + Width(row.att) <= room
+            end
+        end
+        row.att:SetShown(beside)
+    end
+    local below = room < math.min(space, math.max(size * 6, focus and row.hasNote and Width(row.att) or 0))
+    local stackSource = row.source:IsShown() and right > width - 2 * pad
+    if stackSource and Width(row.source) > width - 2 * pad then
+        SetFont(row.source, FontPath(db.font), math.max(8, math.floor((size - 2) * (width - 2 * pad) / Width(row.source))))
+    end
+    local split = stackSource or below and row.hasDiff and (focus or right > width - 2 * pad)
     row.name:SetWidth(math.max(1, below and space or room))
     local nameH = math.max(size + ((focus or active) and 2 or 1), math.ceil(row.name:GetStringHeight() or 0))
-    local noteH = row.hasNote and (size + 4) or 0
+    local noteH = focus and row.hasNote and (size + 4) or 0
     local valueH = (size + 5) + ((split or (focus and row.hasDiff)) and size + 2 or 0)
     local contentH = math.max(nameH + noteH, icon + 2)
     local height = math.max(db.rowHeight, focus and 40 or active and math.max(28, db.rowHeight + 6) or 0,
@@ -476,7 +536,8 @@ local function LayoutRow(row, db, top, width, diffSpace, pad, gutter)
     local mid = below and (height - valueH - 2) / 2 or height / 2
     local y = math.floor(mid - (nameH + noteH) / 2 + 0.5)
     Place(row.name, "TOPLEFT", row, left, -y)
-    if row.hasNote then Place(row.att, "TOPLEFT", row, left, -y - nameH - 2) end
+    if beside then Place(row.att, "TOPLEFT", row, left + named + 8, -y - math.floor((nameH - size + 1) / 2 + 0.5))
+    elseif focus and row.hasNote then Place(row.att, "TOPLEFT", row, left, -y - nameH - 2) end
     if below and icon > 0 then
         Place(row.rim, "LEFT", row, pad, height / 2 - mid)
         Place(row.icon, "LEFT", row, pad + u, height / 2 - mid)
@@ -484,6 +545,14 @@ local function LayoutRow(row, db, top, width, diffSpace, pad, gutter)
     local dy = below and (valueH - height) / 2 + 3 or 0
     local over = split or (focus and row.hasDiff)
     Place(row.time, "RIGHT", row, -pad - (split and 0 or shift), dy - (over and (size + 2) / 2 or 0))
+    if info.killed then
+        row.tick:ClearAllPoints()
+        row.tick:SetPoint("RIGHT", row.time, "LEFT", -3, 0)
+    elseif row.source:IsShown() then
+        row.source:ClearAllPoints()
+        if stackSource then Place(row.source, "RIGHT", row, -pad, dy + (size + 4) / 2)
+        else row.source:SetPoint("RIGHT", row.time, "LEFT", -5, 0) end
+    end
     Place(row.delta, "RIGHT", row, -pad, dy + (over and (size + 4) / 2 or 0))
     return height
 end
@@ -570,7 +639,7 @@ local function watchRun(show, db)
 end
 
 -- Right insets keep the run actions together, just left of the Journal controls.
-local RESET_RIGHT, START_RIGHT = 68, 87
+local RESET_RIGHT, START_RIGHT = 63, 83
 local function LayoutTools(db, state, titleH, idleHint)
     local running = state == "running"
     local finished = state == "finished"
@@ -587,7 +656,7 @@ local function LayoutTools(db, state, titleH, idleHint)
         frame.bStart.tipText = hint
         if db.buttons and active and frame.bStart.hot then Tip.Show(frame.bStart, hint, nil, "BOTTOM") end
     end
-    frame.bReset.rest = confirmReset and Palette(db).bad or C.dim
+    frame.bReset.rest = confirmReset and Palette(db).bad or nil
     for _, b in ipairs(frame.tools) do PaintButton(b) end
     frame.bReset.tipText = confirmReset and "Click again to reset" or "Reset run"
     local done = finished or state == "stopped"
@@ -598,8 +667,8 @@ local function LayoutTools(db, state, titleH, idleHint)
     -- Same positions and hit areas as the Journal above the timer.
     local top = -math.floor((titleH - 18) / 2)
     Place(frame.bGear, "TOPRIGHT", frame.bar, -3, top)
-    Place(frame.bClose, "TOPRIGHT", frame.bar, -22, top)
-    Place(frame.bList, "TOPRIGHT", frame.bar, -41, top + 2)
+    Place(frame.bClose, "TOPRIGHT", frame.bar, -23, top)
+    Place(frame.bList, "TOPRIGHT", frame.bar, -43, top)
     frame.bClose:SetShown(db.buttons)
     frame.bList:SetShown(db.buttons)
     frame.bGear:SetShown(db.buttons)
@@ -672,6 +741,7 @@ local function Pace(db, snap)
         return starts[db.startMode] or "Ready", C.dim
     end
     if snap.state == "stopped" then return "Stopped", C.dim end
+    if snap.partial then return snap.state == "finished" and "Partial clear" or "Partial raid", C.gold end
     local done = snap.state == "finished"
     local delta
     if db.deltas and not snap.differentRoute then
@@ -793,7 +863,20 @@ local function Header(db, snap, path, width, pad, hc)
     local third = countBelow and paceBelow and countW + paceW + 6 > space
     local lineH = math.max(22, size + 6)
     local clockH = math.max(clockSize + 9, lineH + 3)
+    local title = not snap.partial and SR:ComparisonTitle(snap.key, snap.refKind, snap.refLabel)
+    f.benchmark:SetShown(title and true or false)
     local y = titleH + pad
+    if title then
+        local small = math.max(9, size - 1)
+        SetFont(f.benchmark, path, small)
+        f.benchmark:SetTextColor(0.52 + ar * 0.48, 0.52 + ag * 0.48, 0.52 + ab * 0.48)
+        f.benchmark:SetWidth(space)
+        local text = snap.refFinal and title .. "   |cfff3f5ff" .. SR.FormatTime(snap.refFinal, db.decimals) .. "|r" or title
+        local setTitle = f.benchmark.trSetText or f.benchmark.SetText
+        setTitle(f.benchmark, text)
+        Place(f.benchmark, "TOPLEFT", f.bar, inset, -y - 2)
+        y = y + math.max(small, math.ceil(f.benchmark:GetStringHeight() or 0)) + 6
+    end
     local mid, below = y + clockH / 2, y + clockH + lineH / 2
     local height = clockH + ((countBelow or paceBelow) and lineH or 0) + (third and lineH or 0)
     Place(f.timer, "TOPLEFT", f.bar, inset, -y - math.floor((clockH - clockSize) / 2))
@@ -880,7 +963,11 @@ function UI.Update()
     local current, upcoming, previous, follow
     for index, info in ipairs(list) do
         if info.engaged and snap.state == "running" then current = index end
-        if not info.killed and not upcoming then upcoming = index end
+        if not info.killed and not info.prior then
+            local nextRow = upcoming and list[upcoming]
+            if not nextRow or snap.refKind == "custom" and (info.refPull or info.refTime or math.huge)
+                < (nextRow.refPull or nextRow.refTime or math.huge) then upcoming = index end
+        end
         if info.killed and (not previous or info.time >= list[previous].time) then previous = index end
         if UI.followBoss and info.id == UI.followBoss then follow = index end
     end
@@ -906,6 +993,7 @@ function UI.Update()
     frame.visibleRows = visible
     local scrolling = not db.collapsed and #list > visible
     local gutter = scrolling and 3 * u or 0
+    local source = sources[snap.refKind] or "Best"
     local pal, accent = Palette(db), { UI.EngagedColor(db) }
     local ink = { 0.52 + 0.48 * accent[1], 0.52 + 0.48 * accent[2], 0.52 + 0.48 * accent[3] }
     frame.body:SetShown(visible > 0)
@@ -916,7 +1004,7 @@ function UI.Update()
         local info = list[first + slot - 1]
         local row = GetRow(slot)
         row:Show()
-        PrepareRow(row, info, db, path, pal, accent, ink)
+        PrepareRow(row, info, db, path, pal, accent, ink, source)
         if not db.collapsed and row.hasDiff then
             diffW = math.max(diffW, Width(row.delta))
         end
@@ -941,18 +1029,13 @@ function UI.Update()
         frame.scrollThumb:SetColorTexture(ar, ag, ab, 0.85)
     end
 
-    local showFooter = db.footer and snap.name ~= nil and (snap.refFinal ~= nil or snap.wipes > 0)
+    local showFooter = db.footer and snap.name ~= nil and (snap.refFinal ~= nil or snap.refKind == "custom" or snap.wipes > 0)
     frame.footer:SetShown(showFooter)
     if showFooter then
         local engaged = snap.sample and snap.engaged or SR.engaged
         local left, right = "", ""
-        if snap.refFinal then
-            local ref = SR.run and SR.run.ref
-            local label = "Best"
-            if snap.refKind == "demo" then label = "Demo pace"
-            elseif snap.refKind == "import" and db.imports[snap.key] then label = "Imported"
-            elseif snap.refKind == "pinned" and (ref and ref.label or snap.refLabel) then label = "Pinned" end
-            left = label .. "   |cfff3f5ff" .. SR.FormatTime(snap.refFinal, db.decimals) .. "|r"
+        if snap.refFinal and not frame.benchmark:IsShown() then
+            left = Addon.Tr(source) .. "   |cfff3f5ff" .. SR.FormatTime(snap.refFinal, db.decimals) .. "|r"
         end
         if done then right = snap.state == "finished" and "Finished" or "Stopped"
         elseif db.deltas and not snap.differentRoute and current and list[current].refPull and engaged and engaged.pull then
@@ -964,6 +1047,7 @@ function UI.Update()
             right = (right ~= "" and right .. "  ·  " or "") .. snap.wipes .. (snap.wipes == 1 and " wipe" or " wipes")
         end
         if left == "" then left, right = right, "" end
+        if left == "" then frame.footer:Hide() end
         local small = math.max(8, size - 1)
         SetFont(frame.foot, path, small)
         SetFont(frame.footRight, path, small)
@@ -978,7 +1062,7 @@ function UI.Update()
         Place(frame.foot, "TOPLEFT", frame.footer, pad, -6)
         Place(frame.footRight, "TOPRIGHT", frame.footer, -pad, wrap and -10 - leftH or -6)
         Stack(frame.footer, db, offset, leftH + rightH + 13, u)
-        offset = offset + leftH + rightH + 13
+        if left ~= "" then offset = offset + leftH + rightH + 13 end
     end
     frame:SetHeight(offset + u + (showFooter and 0 or pad))
     if frame.pbAnim then
@@ -995,11 +1079,10 @@ function UI.Update()
         frame.grip:ClearAllPoints()
         if db.growUp then
             frame.grip:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, 0)
-            frame.grip.tex:SetTexCoord(0, 1, 1, 0)
         else
             frame.grip:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
-            frame.grip.tex:SetTexCoord(0, 1, 0, 1)
         end
+        K.FlipGlyph(frame.grip.tex, db.growUp)
         frame.grip:SetShown(not db.locked)
     end
     if frame.isSample then
@@ -1126,15 +1209,14 @@ function UI.Create()
     local grip = CreateFrame("Button", nil, frame)
     grip:SetSize(11, 11)
     grip:SetFrameLevel(frame:GetFrameLevel() + 10)
-    grip.tex = grip:CreateTexture(nil, "OVERLAY")
-    grip.tex:SetAllPoints()
-    grip.tex:SetTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
-    grip.tex:SetAlpha(0.18)
+    grip.tex = K.Glyph(grip, "ui-grip", 11, "white")
+    grip.tex:SetPoint("CENTER")
+    grip.tex:SetAlpha(0.3)
     grip:SetScript("OnEnter", function(self)
         self.tex:SetAlpha(1)
         Tip.Show(self, "Resize", { "Drag sideways: width", "Drag up / down: bosses shown" }, "BOTTOM")
     end)
-    grip:SetScript("OnLeave", function(self) if not self.sizing then self.tex:SetAlpha(0.18) end Tip.Hide() end)
+    grip:SetScript("OnLeave", function(self) if not self.sizing then self.tex:SetAlpha(0.3) end Tip.Hide() end)
     grip:SetScript("OnMouseDown", function(self, mouse)
         if mouse ~= "LeftButton" then return end
         local d = SR:GetStore()
@@ -1167,7 +1249,7 @@ function UI.Create()
         if not self.sizing then return end
         self.sizing = nil
         self:SetScript("OnUpdate", nil)
-        if not self:IsMouseOver() then self.tex:SetAlpha(0.18) end
+        if not self:IsMouseOver() then self.tex:SetAlpha(0.3) end
         SR:Notify()
     end)
     frame.grip = grip
@@ -1202,10 +1284,10 @@ function UI.Create()
         ClearReset()
         SR:Reset()
     end)
-    frame.bGear = GlyphButton(frame.bar, GEAR, 18, 13)
+    frame.bGear = GlyphButton(frame.bar, "icon-gear", 18, 14)
     frame.bGear:SetScript("OnClick", function() if FojjiCore.ToggleOptions then FojjiCore:ToggleOptions("speedrun") end end)
 
-    frame.bClose = GlyphButton(frame.bar, "close-cross", 18, 13)
+    frame.bClose = GlyphButton(frame.bar, "close-cross", 18, 14)
     frame.bClose:SetScript("OnClick", function()
         if frame.isSample then SR:TogglePreview(); return end
         if not SR:EndRun() then
@@ -1214,7 +1296,7 @@ function UI.Create()
         end
         UI.Update()
     end)
-    frame.bList = GlyphButton(frame.bar, "icon-chevron-up", 22, 14)
+    frame.bList = GlyphButton(frame.bar, "icon-chevron-up", 18, 14)
     frame.bList:SetScript("OnClick", function() local d = SR:GetStore(); d.collapsed = not d.collapsed; UI.Update() end)
     local function enter() frame.titleHover:SetAlpha(0.035) end
     local function leave() if not frame.bar:IsMouseOver() then frame.titleHover:SetAlpha(0) end end
@@ -1230,6 +1312,9 @@ function UI.Create()
     frame.status = Label(frame.bar)
     frame.status:SetWordWrap(true)
     if frame.status.SetNonSpaceWrap then frame.status:SetNonSpaceWrap(true) end
+    frame.benchmark = Label(frame.bar)
+    frame.benchmark:SetWordWrap(true)
+    if frame.benchmark.SetNonSpaceWrap then frame.benchmark:SetNonSpaceWrap(true) end
     frame.count = Label(frame.bar, "RIGHT")
     frame.sampleTag = Label(frame.bar)
     frame.pace = Label(frame.bar, "RIGHT")

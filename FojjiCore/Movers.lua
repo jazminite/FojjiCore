@@ -66,15 +66,34 @@ local function showCoords()
     if not coords then return end
     if selected and selected:IsShown() then
         local s = spotOf(selected.e)
-        coords:SetText(("|cffffffff%s|r   x %d   y %d"):format(selected.e.label, s[3] or 0, s[4] or 0))
+        coords:SetText(("|cffffffff%s|r   x %d   y %d"):format(Addon.Tr(selected.e.label), s[3] or 0, s[4] or 0))
     else
         coords:SetText("Click one to pick it, then use the arrow keys")
     end
 end
 local function paintGhost(g)
-    if g == selected then g.bd:Set("white", 1) g.shine:SetAlpha(2.5)
-    elseif g.hover then g.bd:Set("white", 0.8) g.shine:SetAlpha(1)
-    else g.bd:Set("accent", 0.9) g.shine:SetAlpha(1) end
+    local r, gr, b = Addon.UIKit.C("accent")
+    local on = g == selected
+    g.bd:Set(on and "white" or "accent", (on or g.hover) and 1 or 0.7)
+    g.shine:SetVertexColor(r, gr, b, on and 0.24 or g.hover and 0.12 or 0.05)
+    g.title:SetColorName((on or g.hover) and "white" or "text")
+end
+local function layGhost(g)
+    local w, h = g:GetSize()
+    local size = h >= 84 and 32 or 22
+    g.icon:SetSize(size, size)
+    g.title:SetWidth(0)
+    local text = math.ceil(g.title:GetStringWidth() or 0) + 1
+    g.icon:ClearAllPoints()
+    g.title:ClearAllPoints()
+    if h < 84 and text + size + 28 <= w then
+        g.title:SetPoint("CENTER", (size + 9) / 2, 0)
+        g.icon:SetPoint("RIGHT", g.title, "LEFT", -9, 0)
+    else
+        g.title:SetWidth(math.min(text, w - 16))
+        g.icon:SetPoint("BOTTOM", g, "CENTER", 0, -3)
+        g.title:SetPoint("TOP", g, "CENTER", 0, -10)
+    end
 end
 local function select(g)
     local old = selected
@@ -103,21 +122,14 @@ local function ghost(e)
     g:SetMovable(true)
     g:RegisterForDrag("LeftButton")
     g:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-    K.Surface(g, "frame", 0.94, "accent", 0.9)
-    g.shine = g:CreateTexture(nil, "BORDER")
-    g.shine:SetPoint("TOPLEFT", 1, -1)
-    g.shine:SetPoint("BOTTOMRIGHT", -1, 1)
-    K.solid(g.shine, "accent", 0.08)
-    g.title = K.T(g, 13, "white", "CENTER")
-    g.title:SetPoint("TOP", 0, -9)
+    K.Surface(g, "frame", 0.9, "accent", 0.7)
+    g.shine = g:CreateTexture(nil, "BACKGROUND", nil, 1)
+    g.shine:SetTexture(K.WHITE)
+    g.shine:SetAllPoints()
+    g.title = K.T(g, 12, "text", "CENTER")
+    g.title:SetWordWrap(true)
     g.icon = g:CreateTexture(nil, "ARTWORK")
-    g.icon:SetSize(34, 34)
-    g.icon:SetPoint("CENTER", 0, -1)
     g.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-    g.sub = K.T(g, 10, "dim", "CENTER")
-    g.sub:SetPoint("BOTTOMLEFT", 6, 7)
-    g.sub:SetPoint("BOTTOMRIGHT", -6, 7)
-    g.sub:SetText("")
     g:SetScript("OnDragStart", function(self)
         select(self)
         self:StartMoving()
@@ -147,7 +159,7 @@ local function ghost(e)
                 pcall(e.off)
                 if selected == self then select(nil) end
                 self:Hide()
-                Addon.Print(e.label .. " is off." .. (e.where and (" Turn it back on in " .. e.where .. ".") or ""))
+                Addon.Print(Addon.Tr("%s is off."):format(Addon.Tr(e.label)) .. (e.where and (" " .. Addon.Tr("Turn it back on in %s."):format(Addon.Tr(e.where))) or ""))
             end }
         end
         if K.openMenu then K.openMenu(self, items) end
@@ -165,13 +177,10 @@ local function buildBar()
     bar:SetFrameStrata("FULLSCREEN_DIALOG")
     bar:EnableMouse(true)
     K.Surface(bar, "frame", 0.97, "border", 1)
-    local logo = bar:CreateTexture(nil, "ARTWORK")
-    logo:SetSize(22, 22)
-    logo:SetPoint("LEFT", 12, 0)
-    logo:SetTexture(K.TEX .. "icon-unlock")
-    K.paint(function() logo:SetVertexColor(K.C("accent")) end)
+    local logo = K.Glyph(bar, "icon-unlock", 16, "accent")
+    logo:SetPoint("LEFT", 14, 0)
     local t = K.T(bar, 14, "white")
-    t:SetPoint("LEFT", logo, "RIGHT", 10, 0)
+    t:SetPoint("LEFT", logo, "RIGHT", 9, 0)
     t:SetText("Move elements")
     coords = K.T(bar, 11, "dim")
     coords:SetPoint("LEFT", t, "RIGHT", 14, -1)
@@ -337,6 +346,8 @@ function Movers.Start(done)
             g:SetSize(e.w or 180, e.h or 92)
             g.title:SetText(e.label)
             g.icon:SetTexture(type(e.icon) == "function" and e.icon() or e.icon or 134400)
+            layGhost(g)
+            paintGhost(g)
             place(g)
             g:Show()
         elseif g then

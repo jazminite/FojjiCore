@@ -631,7 +631,7 @@ function AM:Import(text)
     plan.by = me()
     db().plans[plan.key] = plan
     raidCache = nil
-    say(("Imported assignments for %s."):format(plan.name or "a boss"))
+    say(Addon.Tr("Imported assignments for %s."):format(plan.name or "a boss"))
     changed(plan)
     return plan
 end
@@ -721,7 +721,7 @@ local function showToast(plan, sender)
         toast.close = K.Button(toast, "Later", 70, 22); toast.close:SetPoint("RIGHT", toast.open, "LEFT", -6, 0)
         toast.close:SetScript("OnClick", function() toast:Hide() end)
     end
-    toast.t:SetText(("%s shared assignments:\n|cffffcc66%s|r"):format(sender, plan.name or "boss"))
+    toast.t:SetText(Addon.Tr("%s shared assignments:\n|cffffcc66%s|r"):format(sender, plan.name or "boss"))
     toast.open:SetScript("OnClick", function() toast:Hide(); AM:Open(plan.key) end)
     toast:Show()
     if toast.timer then toast.timer:Cancel() end

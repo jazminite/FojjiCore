@@ -106,7 +106,7 @@ function Party.Make(kind, label, cb)
         function ticket.failed()
             if not ticket.valid() then return end
             self.invited[k] = nil
-            FDJ.Print(("Couldn't send the %s invite to %s."):format(label, name))
+            FDJ.Print(Addon.Tr("Couldn't send the %s invite to %s."):format(label, name))
         end
         -- Old clients ignore the extra field and can still join normally.
         if not FDJ.Comm.Send(kind .. "G", "O~" .. sid .. "~" .. ticket.id .. (self.offerMode and "~" .. self.offerMode or ""), "WHISPER", name, false, ticket) then
@@ -116,7 +116,7 @@ function Party.Make(kind, label, cb)
         C_Timer.After(15, function()
             if not ticket.valid() then return end
             ticket.pending = nil
-            FDJ.Print(("No %s invite confirmation from %s."):format(label, name))
+            FDJ.Print(Addon.Tr("No %s invite confirmation from %s."):format(label, name))
         end)
         return true
     end
@@ -174,10 +174,11 @@ function Party.Make(kind, label, cb)
     function L:Start()
         if not self:IsHost() or self.started then return end
         if self.cb.canStart and not self.cb.canStart(self) then return end
-        self.fast = self.cb.fastRelay and self:Reach() > 1
+        local bulk = self:Reach() > 1 or (self.cb.bulkStart and #self.players > 4)
+        self.fast = self.cb.fastRelay and bulk
         self.started = true
         -- S includes the full roster even if the host skipped the final P.
-        out(self, self:Reach() > 1, "S", self:Roll())
+        out(self, bulk, "S", self:Roll())
         if self.cb.onStart then pcall(self.cb.onStart, self) end
     end
     function L:Leave(quiet)
@@ -214,16 +215,21 @@ local function fresh(o) return o and o == offer and GetTime() - o.t < OFFER_TIME
 -- offer rather than holding all the old offers until combat ends.
 local function showToast()
     local o = offer
-    if not fresh(o) or o.toast then return end
-    if o.L.cb.hush and o.L.cb.hush(o) then return end
+    if not fresh(o) or o.toast or FDJ.Quiet() then return end
     if Games.Fighting() then Games.AfterCombat(showToast) return end
+    if o.L.cb.hush and o.L.cb.hush(o) then return end
     local L = o.L
-    o.toast = Kit.Toast(o.who .. (o.asked and " invited you to |cffffd100" or " started a game of |cffffd100") .. o.label .. "|r. Join in?", {
+    o.toast = Kit.Toast(Addon.Tr(o.asked and "%s invited you to %s. Join in?" or "%s started a game of %s. Join in?"):format(o.who, "|cffffd100" .. o.label .. "|r"), {
         { "Join", function() if fresh(o) then offer = nil join(L, o.sid, o.host, o.asked, o.terms) end end },
     }, 25)
 end
 
-local function announce(L, sid, host, asked, mode)
+local function tellInvite(o)
+    o.notified = true
+    FDJ.Print(Addon.Tr("%s invited you to %s. Type |cffffd100/fc join|r to play."):format(o.who, "|cffffd100" .. o.label .. "|r"), true)
+end
+
+local function announce(L, sid, host, asked, mode, received)
     local label = L.label
     if L.cb.offerLabel then
         label = L.cb.offerLabel(mode)
@@ -231,14 +237,14 @@ local function announce(L, sid, host, asked, mode)
     end
     local name = "|cff" .. Games.ClassHex(Games.Name(host)) .. (Games.Name(host) or "?") .. "|r"
     if offer and offer.toast and offer.toast.Dismiss then offer.toast.Dismiss() end
-    offer = { L = L, sid = sid, host = host, who = name, t = GetTime(), asked = asked, label = label, terms = mode }
-    if L.cb.onOffer then L.cb.onOffer(L, offer) end
+    offer = { L = L, sid = sid, host = host, who = name, t = received or GetTime(), asked = asked, label = label, terms = mode }
     -- the chat line always goes out, so nobody misses an invite (a toast can be hidden or come during a fight)
     if asked then
-        FDJ.Print(("%s invited you to %s. Type |cffffd100/fc join|r to play."):format(name, "|cffffd100" .. label .. "|r"))
+        tellInvite(offer)
     elseif not L.cb.offerLabel then
-        FDJ.Print(("%s opened a %s lobby. Type |cffffd100/fc join|r to play."):format(name, "|cffffd100" .. label .. "|r"))
+        FDJ.Print(Addon.Tr("%s opened a %s lobby. Type |cffffd100/fc join|r to play."):format(name, "|cffffd100" .. label .. "|r"), true)
     end
+    if L.cb.onOffer then L.cb.onOffer(L, offer) end
     showToast()
 end
 
@@ -266,7 +272,7 @@ function Party.Offer(kind)
     if fresh(offer) and offer.L.kind == kind then return offer end
 end
 
-FDJ:On("FDJ_COMM", function(kind, payload, who, channel, bulk)
+FDJ:On("FDJ_COMM", function(kind, payload, who, channel, bulk, received)
     local L = lobbies[kind]
     -- a whisper under the "G" kind is a message meant for everyone in the game
     local relay = not L and channel == "WHISPER" and relayed[kind]
@@ -290,7 +296,8 @@ FDJ:On("FDJ_COMM", function(kind, payload, who, channel, bulk)
             local same = fresh(offer) and offer.L == L and offer.sid == sid and key(offer.host) == key(host)
             if not busy and not (L.sid == sid and key(L.host) == key(host)) then
                 -- Keep the group route if this player already has the group invitation.
-                if not same or GetTime() - offer.t >= 10 then announce(L, sid, host, true, mode) end
+                if not same or GetTime() - offer.t >= 10 then announce(L, sid, host, true, mode, received)
+                elseif not offer.notified and L.cb.offerLabel and mode == offer.terms then tellInvite(offer) end
             end
             if request then
                 FDJ.Comm.Send(kind, "K~" .. sid .. "~" .. request .. (busy and "~busy" or "~ok"), "WHISPER", host)
@@ -302,9 +309,9 @@ FDJ:On("FDJ_COMM", function(kind, payload, who, channel, bulk)
             local id, state = rest:match("^(%d+)~(%a+)$")
             if sid ~= L.sid or not ticket or id ~= ticket.id or not ticket.valid() then return end
             if state == "ok" then
-                FDJ.Print(("%s received your %s invite."):format(ticket.name, L.label))
+                FDJ.Print(Addon.Tr("%s received your %s invite."):format(ticket.name, L.label))
             elseif state == "busy" then
-                FDJ.Print(("%s is already playing %s."):format(ticket.name, L.label))
+                FDJ.Print(Addon.Tr("%s is already playing %s."):format(ticket.name, L.label))
             else return end
             ticket.pending = nil
             return

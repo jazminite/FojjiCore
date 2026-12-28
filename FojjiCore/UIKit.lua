@@ -23,18 +23,19 @@ function Addon.RoundCopper(copper)
     if copper >= 100 and Addon.HideCopper() then copper = math.floor(copper / 100 + 0.5) * 100 end
     return copper
 end
-local COIN_TEX = "|TInterface\\MoneyFrame\\UI-%sIcon:%d:%d:%d:0|t"
+local COIN_TEX = "|TInterface\\MoneyFrame\\UI-%sIcon:%d:%d:1:-2|t"
 local coinCache = {}
 local function coin(kind, size)
+    size = size and size >= 13 and 11 or 10
     local key = kind .. size
-    if not coinCache[key] then coinCache[key] = COIN_TEX:format(kind, size, size, size == 11 and 1 or 2) end
+    if not coinCache[key] then coinCache[key] = COIN_TEX:format(kind, size, size) end
     return coinCache[key]
 end
+Addon.CoinIcon = coin
 local function groupGold(n)
     local out = tostring(n):reverse():gsub("(%d%d%d)", "%1,"):reverse()
     return (out:gsub("^,", ""))
 end
--- size: the coin icon's size (0 follows the text). white: numbers painted white.
 -- short: silver is dropped from 1,000 gold and copper from 10 gold.
 function Addon.Money(copper, size, white, short, pad)
     copper = tonumber(copper) or 0
@@ -106,10 +107,10 @@ end
 K.SCALE = 0.93
 K.Style = {
     type = { page = 20, heading = 15, section = 13, body = 12, note = 11, count = 11 },
-    height = { compact = 24, button = 28, field = 30, tab = 32 },
+    height = { compact = 24, button = 28, field = 28, tab = 32 },
     gap = { tight = 4, control = 8, inset = 12, group = 16, section = 24 },
     icon = { small = 14, normal = 16, large = 20 },
-    shadow = 0.55, artShadow = 0.9, hover = 0.10,
+    leading = 3, shadow = 0, screenShadow = 0.55, artShadow = 0.9, hover = 0.10,
 }
 local passPixel, lastPixel
 local function screenPixel()
@@ -130,7 +131,7 @@ function K.PixelUnit(region)
     return pixel / scale
 end
 function K.Round(value, unit)
-    return math.floor(value / unit + 0.5) * unit
+    return math.floor(value / unit + 0.5001) * unit
 end
 function K.SnapWindow(frame)
     local x, y = frame:GetLeft(), frame:GetTop()
@@ -149,28 +150,53 @@ function K.SnapWindow(frame)
         frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
     end
 end
+local function roundLayout(region)
+    if region.SetRoundLayoutToNearestPixel then region:SetRoundLayoutToNearestPixel(true) end
+end
+local function solidPixels(t)
+    roundLayout(t)
+    if t.SetSnapToPixelGrid then t:SetSnapToPixelGrid(false) end
+    if t.SetTexelSnappingBias then t:SetTexelSnappingBias(0) end
+end
+local function fontSize(fs, size)
+    if fs.exact then return size end
+    return math.max(9, size * K.SCALE)
+end
 local function pixelsPerUnit(fs)
-    return 1 / K.PixelUnit(fs.GetParent and fs:GetParent())
+    return 1 / K.PixelUnit(fs)
 end
 K.PixelsPerUnit = pixelsPerUnit
+local settle
+local fresh, waiting = {}, false
 local function setFont(fs, size, resnap)
-    local u = K.PixelUnit(fs.GetParent and fs:GetParent())
+    local u = K.PixelUnit(fs)
     if resnap and fs.fcFontUnit == u then return end
     fs.fcFontUnit = u
-    fontSizes[fs] = size
-    if not fs.exact then size = math.max(9, math.floor(size * K.SCALE + 0.5)) end
-    -- rounded down, so a text is never wider than the width measured for it
-    if not fs.noSnap then size = math.max(1, math.floor(size / u + 0.01)) * u end
-    local path = fs.fcFontPath or FONT
-    if fs:SetFont(path, size, fs.fcFontFlags or "") == false or not fs:GetFont() then
-        fs:SetFont(STANDARD_TEXT_FONT, size, fs.fcFontFlags or "")
+    if not resnap then
+        fresh[#fresh + 1] = fs
+        if not waiting then waiting = true C_Timer.After(0, settle) end
     end
+    fontSizes[fs] = size
+    size = fontSize(fs, size)
+    local path, flags = fs.fcFontPath or FONT, fs.fcFontFlags or ""
+    if not fs.noSnap then
+        solidPixels(fs)
+        size = math.max(u, K.Round(size, u))
+    end
+    if fs:SetFont(path, size, flags) == false or not fs:GetFont() then fs:SetFont(STANDARD_TEXT_FONT, size, flags) end
     if fs.fcShadow then fs:SetShadowOffset(u, -u) end
+end
+settle = function()
+    local list = fresh
+    fresh, waiting = {}, false
+    passPixel = screenPixel()
+    for i = 1, #list do setFont(list[i], fontSizes[list[i]] or 12, true) end
+    passPixel = nil
 end
 function K.Type(fs, size, shadow, path, flags)
     fs.exact, fs.fcFontPath, fs.fcFontFlags = true, path, flags
     if shadow then
-        fs.fcShadow = shadow > 0
+        fs.fcShadow = true
         fs:SetShadowColor(0, 0, 0, shadow)
     end
     setFont(fs, size)
@@ -187,6 +213,10 @@ function K.ResnapFonts()
     for _, fn in ipairs(K.resnapHooks) do pcall(fn) end
 end
 
+function K.Lift(fs)
+    fs:SetShadowColor(0, 0, 0, K.Style.screenShadow)
+    return fs
+end
 local function textColorName(self, n) self.colorName = n; self:SetTextColor(C(n)) end
 local function T(parent, size, colorName, justify, exact)
     local fs = Addon.Localize(parent:CreateFontString(nil, "OVERLAY"))
@@ -196,6 +226,7 @@ local function T(parent, size, colorName, justify, exact)
     fs.colorName = colorName or "text"
     setFont(fs, size or 12)
     fs:SetJustifyH(justify or "LEFT")
+    fs:SetSpacing(K.Style.leading)
     fs:SetWordWrap(false)
     fs:SetTextColor(C(fs.colorName))
     fs.SetColorName = textColorName
@@ -206,14 +237,6 @@ local pixelLines = setmetatable({}, { __mode = "k" })
 local onePixel = K.PixelUnit
 function K.SnapTexture(t)
     if t.SetSnapToPixelGrid then t:SetSnapToPixelGrid(true) end
-    if t.SetTexelSnappingBias then t:SetTexelSnappingBias(0) end
-end
-local function roundLayout(region)
-    if region.SetRoundLayoutToNearestPixel then region:SetRoundLayoutToNearestPixel(true) end
-end
-local function solidPixels(t)
-    roundLayout(t)
-    if t.SetSnapToPixelGrid then t:SetSnapToPixelGrid(false) end
     if t.SetTexelSnappingBias then t:SetTexelSnappingBias(0) end
 end
 local function pixelApply(tex, vertical)
@@ -289,15 +312,26 @@ function K.Shade(frame)
         t:SetColorTexture(0, 0, 0, 0.22 / i)
     end
 end
+local function fullWidth(fs)
+    return (fs.GetUnboundedStringWidth and fs:GetUnboundedStringWidth() or fs:GetStringWidth()) or 0
+end
+K.FullWidth = fullWidth
 function K.LayoutSegments(g)
     local n, u = #g.buttons, onePixel(g)
     local width, height = g:GetWidth(), g:GetHeight()
     if n == 0 or not width or not height or width <= 0 or height <= 0 then return end
     local w = math.max(n, math.floor(width / u + 0.5) - 2)
     local h = math.max(u, K.Round(height, u) - 2 * u)
-    local left = 0
+    local needs, total, tight = {}, 0, false
     for i, b in ipairs(g.buttons) do
-        local right = math.floor(i * w / n + 0.5)
+        needs[i] = b.t and math.ceil(fullWidth(b.t) / u) + 6 or 0
+        total, tight = total + needs[i], tight or needs[i] > w / n
+    end
+    tight = tight and total <= w
+    local left, used = 0, 0
+    for i, b in ipairs(g.buttons) do
+        used = used + needs[i]
+        local right = math.floor((tight and used + (w - total) * i / n or i * w / n) + 0.5)
         b:ClearAllPoints()
         b:SetPoint("TOPLEFT", (left + 1) * u, -u)
         b:SetSize((right - left) * u, h)
@@ -326,6 +360,46 @@ do
     end
     ev:SetScript("OnEvent", K.RefreshScale)
 end
+
+function K.FollowDisplay(win, minW, minH)
+    local wide, high, width, height, desiredW, desiredH
+    local function fit()
+        local old, new = win:GetScale(), Addon.WindowScale()
+        local sw, sh = UIParent:GetWidth(), UIParent:GetHeight()
+        if not (sw and sh and sw > 0 and sh > 0 and new and new > 0) then return end
+        local roof = win.nativeRoof or 0
+        new = math.min(new, sw / minW, sh / (minH + roof))
+        local changed = math.abs(old - new) > 0.00001
+        local x, y = win:GetLeft(), win:GetTop()
+        local w, h = win:GetWidth(), win:GetHeight()
+        if not width or math.abs(w - width) > 1 then desiredW = w end
+        if not height or math.abs(h - height) > 1 then desiredH = h end
+        local u = K.PixelUnit(UIParent) / new
+        local roomW, roomH = math.floor(sw / new / u + .0001) * u, math.floor((sh / new - roof) / u + .0001) * u
+        width = math.min(roomW, math.max(minW, K.Round(desiredW, u)))
+        height = math.min(roomH, math.max(minH, K.Round(desiredH, u)))
+        if changed then win:SetScale(new) end
+        if math.abs(w - width) + math.abs(h - height) > .0001 then win:SetSize(width, height) end
+        if x and y then
+            local left = math.max(0, math.min(roomW - width, K.Round(x * old / new, u)))
+            local top = math.max(height, math.min(roomH, K.Round(y * old / new, u)))
+            if changed or math.abs(left - x) + math.abs(top - y) > .0001 then
+                win:ClearAllPoints()
+                win:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
+            end
+        end
+        wide, high = sw, sh
+        if changed then K.RefreshScale() end
+    end
+    win:HookScript("OnShow", fit)
+    K.resnapHooks[#K.resnapHooks + 1] = function()
+        if not win:IsShown() then return end
+        local sw, sh = UIParent:GetWidth(), UIParent:GetHeight()
+        if sw ~= wide or sh ~= high or math.abs(win:GetScale() - math.min(Addon.WindowScale(), sw / minW, sh / (minH + (win.nativeRoof or 0)))) > .00001 then fit() end
+    end
+    return fit
+end
+
 
 local function fade(tex, r, g, b, a)
     if tex.SetGradient and CreateColor then
@@ -389,6 +463,16 @@ local function hasFocus(o)
     end
     return GetMouseFocus and GetMouseFocus() == o
 end
+function K.MouseOn(o)
+    if not (o and o.IsMouseOver and o:IsVisible() and o:IsMouseOver()) then return false end
+    local p = o:GetParent()
+    while p and p ~= UIParent do
+        local clips = p.IsObjectType and p:IsObjectType("ScrollFrame") or p.DoesClipChildren and p:DoesClipChildren()
+        if clips and not p:IsMouseOver() then return false end
+        p = p:GetParent()
+    end
+    return true
+end
 local tipWatch = CreateFrame("Frame")
 tipWatch:Hide()
 tipWatch:SetScript("OnUpdate", function(self)
@@ -413,8 +497,8 @@ local function Tip(frame, title, text)
     local function show(self)
         if not GameTooltip then return end
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:AddLine(Addon.Tr(title), 1, 1, 1)
-        if text then GameTooltip:AddLine(Addon.Tr(text), 0.75, 0.78, 0.82, true) end
+        GameTooltip:AddLine(Addon.TrText(title), 1, 1, 1)
+        if text then GameTooltip:AddLine(Addon.TrText(text), 0.75, 0.78, 0.82, true) end
         GameTooltip:Show()
     end
     frame:HookScript("OnEnter", function(self) show(self) KeepTip(self, show) end)
@@ -431,24 +515,6 @@ local function Icon(parent, size)
     return holder
 end
 
-local CRISP_DIR = UI_TEX .. "crisp\\crisp-"
-local CRISP_COUNT = 33
-local CRISP = { ["icon-gear"] = 0, ["close-cross"] = 1, ["icon-chevron-down"] = 2, ["icon-chevron-right"] = 3, ["icon-chevron-up"] = 4,
-    ["icon-plus"] = 5, ["icon-minus"] = 6, ["icon-reset"] = 7, ["icon-eye"] = 10, ["icon-info"] = 11, ["icon-export"] = 12,
-    ["icon-gossip"] = 16, ["icon-play"] = 22, ["icon-stop"] = 23, ["icon-speaker"] = 24, ["icon-check"] = 25,
-    ["icon-showcase"] = 26, ["icon-layout"] = 26, ["icon-journal"] = 14, ["icon-search"] = 27, ["icon-font"] = 28 }
-K.CRISP = CRISP
--- a second sheet drawn the same way (one pixel-exact copy per size) for the Quality of Life icons
-local CRISP_QOL_DIR = UI_TEX .. "crisp\\qol-"
-local CRISP_QOL = { ["qol-window"] = 0, ["qol-bolt"] = 1, ["qol-dice"] = 2, ["qol-list"] = 3, ["qol-coins"] = 4, ["qol-bag"] = 5, ["qol-portal"] = 6 }
-local CRISP_QOL_COUNT = 7
-K.CRISP_QOL = CRISP_QOL
--- a third sheet: the Raid Packs page's own icons
-local CRISP_RP_DIR = UI_TEX .. "crisp\\rp-"
-local CRISP_RP = { ["rp-play"] = 0, ["rp-stop"] = 1, ["rp-down"] = 2, ["rp-right"] = 3, ["rp-left"] = 4, ["rp-plus"] = 5, ["rp-x"] = 6,
-    ["rp-reset"] = 7, ["rp-search"] = 8, ["rp-speaker"] = 9, ["rp-gear"] = 10, ["rp-layout"] = 11, ["rp-eye"] = 12, ["rp-check"] = 13,
-    ["rp-list"] = 14, ["rp-export"] = 15, ["rp-mute"] = 16, ["rp-minus"] = 17 }
-local CRISP_RP_COUNT = 18
 local CRISP_LINE_DIR = UI_TEX .. "crisp\\line"
 local CRISP_LINE = {
     ["icon-chevron-down"] = { 1, 0 }, ["rp-down"] = { 1, 0 }, ["chevron-down"] = { 1, 0 },
@@ -472,14 +538,17 @@ local CRISP_LINE = {
     ["icon-drop"] = { 2, 5 }, ["qol-window"] = { 2, 6 }, ["qol-bolt"] = { 2, 7 }, ["qol-dice"] = { 2, 8 },
     ["qol-coins"] = { 2, 9 }, ["qol-bag"] = { 2, 10 }, ["qol-portal"] = { 2, 11 }, ["ui-cursor"] = { 3, 0 },
     ["ui-brush"] = { 3, 1 }, ["ri-edit"] = { 3, 1 }, ["da-i-pencil"] = { 3, 1 }, ["ui-route"] = { 3, 2 },
-    ["ui-stamp"] = { 3, 3 }, ["icon-text"] = { 3, 4 }, ["ri-text"] = { 3, 4 }, ["ui-eraser"] = { 3, 5 },
+    ["ui-stamp"] = { 3, 3 }, ["icon-star"] = { 3, 3 }, ["icon-text"] = { 3, 4 }, ["ri-text"] = { 3, 4 }, ["ui-eraser"] = { 3, 5 },
     ["da-i-eraser"] = { 3, 5 }, ["ui-party"] = { 3, 6 }, ["ri-party"] = { 3, 6 }, ["ui-book"] = { 3, 7 },
     ["ui-waypoint"] = { 3, 8 }, ["ri-follow"] = { 3, 8 }, ["ui-grip"] = { 3, 9 }, ["ui-expand"] = { 3, 10 },
     ["crisp-xp"] = { 3, 11 }, ["crisp-flame"] = { 3, 12 }, ["crisp-sword"] = { 3, 13 }, ["ui-layers"] = { 3, 14 },
     ["icon-boat"] = { 3, 15 }, ["icon-zeppelin"] = { 3, 16 }, ["plan-mark"] = { 3, 17 }, ["mark-plan"] = { 3, 18 },
     ["gui-star"] = { 3, 18 }, ["gui-pause"] = { 3, 19 }, ["gui-help"] = { 3, 20 }, ["gui-grid"] = { 3, 21 },
     ["da-i-fill"] = { 3, 22 }, ["da-i-chat"] = { 3, 23 }, ["da-i-crown"] = { 3, 24 }, ["hl-arrow"] = { 3, 25 },
-    ["ui-undo"] = { 3, 26 }, ["da-i-undo"] = { 3, 26 },
+    ["ui-undo"] = { 3, 26 }, ["da-i-undo"] = { 3, 26 }, ["icon-flag"] = { 2, 12 }, ["icon-swords"] = { 2, 13 },
+    ["icon-lock"] = { 2, 14 }, ["icon-copy"] = { 2, 15 }, ["icon-clock"] = { 2, 16 }, ["icon-shield"] = { 2, 17 },
+    ["icon-target"] = { 2, 18 }, ["icon-template"] = { 2, 19 }, ["icon-sliders"] = { 2, 20 }, ["icon-bookmark"] = { 2, 21 }, ["icon-map"] = { 2, 22 }, ["icon-globe"] = { 2, 23 }, ["icon-mouse"] = { 2, 24 }, ["icon-plane"] = { 2, 25 },
+    ["icon-scroll"] = { 2, 26 },
 }
 local CRISP_LINE_ONLY = {
     ["rp-down"] = true, ["rp-right"] = true, ["rp-left"] = true, ["rp-plus"] = true, ["rp-minus"] = true,
@@ -494,27 +563,31 @@ local CRISP_LINE_ONLY = {
     ["ui-waypoint"] = true, ["ri-follow"] = true, ["ui-grip"] = true, ["ui-expand"] = true, ["crisp-xp"] = true,
     ["crisp-flame"] = true, ["crisp-sword"] = true, ["ui-layers"] = true, ["gui-star"] = true, ["gui-pause"] = true,
     ["gui-help"] = true, ["gui-grid"] = true, ["da-i-fill"] = true, ["da-i-chat"] = true, ["da-i-crown"] = true,
-    ["hl-arrow"] = true, ["ui-undo"] = true, ["da-i-undo"] = true,
+    ["hl-arrow"] = true, ["ui-undo"] = true, ["da-i-undo"] = true, ["icon-flag"] = true, ["icon-swords"] = true,
+    ["icon-lock"] = true, ["icon-copy"] = true, ["icon-clock"] = true, ["icon-shield"] = true, ["icon-target"] = true,
+    ["icon-template"] = true, ["icon-sliders"] = true, ["icon-bookmark"] = true, ["icon-map"] = true, ["icon-globe"] = true, ["icon-mouse"] = true, ["icon-plane"] = true, ["icon-scroll"] = true, ["icon-star"] = true,
 }
 K.CRISP_LINE = CRISP_LINE
+function K.Inline(name, size, r, g, b)
+    local e = CRISP_LINE[name]
+    if not e then return "" end
+    size = size or 12
+    local n = math.max(8, math.min(40, math.floor(size / K.PixelUnit(UIParent) + 0.5)))
+    return ("|T%s%d-%d:%d:%d:0:0:%d:%d:%d:%d:0:%d:%d:%d:%d|t"):format(CRISP_LINE_DIR, e[1], n, size, size, n * 32, n,
+        e[2] * n, (e[2] + 1) * n, n, math.floor(r * 255), math.floor(g * 255), math.floor(b * 255))
+end
+function K.InlineTick(size) return K.Inline("icon-check", size, 0.40, 0.86, 0.46) end
+function K.InlineCross(size) return K.Inline("ui-close", size, 0.95, 0.40, 0.40) end
 local CRISP_MORE_DIR = UI_TEX .. "crisp\\more"
-local CRISP_MORE_COUNT = 32
+local CRISP_SLOTS = 32
 local CRISP_MORE = {
-    ["icon-boat"] = { 1, 0 }, ["icon-chevron-left"] = { 1, 1 }, ["icon-drop"] = { 1, 2 }, ["icon-import"] = { 1, 3 },
-    ["icon-key"] = { 1, 4 }, ["icon-link"] = { 1, 5 }, ["icon-move"] = { 1, 6 }, ["icon-palette"] = { 1, 7 },
-    ["icon-pin"] = { 1, 8 }, ["icon-popout"] = { 1, 9 }, ["icon-raid"] = { 1, 10 }, ["icon-spark"] = { 1, 11 },
-    ["icon-stats"] = { 1, 12 }, ["icon-stopwatch"] = { 1, 13 }, ["icon-timeline"] = { 1, 14 }, ["icon-trash"] = { 1, 15 },
-    ["icon-unlock"] = { 1, 16 }, ["icon-zeppelin"] = { 1, 17 }, ["nav-about"] = { 1, 18 }, ["nav-bis"] = { 1, 19 },
-    ["nav-djsettings"] = { 1, 20 }, ["nav-dungeonjournal"] = { 1, 21 }, ["nav-font"] = { 1, 22 }, ["nav-general"] = { 1, 23 },
-    ["nav-guide"] = { 1, 24 }, ["nav-modules"] = { 1, 25 }, ["nav-plan"] = { 1, 26 }, ["nav-raidlead"] = { 1, 27 },
-    ["nav-scale"] = { 1, 28 }, ["nav-speedrun"] = { 1, 29 }, ["nav-spellranks"] = { 1, 30 }, ["nav-tts"] = { 1, 31 },
-    ["nav-worldroutes"] = { 2, 0 }, ["social-chat"] = { 2, 1 }, ["social-discord"] = { 2, 2 }, ["social-gift"] = { 2, 3 },
-    ["social-heart"] = { 2, 4 }, ["social-patreon"] = { 2, 5 }, ["social-paypal"] = { 2, 6 }, ["social-stream"] = { 2, 7 },
-    ["social-twitch"] = { 2, 8 }, ["role-damage"] = { 2, 9 }, ["role-healer"] = { 2, 10 }, ["role-tank"] = { 2, 11 },
-    ["rank-1"] = { 2, 12 }, ["rank-2"] = { 2, 13 }, ["rank-3"] = { 2, 14 }, ["rank-4"] = { 2, 15 },
-    ["rank-apprentice"] = { 2, 16 }, ["rank-artisan"] = { 2, 17 }, ["rank-expert"] = { 2, 18 }, ["rank-journeyman"] = { 2, 19 },
-    ["lev-group"] = { 2, 20 }, ["lev-quest"] = { 2, 21 }, ["lev-xp"] = { 2, 22 }, ["ah-scan"] = { 2, 23 },
-    ["guide-book"] = { 2, 24 }, ["ornament-diamond"] = { 2, 25 }, ["mark-plan"] = { 2, 26 }, ["plan-mark"] = { 2, 27 },
+    ["nav-about"] = { 1, 18 }, ["nav-bis"] = { 1, 19 }, ["nav-djsettings"] = { 1, 20 }, ["nav-dungeonjournal"] = { 1, 21 },
+    ["nav-font"] = { 1, 22 }, ["nav-general"] = { 1, 23 }, ["nav-guide"] = { 1, 24 }, ["nav-modules"] = { 1, 25 },
+    ["nav-plan"] = { 1, 26 }, ["nav-raidlead"] = { 1, 27 }, ["nav-scale"] = { 1, 28 }, ["nav-speedrun"] = { 1, 29 },
+    ["nav-spellranks"] = { 1, 30 }, ["nav-tts"] = { 1, 31 }, ["nav-worldroutes"] = { 2, 0 }, ["social-discord"] = { 2, 2 },
+    ["social-patreon"] = { 2, 5 }, ["social-paypal"] = { 2, 6 }, ["social-twitch"] = { 2, 8 }, ["role-damage"] = { 2, 9 },
+    ["role-healer"] = { 2, 10 }, ["role-tank"] = { 2, 11 }, ["role-leader"] = { 2, 12 }, ["role-assist"] = { 2, 13 },
+    ["ornament-diamond"] = { 2, 25 },
 }
 -- the game's own SetTexture and SetSize for a texture, taken from the first icon made
 local rawSetTexture, rawSetSize
@@ -528,7 +601,7 @@ local function crispUpdate(t)
     local slot = t.crispSlot
     if not slot then return end
     if t.crispLazy and not t.glyphSize then crispPlain(t) return end
-    local dir, count = t.crispDir or CRISP_DIR, t.crispCount or CRISP_COUNT
+    local dir, count = t.crispDir, CRISP_SLOTS
     local ppu = pixelsPerUnit(t)
     -- nothing changed since last time (the usual case when a page opens again): leave it be
     if t.crispPPU == ppu and t.crispFor == t.glyphSize and t.crispAt == dir and t.crispDone == slot then return end
@@ -541,32 +614,24 @@ local function crispUpdate(t)
         t.crispN, t.crispAt = n, dir
         rawSetTexture(t, dir .. n)
     end
-    t:SetTexCoord(slot / count, (slot + 1) / count, 0, 1)
+    t:SetTexCoord(slot / count, (slot + 1) / count, t.crispFlip and 1 or 0, t.crispFlip and 0 or 1)
+end
+function K.FlipGlyph(t, on)
+    t.crispFlip, t.crispDone = on and true or nil, nil
+    crispUpdate(t)
 end
 
 -- an icon's own SetTexture and SetSize, shared by every icon
 local function glyphSetTexture(self, path, ...)
     local key = type(path) == "string" and path:sub(1, #UI_TEX) == UI_TEX and path:sub(#UI_TEX + 1) or nil
-    self.crispSlot = nil
-    self.crispDir, self.crispCount = nil, nil
-    local lineIcon = key and CRISP_LINE[key]
+    self.crispSlot, self.crispDir = nil, nil
+    local lineIcon, more = key and CRISP_LINE[key], key and CRISP_MORE[key]
     if lineIcon then
-        self.crispSlot, self.crispDir, self.crispCount = lineIcon[2], CRISP_LINE_DIR .. lineIcon[1] .. "-", CRISP_MORE_COUNT
-    elseif key then
-        self.crispSlot = CRISP[key]
+        self.crispSlot, self.crispDir = lineIcon[2], CRISP_LINE_DIR .. lineIcon[1] .. "-"
+    elseif more then
+        self.crispSlot, self.crispDir = more[2], CRISP_MORE_DIR .. more[1] .. "-"
     end
-    if not self.crispSlot and key and CRISP_QOL[key] then
-        self.crispSlot, self.crispDir, self.crispCount = CRISP_QOL[key], CRISP_QOL_DIR, CRISP_QOL_COUNT
-    end
-    if not self.crispSlot and key and CRISP_RP[key] then
-        self.crispSlot, self.crispDir, self.crispCount = CRISP_RP[key], CRISP_RP_DIR, CRISP_RP_COUNT
-    end
-    self.crispLoose, self.crispPath = (lineIcon and not CRISP_LINE_ONLY[key]) and true or nil, path
-    if not self.crispSlot and key and CRISP_MORE[key] then
-        local more = CRISP_MORE[key]
-        self.crispSlot, self.crispDir, self.crispCount = more[2], CRISP_MORE_DIR .. more[1] .. "-", CRISP_MORE_COUNT
-        self.crispLoose = true
-    end
+    self.crispLoose, self.crispPath = (more or lineIcon and not CRISP_LINE_ONLY[key]) and true or nil, path
     if self.crispLazy and not (key and CRISP_LINE_ONLY[key]) then self.crispLoose = true end
     self.crispDone = nil
     if self.crispSlot then self.crispN = nil; crispUpdate(self) return end
@@ -585,7 +650,7 @@ local function glyphSetSize(self, w, hh)
     if self.crispSlot then crispUpdate(self) else rawSetSize(self, w, hh) end
 end
 function K.IsCrisp(name)
-    return (CRISP_LINE[name] or CRISP[name] or CRISP_QOL[name] or CRISP_RP[name] or CRISP_MORE[name]) ~= nil
+    return (CRISP_LINE[name] or CRISP_MORE[name]) ~= nil
 end
 function K.Crispen(t)
     if not rawSetTexture then rawSetTexture, rawSetSize = t.SetTexture, t.SetSize end
@@ -630,6 +695,30 @@ local function Glyph(parent, name, size, colorName, alpha, layer)
     return t
 end
 
+function K.WindowControl(parent, name, size)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetSize(size or 26, size or 26)
+    local bg = b:CreateTexture(nil, "BACKGROUND")
+    bg:SetPoint("TOPLEFT", 3, -3)
+    bg:SetPoint("BOTTOMRIGHT", -3, 3)
+    local x = Glyph(b, name, K.Style.icon.normal, "text")
+    x:SetPoint("CENTER")
+    b.glyph = x
+    b:SetScript("OnEnter", function()
+        local r, g, blue = C(name == "close-cross" and "bad" or "white")
+        bg:SetColorTexture(r, g, blue, name == "close-cross" and .22 or .08)
+        x:SetColorName("white")
+    end)
+    local function leave()
+        bg:SetColorTexture(0, 0, 0, 0)
+        x:SetColorName("text")
+    end
+    b:SetScript("OnLeave", leave)
+    b:SetScript("OnHide", leave)
+    leave()
+    return b
+end
+
 -- Modern look: section headings in the theme colour over a faint full-width line (no coloured band)
 local function caps(text)
     text = text or ""
@@ -668,6 +757,37 @@ function K.AboveSettings(f)
     if f:IsShown() then aboveSettings(f) end
 end
 
+local later, laterOrder = {}, {}
+function K.Later(view, fn)
+    if not later[view] then laterOrder[#laterOrder + 1] = view end
+    later[view] = fn
+end
+function K.Ready(view)
+    local fn = view and later[view]
+    if not fn then return end
+    later[view] = nil
+    fn()
+end
+function K.ReadyAll(each)
+    if K.readying or #laterOrder == 0 then return end
+    K.readying = true
+    local i = 0
+    local function step()
+        if InCombatLockdown() then C_Timer.After(1, step) return end
+        repeat i = i + 1 until not laterOrder[i] or later[laterOrder[i]]
+        if not laterOrder[i] then
+            wipe(laterOrder)
+            K.readying = nil
+            if each then each(true) end
+            return
+        end
+        K.Ready(laterOrder[i])
+        if each then each() end
+        C_Timer.After(0, step)
+    end
+    step()
+end
+
 local function Sheen(f, height, alpha)
     local t = f:CreateTexture(nil, "BACKGROUND", nil, 2)
     t:SetTexture(UI_TEX .. "grad-v")
@@ -694,7 +814,7 @@ do
     local plate = {}
     plate.__index = plate
     function plate:SetVertexColor(r, g, b, a)
-        for i = 1, 3 do self[i]:SetVertexColor(r, g, b, a or 1) end
+        for i = 1, #self do self[i]:SetVertexColor(r, g, b, a or 1) end
     end
     plate.SetColorTexture = plate.SetVertexColor
     plate.SetColor = plate.SetVertexColor
@@ -703,8 +823,8 @@ do
         local r, g, b = C(self.name)
         self:SetVertexColor(r, g, b, self.alpha)
     end
-    function plate:SetAlpha(a) for i = 1, 3 do self[i]:SetAlpha(a) end end
-    function plate:SetShown(on) for i = 1, 3 do self[i]:SetShown(on) end end
+    function plate:SetAlpha(a) for i = 1, #self do self[i]:SetAlpha(a) end end
+    function plate:SetShown(on) for i = 1, #self do self[i]:SetShown(on) end end
     function plate:Show() self:SetShown(true) end
     function plate:Hide() self:SetShown(false) end
     -- Physical-size caps. All three slices use the same whole-pixel height.
@@ -767,19 +887,20 @@ do
         sizeStrip(face, tile, 0, height, unit, w, h, x, y)
         sizeStrip(rim, tile, tile.cap + 3, height, unit, w, h, x, y)
     end
-    local function layoutPlate(f)
-        local u = K.PixelUnit(f)
-        local w = math.floor((f:GetWidth() or 0) / u + 0.5)
-        local h = math.floor((f:GetHeight() or 0) / u + 0.5)
-        if w >= 3 and h > 0 then fit(f, f.fcFace, f.fcFace.rim, w, h, u) end
-    end
     function K.ControlPlate(f)
-        local face, rim = strip(f, "BACKGROUND"), strip(f, "BORDER")
+        local face, rim = setmetatable({}, plate), setmetatable({}, plate)
+        face[1] = f:CreateTexture(nil, "BACKGROUND", nil, -6)
+        face[1]:SetTexture(WHITE)
+        solidPixels(face[1])
+        face[1]:SetAllPoints()
+        for i = 1, 4 do
+            rim[i] = f:CreateTexture(nil, "BORDER")
+            rim[i]:SetTexture(WHITE)
+        end
+        rim[1]:SetPoint("TOPLEFT") rim[1]:SetPoint("TOPRIGHT")
+        rim[2]:SetPoint("BOTTOMLEFT") rim[2]:SetPoint("BOTTOMRIGHT")
+        K.Edges(rim[1], rim[2], rim[3], rim[4])
         f.fcFace, face.rim = face, rim
-        f:HookScript("OnShow", layoutPlate)
-        f:HookScript("OnSizeChanged", layoutPlate)
-        K.ScaleLayout(f, layoutPlate)
-        layoutPlate(f)
         return face, rim
     end
 
@@ -835,29 +956,28 @@ do
     end
 
     function K.FieldArrow(f)
-        local t = f:CreateTexture(nil, "ARTWORK")
-        t:SetTexture(K.CONTROLS .. "down.tga")
-        t:SetSize(14, 14)
-        t:SetPoint("RIGHT", -7, 0)
-        t.SetColorName = glyphColorName
-        local rule = f:CreateTexture(nil, "BORDER")
-        rule:SetPoint("TOPRIGHT", -27, -6)
-        rule:SetPoint("BOTTOMRIGHT", -27, 6)
-        K.PixelLine(rule, true)
-        rule:SetTexture(WHITE)
-        f.fcDivider = rule
+        local t = Glyph(f, "icon-chevron-down", K.Style.icon.small, "dim")
+        t:SetPoint("RIGHT", -8, 0)
+        f.fcList = true
         return t
     end
     function K.FieldState(f, arrow, hot, enabled)
-        local open = f.fcOpen
-        arrow:SetTexCoord(0, 1, open and 1 or 0, open and 0 or 1)
-        local a = enabled and 1 or 0.48
-        local r, g, b = C((open or hot) and "accent" or "tab")
-        arrow:SetVertexColor(r, g, b, a)
-        f.fcDivider:SetVertexColor(r, g, b, (open and 0.32 or 0.16) * a)
+        local open = f.fcOpen and true or false
+        if arrow.fcUp ~= open then
+            arrow.fcUp = open
+            arrow:SetTexture(UI_TEX .. (open and "icon-chevron-up" or "icon-chevron-down"))
+        end
+        arrow:SetColorName(open and "accent" or hot and "white" or "dim", enabled and 1 or 0.48)
     end
 end
 
+
+function K.ActionFill(hot, danger)
+    local r, g, b = C(hot and "buttonHover" or "button")
+    local ar, ag, ab = C(danger and "warning" or "accent")
+    local tint = hot and 0.21 or 0.13
+    return r + (ar - r) * tint, g + (ag - g) * tint, b + (ab - b) * tint, 1
+end
 
 local function buttonPaint(self, hover)
     if self.nativeDropdown then
@@ -870,7 +990,7 @@ local function buttonPaint(self, hover)
         if self.icon then self.icon:SetVertexColor(1, hover and 1 or 0.82, hover and 1 or 0, 1) end
         return
     end
-    if self.fcDivider then K.FieldState(self, self.arrow, hover, self:IsEnabled()) end
+    if self.fcList then K.FieldState(self, self.arrow, hover, self:IsEnabled()) end
     if not self:IsEnabled() then
         local r, g, b = C("button")
         self.bg:SetVertexColor(r, g, b, 0.55)
@@ -882,46 +1002,45 @@ local function buttonPaint(self, hover)
         return
     end
     if self.icon then self.icon.alphaV = nil end
-    if self.arrow and not self.fcDivider then self.arrow:SetColorName((self.fcOpen or hover) and "accent" or "dim", 1) end
-    if self.kind == "primary" then
-        local r, g, bl = C("accent")
-        local ir, ig, ib = K.InkOn(r, g, bl)
-        if hover then r, g, bl = r + (1 - r) * 0.2, g + (1 - g) * 0.2, bl + (1 - bl) * 0.2 end
-        self.bg:SetVertexColor(r, g, bl, 1)
-        self.bd:Set("accent", 1)
-        self.label:SetTextColor(ir, ig, ib)
+    if self.arrow and not self.fcList then self.arrow:SetColorName(self.fcOpen and "accent" or hover and "white" or "dim", 1) end
+    if self.kind == "primary" or (self.kind == "danger" and hover) then
+        local danger = self.kind == "danger"
+        self.bg:SetVertexColor(K.ActionFill(hover, danger))
+        self.bd:Set(danger and "warning" or "accent", hover and 1 or 0.62)
+        self.label:SetTextColor(C("white"))
         self.label:SetShadowColor(0, 0, 0, 0)
-        if self.icon then self.icon:SetVertexColor(ir, ig, ib, 1) end
+        if self.icon then self.icon:SetColorName("white", 1) end
     elseif self.kind == "danger" then
         local r, g, bl = C("warning")
-        if hover then
-            local ir, ig, ib = K.InkOn(r, g, bl)
-            self.bg:SetVertexColor(r, g, bl, 1)
-            self.bd:Set("warning", 1)
-            self.label:SetTextColor(ir, ig, ib)
-            self.label:SetShadowColor(0, 0, 0, 0)
-            if self.icon then self.icon:SetVertexColor(ir, ig, ib, 1) end
-        else
-            local fr, fg, fb, m = C("button")
-            self.bg:SetVertexColor(fr, fg, fb, m or 1)
-            self.bd:Set("warning", 0.7)
-            r, g, bl = r + (1 - r) * 0.35, g + (1 - g) * 0.35, bl + (1 - bl) * 0.35
-            self.label:SetTextColor(r, g, bl)
-            self.label:SetShadowColor(0, 0, 0, K.Style.shadow)
-            if self.icon then self.icon:SetVertexColor(r, g, bl, 1) end
+        local fr, fg, fb, m = C("button")
+        self.bg:SetVertexColor(fr, fg, fb, m or 1)
+        self.bd:Set("border", 1)
+        r, g, bl = r + (1 - r) * 0.35, g + (1 - g) * 0.35, bl + (1 - bl) * 0.35
+        self.label:SetTextColor(r, g, bl)
+        self.label:SetShadowColor(0, 0, 0, K.Style.shadow)
+        if self.icon then
+            if self.bare then self.icon:SetColorName("text") else self.icon:SetVertexColor(r, g, bl, 1) end
         end
     else
-        local r, g, bl, m = C(self.fcDivider and (hover and "button" or "field") or (hover and "buttonHover" or "button"))
+        local r, g, bl, m = C(self.fcList and (hover and "button" or "field") or (hover and "buttonHover" or "button"))
         self.bg:SetVertexColor(r, g, bl, m or 1)
         if self.fcOpen then
             local ar, ag, ab = C("accent")
             self.bg:SetVertexColor(r + (ar - r) * 0.18, g + (ag - g) * 0.18, bl + (ab - bl) * 0.18, 1)
         end
-        self.bd:Set((self.fcOpen or hover) and "accent" or "border", self.fcOpen and 1 or hover and 0.8 or 1)
-        self.label:SetTextColor(C(hover and "white" or "text"))
+        self.bd:Set(self.fcOpen and "accent" or hover and "dim" or "border", self.fcOpen and 0.9 or hover and 0.6 or 1)
+        self.label:SetTextColor(C((hover or self.fcOpen) and "white" or "text"))
         self.label:SetShadowColor(0, 0, 0, K.Style.shadow)
-        if self.icon then self.icon:SetColorName(hover and "accent" or "text") end
+        if self.icon then self.icon:SetColorName(self.fcOpen and "accent" or hover and "white" or "text") end
     end
+end
+function K.Grip(b)
+    local g = Glyph(b, "ui-grip", 12, "dim")
+    g:SetPoint("BOTTOMRIGHT", -3, 3)
+    b.tex = g
+    b:HookScript("OnEnter", function() g:SetColorName("white") end)
+    b:HookScript("OnLeave", function() g:SetColorName("dim") end)
+    return g
 end
 local function buttonEnter(self) self:Paint(true) end
 local function buttonLeave(self) self:Paint(false) end
@@ -985,6 +1104,13 @@ do
     end
 end
 
+function K.Pair(b, icon, label, gap)
+    gap = gap or 7
+    label:ClearAllPoints()
+    label:SetPoint("CENTER", b, "CENTER", (K.Style.icon.small + gap) / 2, 0)
+    icon:ClearAllPoints()
+    icon:SetPoint("RIGHT", label, "LEFT", -gap, 0)
+end
 function W.Button(parent, text, width, height, kind, icon)
     local b = CreateFrame("Button", nil, parent)
     b:SetSize(width, height or K.Style.height.button)
@@ -998,15 +1124,14 @@ function W.Button(parent, text, width, height, kind, icon)
         b.bg, b.bd = K.ControlPlate(b)
     end
     b.label = T(b, K.Style.type.body, "text", "CENTER", true)
-    b.label:SetPoint("LEFT", icon and 28 or 6, 0)
+    b.label:SetPoint("LEFT", 6, 0)
     b.label:SetPoint("RIGHT", -6, 0)
     b.label:SetText(text)
     if icon then
         b.icon = Glyph(b, icon, K.Style.icon.small, "text")
-        b.icon:SetPoint("LEFT", K.Style.gap.control, 0)
-        if text == "" then b.icon:ClearAllPoints(); b.icon:SetPoint("CENTER") end
+        if text == "" then b.icon:SetPoint("CENTER") else K.Pair(b, b.icon, b.label) end
     end
-    b.kind = kind or "ghost"
+    b.kind, b.bare = kind or "ghost", text == ""
     local list = kind == "dropdown"
     if native() and (list and Addon.Skin.Dropdown(b) or (not list and Addon.Skin.Button(b))) then
         b.bg:Hide()
@@ -1014,6 +1139,13 @@ function W.Button(parent, text, width, height, kind, icon)
     end
     b.Paint = buttonPaint
     painted[b] = true
+    if text and text ~= "" and not list then
+        local need = math.max(math.ceil(fullWidth(b.label)), K.TextWidth(text, K.Style.type.body)) + (icon and K.Style.icon.small + 27 or b.nativeArt and 16 or 12)
+        if need > width then
+            b.fcNeed = need
+            b:SetWidth(need)
+        end
+    end
     b:Paint(false)
     b:SetScript("OnEnter", buttonEnter)
     b:SetScript("OnLeave", buttonLeave)
@@ -1158,29 +1290,27 @@ end
 function W.Stepper(parent, minV, maxV, step, onChange, suffix)
     local s = CreateFrame("Frame", nil, parent)
     s:SetSize(112, 28)
-    Surface(s, "frame", 1, "border", 1)
+    Surface(s, "field", 1, "border", 1)
     s.minV, s.maxV = minV, maxV
     function s:SetRange(a, b) self.minV, self.maxV = a, b end
-    local function btn(text, point, delta)
+    local function btn(icon, point, delta)
         local b = CreateFrame("Button", nil, s)
-        b:SetSize(28, 26)
-        b:SetPoint(point, point == "LEFT" and 1 or -1, 0)
-        b.bg = solid(b:CreateTexture(nil, "ARTWORK"), "button", 1)
-        b.bg:SetAllPoints()
-        b.t = T(b, 15, "text", "CENTER")
-        b.t:SetPoint("CENTER", 0, 1)
-        b.t:SetText(text)
-        b:SetScript("OnEnter", function(self) local r, g, bl = C("accent"); self.bg:SetVertexColor(r, g, bl, 0.35) end)
-        b:SetScript("OnLeave", function(self) local r, g, bl, m = C("button"); self.bg:SetVertexColor(r, g, bl, m or 1) end)
+        b:SetSize(28, 28)
+        b:SetPoint(point)
+        b.g = Glyph(b, icon, K.Style.icon.small, "dim")
+        b.g:SetPoint("CENTER")
+        b:SetScript("OnEnter", function(self) self.g:SetColorName("white") end)
+        b:SetScript("OnLeave", function(self) self.g:SetColorName("dim") end)
+        K.Feedback(b)
         b:SetScript("OnClick", function()
             local v = math.max(s.minV, math.min(s.maxV, (s.value or s.minV) + delta))
             if v ~= s.value then s:SetValue(v); if onChange then onChange(v) end end
         end)
         return b
     end
-    s.minus = btn("-", "LEFT", -step)
-    s.plus = btn("+", "RIGHT", step)
-    s.text = T(s, 13, "white", "CENTER")
+    s.minus = btn("icon-minus", "LEFT", -step)
+    s.plus = btn("icon-plus", "RIGHT", step)
+    s.text = T(s, 12, "white", "CENTER")
     s.text:SetPoint("LEFT", s.minus, "RIGHT", 0, 0)
     s.text:SetPoint("RIGHT", s.plus, "LEFT", 0, 0)
     function s:SetValue(v)
@@ -1202,20 +1332,13 @@ function W.Segmented(parent, labels, onChange)
     local g = CreateFrame("Frame", nil, parent)
     g:SetHeight(28)
     Surface(g, "frame", 1, "border", 1)
-    -- option rows stay flat in every look (the game's red buttons are for actions, not picks)
-    local skinned = false
-    if skinned then
-        g.bg:Hide()
-        for i = 1, 4 do g.bd[i]:Hide() end
-    end
     g.buttons = {}
     for i, text in ipairs(labels) do
         local b = CreateFrame("Button", nil, g)
         b.bg = b:CreateTexture(nil, "ARTWORK")
         b.bg:SetTexture(WHITE)
         b.bg:SetAllPoints()
-        if skinned then Addon.Skin.Button(b) b:HookScript("OnMouseUp", function() g:Paint() end) end
-        b.t = T(b, 13, "text", "CENTER")
+        b.t = T(b, 12, "text", "CENTER")
         b.t:SetAllPoints()
         b.t:SetText(text)
         b:SetScript("OnClick", function()
@@ -1230,12 +1353,7 @@ function W.Segmented(parent, labels, onChange)
     K.ScaleLayout(g, g.Layout)
     function g:Paint()
         for i, b in ipairs(self.buttons) do
-            if b.nativeArt then
-                b.active = i == self.value
-                b:NativeState(false)
-                b.bg:SetVertexColor(0, 0, 0, 0)
-                Addon.Skin.ButtonText(b.t, true, b.active)
-            elseif i == self.value then
+            if i == self.value then
                 local r, gg, bl = C("accent")
                 b.bg:SetVertexColor(r, gg, bl, 0.30)
                 b.t:SetTextColor(1, 1, 1)
@@ -1255,7 +1373,7 @@ end
 
 local function dropdownOpen(self, open)
     self.fcOpen = open
-    if not self.fcDivider then self.arrow:SetTexture(UI_TEX .. (open and "icon-chevron-up" or "icon-chevron-down")) end
+    if not self.fcList then self.arrow:SetTexture(UI_TEX .. (open and "icon-chevron-up" or "icon-chevron-down")) end
     self:Paint(self:IsMouseOver())
 end
 local function dropdownClick(self) if self.onOpen then self.onOpen(self) end end
@@ -1285,7 +1403,7 @@ end
 
 local function openMenu(owner, entries, width)
     if not (Addon.OptionsMenu and Addon.OptionsMenu.Open) then return end
-    width = width or math.max(owner.fcDivider and 0 or 200, owner:GetWidth() or 0)
+    width = width or math.max(owner.fcList and 0 or 200, owner:GetWidth() or 0)
     Addon.OptionsMenu.Open(owner, entries, { width = width, maxRows = 10 })
 end
 
@@ -1616,9 +1734,19 @@ function W.CardStack(page, top, UI)
         body:SetWidth(w)
         local cols = w >= 900 and 2 or 1
         local colW = cols == 2 and math.floor((w - 16) / 2) or math.min(w, 760)
-        local y = { 0, 0 }
+        local y, last = { 0, 0 }, {}
+        local function even()
+            local d = y[1] - y[2]
+            local short = d > 0 and 2 or 1
+            if last[1] and last[2] and d ~= 0 and math.abs(d) <= 64 then
+                last[short]:SetHeight(last[short]:GetHeight() + math.abs(d))
+                y[short] = y[3 - short]
+            end
+            last[1], last[2] = nil, nil
+        end
         for _, card in ipairs(self.cards) do
             if card:IsShown() and card.wide then
+                even()
                 local top = math.max(y[1], y[2])
                 card:SetWidth(cols == 2 and w or colW)
                 if card.Restack then card:Restack() end
@@ -1635,8 +1763,10 @@ function W.CardStack(page, top, UI)
                 card:ClearAllPoints()
                 card:SetPoint("TOPLEFT", (col - 1) * (colW + 16), -y[col])
                 y[col] = y[col] + (card:GetHeight() or 0) + K.Style.gap.group
+                last[col] = card
             end
         end
+        even()
         body:SetHeight(math.max(y[1], y[2]) + 4)
     end
     scroll:SetScript("OnSizeChanged", function() stack:Layout() end)
@@ -1652,8 +1782,8 @@ function W.ResetMark(parent, onClick)
         self.t:SetColorName("accent")
         if GameTooltip then
             GameTooltip:SetOwner(self, "ANCHOR_TOP")
-            GameTooltip:AddLine("Changed - click to reset", 1, 1, 1)
-            GameTooltip:AddLine("Goes back to the pack's default.", 0.75, 0.78, 0.82)
+            GameTooltip:AddLine(Addon.TrText("Changed - click to reset"), 1, 1, 1)
+            GameTooltip:AddLine(Addon.TrText("Goes back to the pack's default."), 0.75, 0.78, 0.82)
             GameTooltip:Show()
         end
     end)
@@ -1818,8 +1948,8 @@ local function buildPicker()
         s:SetScript("OnEnter", function(self)
             self.bd:Set("accent", 1)
             if self.tip and GameTooltip then
-                GameTooltip:SetOwner(self, "ANCHOR_TOP"); GameTooltip:AddLine(self.tip, 1, 1, 1)
-                if self.tip2 then GameTooltip:AddLine(self.tip2, 0.75, 0.78, 0.82) end
+                GameTooltip:SetOwner(self, "ANCHOR_TOP"); GameTooltip:AddLine(Addon.TrText(self.tip), 1, 1, 1)
+                if self.tip2 then GameTooltip:AddLine(Addon.TrText(self.tip2), 0.75, 0.78, 0.82) end
                 GameTooltip:Show()
             end
         end)
@@ -2079,6 +2209,11 @@ function W.ColorSwatch(parent, onChange, clearable, label)
 end
 
 local copyBox
+local function boxClosed(f, replaced)
+    local fn = f.onClose
+    f.onClose = nil
+    if fn then fn(replaced) end
+end
 function W.CopyBox(title, text, note, multiline)
     if not copyBox then
         local f = CreateFrame("Frame", "FojjiCoreCopyBox", UIParent)
@@ -2147,10 +2282,11 @@ function W.CopyBox(title, text, note, multiline)
             local fn = f.onAccept
             if fn and fn(f.eb:GetText() or "") ~= false then f:Hide() end
         end)
-        f:HookScript("OnHide", function() f.onAccept = nil end)
+        f:HookScript("OnHide", function() f.onAccept = nil boxClosed(f) end)
         copyBox = f
     end
     local f = copyBox
+    boxClosed(f, true)
     f.openID = (f.openID or 0) + 1
     f.onAccept = nil
     f.ok:Hide()
@@ -2216,13 +2352,17 @@ function W.NameBox(title, value, button, onAccept)
 end
 
 -- a yes or no question: onYes runs on the button
-function W.AskBox(title, text, button, onYes)
+function W.AskBox(title, text, button, onYes, onNo)
     W.CopyBox(title, "", text, false)
     local f = copyBox
     f.field:Hide()
     -- tall enough for the whole message
     f:SetHeight(math.max(124, math.ceil(96 + (f.note:GetStringHeight() or 14))))
-    f.onAccept = function() if onYes then onYes() end end
+    f.onClose = onNo
+    f.onAccept = function()
+        f.onClose = nil
+        if onYes then onYes() end
+    end
     f.ok.label:SetText(button or "Yes")
     f.ok:Show()
     f.close.label:SetText("Cancel")
@@ -2399,23 +2539,10 @@ function W.SubTabs(page, items, onSelect, top)
     if nat then Addon.Skin.Rule(line) end
     st.strip = strip
 
-    -- the bar, and a faint wash of the accent rising from it
     local bar = solid(strip:CreateTexture(nil, "ARTWORK"), "accent", 1)
     bar:SetPoint("BOTTOMLEFT")
     bar:SetSize(1, 2)
     bar:Hide()
-    local glow = strip:CreateTexture(nil, "BACKGROUND", nil, 1)
-    glow:SetTexture(WHITE)
-    glow:SetPoint("BOTTOMLEFT", bar, "BOTTOMLEFT")
-    glow:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT")
-    glow:SetHeight(TABS.h - 1)
-    glow:Hide()
-    local function tint()
-        local r, g, b = C("accent")
-        if CreateColor and glow.SetGradient
-            and pcall(glow.SetGradient, glow, "VERTICAL", CreateColor(r, g, b, 0.18), CreateColor(r, g, b, 0.015)) then return end
-        glow:SetVertexColor(r, g, b, 0.05)
-    end
 
     local pos = {}
     local function place(x, w)
@@ -2447,12 +2574,10 @@ function W.SubTabs(page, items, onSelect, top)
             stop()
             pos.x = nil
             bar:Hide()
-            glow:Hide()
             return
         end
-        local x, w = b.x, b:GetWidth()
+        local x, w = b.x + st.pad, b.tw
         bar:Show()
-        glow:SetShown(not nat)
         if animate and pos.x and strip:IsVisible() then
             local tx, tw = pos.x, pos.w
             if pos.moving then tx, tw = pos.dx, pos.dw end
@@ -2465,24 +2590,15 @@ function W.SubTabs(page, items, onSelect, top)
         end
     end
 
-    local function hoverSurface(b)
-        local t = solid(b:CreateTexture(nil, "BACKGROUND"), "white", 0.05)
-        t:SetPoint("TOPLEFT", 0, -1)
-        t:SetPoint("BOTTOMRIGHT", 0, 1)
-        t:Hide()
-        return t
-    end
-
     local more = CreateFrame("Button", nil, strip)
     more.fcTab = true
     more:SetSize(TABS.more, TABS.h)
-    more.hl = hoverSurface(more)
     more.icon = Glyph(more, "icon-chevron-down", 14, "dim")
     more.icon:SetPoint("CENTER", 0, 2)
     more:Hide()
-    more:SetScript("OnEnter", function(self) self.hl:Show() self.icon:SetColorName("text") end)
-    more:SetScript("OnLeave", function(self) self.hl:Hide() self.icon:SetColorName("dim") end)
-    more:SetScript("OnHide", function(self) self.hl:Hide() self.icon:SetColorName("dim") end)
+    more:SetScript("OnEnter", function(self) self.icon:SetColorName("white") end)
+    more:SetScript("OnLeave", function(self) self.icon:SetColorName("dim") end)
+    more:SetScript("OnHide", function(self) self.icon:SetColorName("dim") end)
     more:SetScript("OnClick", function(self)
         local entries = {}
         for _, b in ipairs(order) do
@@ -2536,8 +2652,8 @@ function W.SubTabs(page, items, onSelect, top)
             while last < n and used + width(last + 1) <= room do last = last + 1; used = used + width(last) end
             while first > 1 and used + width(first - 1) <= room do first = first - 1; used = used + width(first) end
         end
-        st.first = first
-        local x = 0
+        st.first, st.pad = first, pad
+        local x = -pad
         for i, b in ipairs(order) do
             local show = i >= first and i <= last
             b:SetShown(show)
@@ -2569,6 +2685,7 @@ function W.SubTabs(page, items, onSelect, top)
             if not key then return end
         end
         self.current = key
+        if page:IsVisible() then K.Ready(self.views[key]) end
         for k, v in pairs(self.views) do v:SetShown(k == key) end
         arrange()
         for _, b in pairs(self.tabs) do b:Paint() end
@@ -2580,20 +2697,16 @@ function W.SubTabs(page, items, onSelect, top)
         local b = CreateFrame("Button", nil, strip)
         b.fcTab, b.key = true, key
         b:SetHeight(TABS.h)
-        b.hl = hoverSurface(b)
         b.t = T(b, 13, "dim")
         b.t:SetPoint("LEFT", TABS.pad, 2)
         b.t:SetText(it[2])
         function b:Paint()
             if self.soon then
-                self.hl:Hide()
                 local r, g, bl = C("dim")
                 self.t:SetTextColor(r, g, bl, 0.45)
                 return
             end
-            local on = st.current == key
-            self.hl:SetShown((self.hover and not on) and true or false)
-            self.t:SetTextColor(C(on and "white" or (self.hover and "text" or "dim")))
+            self.t:SetTextColor(C((st.current == key or self.hover) and "white" or "dim"))
         end
         if it.soon then
             b.soon = true
@@ -2629,7 +2742,7 @@ function W.SubTabs(page, items, onSelect, top)
     strip:HookScript("OnSizeChanged", refresh)
     -- label widths change with the font and the window's scale
     K.resnapHooks[#K.resnapHooks + 1] = refresh
-    paint(function() tint() for _, b in pairs(st.tabs) do b:Paint() end end)
+    paint(function() for _, b in pairs(st.tabs) do b:Paint() end end)
     refresh()
     return st
 end
@@ -2716,7 +2829,7 @@ function W.Grid(page, top, UI, opts)
         local it = { kind = "section", f = f, fold = true, key = title }
         it.open = g.fold[title] == true
         local function paint()
-            f.arrow:SetTexture(K.CONTROLS .. (it.open and "down.tga" or "right.tga"))
+            f.arrow:SetTexture(UI_TEX .. (it.open and "icon-chevron-down" or "icon-chevron-right"))
             f.edge:SetAlpha(it.open and 1 or 0)
             local on = 0
             for _, get in ipairs(f.gets) do if select(2, pcall(get)) then on = on + 1 end end
@@ -2749,7 +2862,7 @@ function W.Grid(page, top, UI, opts)
         local f = CreateFrame("Button", nil, body)
         f:SetHeight(30)
         f.t = T(f, 13, "accent")
-        f.t:SetPoint("BOTTOMLEFT", 2, 9)
+        f.t:SetPoint("BOTTOMLEFT", 0, 9)
         f.t:SetText(title or "")
         -- click a heading to fold away what's under it
         self.page = self.page or tostring(title or "")
@@ -2763,7 +2876,7 @@ function W.Grid(page, top, UI, opts)
         f.hl:SetPoint("BOTTOMRIGHT", 0, 3)
         f.hl:SetVertexColor(1, 1, 1, 0)
         local function paintArrow()
-            f.arrow:SetTexture(K.CONTROLS .. (it.open and "down.tga" or "right.tga"))
+            f.arrow:SetTexture(UI_TEX .. (it.open and "icon-chevron-down" or "icon-chevron-right"))
         end
         paintArrow()
         f:SetScript("OnClick", function()
@@ -2783,7 +2896,7 @@ function W.Grid(page, top, UI, opts)
         f.paint = paintArrow
         it.closedKey = key
         f.rule = hairline(f)
-        f.rule:SetPoint("BOTTOMLEFT", 2, 3)
+        f.rule:SetPoint("BOTTOMLEFT", 0, 3)
         f.rule:SetPoint("BOTTOMRIGHT", 0, 3)
         if nat then
             -- a gold heading with a divider under it, like the game's own settings
@@ -2818,8 +2931,8 @@ function W.Grid(page, top, UI, opts)
         r:EnableMouse(true)
         local function show(self)
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:AddLine(Addon.Tr(label), 1, 1, 1)
-            GameTooltip:AddLine(Addon.Tr(tip), 0.75, 0.78, 0.82, true)
+            GameTooltip:AddLine(Addon.TrText(label), 1, 1, 1)
+            GameTooltip:AddLine(Addon.TrText(tip), 0.75, 0.78, 0.82, true)
             GameTooltip:Show()
         end
         r:SetScript("OnEnter", function(self)
@@ -2843,9 +2956,20 @@ function W.Grid(page, top, UI, opts)
         w:SetParent(r)
         w:ClearAllPoints()
         w:SetPoint("RIGHT", -14, 0)
-        if width then w:SetWidth(width) end
+        if width then w:SetWidth(math.max(width, w.fcNeed or 0)) end
         r.label:SetPoint("RIGHT", w, "LEFT", -12, 0)
         r.control = w
+    end
+    local function setWidth(r, w)
+        r:SetWidth(w)
+        if not r.snug then return end
+        local room, at = w - 18 - K.TextWidth(r.label:GetText(), 13, r), r.label
+        repeat
+            local _, to, _, x = at:GetPoint(at == r.label and at:GetNumPoints() or 1)
+            room, at = room + (x or 0), to
+            if at and at ~= r and at ~= r.control then room = room - at:GetWidth() end
+        until not at or at == r
+        r.control:SetWidth(math.max(r.snug, math.min(r.wide, room)))
     end
     function g:Slider(label, minV, maxV, step, get, set, fmt, tip, width)
         local r = row(label, tip)
@@ -2940,7 +3064,14 @@ function W.Grid(page, top, UI, opts)
             openMenu(self, entries)
         end)
         d:SetHeight(26)
-        place(r, d, width or 200)
+        width = width or 200
+        if type(items) == "table" then
+            r.snug = 0
+            for _, it in ipairs(items) do r.snug = math.max(r.snug, K.TextWidth(it[2], K.Style.type.body, r) + 38) end
+            width = math.max(width, r.snug)
+            r.wide = width
+        end
+        place(r, d, width)
         self.refresh[#self.refresh + 1] = function()
             for _, it in ipairs(list()) do if it[1] == get() then d:SetText(it[2]) end end
         end
@@ -2949,7 +3080,10 @@ function W.Grid(page, top, UI, opts)
     function g:Segment(label, labels, get, set, width, tip)
         local r = row(label, tip)
         local sg = W.Segmented(r, labels, function(i) set(i) end)
-        place(r, sg, width or 240)
+        local need = 2
+        for _, text in ipairs(labels) do need = need + K.TextWidth(text, 13, r) + 6 end
+        r.snug, r.wide = need, math.max(width or 240, need)
+        place(r, sg, r.wide)
         self.refresh[#self.refresh + 1] = function() sg:SetValue(get()) end
         return r
     end
@@ -2995,7 +3129,7 @@ function W.Grid(page, top, UI, opts)
             if cols == 1 then
                 for _, f in ipairs(run) do
                     f:SetPoint("TOPLEFT", 0, -y)
-                    f:SetWidth(colW)
+                    setWidth(f, colW)
                     y = y + ROW_H + GAP
                 end
             else
@@ -3004,7 +3138,7 @@ function W.Grid(page, top, UI, opts)
                     local right = i > left
                     local row = right and (i - left - 1) or (i - 1)
                     f:SetPoint("TOPLEFT", right and (colW + 8) or 0, -(y + row * (ROW_H + GAP)))
-                    f:SetWidth(colW)
+                    setWidth(f, colW)
                 end
                 y = y + math.max(left, #run - left) * (ROW_H + GAP)
             end
@@ -3064,8 +3198,8 @@ function W.Grid(page, top, UI, opts)
         b:SetScript("OnEnter", function(self)
             if not GameTooltip then return end
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:AddLine(r.label and r.label:GetText() or "", 1, 1, 1)
-            GameTooltip:AddLine("Turn on \"" .. (self.needs or "") .. "\" first.", 0.75, 0.78, 0.82, true)
+            GameTooltip:AddLine(Addon.TrText(r.label and r.label:GetText() or ""), 1, 1, 1)
+            GameTooltip:AddLine(Addon.Tr("Turn on \"%s\" first."):format(Addon.Tr(self.needs or "")), 0.75, 0.78, 0.82, true)
             GameTooltip:Show()
         end)
         b:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
@@ -3195,29 +3329,55 @@ K.KeepTip, K.DropTip = KeepTip, DropTip
 
 -- How wide a text is at a font size, measured on a font string nothing constrains and remembered.
 -- For sizing columns and buttons from what they must hold. Sizes are exact (no UI scaling).
-local rulers, rulerFont = {}, nil
+local rulers, rulerFont, rulerBox = { {}, {} }, nil, nil
+local function rulerFrame()
+    if not rulerBox then
+        rulerBox = CreateFrame("Frame", nil, UIParent)
+        rulerBox:Hide()
+    end
+    if Addon.WindowScale then rulerBox:SetScale(Addon.WindowScale()) end
+    return rulerBox
+end
+local function resetRulers()
+    rulerFont = K.FONT
+    if not rulerBox then return end
+    rulerFrame()
+    for _, group in ipairs(rulers) do
+        for _, r in pairs(group) do setFont(r.fs, r.size) r.cache, r.n = {}, 0 end
+    end
+end
+K.resnapHooks[#K.resnapHooks + 1] = resetRulers
 local function bare(s) return (tostring(s or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", "xx")) end
-function K.TextWidth(text, size)
+function K.TextWidth(text, size, owner)
     if not text or text == "" then return 0 end
     size = size or 12
     -- a different font (the Appearance page can change it) means measuring again
-    if rulerFont ~= K.FONT then
-        rulerFont = K.FONT
-        for _, r in pairs(rulers) do setFont(r.fs, r.size) r.cache, r.n = {}, 0 end
-    end
-    local r = rulers[size]
+    if rulerFont ~= K.FONT then resetRulers() end
+    if not rulerBox then rulerFrame() end
+    if owner and not owner.GetEffectiveScale and owner.GetParent then owner = owner:GetParent() end
+    local scale = owner and owner.GetEffectiveScale and owner:GetEffectiveScale() / rulerBox:GetEffectiveScale() or 1
+    if scale <= 0 or math.abs(scale - 1) < 0.00001 then scale = 1 end
+    local group = rulers[scale == 1 and 1 or 2]
+    local r = group[size]
     if not r then
-        local fs = UIParent:CreateFontString(nil, "OVERLAY")
-        fs.exact, fs.noSnap = true, true
+        local holder = CreateFrame("Frame", nil, rulerBox)
+        if scale ~= 1 then holder:SetScale(scale) end
+        local fs = holder:CreateFontString(nil, "OVERLAY")
+        fs.exact = true
         setFont(fs, size)
         fs:SetWordWrap(false)
-        r = { fs = fs, cache = {}, n = 0, size = size }
+        r = { fs = fs, holder = holder, scale = scale, cache = {}, n = 0, size = size }
         r.fs:Hide()
-        rulers[size] = r
+        group[size] = r
+    elseif math.abs(scale - r.scale) > 0.00001 then
+        r.scale = scale
+        r.holder:SetScale(scale)
+        setFont(r.fs, size)
+        r.cache, r.n = {}, 0
     end
     local w = r.cache[text]
     if w then return w end
-    r.fs:SetText(text)
+    r.fs:SetText(Addon.TrText and Addon.TrText(text) or text)
     w = (r.fs.GetUnboundedStringWidth and r.fs:GetUnboundedStringWidth()) or r.fs:GetStringWidth()
     -- not measurable yet (the font hasn't loaded): a wide guess, not remembered
     if type(w) ~= "number" or w < 1 then return math.ceil(#bare(text) * size * 0.62) + 2 end
@@ -3228,8 +3388,12 @@ function K.TextWidth(text, size)
 end
 -- the width of a font string's own text at its own size
 function K.OwnWidth(fs)
-    local _, size = fs:GetFont()
-    return K.TextWidth(fs:GetText(), math.floor((tonumber(size) or 12) + 0.5))
+    local width = fs.GetUnboundedStringWidth and fs:GetUnboundedStringWidth()
+    if type(width) == "number" and width > 0 then return math.ceil(width) + 2 end
+    local size = fontSizes[fs]
+    if size then size = fontSize(fs, size) end
+    if not size then size = select(2, fs:GetFont()) end
+    return K.TextWidth(fs:GetText(), tonumber(size) or 12, fs)
 end
 -- the first of these texts that fits in the room there is ("" when none does)
 function K.PickFit(room, size, ...)
@@ -3360,7 +3524,7 @@ end
 -- Minimise for big windows: the window hides and a small title bar takes its
 -- top-right corner. The bar brings the window back, or closes it for good.
 -- Returns the function a window's minimise button calls.
-function Addon.MiniBar(win, title)
+function Addon.MiniBar(win, title, restore)
     local bar
     local function build()
         bar = CreateFrame("Frame", nil, UIParent)
@@ -3377,19 +3541,19 @@ function Addon.MiniBar(win, title)
         bar.title:SetPoint("RIGHT", -64, 0)
         bar.title:SetJustifyH("LEFT")
         bar.title:SetWordWrap(false)
-        local close = K.Button(bar, "", 24, 24, nil, "close-cross")
+        local close = K.WindowControl(bar, "close-cross", 24)
         close:SetPoint("RIGHT", -5, 0)
         close:SetScript("OnClick", function() bar:Hide() end)
-        local back = K.Button(bar, "", 24, 24, nil, "icon-plus")
+        local back = K.WindowControl(bar, "icon-plus", 24)
         back:SetPoint("RIGHT", close, "LEFT", -3, 0)
         back:SetScript("OnClick", function()
             bar:Hide()
-            win:Show()
+            if restore then restore() else win:Show() end
             if win.Raise then win:Raise() end
         end)
         back:HookScript("OnEnter", function(self)
             GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-            GameTooltip:SetText("Restore")
+            GameTooltip:SetText(Addon.TrText("Restore"))
             GameTooltip:Show()
         end)
         back:HookScript("OnLeave", function() GameTooltip:Hide() end)

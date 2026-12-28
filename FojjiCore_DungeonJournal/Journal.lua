@@ -19,7 +19,7 @@ local HEAD = 39
 local top = 0
 local shell
 local host
-local BANNER = 106
+local BANNER = 92
 local bannerH = BANNER
 local PAD = 22
 local accountWishlist
@@ -32,9 +32,45 @@ local filter = "all"
 local search = ""
 local function bossCount(n) return n == 1 and L.BOSS_ONE or L.BOSSES_N:format(n) end
 local homeMode = "dungeons"
+local lockouts, askedRaids = {}, 0
+local function readLockouts()
+    wipe(lockouts)
+    if not (GetNumSavedInstances and GetSavedInstanceInfo) then return end
+    for i = 1, GetNumSavedInstances() or 0 do
+        local name, _, reset, _, locked, extended, _, _, _, _, total, done, _, id = GetSavedInstanceInfo(i)
+        if (locked or extended) and type(reset) == "number" and reset > 0 then
+            for _, d in ipairs(FDJ.Raids) do
+                if (id and id == d.mapInstance) or name == d.name or name == d.aka then
+                    lockouts[d.key] = { done = done or 0, total = total and total > 0 and total or #d.bosses, ends = GetTime() + reset }
+                end
+            end
+        end
+    end
+end
+local function askLockouts()
+    if RequestRaidInfo and GetTime() - askedRaids > 10 then
+        askedRaids = GetTime()
+        RequestRaidInfo()
+    end
+    readLockouts()
+end
+local function lockedFor(d)
+    local lock = lockouts[d.key]
+    local left = lock and lock.ends - GetTime()
+    if not (left and left > 0) then return nil end
+    return lock, L.RESETS_IN:format(SecondsToTime(left, left > 3600))
+end
+local function raidLine(d, dot)
+    local text = bossCount(#d.bosses) .. dot .. L.PLAYERS_N:format(d.size)
+    local lock, resets = lockedFor(d)
+    if lock then
+        text = text .. dot .. FDJ.Paint(lock.done >= lock.total and "good" or "accent", L.KILLED_N:format(lock.done, lock.total)) .. dot .. resets
+    end
+    return text
+end
 local tabOrder = {}
 local function raidTab(d, key)
-    return key == "overview" or key == "quests" or (key == "map" and #d.floors > 0)
+    return key == "overview" or key == "access" or (key == "quests" and #(d.quests or {}) > 0) or (key == "map" and #d.floors > 0)
 end
 local function layoutTabs(d)
     if not (tabs and d) then return end
@@ -284,7 +320,7 @@ local function buildBanner()
     banner.back = back
 
     banner.name = Addon.Localize(banner:CreateFontString(nil, "OVERLAY"))
-    Addon.UIKit.Type(banner.name, 24, Addon.UIKit.Style.artShadow, nil, "")
+    Addon.UIKit.Type(banner.name, 19, Addon.UIKit.Style.artShadow, nil, "")
     banner.name:SetTextColor(1, 0.82, 0)
     banner.name:SetShadowColor(0, 0, 0, 1)
     banner.name:SetPoint("TOPLEFT", PAD, -36)
@@ -356,6 +392,36 @@ function Journal.PaintWideArt(art, d, w, h)
     return true
 end
 
+function Journal.PaintTallArt(art, d, w, h)
+    if not d or not w or w < 10 or not h or h < 10 then art:Hide() return false end
+    local screen = FDJ.LoadScreens and FDJ.LoadScreens[d.key]
+    if screen then
+        art:SetTexture(screen, nil, nil, "TRILINEAR")
+        local id = art.GetTextureFileID and art:GetTextureFileID()
+        if not id or id == 0 then screen = nil end
+    end
+    local tex, aspect, left, right, top, bottom = screen, 4 / 3, 0.07, 0.93, 0.20, 0.80
+    if not tex and d.art then tex, aspect, left, right, top, bottom = d.art[2], 1, 0, 0.70, 0.04, 0.64 end
+    if not tex and d.raid and Journal.RaidScreen(d) then
+        local raid = Journal.RaidScreen(d)
+        tex, aspect = raid.id, raid.wide and 2 or 4 / 3
+        if raid.wide then top, bottom = 0.02, 0.98 end
+    end
+    if not tex then
+        tex = Journal.CoverFor(d)
+        aspect, left, right, top, bottom = 256 / 140, 0.04, 0.96, 0.18, 0.82
+    end
+    if not tex then art:Hide() return false end
+    local across, down = right - left, bottom - top
+    local want = down * (w / h) / aspect
+    if want > across then down = down * across / want want = across end
+    local x, y = (left + right) / 2, (top + bottom) / 2
+    art:SetTexture(tex, nil, nil, "TRILINEAR")
+    art:SetTexCoord(x - want / 2, x + want / 2, y - down / 2, y + down / 2)
+    art:Show()
+    return true
+end
+
 function Journal.PaintBannerArt()
     local d = current
     if not d then return end
@@ -372,14 +438,14 @@ function Journal.LayoutBanner()
     banner.back:Show()
     banner.worldPin:ClearAllPoints()
     banner.worldPin:SetPoint("TOPRIGHT", -PAD, small and -28 or -14)
-    Addon.UIKit.Type(banner.name, small and 20 or 24, Addon.UIKit.Style.artShadow, nil, "")
+    Addon.UIKit.Type(banner.name, small and 17 or 19, Addon.UIKit.Style.artShadow, nil, "")
     banner.name:ClearAllPoints()
-    banner.name:SetPoint("TOPLEFT", side and (PAD + 40) or PAD, small and -32 or -36)
+    banner.name:SetPoint("TOPLEFT", side and (PAD + 40) or PAD, small and -30 or -34)
     banner.meta:ClearAllPoints()
     if small then
         banner.meta:SetPoint("LEFT", banner.name, "RIGHT", 16, -1)
     else
-        banner.meta:SetPoint("TOPLEFT", banner.name, "BOTTOMLEFT", 1, -8)
+        banner.meta:SetPoint("TOPLEFT", banner.name, "BOTTOMLEFT", 1, -6)
     end
     banner.under:SetHeight(small and 30 or 64)
 end
@@ -395,7 +461,7 @@ local function paintBanner()
     local tag = FDJ.FactionTag(d)
     local key = FDJ.KeyBadge(d)
     if d.raid then
-        banner.meta:SetText(bossCount(#d.bosses))
+        banner.meta:SetText(raidLine(d, dot) .. (key and (dot .. key) or ""))
     else
         banner.meta:SetText(d.zone .. (tag and (dot .. tag) or "") .. dot .. L.LEVELS .. " " .. FDJ.Paint(FDJ.RangeColor(d), d.range[1] .. "-" .. d.range[2]) .. dot .. (d.soon and FDJ.Paint("warn", "Not open yet") or bossCount(#d.bosses)) .. (key and (dot .. key) or ""))
     end
@@ -471,12 +537,10 @@ local function wishlistView(f, here)
         row.from:SetPoint("TOPLEFT", row.name, "BOTTOMLEFT", 0, -4)
         row.from:SetPoint("RIGHT", -150, 0)
         row.odds = Kit.Text(row, "small", C.white, "RIGHT")
-        row.odds:SetPoint("RIGHT", -10, 5)
-        row.oddsCap = Kit.Text(row, "tiny", C.dim, "RIGHT")
-        row.oddsCap:SetPoint("TOPRIGHT", row.odds, "BOTTOMRIGHT", 0, -2)
+        row.odds:SetPoint("RIGHT", -10, 0)
         row.track = row:CreateTexture(nil, "ARTWORK")
         row.track:SetSize(64, 3)
-        row.track:SetPoint("RIGHT", row.odds, "LEFT", -10, -1)
+        row.track:SetPoint("RIGHT", -60, 0)
         row.track:SetColorTexture(RGB(C.field, 1))
         row.fill = row:CreateTexture(nil, "ARTWORK", nil, 1)
         row.fill:SetHeight(3)
@@ -505,7 +569,7 @@ local function wishlistView(f, here)
                     GameTooltip:SetOwner(me.icon, "ANCHOR_RIGHT")
                     FDJ.ItemTip(me.itemID)
                     GameTooltip:AddLine(" ")
-                    GameTooltip:AddLine(me.bis and L.WISHLIST_BIS_HINT or L.WISHLIST_ROW_HINT, 0.6, 0.6, 0.65)
+                    GameTooltip:AddLine(Addon.TrText(me.bis and L.WISHLIST_BIS_HINT or L.WISHLIST_ROW_HINT), 0.6, 0.6, 0.65)
                     GameTooltip:Show()
                 elseif not over and me.tipOn then
                     me.tipOn = false
@@ -595,7 +659,7 @@ local function wishlistView(f, here)
                     local from = ""
                     if w.boss then
                         local d = w.boss.dungeon
-                        from = FDJ.DungeonTitle(d) .. "  " .. FDJ.Paint(FDJ.RangeColor(d), d.range[1] .. "-" .. d.range[2]) .. FDJ.Paint("dim", "   ·   ") .. w.boss.n
+                        from = (here and "" or FDJ.DungeonTitle(d) .. "  " .. FDJ.Paint(FDJ.RangeColor(d), d.range[1] .. "-" .. d.range[2]) .. FDJ.Paint("dim", "   ·   ")) .. w.boss.n
                     elseif w.plan and FDJ.Gear.QuestFor then
                         local q, qid = FDJ.Gear.QuestFor(w.itemID)
                         if q then from = L.WISHLIST_QUEST:format(FDJ.Quests.Title(qid)) end
@@ -606,7 +670,6 @@ local function wishlistView(f, here)
                     row.from:SetText(from)
                     local odds = tonumber(w.odds)
                     row.odds:SetText(odds and (FDJ.DropPercent(odds) .. "%") or "")
-                    row.oddsCap:SetText(odds and "drop chance" or "")
                     row.track:SetShown(odds ~= nil)
                     row.fill:SetShown(odds ~= nil)
                     if odds then
@@ -636,23 +699,11 @@ local function buildWishlist()
     pages.wishlist = f
 end
 
-local function sideValue(v)
-    if type(v) == "table" then return v[FDJ.Faction() or ""] end
-    return v
-end
-
 function FDJ.AccessList(d)
     return d and FDJ.Access and FDJ.Access[d.key]
 end
 
-function FDJ.AccessHas(entry)
-    local count = (C_Item and C_Item.GetItemCount and C_Item.GetItemCount(entry.item, true)) or (GetItemCount and GetItemCount(entry.item, true)) or 0
-    if count > 0 then return true end
-    for _, q in ipairs(entry.have or {}) do
-        if C_QuestLog.IsQuestFlaggedCompleted(q) or FDJ.Quests.InLog(q) then return true end
-    end
-    return false
-end
+function FDJ.AccessHas(entry) return FDJ.Guide.Has(entry) end
 
 function FDJ.AccessRequired(d)
     for _, entry in ipairs(FDJ.AccessList(d) or {}) do
@@ -665,185 +716,16 @@ function FDJ.KeyBadge(d, size)
     local entry = FDJ.AccessRequired(d)
     if not entry then return nil end
     size = size or 14
-    if FDJ.AccessHas(entry) then
-        return ("|T%s:%d:%d:0:0:64:64:0:64:0:64:255:209:76|t "):format(KEY_ICON, size, size) .. FDJ.Paint("good", L.ACCESS_KEY)
-    end
-    return ("|T%s:%d:%d:0:0:64:64:0:64:0:64:140:140:150|t "):format(KEY_ICON, size, size) .. FDJ.Paint("bad", L.ACCESS_NO_KEY)
-end
-
-local function stepState(step)
-    local q = sideValue(step.q)
-    if q then
-        if C_QuestLog.IsQuestFlaggedCompleted(q) then return "done" end
-        if FDJ.Quests.InLog(q) then return "active" end
-        return "todo"
-    end
-    if step.item then
-        local count = (C_Item and C_Item.GetItemCount and C_Item.GetItemCount(step.item, true)) or 0
-        if count > 0 then return "done" end
-    end
-    return "todo"
+    local has = FDJ.AccessHas(entry)
+    local label = d.raid and (C_Item.GetItemNameByID(entry.item) or Addon.Tr(entry.name)) or has and L.ACCESS_KEY or L.ACCESS_NO_KEY
+    return ("|T%s:%d:%d:0:0:64:64:0:64:0:64:%s|t "):format(KEY_ICON, size, size, has and "255:209:76" or "140:140:150") .. FDJ.Paint(has and "good" or "bad", label)
 end
 
 local function buildAccess()
     local f = pageFrame()
-    local scroll = Kit.Scroller(f)
-    scroll:SetPoint("TOPLEFT", 0, 0)
-    scroll:SetPoint("BOTTOMRIGHT")
-    f.cards = {}
-    f.steps = Kit.Pool(function()
-        local r = CreateFrame("Button", nil, scroll.content)
-        r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-        r.num = CreateFrame("Frame", nil, r)
-        r.num:SetSize(22, 22)
-        r.num:SetPoint("TOPLEFT", 0, -2)
-        r.num.bg = Kit.Fill(r.num, C.field, 1)
-        Kit.Edge(r.num, C.borderDim)
-        r.num.t = Kit.Text(r.num, "small", C.white, "CENTER")
-        r.num.t:SetPoint("CENTER", 0, 0)
-        r.num.check = r.num:CreateTexture(nil, "OVERLAY")
-        r.num.check:SetSize(16, 16)
-        r.num.check:SetPoint("CENTER")
-        r.num.check:SetTexture("Interface\\RaidFrame\\ReadyCheck-Ready")
-        r.title = Kit.Text(r, "normal", C.white)
-        r.title:SetPoint("TOPLEFT", r.num, "TOPRIGHT", 10, -1)
-        r.state = Kit.Text(r, "tiny", C.muted)
-        r.state:SetPoint("LEFT", r.title, "RIGHT", 8, 0)
-        r.note = Kit.Text(r, "small", C.muted)
-        r.note:SetPoint("TOPLEFT", r.title, "BOTTOMLEFT", 0, -4)
-        r.note:SetPoint("RIGHT", -66, 0)
-        r.note:SetWordWrap(true)
-        r.note:SetJustifyH("LEFT")
-        local function accessSpot()
-            local st = r.step
-            local m, x, y = st and sideValue(st.m), st and sideValue(st.x), st and sideValue(st.y)
-            if m and x and y then return m, x / 100, y / 100, Addon.Tr(sideValue(st.npc) or sideValue(st.t)) end
-        end
-        r.pin = Kit.MapPinButton(r, 24, accessSpot)
-        r.pin:SetPoint("TOPRIGHT", -4, -2)
-        r.way = Kit.WaypointButton(r, 24, accessSpot)
-        r.way:SetPoint("RIGHT", r.pin, "LEFT", -2, 0)
-        return r
-    end)
-    local function card(i)
-        local c = f.cards[i]
-        if c then return c end
-        c = CreateFrame("Frame", nil, scroll.content)
-        c.bg = Kit.Fill(c, C.panel, 0.7)
-        Kit.Edge(c, C.borderDim)
-        c.stripe = c:CreateTexture(nil, "ARTWORK")
-        c.stripe:SetPoint("TOPLEFT", 1, -1)
-        c.stripe:SetPoint("BOTTOMLEFT", 1, 1)
-        c.stripe:SetWidth(3)
-        c.icon = Kit.ItemIcon(c, 44)
-        c.icon:SetPoint("TOPLEFT", 14, -14)
-        c.name = Kit.Text(c, "large", C.white)
-        c.name:SetPoint("TOPLEFT", c.icon, "TOPRIGHT", 12, -2)
-        c.need = Kit.Text(c, "tiny", C.muted)
-        c.need:SetPoint("LEFT", c.name, "RIGHT", 8, 0)
-        c.why = Kit.Text(c, "small", C.text)
-        c.why:SetPoint("TOPLEFT", c.name, "BOTTOMLEFT", 0, -6)
-        c.why:SetPoint("RIGHT", -150, 0)
-        c.why:SetWordWrap(true)
-        c.why:SetJustifyH("LEFT")
-        c.status = CreateFrame("Frame", nil, c)
-        c.status:SetSize(128, 26)
-        c.status:SetPoint("TOPRIGHT", -14, -16)
-        c.status.bg = Kit.Fill(c.status, C.field, 1)
-        Kit.Edge(c.status, C.borderDim)
-        c.status.key = c.status:CreateTexture(nil, "ARTWORK")
-        c.status.key:SetSize(16, 16)
-        c.status.key:SetPoint("LEFT", 8, 0)
-        c.status.key:SetTexture(KEY_ICON)
-        c.status.t = Kit.Text(c.status, "small", C.white)
-        c.status.t:SetPoint("LEFT", c.status.key, "RIGHT", 6, 0)
-        c.steps = Kit.Text(c, "tiny", C.accent)
-        c.steps:SetText(L.ACCESS_HOW)
-        f.cards[i] = c
-        return c
-    end
-    function f:Refresh()
-        self.steps:Reset()
-        for _, c in ipairs(self.cards) do c:Hide() end
-        local list = FDJ.AccessList(current) or {}
-        local width = scroll.content:GetWidth()
-        if not width or width < 200 then width = 600 end
-        local y = 6
-        for i, entry in ipairs(list) do
-            local c = card(i)
-            c:ClearAllPoints()
-            c:SetPoint("TOPLEFT", 0, -y)
-            c:SetPoint("RIGHT", scroll.content, "RIGHT", -2, 0)
-            c.icon:SetItem(entry.item)
-            local name, _, quality = C_Item.GetItemInfo(entry.item)
-            if not name then C_Item.RequestLoadItemDataByID(entry.item) end
-            c.name:SetText(name or Addon.Tr(entry.name or "") )
-            local qc = quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality]
-            if qc then c.name:SetTextColor(qc.r, qc.g, qc.b) else c.name:SetTextColor(RGB(C.white)) end
-            c.need:SetText(entry.need == "required" and L.ACCESS_REQUIRED or L.ACCESS_OPTIONAL)
-            c.need:SetTone(entry.need == "required" and C.amber or C.muted)
-            c.why:SetText(entry.why or "")
-            local has = FDJ.AccessHas(entry)
-            c.status.t:SetText(has and L.ACCESS_HAVE or (entry.need == "required" and L.ACCESS_NO_KEY or L.ACCESS_MISSING))
-            c.status.t:SetTone(has and C.good or (entry.need == "required" and C.bad or C.muted))
-            c.status.key:SetVertexColor(RGB(has and C.amber or C.dim))
-            c.status:SetWidth(math.floor(c.status.t:GetUnboundedStringWidth() + 40))
-            c.stripe:SetColorTexture(RGB(has and C.good or (entry.need == "required" and C.amber or C.borderDim)))
-            local inner = 14 + 44 + 12
-            c.why:SetWidth(width - inner - 160)
-            local top = math.max(14 + 44, 14 + 20 + 6 + (c.why:GetStringHeight() or 14)) + 16
-            c.steps:ClearAllPoints()
-            c.steps:SetPoint("TOPLEFT", c, "TOPLEFT", inner, -top)
-            local sy = top + 18
-            local steps = entry.steps or {}
-            if steps[1] == nil then steps = steps[FDJ.Faction() or ""] or {} end
-            local firstOpen
-            for n, st in ipairs(steps) do
-                local r = self.steps:Get()
-                r.step = st
-                r:ClearAllPoints()
-                r:SetPoint("TOPLEFT", c, "TOPLEFT", inner, -sy)
-                r:SetPoint("RIGHT", c, "RIGHT", -12, 0)
-                local state = stepState(st)
-                if state ~= "done" and not firstOpen then firstOpen = n end
-                r.num.t:SetText(state == "done" and "" or tostring(n))
-                r.num.check:SetShown(state == "done")
-                r.num.bg:SetColorTexture(RGB(state == "active" and C.accent or (firstOpen == n and C.amber or C.field), (state == "active" or firstOpen == n) and 0.35 or 1))
-                local npc = sideValue(st.npc)
-                npc = npc and Addon.Tr(npc)
-                local q = sideValue(st.q)
-                local title = q and C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(q)
-                if not title and st.item then title = C_Item.GetItemInfo(st.item) end
-                if title == "" then title = nil end
-                title = title or Addon.Tr(sideValue(st.t))
-                local m, x, yy = sideValue(st.m), sideValue(st.x), sideValue(st.y)
-                local where = m and x and ("%s %.1f, %.1f"):format(FDJ.MapName(m), x, yy or 0)
-                local extra = (npc and FDJ.Paint("dim", "   ·   ") .. FDJ.Paint("muted", npc) or "") .. (where and FDJ.Paint("dim", "   ·   " .. where) or "")
-                if st.optional then extra = extra .. FDJ.Paint("dim", "   " .. L.STEP_OPTIONAL) end
-                r.title:SetText(title .. extra)
-                r.title:SetTone(state == "done" and C.muted or C.white)
-                r.state:SetText(state == "active" and L.ACCESS_IN_LOG or (state == "done" and L.ACCESS_DONE or ""))
-                r.state:SetTone(state == "active" and C.accent or C.good)
-                local qi = q and FDJ.QuestInfo and FDJ.QuestInfo[q]
-                r.note:SetText(st.note or (qi and qi.text) or "")
-                r.note:SetWidth(width - inner - 60)
-                r.pin:SetShown(sideValue(st.m) ~= nil)
-                r.way:SetShown(sideValue(st.m) ~= nil)
-                local h = 22 + ((r.note:GetText() or "") ~= "" and (r.note:GetStringHeight() or 12) + 6 or 0)
-                h = math.max(h, 28)
-                r:SetHeight(h)
-                sy = sy + h + 10
-            end
-            local ch = sy + 6
-            c:SetHeight(ch)
-            c:Show()
-            y = y + ch + 12
-        end
-        scroll:SetContentHeight(y + 10)
-    end
-    FDJ:On("BAG_UPDATE_DELAYED", function() if f:IsVisible() then FDJ.Debounce("accesspage", 0.5, function() f:Refresh() end) end end)
-    FDJ:On("GET_ITEM_INFO_RECEIVED", function(_, ok) if ok ~= false and f:IsVisible() then FDJ.Debounce("accesspage", 0.3, function() f:Refresh() end) end end)
-    FDJ:On("QUEST_LOG_UPDATE", function() if f:IsVisible() then FDJ.Debounce("accesspage", 1, function() f:Refresh() end) end end)
+    f.chain = FDJ.Guide.ChainView(f, true)
+    f.chain:SetAllPoints()
+    function f:Refresh() self.chain:SetGuide(FDJ.Guide.OfKey(current.key)) end
     pages.access = f
 end
 
@@ -1043,29 +925,16 @@ local function buildMap()
     f.bUndo:SetPoint("RIGHT", f.bClear, "LEFT", -3, 0)
 
     pick:SetScript("OnClick", function(_, button)
-        if button == "RightButton" and chart.route then
-            FDJ.RouteList.Rename(chart.route)
-            return
-        end
-        local items = { { text = L.ROUTES, title = true } }
-        items[#items + 1] = { text = L.NO_ROUTE, checked = chart.route == nil, onClick = function()
-            chart:SetRoute(nil)
+        if not current then return end
+        FDJ.RouteList.OpenPicker(pick, button, current, chart.route, function(route)
+            chart:SetRoute(route)
             f:Tools()
-        end }
-        for _, route in ipairs(Routes.ForChart(current)) do
-            items[#items + 1] = { text = route.name, checked = chart.route == route, color = Routes.Color(route), onClick = function()
-                chart:SetRoute(route)
-                f:Tools()
-            end }
-        end
-        if chart.route then
-            items[#items + 1] = { text = L.RENAME_DOTS, color = C.accent, onClick = function() FDJ.RouteList.Rename(chart.route) end }
-        end
-        items[#items + 1] = { text = L.NEW_ROUTE_DOTS, color = C.accent, onClick = function() Journal.NewChartRoute() end }
-        items[#items + 1] = { text = L.IMPORT_DOTS, color = C.accent, onClick = function()
-            FDJ.RouteList.ImportDialog(function(route) Journal.ShowRoute(route, false) end)
-        end }
-        Kit.Menu(pick, items, 220)
+        end, {
+            { text = L.NEW_ROUTE_DOTS, color = C.accent, onClick = function() Journal.NewChartRoute() end },
+            { text = L.IMPORT_DOTS, color = C.accent, onClick = function()
+                FDJ.RouteList.ImportDialog(function(route) Journal.ShowRoute(route, false) end)
+            end },
+        })
     end)
 
     chart.brush = FDJ.opt.brush or 2
@@ -1247,7 +1116,7 @@ local function makeShell()
     local gear = Kit.IconButton(shell.head, "fc:icon-gear", 28, L.SETTINGS, function() Journal.Settings() end)
     gear:SetPoint("RIGHT", shell.close, "LEFT", -4, 0)
     local mini = Kit.Minimizable(shell, "Dungeon Journal")
-    if mini and mini:GetParent() == shell.head then
+    if mini then
         gear:ClearAllPoints()
         gear:SetPoint("RIGHT", mini, "LEFT", -4, 0)
     end
@@ -1255,11 +1124,18 @@ local function makeShell()
     shell.body:SetPoint("TOPLEFT", 0, -HEAD)
     shell.body:SetPoint("BOTTOMRIGHT", 0, 0)
     local pos = FDJ.db.window
+    local scale = Addon.WindowScale()
+    shell:SetScale(scale)
+    if not pos.scaled then
+        for _, k in ipairs({ "w", "h", "x", "y" }) do if pos[k] then pos[k] = pos[k] / scale end end
+        pos.scaled = true
+    end
     if pos.w and pos.h then shell:SetSize(math.max(pos.w, 940), math.max(pos.h, 620)) end
     if pos.x and pos.y then
         shell:ClearAllPoints()
         shell:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", pos.x, pos.y)
     end
+    Addon.UIKit.FollowDisplay(shell, 940, 620)()
     function shell:OnMoved()
         pos.x, pos.y = self:GetLeft(), self:GetTop()
     end
@@ -1267,6 +1143,7 @@ local function makeShell()
         pos.w, pos.h = self:GetWidth(), self:GetHeight()
         pos.x, pos.y = self:GetLeft(), self:GetTop()
     end)
+    if shell.grip then shell.grip:SetFrameLevel(shell:GetFrameLevel() + 90) end
     FDJ.EscapeCloses("FojjiCoreDungeonJournalWindow")
     return shell
 end
@@ -1299,6 +1176,12 @@ local function attach(target)
     window:ClearAllPoints()
     window:SetAllPoints(target)
     window:SetFrameLevel(target:GetFrameLevel() + 1)
+    if home then
+        local own = target ~= host
+        home.tabWish:SetShown(own)
+        home.wishBar:SetShown(own)
+        if not own and home.wish and home.wish:IsShown() then home.showList(homeMode) end
+    end
     window:Show()
 end
 
@@ -1455,6 +1338,15 @@ local function cardArt(b, d, zoom)
         b.art:SetTexture(screen.id)
         local c = screen.wide and RAID_WIDE or RAID_TALL
         local x1, x2, y1, y2 = c[1], c[2], c[3], c[4]
+        local w, h = b:GetSize()
+        local taller = w and w > 0 and h / w / (95 / 175) or 1
+        if screen.wide then
+            local half = (x2 - x1) / 2 / math.max(1, taller)
+            x1, x2 = 0.5 - half, 0.5 + half
+        else
+            local half = math.min(0.5, (y2 - y1) / 2 * taller)
+            y1, y2 = 0.5 - half, 0.5 + half
+        end
         if zoom then
             local dx, dy = (x2 - x1) * 0.04, (y2 - y1) * 0.04
             x1, x2, y1, y2 = x1 + dx, x2 - dx, y1 + dy, y2 - dy
@@ -1541,8 +1433,7 @@ local function makeCard()
     b.pill.icon:SetTexture("Interface\\GossipFrame\\AvailableQuestIcon")
     b.pill.text = Kit.Text(b.pill, 12, C.quest, "LEFT")
     b.pill.text:SetPoint("LEFT", b.pill.icon, "RIGHT", 3, 0)
-    b.access = {}
-    for k = 1, 2 do
+    b.access = setmetatable({}, { __index = function(list, k)
         local f = CreateFrame("Frame", nil, b)
         f:SetSize(26, 26)
         f:EnableMouse(true)
@@ -1556,10 +1447,11 @@ local function makeCard()
             local e = self.entry
             if not e then return end
             GameTooltip:SetOwner(self, "ANCHOR_TOP")
-            GameTooltip:SetText(C_Item.GetItemInfo(e.item) or Addon.Tr(e.name or ""), 1, 0.82, 0.3)
+            GameTooltip:SetText(Addon.TrText(C_Item.GetItemInfo(e.item) or Addon.Tr(e.name or "")), 1, 0.82, 0.3)
             GameTooltip:AddLine(Addon.Tr(e.why or ""), 0.8, 0.8, 0.8, true)
             local has = FDJ.AccessHas(e)
-            GameTooltip:AddLine(has and L.ACCESS_HAVE or (e.need == "required" and L.ACCESS_NO_KEY or L.ACCESS_MISSING), RGB(has and C.good or C.bad))
+            local missing = e.need == "required" and not self:GetParent().dungeon.raid and L.ACCESS_NO_KEY or L.ACCESS_MISSING
+            GameTooltip:AddLine(Addon.TrText(has and L.ACCESS_HAVE or missing), RGB(has and C.good or C.bad))
             GameTooltip:Show()
         end)
         f:SetScript("OnLeave", function() Kit.HideTip() end)
@@ -1567,8 +1459,9 @@ local function makeCard()
             if self:GetParent().dungeon then Journal.Select(self:GetParent().dungeon, "access") end
         end)
         f:Hide()
-        b.access[k] = f
-    end
+        list[k] = f
+        return f
+    end })
     b.side = Journal.MakeBadge(b, 32)
     b.side:SetPoint("TOPLEFT", 9, -9)
     b.here = Kit.Text(b, 9, C.accent)
@@ -1615,37 +1508,26 @@ accountWishlist = function(f)
     local top = CreateFrame("Frame", nil, f)
     top:SetPoint("TOPLEFT", 0, 0)
     top:SetPoint("TOPRIGHT", 0, 0)
-    top:SetHeight(76)
-    local tiles = {}
-    for i = 1, 3 do
-        local t = CreateFrame("Frame", nil, top)
-        Kit.Fill(t, C.panel, 0.97)
-        t.value = Kit.Text(t, "huge", C.white)
-        t.value:SetPoint("TOPLEFT", 14, -12)
-        t.cap = Kit.Text(t, "tiny", C.muted)
-        t.cap:SetPoint("TOPLEFT", t.value, "BOTTOMLEFT", 1, -5)
-        tiles[i] = t
-    end
-    tiles[1].cap:SetText("Items wanted")
-    tiles[2].cap:SetText("Dungeons to run")
-    tiles[3].cap:SetText("Characters")
+    top:SetHeight(46)
+    Kit.Fill(top, C.panel, 0.9)
+    local totals = Kit.Text(top, "small", C.muted)
+    totals:SetPoint("LEFT", 14, 0)
     local best = CreateFrame("Button", nil, top)
-    Kit.Fill(best, C.panel, 0.97)
+    best:SetPoint("TOPRIGHT")
+    best:SetPoint("BOTTOMLEFT", top, "BOTTOM", -50, 0)
     best:SetClipsChildren(true)
     best.tiles = {}
     best.art = best:CreateTexture(nil, "BACKGROUND", nil, 1)
     best.art:SetAllPoints()
-    best.art:SetAlpha(0.55)
-    best.fade = Kit.Gradient(best, "HORIZONTAL", C.panel, 1, 0.15, "BACKGROUND", 3)
+    best.fade = Kit.Gradient(best, "HORIZONTAL", C.panel, 1, 0.35, "BACKGROUND", 3)
     best.fade:SetAllPoints()
     best.cap = Kit.Text(best, "tiny", C.accent)
-    best.cap:SetPoint("TOPLEFT", 14, -12)
-    best.cap:SetText("Best run next")
-    best.name = Kit.Text(best, "large", C.white)
-    best.name:SetPoint("TOPLEFT", best.cap, "BOTTOMLEFT", 0, -5)
-    best.name:SetPoint("RIGHT", -96, 0)
-    best.meta = Kit.Text(best, "tiny", C.muted)
-    best.meta:SetPoint("TOPLEFT", best.name, "BOTTOMLEFT", 0, -4)
+    best.cap:SetPoint("LEFT", 14, 0)
+    best.cap:SetText("Suggested run")
+    best.name = Kit.Text(best, "normal", C.white)
+    best.name:SetPoint("LEFT", best.cap, "RIGHT", 12, 0)
+    best.name:SetPoint("RIGHT", -80, 0)
+    best.name:SetWordWrap(true)
     best.pin = Kit.MapPinButton(best, 26, function()
         local spot = best.d and FDJ.EntranceSpot(best.d.key)
         if spot then return spot.m, spot.x, spot.y, FDJ.DungeonTitle(best.d) end
@@ -1661,25 +1543,12 @@ accountWishlist = function(f)
         if Journal.ShowJournalTab then Journal.ShowJournalTab() end
         Journal.Select(self.d, "overview")
     end)
-    best:SetScript("OnEnter", function(self) if self.d then Kit.Tip(self, FDJ.DungeonTitle(self.d), "Click to open it in the journal.") end end)
+    best:SetScript("OnEnter", function(self) if self.d then Kit.Tip(self, FDJ.DungeonTitle(self.d), self.detail) end end)
     best:SetScript("OnLeave", function() Kit.HideTip() end)
-    top:SetScript("OnSizeChanged", function(_, w)
-        w = w or 800
-        local bw = math.floor(w * 0.40)
-        local tw = math.floor((w - bw - 3 * 10) / 3)
-        for i, t in ipairs(tiles) do
-            t:ClearAllPoints()
-            t:SetPoint("TOPLEFT", (i - 1) * (tw + 10), 0)
-            t:SetSize(tw, 76)
-        end
-        best:ClearAllPoints()
-        best:SetPoint("TOPRIGHT", 0, 0)
-        best:SetSize(bw, 76)
-    end)
 
     local bar = CreateFrame("Frame", nil, f)
-    bar:SetPoint("TOPLEFT", top, "BOTTOMLEFT", 0, -14)
-    bar:SetPoint("TOPRIGHT", top, "BOTTOMRIGHT", 0, -14)
+    bar:SetPoint("TOPLEFT", top, "BOTTOMLEFT", 0, -10)
+    bar:SetPoint("TOPRIGHT", top, "BOTTOMRIGHT", 0, -10)
     bar:SetHeight(28)
     local whoBtn
     whoBtn = Kit.Button(bar, "All characters", 170, 28, function(self)
@@ -1722,10 +1591,12 @@ accountWishlist = function(f)
     end, "dropdown")
     setBtn.minWidth = 130
     setBtn:SetPoint("LEFT", seg, "RIGHT", 8, 0)
-    local tidy = Kit.Button(bar, "Remove what I have", 160, 28, function()
-        Runs.ClearOwned()
-        f:Refresh()
-    end, nil, "fc:icon-trash")
+    local tidy = Kit.IconButton(bar, "fc:icon-trash", 28, "Remove what I have", function()
+        Kit.Confirm("Remove the items you own from your wishlist?", function()
+            Runs.ClearOwned()
+            f:Refresh()
+        end)
+    end)
     tidy:SetPoint("RIGHT", 0, 0)
     local search = Kit.Input(bar, 200, 28, "Search the wishlist...", function(_, text)
         st.query = (text or ""):lower()
@@ -1736,35 +1607,33 @@ accountWishlist = function(f)
     tidy.tip, tidy.tipBody = "Remove what I have", "Takes everything you already own (bags, bank or worn) off this character's wishlist."
 
     local scroll = Kit.Scroller(f)
-    scroll:SetPoint("TOPLEFT", bar, "BOTTOMLEFT", 0, -14)
+    scroll:SetPoint("TOPLEFT", bar, "BOTTOMLEFT", 0, -10)
     scroll:SetPoint("BOTTOMRIGHT", 0, 0)
-    local empty = Kit.Text(scroll, "normal", C.muted, "CENTER")
-    empty:SetPoint("TOPLEFT", 20, -50)
-    empty:SetPoint("TOPRIGHT", -20, -50)
+    local empty = Kit.Text(f, "normal", C.muted, "CENTER")
     empty:SetWordWrap(true)
-
+    local collapsed = {}
     local cards = Kit.Pool(function()
         local c = CreateFrame("Frame", nil, scroll.content)
         Kit.Fill(c, C.panel, 0.97)
         c.head = CreateFrame("Button", nil, c)
         c.head:SetPoint("TOPLEFT")
         c.head:SetPoint("TOPRIGHT")
-        c.head:SetHeight(52)
-        c.head:SetClipsChildren(true)
-        c.head.tiles = {}
-        c.head.art = c.head:CreateTexture(nil, "BACKGROUND", nil, 1)
-        c.head.art:SetAllPoints()
-        c.head.art:SetAlpha(0.5)
-        c.head.fade = Kit.Gradient(c.head, "HORIZONTAL", C.panel, 0.55, 1, "BACKGROUND", 3)
-        c.head.fade:SetAllPoints()
-        c.head.stripe = c.head:CreateTexture(nil, "ARTWORK")
-        c.head.stripe:SetPoint("TOPLEFT")
-        c.head.stripe:SetPoint("BOTTOMLEFT")
-        c.head.stripe:SetWidth(3)
-        c.title = Kit.Text(c.head, "large", C.white)
-        c.title:SetPoint("TOPLEFT", 16, -9)
+        c.head:SetHeight(34)
+        Kit.Fill(c.head, C.accent, 0.075)
+        c.arrow = Kit.Glyph(c.head, "fc:icon-chevron-down", 12, C.muted)
+        c.arrow:SetPoint("LEFT", 10, 0)
+        c.title = Kit.Text(c.head, "normal", C.white)
+        c.title:SetPoint("LEFT", 32, 0)
         c.meta = Kit.Text(c.head, "tiny", C.muted)
-        c.meta:SetPoint("TOPLEFT", c.title, "BOTTOMLEFT", 0, -5)
+        c.meta:SetPoint("LEFT", c.title, "RIGHT", 12, 0)
+        c.head:SetScript("OnClick", function()
+            if c.key then
+                collapsed[c.key] = not collapsed[c.key]
+                f:Refresh()
+            end
+        end)
+        c.head:SetScript("OnEnter", function() c.title:SetTone(C.accent) end)
+        c.head:SetScript("OnLeave", function() c.title:SetTone(C.white) end)
         c.open = Kit.Button(c.head, "Open", 70, 24, function()
             if not c.d then return end
             if Journal.ShowJournalTab then Journal.ShowJournalTab() end
@@ -1787,35 +1656,28 @@ accountWishlist = function(f)
     end)
     local rows = Kit.Pool(function()
         local r = CreateFrame("Button", nil, scroll.content)
-        r:SetHeight(46)
+        r:SetHeight(42)
         r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
         r.hl = r:CreateTexture(nil, "BACKGROUND", nil, 2)
         r.hl:SetAllPoints()
         r.hl:SetColorTexture(1, 1, 1, 0)
-        r.icon = Kit.ItemIcon(r, 34)
+        r.icon = Kit.ItemIcon(r, 30)
         r.icon:SetPoint("LEFT", 14, 0)
         r.icon:EnableMouse(false)
         r.name = Kit.Text(r, "normal", C.text)
-        r.name:SetPoint("TOPLEFT", r.icon, "TOPRIGHT", 12, -2)
+        r.name:SetPoint("TOPLEFT", 56, -6)
+        r.name:SetWordWrap(true)
         r.sub = Kit.Text(r, "tiny", C.muted)
-        r.sub:SetPoint("TOPLEFT", r.name, "BOTTOMLEFT", 0, -5)
+        r.sub:SetPoint("TOPLEFT", r.name, "BOTTOMLEFT", 0, -2)
+        r.sub:SetWordWrap(true)
         r.del = Kit.IconButton(r, "fc:icon-trash", 26, "Remove from the wishlist", function() r:Remove() end)
         r.del:SetPoint("RIGHT", -12, 0)
         r.look = Kit.IconButton(r, "fc:icon-eye", 26, "Preview it", function() if r.itemID then FDJ.PreviewItem(r.itemID) end end)
         r.look:SetPoint("RIGHT", r.del, "LEFT", -4, 0)
-        r.odds = Kit.Text(r, "normal", C.white, "RIGHT")
-        r.odds:SetPoint("RIGHT", r.look, "LEFT", -16, 5)
-        r.oddsCap = Kit.Text(r, "tiny", C.dim, "RIGHT")
-        r.oddsCap:SetPoint("TOPRIGHT", r.odds, "BOTTOMRIGHT", 0, -3)
-        r.track = r:CreateTexture(nil, "ARTWORK")
-        r.track:SetSize(64, 3)
-        r.track:SetPoint("RIGHT", r.odds, "LEFT", -10, -1)
-        r.track:SetColorTexture(RGB(C.field, 1))
-        r.fill = r:CreateTexture(nil, "ARTWORK", nil, 1)
-        r.fill:SetHeight(3)
-        r.fill:SetPoint("LEFT", r.track, "LEFT")
-        r.name:SetPoint("RIGHT", r.track, "LEFT", -16, 0)
-        r.sub:SetPoint("RIGHT", r.track, "LEFT", -16, 0)
+        r.odds = Kit.Text(r, "small", C.muted, "RIGHT")
+        r.odds:SetPoint("RIGHT", r.look, "LEFT", -16, 0)
+        r.name:SetPoint("RIGHT", r, "RIGHT", -150, 0)
+        r.sub:SetPoint("RIGHT", r, "RIGHT", -150, 0)
         r.rule = Kit.Line(r, "BOTTOM", C.borderDim, 0.35)
         function r:Remove()
             local e = self.e
@@ -1834,47 +1696,25 @@ accountWishlist = function(f)
             for _, w in ipairs(e.wanters) do if w.plan then plan = w.plan end end
             if plan then
                 local name = C_Item.GetItemInfo(e.itemID) or "this item"
-                Kit.Confirm(("Take %s out of your BiS plan \"%s\"?"):format(name, plan), drop)
+                Kit.Confirm(Addon.Tr("Take %s out of your BiS plan \"%s\"?"):format(name, plan), drop)
             else
                 drop()
             end
         end
-        -- the item's tooltip only over the item itself (its icon and name), not the whole row
-        local function overItem(self)
-            local x, y = GetCursorPosition()
-            local sc = self:GetEffectiveScale()
-            x, y = x / sc, y / sc
-            local l, b, t = self.icon:GetLeft(), self:GetBottom(), self:GetTop()
-            local nl = self.name:GetLeft()
-            if not (l and b and t and nl) then return false end
-            local right = nl + math.max(self.name:GetStringWidth() or 0, self.sub:GetStringWidth() or 0) + 6
-            return x >= l - 2 and x <= right and y >= b and y <= t
-        end
-        local function showTip(self)
-            GameTooltip:SetOwner(self.icon, "ANCHOR_RIGHT")
-            FDJ.ItemTip(self.itemID)
-            GameTooltip:AddLine(" ")
-            GameTooltip:AddLine("Click: show its boss  ·  Right-click: more", 0.6, 0.6, 0.65)
-            GameTooltip:Show()
-        end
         r:SetScript("OnEnter", function(self)
             self.hl:SetColorTexture(1, 1, 1, 0.04)
-            self.tipOn = false
-            local wait = 0
-            self:SetScript("OnUpdate", function(me, dt)
-                wait = wait - dt
-                if wait > 0 then return end
-                wait = 0.05
-                local over = me.itemID and overItem(me)
-                if over and not me.tipOn then me.tipOn = true showTip(me)
-                elseif not over and me.tipOn then me.tipOn = false Kit.HideTip() end
-            end)
+            if not self.itemID then return end
+            GameTooltip:SetOwner(self.icon, "ANCHOR_RIGHT")
+            FDJ.ItemTip(self.itemID)
+            if self.e.plan then GameTooltip:AddLine(L.WISHLIST_BIS:format(self.e.plan), RGB(C.accent)) end
+            GameTooltip:Show()
         end)
-        r:SetScript("OnLeave", function(self)
+        local function leave(self)
             self.hl:SetColorTexture(1, 1, 1, 0)
-            self:SetScript("OnUpdate", nil)
-            if self.tipOn then self.tipOn = false Kit.HideTip() end
-        end)
+            if GameTooltip:IsOwned(self.icon) then Kit.HideTip() end
+        end
+        r:SetScript("OnLeave", leave)
+        r:SetScript("OnHide", leave)
         r:SetScript("OnClick", function(self, button)
             local e = self.e
             if not e then return end
@@ -1947,7 +1787,7 @@ accountWishlist = function(f)
             end
             list = keep
         end
-        return list, #chars + ((FDJ.Gear and next(FDJ.Gear.Wanted and FDJ.Gear.Wanted() or {})) and not (chars[1] and chars[1].me) and 1 or 0)
+        return list
     end
 
     function f:Refresh()
@@ -1965,7 +1805,7 @@ accountWishlist = function(f)
         end
         setBtn:SetLabel(setLabel(st.set))
 
-        local list, nChars = collect()
+        local list = collect()
         local groups, byKey = {}, {}
         for _, e in ipairs(list) do
             local key, title, order, d
@@ -2009,23 +1849,20 @@ accountWishlist = function(f)
                 if e.boss and not seen[e.boss.dungeon] then seen[e.boss.dungeon] = true nDungeons = nDungeons + 1 end
             end
         end
-        tiles[1].value:SetText(#list)
-        tiles[2].value:SetText(nDungeons)
-        tiles[3].value:SetText(math.max(nChars, #list > 0 and 1 or 0))
+        totals:SetText(FDJ.Paint("white", #list) .. "  " .. Addon.Tr("Items wanted")
+            .. FDJ.Paint("dim", "     /     ") .. FDJ.Paint("white", nDungeons) .. "  " .. Addon.Tr("Dungeons to run"))
+        best:SetShown(bestG ~= nil)
         if bestG and bestG.d then
             local d = bestG.d
             best.d = d
             best.name:SetText(FDJ.DungeonTitle(d))
-            best.meta:SetText(FDJ.Paint(FDJ.RangeColor(d), (d.range and (d.range[1] .. "-" .. d.range[2]) or "")) .. FDJ.Paint("dim", "   ·   ") .. (#bestG.items == 1 and "1 item for you" or (#bestG.items .. " items for you")))
+            best.detail = (d.zone or "") .. "   ·   " .. L.ITEMS_N:format(#bestG.items)
             if best:GetWidth() > 1 then cardArt(best, d, false) best.art:SetAlpha(0.55) end
-            best.pin:Show() best.way:Show()
+            local spot = FDJ.EntranceSpot(d.key)
+            best.pin:SetShown(spot ~= nil)
+            best.way:SetShown(spot ~= nil)
         else
             best.d = nil
-            best.name:SetText(FDJ.Paint("dim", "Nothing to run"))
-            best.meta:SetText("")
-            best.art:Hide()
-            for _, t in ipairs(best.tiles) do t:Hide() end
-            best.pin:Hide() best.way:Hide()
         end
 
         local y, width = 0, math.max(300, scroll:GetWidth() - 10)
@@ -2048,33 +1885,29 @@ accountWishlist = function(f)
             c:ClearAllPoints()
             c:SetPoint("TOPLEFT", 0, -y)
             c:SetWidth(width)
-            local h = 52 + #g.items * 46 + 6
-            c:SetHeight(h)
+            c.key = g.key
+            local folded = collapsed[g.key] and st.query == "" and st.set == "all" and st.who == "all"
+            if st.query ~= "" or st.set ~= "all" or st.who ~= "all" then
+                folded = collapsed[g.key .. ":filtered"]
+                c.key = g.key .. ":filtered"
+            end
+            Kit.Crisp(c.arrow, folded and "fc:icon-chevron-right" or "fc:icon-chevron-down", 12)
+            c.title:SetTone(C.white)
             c.title:SetText(g.title)
             local d = g.d
-            local count = #g.items == 1 and "1 item" or (#g.items .. " items")
             if d then
-                c.meta:SetText((d.zone and (d.zone .. FDJ.Paint("dim", "   ·   ")) or "")
-                    .. FDJ.Paint(FDJ.RangeColor(d), "Levels " .. (d.range and (d.range[1] .. "-" .. d.range[2]) or "?"))
-                    .. FDJ.Paint("dim", "   ·   ") .. count)
-                c.head:SetWidth(width)
-                for _, t in ipairs(c.head.tiles or {}) do t:Hide() end
-                Journal.PaintWideArt(c.head.art, d, width, c.head:GetHeight() > 1 and c.head:GetHeight() or 52)
-                c.head.art:SetAlpha(0.5)
+                c.meta:SetText(d.range and (d.range[1] .. "–" .. d.range[2]) or "")
                 local here = FDJ.CurrentMapInstance()
                 local spot = FDJ.EntranceSpot(d.key) and not (here and here.key == d.key)
                 c.way:SetShown(spot and true or false)
                 c.pin:SetShown(spot and true or false)
                 c.open:Show()
-                c.head.stripe:SetColorTexture(RGB(FDJ.RangeColor(d) or C.accent, 1))
             else
-                c.meta:SetText(count)
-                c.head.art:Hide()
-                for _, t in ipairs(c.head.tiles) do t:Hide() end
+                c.meta:SetText("")
                 c.way:Hide() c.pin:Hide() c.open:Hide()
-                c.head.stripe:SetColorTexture(RGB(C.accent, 1))
             end
-            local ry = y + 52
+            local ry = y + 34
+            if not folded then
             for i, e in ipairs(g.items) do
                 local r = rows:Get()
                 r.e, r.itemID = e, e.itemID
@@ -2089,7 +1922,7 @@ accountWishlist = function(f)
                 if qc then r.name:SetTextColor(qc.r, qc.g, qc.b) else r.name:SetTextColor(RGB(C.text)) end
                 local parts = {}
                 local sname = slotOf(e.itemID)
-                if sname then parts[#parts + 1] = sname end
+                if sname and st.group ~= "slot" then parts[#parts + 1] = sname end
                 if e.boss then
                     if st.group == "slot" then parts[#parts + 1] = FDJ.DungeonTitle(e.boss.dungeon) end
                     parts[#parts + 1] = FDJ.Paint("text", e.boss.n)
@@ -2097,14 +1930,7 @@ accountWishlist = function(f)
                     local q, qid = FDJ.Gear.QuestFor(e.itemID)
                     if q then parts[#parts + 1] = L.WISHLIST_QUEST:format(FDJ.Quests.Title(qid)) end
                 end
-                if e.plan then parts[#parts + 1] = FDJ.Paint("accent", L.WISHLIST_BIS:format(e.plan)) end
                 if st.who == "all" then
-                    local names = {}
-                    for _, w in ipairs(e.wanters) do
-                        local seen
-                        for _, n in ipairs(names) do if n == w.name then seen = true end end
-                        if not seen then names[#names + 1] = w.name end
-                    end
                     local painted = {}
                     for _, w in ipairs(e.wanters) do
                         local dup
@@ -2112,32 +1938,28 @@ accountWishlist = function(f)
                         if not dup then painted[#painted + 1] = { k = w.key, t = FDJ.Paint(FDJ.Party.ClassColor(w.class), w.name) } end
                     end
                     local txt = {}
-                    for _, p in ipairs(painted) do txt[#txt + 1] = p.t end
+                    for _, p in ipairs(painted) do if p.k ~= FDJ.charKey or #painted > 1 then txt[#txt + 1] = p.t end end
                     if #txt > 0 then parts[#parts + 1] = table.concat(txt, ", ") end
                 end
                 r.sub:SetText(table.concat(parts, FDJ.Paint("dim", "   ·   ")))
                 local odds = tonumber(e.odds)
-                if odds then
-                    r.odds:SetText(FDJ.DropPercent(odds) .. "%")
-                    r.oddsCap:SetText("drop chance")
-                    local frac = math.min(1, odds / 100)
-                    r.fill:SetWidth(math.max(2, 64 * frac))
-                    local col = odds >= 15 and C.good or odds >= 5 and C.warn or C.bad
-                    r.fill:SetColorTexture(RGB(col, 1))
-                    r.track:Show() r.fill:Show()
-                else
-                    r.odds:SetText("")
-                    r.oddsCap:SetText("")
-                    r.track:Hide() r.fill:Hide()
-                end
+                r.odds:SetText(odds and (FDJ.DropPercent(odds) .. "%") or "")
                 r.rule:SetShown(i < #g.items)
-                ry = ry + 46
+                local height = math.max(42, math.ceil(r.name:GetStringHeight() + r.sub:GetStringHeight()) + 14)
+                r:SetHeight(height)
+                ry = ry + height
             end
-            y = y + h + 12
+            end
+            c:SetHeight(ry - y)
+            y = ry + 8
         end
+        local none = #list == 0 and st.query == "" and st.who == "all" and st.set == "all"
+        top:SetShown(not none)
+        bar:SetShown(not none)
         if #list == 0 then
-            empty:SetText(st.query ~= "" and "Nothing matches that search."
-                or "Nothing on the wishlist yet.\n\nRight-click any item in a dungeon's Overview to add it,\nor plan your gear in the BiS Manager.")
+            empty:SetText(st.query ~= "" and "Nothing matches that search." or L.WISHLIST_EMPTY)
+            empty:SetPoint("TOPLEFT", none and f or scroll, "TOPLEFT", 20, -50)
+            empty:SetPoint("TOPRIGHT", none and f or scroll, "TOPRIGHT", -20, -50)
         end
         empty:SetShown(#list == 0)
         scroll:SetContentHeight(y)
@@ -2205,6 +2027,7 @@ local function buildHome()
     Addon.UIKit.PixelLine(bar2, true)
     bar2:SetPoint("LEFT", home.tabRaids, "RIGHT", 12, 2)
     Kit.Paint(bar2, C.border, 0.9)
+    home.wishBar = bar2
     home.tabWish = bigTab(L.WISHLIST)
     home.tabWish:SetPoint("LEFT", bar2, "RIGHT", 12, -2)
     home.tabDungeons:SetOn(homeMode == "dungeons")
@@ -2231,6 +2054,21 @@ local function buildHome()
     end, nil, "fc:icon-search")
     box:SetPoint("RIGHT", seg, "LEFT", -8, 0)
     home.toolbar[#home.toolbar + 1] = box
+    function home:FitToolbar()
+        local cell = 0
+        for _, b in ipairs(seg.buttons) do cell = math.max(cell, Addon.UIKit.FullWidth(b.t)) end
+        seg:SetWidth(math.max(230, math.ceil(cell + 18) * #seg.buttons))
+        where:SetWidth(math.max(104, math.ceil(Addon.UIKit.FullWidth(where.label or where.text)) + 24))
+        local tabs = PAD
+        for _, t in ipairs({ self.tabDungeons, self.tabRaids, self.tabWish }) do
+            if t:IsShown() then tabs = tabs + t:GetWidth() + 25 end
+        end
+        local room = self:GetWidth() - tabs - PAD - where:GetWidth() - seg:GetWidth() - 24
+        local hint = Addon.Tr(L.SEARCH_HINT)
+        local wide = math.max(220, math.ceil(Addon.UIKit.TextWidth(hint, 13)) + 46)
+        box:SetWidth(math.max(90, math.min(wide, room)))
+        box.hint:SetText(Addon.UIKit.PickFit(box:GetWidth() - 40, 13, hint, Addon.Tr("Search")))
+    end
     local wishBtn = Kit.Button(home, L.WISHLIST, 110, 28, function()
         if not home.wish then
             local w = CreateFrame("Frame", nil, home)
@@ -2254,7 +2092,7 @@ local function buildHome()
         home.tabRaids:SetOn(false)
         home.tabWish:SetOn(true)
         for _, t in ipairs(home.toolbar) do t:Hide() end
-    end, nil, "mark-star")
+    end, nil, "gui-star")
     local function showList(mode)
         homeMode = mode
         if home.wish then home.wish:Hide() end
@@ -2273,36 +2111,47 @@ local function buildHome()
     wishBtn:Hide()
     if wishBtn.glyph then wishBtn.glyph:SetVertexColor(RGB(C.amber)) end
     home.scroll = Kit.Scroller(home)
+    FDJ:On("UPDATE_INSTANCE_INFO", function()
+        if not (window and window:IsVisible()) then return end
+        readLockouts()
+        if home:IsShown() and homeMode == "raids" then Journal.RefreshHome() elseif current and current.raid then paintBanner() end
+    end)
     home.scroll:SetPoint("TOPLEFT", PAD, -62)
     home.scroll:SetPoint("BOTTOMRIGHT", -PAD + 8, 14)
     home.empty = Kit.Text(home, "normal", C.muted, "CENTER")
-    home.empty:SetPoint("TOP", home.scroll, "TOP", 0, -40)
+    home.empty:SetPoint("TOP", home.scroll, "TOP", 0, -50)
     home.empty:SetText(L.NO_MATCH or "No dungeons match.")
     home.cards = Kit.Pool(makeCard)
     home:SetScript("OnSizeChanged", function() if home:IsShown() then FDJ.Debounce("djhome", 0.05, Journal.RefreshHome) end end)
     home:Hide()
+    hooksecurefunc(home, "Show", function() content:Hide() end)
+    hooksecurefunc(home, "Hide", function() content:Show() end)
 end
 
 function Journal.RefreshHome()
     if not (home and home:IsShown()) then return end
     home.cards:Reset()
     if home.seg and home.seg.Select then home.seg:Select(filter, true) end
+    if homeMode == "dungeons" then home:FitToolbar() end
     local width = math.max(300, home.scroll:GetWidth() - 10)
     home.scroll.content:SetWidth(width)
-    local cols = 4
+    local raids = homeMode == "raids"
+    if raids then askLockouts() end
+    local cols = raids and #FDJ.Raids or 4
     local cw = math.floor((width - CARD_GAP * (cols - 1)) / cols)
-    local ch = math.floor(cw * 95 / 175)
+    local ch = math.floor(cw * (raids and 0.72 or 95 / 175))
     local here = FDJ.CurrentMapInstance()
     local level = FDJ.Level()
     local i = 0
-    local raids = homeMode == "raids"
     for _, d in ipairs(raids and FDJ.Raids or byLevel()) do
         if raids or matches(d) then
             local b = home.cards:Get()
             b.dungeon = d
             local col, row = i % cols, math.floor(i / cols)
             b:SetSize(cw, ch)
-            local px = cw < 200 and 13 or cw < 250 and 15 or 17
+            local px = raids and 21 or cw < 200 and 13 or cw < 250 and 15 or 17
+            local title = d.family and d.name or FDJ.DungeonTitle(d)
+            while px > 13 and Addon.UIKit.TextWidth(title, px) > cw - 22 do px = px - 1 end
             if b.namePx ~= px then b.namePx = px Addon.UIKit.Type(b.name, px, Addon.UIKit.Style.artShadow, nil, "OUTLINE") end
             b:SetPoint("TOPLEFT", home.scroll.content, "TOPLEFT", col * (cw + CARD_GAP), -row * (ch + CARD_GAP))
             cardArt(b, d, false)
@@ -2310,16 +2159,17 @@ function Journal.RefreshHome()
             b.art:SetDesaturated(far)
             b.art:SetAlpha(far and 0.55 or 1)
             b.family:SetText(d.family and d.family:upper() or "")
-            b.name:SetText(d.family and d.name or FDJ.DungeonTitle(d))
-            b.range:SetText(raids and bossCount(#d.bosses) or FDJ.Paint(FDJ.ListRangeColor(d, C.muted), d.range[1] .. "-" .. d.range[2]))
+            b.name:SetText(title)
+            b.range:SetText(raids and (bossCount(#d.bosses) .. FDJ.Paint("dim", "   ·   ") .. L.PLAYERS_N:format(d.size)) or FDJ.Paint(FDJ.ListRangeColor(d, C.muted), d.range[1] .. "-" .. d.range[2]))
             local qs = Quests.Summary(d)
             local n = qs.open + qs.active + qs.ready
             b.pill:SetShown(n > 0)
             local list = FDJ.AccessList(d) or {}
             local prevIcon
-            for k, f in ipairs(b.access) do
+            for k = 1, 2 do
                 local e = list[k]
-                f.entry = e
+                local f = e and b.access[k] or rawget(b.access, k)
+                if f then f.entry = e end
                 if e then
                     local has = FDJ.AccessHas(e)
                     f.icon:SetTexture(C_Item.GetItemIconByID(e.item) or 134400)
@@ -2331,7 +2181,7 @@ function Journal.RefreshHome()
                     if prevIcon then f:SetPoint("RIGHT", prevIcon, "LEFT", -3, 0) else f:SetPoint("TOPRIGHT", -6, -6) end
                     prevIcon = f
                     f:Show()
-                else
+                elseif f then
                     f:Hide()
                 end
             end
@@ -2341,10 +2191,35 @@ function Journal.RefreshHome()
             if n > 0 then b.kills:SetPoint("RIGHT", b.pill, "LEFT", -6, 0) else b.kills:SetPoint("BOTTOMRIGHT", -9, 8) end
             local kills = raids and 0 or Runs.Count(d)
             b.kills:SetText(kills > 0 and (kills .. "/" .. #d.bosses) or "")
+            local lock, resets = nil, nil
+            if raids then lock, resets = lockedFor(d) end
+            if lock and not b.lock then
+                b.lock = Kit.Text(b, 13, C.white)
+                b.lock:SetPoint("TOPLEFT", 11, -11)
+                b.resets = Kit.Text(b, 12, C.text)
+                b.resets:SetPoint("TOPLEFT", b.lock, "BOTTOMLEFT", 0, -5)
+                b.done = b:CreateTexture(nil, "OVERLAY")
+                b.done:SetPoint("BOTTOMLEFT", 1, 1)
+                b.done:SetHeight(3)
+            end
+            if b.lock then
+                b.lock:SetShown(lock ~= nil)
+                b.resets:SetShown(lock ~= nil)
+                b.done:SetShown(lock ~= nil and lock.done > 0)
+            end
+            b.topShade:SetHeight(lock and 64 or 28)
+            if lock then
+                local all = lock.done >= lock.total
+                b.lock:SetText(L.KILLED_N:format(lock.done, lock.total))
+                b.lock:SetTone(all and C.good or C.accent)
+                b.resets:SetText(resets)
+                b.done:SetWidth(math.max(3, (cw - 2) * math.min(1, lock.done / lock.total)))
+                b.done:SetColorTexture(RGB(all and C.good or C.accent))
+            end
             local side = FDJ.DungeonSide(d)
             b.side:SetSide(side, FDJ.IsEnemyDungeon(d))
             b.here:ClearAllPoints()
-            b.here:SetPoint("TOPLEFT", side and 40 or 9, side and -16 or -8)
+            if raids then b.here:SetPoint("TOPRIGHT", -11, -11) else b.here:SetPoint("TOPLEFT", side and 40 or 9, side and -16 or -8) end
             b.isHere = d == here
             b.here:SetText(b.isHere and (L.YOU_ARE_HERE or "YOU ARE HERE") or "")
             Kit.EdgeColor(b, b.isHere and C.accent or C.borderDim)
@@ -2426,8 +2301,8 @@ local function build()
 
     local defs = {
         { "overview", L.TAB_OVERVIEW, "fc:icon-layout" },
-        { "map", L.TAB_MAP, FDJ.coreMedia .. "controls\\map" },
-        { "quests", L.TAB_QUESTS, "ui-questlog" },
+        { "map", L.TAB_MAP, "fc:icon-map" },
+        { "quests", L.TAB_QUESTS, "fc:icon-scroll" },
         { "party", L.TAB_PARTY, "ui-party" },
         { "routes", L.TAB_ROUTES, "ui-route" },
         { "wishlist", L.WISHLIST, "ui-stamp" },
@@ -2443,8 +2318,8 @@ local function build()
         for k, page in pairs(pages) do page:SetShown(k == key) end
         FDJ.db.window.tab = key
         if current and pages[key] then pages[key]:Refresh() end
-    end)
-    tabs.first:SetPoint("TOPLEFT", content, "TOPLEFT", PAD - 8, Addon.Native and -(bannerH + 2) or -(bannerH - 4))
+    end, true)
+    tabs.first:SetPoint("TOPLEFT", content, "TOPLEFT", PAD - (Addon.Native and 8 or 11), Addon.Native and -(bannerH + 2) or -(bannerH - 4))
     tabRule = content:CreateTexture(nil, "BORDER")
     tabRule:SetPoint("TOPLEFT", content, "TOPLEFT", PAD, -(bannerH + 28))
     tabRule:SetPoint("TOPRIGHT", content, "TOPRIGHT", -PAD, -(bannerH + 28))
@@ -2473,7 +2348,7 @@ local function build()
 end
 
 function Journal.Embed(frame)
-    if window then return end
+    if host then return end
     host = frame
     frame:HookScript("OnShow", function()
         local fresh = not window
@@ -2509,12 +2384,16 @@ function Journal.Select(d, tab, automatic)
     banner.world.Refresh()
     FDJ.Prefetch(d)
     if d.raid then
+        askLockouts()
         FDJ.db.window.atHome = true
     else
         FDJ.db.window.dungeon = d.key
         FDJ.db.window.atHome = false
     end
-    if home then home:Hide() end
+    if home and home:IsShown() then
+        for _, page in pairs(pages) do page:Hide() end
+        home:Hide()
+    end
     paintBanner()
     Journal.RefreshList()
     tab = tab or tabs.current or FDJ.db.window.tab
@@ -2525,6 +2404,7 @@ function Journal.Select(d, tab, automatic)
 end
 
 function Journal.Open(d, tab, boss)
+    if boss and boss.under then boss = boss.under end
     Journal.opening = true
     reveal()
     Journal.opening = nil

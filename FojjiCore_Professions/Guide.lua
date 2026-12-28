@@ -601,13 +601,13 @@ function PG.Sources(rec)
             if kind == "world" then
                 line = "World drop" .. (extra and strong > 0 and (" |cff8a8f98(" .. extra .. " creatures, including:)|r") or "")
             else
-                line = (SRC_WORD[kind] or kind or "?") .. " " .. (name or "?")
+                line = Addon.Tr(SRC_WORD[kind] or kind or "?") .. " " .. (name or "?")
                 if zone then line = line .. " |cff8a8f98(" .. zone .. ")|r" end
                 if chance then line = line .. ("  |cff8a8f98%s%%|r"):format(chance >= 10 and ("%.0f"):format(chance) or ("%.2g"):format(chance)) end
                 if price and AH then line = line .. "  " .. AH.Money(price) end
-                if kind == "vendor" and extra == 1 then line = line .. "  |cff8a8f98limited stock|r" end
+                if kind == "vendor" and extra == 1 then line = line .. "  |cff8a8f98" .. Addon.Tr("limited stock") .. "|r" end
                 if cost then line = line .. "  |cffe6c86e" .. cost .. "|r" end
-                if rep then line = line .. " |cff8a8f98at " .. (rep:match("^%a+") or rep) .. "|r" end
+                if rep then line = line .. " |cff8a8f98" .. Addon.Tr("at %s"):format(Addon.Tr(rep:match("^%a+") or rep)) .. "|r" end
             end
             out[#out + 1] = line
             kinds[#out] = { kind = kind, name = name, zone = zone, price = price, chance = chance, limited = (kind == "vendor" and extra == 1) or nil, cost = cost, rep = rep }
@@ -681,7 +681,7 @@ function PG.PlanLine(rec)
     if k and k.kind ~= "world" then
         short = (SRC_WORD[k.kind] or k.kind or "?") .. " " .. (k.name or "?") .. (k.zone and (" |cff8a8f98(" .. k.zone .. ")|r") or "")
         if k.chance then short = short .. ("  |cff8a8f98%s%%|r"):format(k.chance >= 10 and ("%.0f"):format(k.chance) or ("%.2g"):format(k.chance)) end
-        if k.rep then short = short .. " |cff8a8f98at " .. (k.rep:match("^%a+") or k.rep) .. "|r" end
+        if k.rep then short = short .. " |cff8a8f98" .. Addon.Tr("at %s"):format(Addon.Tr(k.rep:match("^%a+") or k.rep)) .. "|r" end
     end
     return { name = nm, sub = sub, kind = kind, price = price, fromAH = fromAH, spot = pick and who[pick] or nil, lines = lines, short = short }
 end
@@ -690,7 +690,7 @@ end
 local SOURCE_RANK = { vendor = 1, quest = 2, object = 3, drop = 4, pickpocket = 5, fishing = 6, world = 7 }
 function PG.SourceWord(rec)
     if rec.m == "t" then return "Trainer", "trainer" end
-    if rec.m == "a" then return "Start", "start" end
+    if rec.m == "a" then return Addon.TrAs("Start", "place"), "start" end
     local mine = faction() == "H" and "horde" or "alliance"
     local best
     for _, s in ipairs(rec.src or {}) do
@@ -715,7 +715,7 @@ function PG.LearnText(rec)
     if rec.m == "t" then return "Trainer" .. (rec.cost and rec.cost > 0 and AH and ("  " .. AH.Money(rec.cost)) or "") end
     if rec.m == "b" then
         if not rec.b and rec.src and rec.src[1] and rec.src[1][1] == "quest" then return "Quest reward" end
-        local t = "Learnt from " .. (rec.b and PG.ItemText(rec.b) or "a recipe")
+        local t = Addon.Tr("Learnt from %s"):format(rec.b and PG.ItemText(rec.b) or Addon.Tr("a recipe"))
         if rec.rp then
             local STAND = { [4] = "Friendly", [5] = "Honored", [6] = "Revered", [7] = "Exalted" }
             -- the newer call first: the older one is gone from the 12.x client
@@ -726,7 +726,8 @@ function PG.LearnText(rec)
             end
             if type(fname) ~= "string" and GetFactionInfoByID then fname = GetFactionInfoByID(rec.rp[1]) end
             if issecretvalue and issecretvalue(fname) then fname = nil end
-            t = t .. "  |cff8a8f98(" .. (STAND[rec.rp[2]] or "rep") .. (type(fname) == "string" and (" with " .. fname) or "") .. ")|r"
+            local stand = Addon.Tr(STAND[rec.rp[2]] or "rep")
+            t = t .. "  |cff8a8f98(" .. (type(fname) == "string" and Addon.Tr("%s with %s"):format(stand, fname) or stand) .. ")|r"
         end
         return t
     end
@@ -1171,7 +1172,7 @@ function PG.Pin(t)
     if not (t and t.map and t.x) then return false end
     local map, x, y = PG.Pinnable(t.map, t.x / 100, t.y / 100)
     if not map then
-        Addon.Print("Map pins can't be set on " .. (t.zone or "that map") .. " here.")
+        Addon.Print(Addon.Tr("Map pins can't be set on %s here."):format(t.zone or Addon.Tr("that map")))
         return false
     end
     t = { map = map, x = x * 100, y = y * 100, name = t.pin or t.name, zone = t.zone }
@@ -1179,7 +1180,7 @@ function PG.Pin(t)
     if DJ and DJ.Pins and DJ.Pins.WaypointAt then
         local ok, done = pcall(DJ.Pins.WaypointAt, t.map, x, y, t.name, true)
         if ok and done then
-            Addon.Print(("Map pin set: %s, %s (%.1f, %.1f)"):format(t.name, t.zone or "?", t.x, t.y))
+            Addon.Print(Addon.Tr("Map pin set: %s, %s (%.1f, %.1f)"):format(t.name, t.zone or "?", t.x, t.y))
             return true
         end
     end
@@ -1188,7 +1189,7 @@ function PG.Pin(t)
         local ok = pcall(C_Map.SetUserWaypoint, UiMapPoint.CreateFromCoordinates(t.map, x, y))
         if ok then
             if C_SuperTrack and C_SuperTrack.SetSuperTrackedUserWaypoint then pcall(C_SuperTrack.SetSuperTrackedUserWaypoint, true) end
-            Addon.Print(("Map pin set: %s, %s (%.1f, %.1f)"):format(t.name, t.zone or "?", t.x, t.y))
+            Addon.Print(Addon.Tr("Map pin set: %s, %s (%.1f, %.1f)"):format(t.name, t.zone or "?", t.x, t.y))
             return true
         end
     end
@@ -1627,7 +1628,7 @@ if Addon.Tooltips then
             local p = t.slug and PG.Prof(t.slug)
             local have, need = haveCount(item.id), t.n or 0
             local col = have >= need and "|cff66dd77" or "|cffffd27a"
-            return Addon.Tooltips.Line(tooltip, "Shopping list" .. (p and p.name and (" (" .. p.name .. ")") or ""),
+            return Addon.Tooltips.Line(tooltip, Addon.Tr("Shopping list") .. (p and p.name and (" (" .. p.name .. ")") or ""),
                 col .. have .. "|r / " .. need)
         end })
 end
@@ -1663,6 +1664,6 @@ fixPins:SetScript("OnEvent", function(self)
                 end
             end
         end
-        if moved > 0 then Addon.Print(("Moved %d saved map pin%s to corrected trainer and vendor spots."):format(moved, moved == 1 and "" or "s")) end
+        if moved > 0 then Addon.Print(Addon.Tr(moved == 1 and "Moved %d saved map pin to corrected trainer and vendor spots." or "Moved %d saved map pins to corrected trainer and vendor spots."):format(moved)) end
     end)
 end)

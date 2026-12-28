@@ -413,11 +413,11 @@ function GR.Chip(parent)
         self.bd:Set("accent", 1)
         if not (GameTooltip and self.sorted) then return end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:AddLine(#self.sorted == 1 and "Guild crafter" or (#self.sorted .. " guild crafters"), 1, 1, 1)
+        GameTooltip:AddLine(Addon.TrText(#self.sorted == 1 and "Guild crafter" or (#self.sorted .. " guild crafters")), 1, 1, 1)
         for i, s in ipairs(self.sorted) do
-            if i > 12 then GameTooltip:AddLine("and " .. (#self.sorted - 12) .. " more", 0.6, 0.62, 0.66) break end
-            GameTooltip:AddDoubleLine(nameOf(s) .. (s.c.main and not s.c.mine and (" |cff8a8f98" .. s.c.main .. "|r") or ""),
-                tostring(s.c.rank or ""), 1, 1, 1, 0.85, 0.87, 0.9)
+            if i > 12 then GameTooltip:AddLine(Addon.TrText("and " .. (#self.sorted - 12) .. " more"), 0.6, 0.62, 0.66) break end
+            GameTooltip:AddDoubleLine(Addon.TrText(nameOf(s) .. (s.c.main and not s.c.mine and (" |cff8a8f98" .. s.c.main .. "|r") or "")),
+                Addon.TrText(tostring(s.c.rank or "")), 1, 1, 1, 0.85, 0.87, 0.9)
         end
         GameTooltip:Show()
     end)

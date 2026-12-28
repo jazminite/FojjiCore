@@ -27,7 +27,7 @@ local Kit = FDJ.Kit
 --   D:Send(sub, ...)           an extra message; sub is one capital letter not in C A D X S M R E W Q Y
 --   D:Session() -> s or nil    D:Active() -> true while a game is being played
 --   D:MyTurn()                 for games where players simply take turns
---   D:Recent() -> names        people you played lately (for Games.PeopleRow)
+--   D:Recent() -> names        people you played lately (for Games.NameBox)
 --
 -- The session s: s.id, s.foe (their name), s.first (true if you move first), s.host (true if you
 -- sent the challenge), s.opts, s.n (moves made so far by both), s.over, s.result, s.resumed,
@@ -54,8 +54,9 @@ local function newId() return tostring(math.random(100000, 999999)) end
 local function call(D, name, ...)
     local fn = D.cb[name]
     if not fn then return end
-    local ok, err = pcall(fn, ...)
-    if not ok and Addon.Report then Addon.Report(err) end
+    local ok, got = pcall(fn, ...)
+    if ok then return got end
+    if Addon.Report then Addon.Report(got) end
 end
 local function whenCalm(fn)
     if Games.Fighting() then Games.AfterCombat(fn) else fn() end
@@ -106,6 +107,8 @@ local function finish(D, s, result)
     if D.session == s then store(D).live = nil end
 end
 local function begin(D, id, foe, first, opts, host)
+    if D.invite then D:Cancel() end
+    for k in pairs(D.accepted) do D.accepted[k] = nil end
     local old = D.session
     if old and not old.over then
         wire(D, old.foe, "E", old.id)
@@ -114,12 +117,15 @@ local function begin(D, id, foe, first, opts, host)
     end
     local s = { id = id, foe = foe, me = me(), first = first and true or false, host = host and true or false,
         opts = opts or "", n = 0, over = false, data = {} }
+    if host then s.startedAt = GetTime() end
     D.session = s
     remember(D, foe)
     save(D)
     call(D, "onStart", s, false)
     return s
 end
+
+function FDJ.IsDuelKind(kind) return duels[kind] ~= nil end
 
 local function showAsk(D, k, entry)
     if entry.toast or D.asking[k] ~= entry then return end
@@ -134,29 +140,32 @@ local function showAsk(D, k, entry)
     }, left)
 end
 -- shows every invite that is still waiting (they queue up during combat)
-function Duel.ShowAsks()
+function Duel.ShowAsks(manual)
+    if not manual and FDJ.Quiet() then return end
     for _, D in pairs(duels) do
         for k, entry in pairs(D.asking) do showAsk(D, k, entry) end
     end
 end
-local function ask(D, from, id, opts, rematch)
+local function ask(D, from, id, opts, rematch, received)
     local k = key(from)
     if not k then return end
     local was = D.asking[k]
+    if was and was.id == id then return end
     if was and was.toast and was.toast.Dismiss then was.toast.Dismiss() end
     local extra = ""
     if D.cb.describe then
         local ok, text = pcall(D.cb.describe, opts)
         if ok and type(text) == "string" and text ~= "" then extra = " (" .. text .. ")" end
     end
-    local text = rematch and ("%s wants a rematch of %s%s."):format(paint(from), gold(D.label), extra)
-        or ("%s challenges you to a game of %s%s."):format(paint(from), gold(D.label), extra)
-    FDJ.Print(text)
-    local entry = { id = id, from = from, opts = opts, text = text, t = GetTime() }
+    local text = rematch and Addon.Tr("%s wants a rematch of %s%s."):format(paint(from), gold(D.label), extra)
+        or Addon.Tr("%s challenges you to a game of %s%s."):format(paint(from), gold(D.label), extra)
+    if D:Active() then text = text .. " " .. Addon.Tr("Your game with %s would end."):format(paint(D.session.foe)) end
+    FDJ.Print(text, true)
+    local entry = { id = id, from = from, opts = opts, text = text, t = received or GetTime() }
     D.asking[k] = entry
-    C_Timer.After(CHALLENGE_TIME, function() if D.asking[k] == entry then D.asking[k] = nil end end)
+    C_Timer.After(CHALLENGE_TIME - (GetTime() - entry.t), function() if D.asking[k] == entry then D.asking[k] = nil end end)
     if Games.Fighting() then Games.AfterCombat(Duel.ShowAsks) return end
-    showAsk(D, k, entry)
+    if not FDJ.Quiet() then showAsk(D, k, entry) end
 end
 
 -- someone you've played any of these games with lately
@@ -168,12 +177,27 @@ function Duel.Knows(name)
     return false
 end
 
+function Duel.AwaitStart(pending, id, offer, retry)
+    for k in pairs(pending) do pending[k] = nil end
+    pending[id] = offer
+    local function again()
+        if pending[id] == offer and GetTime() - offer.t < 20 and reachable(offer.from) then retry() end
+    end
+    C_Timer.After(3, again)
+    C_Timer.After(9, again)
+    C_Timer.After(120, function() if pending[id] == offer then pending[id] = nil end end)
+end
+
+function Duel.RepeatStart(s, id, who)
+    if not (s and s.startedAt and not s.over and s.id == id and same(who, s.foe)) then return false end
+    local now = GetTime()
+    if now - s.startedAt > 25 or now - (s.sentAt or s.startedAt) < 1 or (s.replies or 0) >= 2 then return false end
+    s.sentAt, s.replies = now, (s.replies or 0) + 1
+    return true
+end
+
 local function rememberOffer(D, id, from, opts)
-    local offer = { from = from, opts = opts, t = GetTime() }
-    D.accepted[id] = offer
-    C_Timer.After(120, function()
-        if D.accepted[id] == offer then D.accepted[id] = nil end
-    end)
+    Duel.AwaitStart(D.accepted, id, { from = from, opts = opts, t = GetTime() }, function() wire(D, from, "A", id) end)
 end
 
 function Duel.Make(kind, label, cb)
@@ -190,6 +214,7 @@ function Duel.Make(kind, label, cb)
     function D:Incoming() return self.asking end
 
     local function offer(target, opts, rematchOf)
+        for k in pairs(D.accepted) do D.accepted[k] = nil end
         if D.invite then wire(D, D.invite.to, "X", D.invite.id) end
         local inv = { id = newId(), to = target, opts = opts, t = GetTime(), rematch = rematchOf ~= nil }
         -- in a rematch the other player gets the first move this time
@@ -199,7 +224,7 @@ function Duel.Make(kind, label, cb)
         C_Timer.After(CHALLENGE_TIME, function()
             if D.invite == inv then
                 D.invite = nil
-                FDJ.Print(("%s: %s didn't answer."):format(D.label, short(target)))
+                FDJ.Print(Addon.Tr("%s: %s didn't answer."):format(D.label, short(target)))
                 call(D, "onInvite", D, "expired", target)
             end
         end)
@@ -210,12 +235,12 @@ function Duel.Make(kind, label, cb)
     function D:Challenge(target, opts)
         target = type(target) == "string" and target:gsub("^%s+", ""):gsub("%s+$", "") or ""
         if target == "" or same(target, me()) then
-            FDJ.Print(("%s: pick someone to play against."):format(self.label))
+            FDJ.Print(Addon.Tr("%s: pick someone to play against."):format(self.label))
             return false
         end
         if opts == nil and self.cb.options then opts = self.cb.options() end
         offer(target, clean(opts))
-        FDJ.Print(("%s challenge sent to %s."):format(self.label, short(target)))
+        FDJ.Print(Addon.Tr("%s challenge sent to %s."):format(self.label, short(target)))
         return true
     end
     function D:Cancel()
@@ -241,7 +266,8 @@ function Duel.Make(kind, label, cb)
     function D:Move(data)
         local s = self.session
         if not s or s.over then return nil end
-        s.n = s.n + 1
+        s.n, s.behind = s.n + 1, nil
+        if s.host and s.n == 1 then s.opening = data end
         wire(self, s.foe, "M", s.id, s.n, data == nil and "" or data)
         save(self)
         return s.n
@@ -264,11 +290,13 @@ function Duel.Make(kind, label, cb)
         local s = self.session
         if not s or s.over then return false end
         wire(self, s.foe, "R", s.id)
+        s.gaveUp = true
         finish(self, s, "resign")
         call(self, "onEnd", s, "resign", true)
         return true
     end
     function D:Leave()
+        for id in pairs(self.accepted) do self.accepted[id] = nil end
         self:Cancel()
         local s = self.session
         if not s then return false end
@@ -287,7 +315,7 @@ function Duel.Make(kind, label, cb)
         -- they already asked: saying yes is the same thing
         local k = key(s.foe)
         if k and self.asking[k] then return self:Accept(s.foe) end
-        offer(s.foe, s.opts, s)
+        offer(s.foe, self.cb.rematch and clean(self.cb.rematch()) or s.opts, s)
         return true
     end
     return D
@@ -296,7 +324,7 @@ end
 local function resumeToast(D, s)
     whenCalm(function()
         if D.session ~= s or s.over then return end
-        Kit.Toast(("Your game of %s with %s is still going."):format(gold(D.label), paint(s.foe)), {
+        Kit.Toast(Addon.Tr("Your game of %s with %s is still going."):format(gold(D.label), paint(s.foe)), {
             { "Open", function() if D.session == s then call(D, "onStart", s, true) end end },
         }, 40)
     end)
@@ -308,7 +336,7 @@ local function revive(D)
     if type(live) ~= "table" or not live.id or not live.foe then return nil end
     if time() - (tonumber(live.t) or 0) > RESUME_TIME then store(D).live = nil return nil end
     local s = { id = tostring(live.id), foe = live.foe, me = me(), first = live.first and true or false, host = live.host and true or false,
-        opts = live.opts or "", n = tonumber(live.n) or 0, over = false, resumed = true, data = {} }
+        opts = live.opts or "", n = tonumber(live.n) or 0, over = false, resumed = true, behind = true, data = {} }
     D.session = s
     call(D, "restore", s, live.snap or "")
     return s
@@ -342,22 +370,35 @@ FDJ:On("PLAYER_LOGIN", function()
     end
 end)
 
-FDJ:On("FDJ_COMM", function(kind, payload, who, channel)
+local hear
+hear = function(kind, payload, who, channel, bulk, received)
     local D = duels[kind]
     if not D or channel ~= "WHISPER" or type(payload) ~= "string" then return end
     local sub, rest = payload:match("^(%u)~(.*)$")
     if not sub then return end
     local s = D.session
     if sub == "C" or sub == "W" then
-        local id, opts
+        local id, opts, again
         if sub == "W" then
             local old
             old, id, opts = rest:match("^(%d+)~(%d+)~(.*)$")
-            if not (id and s and s.over and s.id == old and same(who, s.foe)) then return end
+            local ours = id and s ~= nil and s.id == old and same(who, s.foe)
+            if ours and not s.over and not s.checked then
+                local later = { id = id }
+                s.checked, D.later = true, later
+                wire(D, who, "Q", s.id, s.n)
+                C_Timer.After(3, function()
+                    if D.later ~= later then return end
+                    D.later = nil
+                    hear(kind, payload, who, channel, bulk, received)
+                end)
+                return
+            end
+            again = ours and s.over
         else
             id, opts = rest:match("^(%d+)~(.*)$")
-            if not id then return end
         end
+        if not id then return end
         opts = clean(opts)
         local inv = D.invite
         if inv and same(who, inv.to) then
@@ -368,20 +409,29 @@ FDJ:On("FDJ_COMM", function(kind, payload, who, channel)
             wire(D, who, "A", id)
             return
         end
-        ask(D, who, id, opts, sub == "W")
+        ask(D, who, id, opts, again, received)
     elseif sub == "X" then
+        local accepted = D.accepted[rest]
+        if accepted and same(who, accepted.from) then D.accepted[rest] = nil end
         local k = key(who)
         local was = k and D.asking[k]
+        if D.later and D.later.id == rest then D.later = nil end
         if was and was.id == rest then
             D.asking[k] = nil
             if was.toast and was.toast.Dismiss then was.toast.Dismiss() end
         end
     elseif sub == "A" or sub == "D" then
         local inv = D.invite
-        if not (inv and rest == inv.id and same(who, inv.to)) then return end
+        if not (inv and rest == inv.id and same(who, inv.to)) then
+            if sub == "A" and Duel.RepeatStart(s, rest, who) then
+                wire(D, who, "S", s.id, s.first and "a" or "b", s.opts)
+                if s.n == 1 and s.opening ~= nil then wire(D, who, "M", s.id, 1, s.opening) end
+            end
+            return
+        end
         D.invite = nil
         if sub == "D" then
-            FDJ.Print(("%s: %s declined."):format(D.label, short(who)))
+            FDJ.Print(Addon.Tr("%s: %s declined."):format(D.label, short(who)))
             call(D, "onInvite", D, "declined", who)
             return
         end
@@ -403,14 +453,17 @@ FDJ:On("FDJ_COMM", function(kind, payload, who, channel)
             local live = store(D).live
             if type(live) == "table" and tostring(live.id) == id and same(who, live.foe) then s = revive(D) end
         end
-        if not (s and s.id == id and not s.over and same(who, s.foe)) then return end
+        if not (s and s.id == id and same(who, s.foe)) then return end
+        if s.over and s.gaveUp then wire(D, who, "R", s.id) return end
+        if s.over and (not D.cb.final or s.result == "resign" or s.result == "leave") then return end
         local snap = ""
         if D.cb.snapshot then
             local ok, text = pcall(D.cb.snapshot, s)
             if ok and text ~= nil then snap = tostring(text) end
         end
         wire(D, who, "Y", s.id, s.n, snap)
-        if tonumber(n) > s.n and GetTime() - (s.askedAt or -60) > 10 then
+        if s.over then call(D, "onAsked", s) end
+        if not s.over and tonumber(n) > s.n and GetTime() - (s.askedAt or -60) > 10 then
             s.askedAt = GetTime()
             wire(D, who, "Q", s.id, s.n)
         end
@@ -421,7 +474,7 @@ FDJ:On("FDJ_COMM", function(kind, payload, who, channel)
         if id ~= s.id or s.over then return end
         n = tonumber(n)
         if n == s.n + 1 then
-            s.n = n
+            s.n, s.behind = n, nil
             call(D, "onMove", s, n, data)
             if D.session == s then save(D) end
         elseif n > s.n + 1 then
@@ -440,8 +493,10 @@ FDJ:On("FDJ_COMM", function(kind, payload, who, channel)
         if id ~= s.id or s.over then return end
         n = tonumber(n)
         if n > s.n then
+            local was = s.n
             s.n = n
-            call(D, "restore", s, snap)
+            if call(D, "restore", s, snap) == false then s.n = was return end
+            s.behind = nil
             if D.session == s then save(D) end
         end
     elseif sub == "R" then
@@ -461,4 +516,5 @@ FDJ:On("FDJ_COMM", function(kind, payload, who, channel)
         local id, more = rest:match("^(%d+)~?(.*)$")
         if id == s.id and not RESERVED:find(sub, 1, true) then call(D, "onMessage", s, sub, more) end
     end
-end)
+end
+FDJ:On("FDJ_COMM", hear)

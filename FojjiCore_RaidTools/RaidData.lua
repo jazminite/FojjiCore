@@ -227,7 +227,7 @@ function RD:Import(text, pack)
     p.by, p.t, p.mine = me(), time(), true
     local RP = FojjiCore.RaidPacks
     local info = RP and RP.packs and RP.packs[pack]
-    say(("Imported raid data for %s."):format(info and info.name or pack))
+    say(Addon.Tr("Imported raid data for %s."):format(info and info.name or pack))
     fire(pack, "ALL")
     return pack
 end
@@ -368,7 +368,7 @@ local function receive(sender, body)
     p.by, p.t, p.mine, p.sent = sender, time(), nil, nil
     local RP = FojjiCore.RaidPacks
     local info = RP and RP.packs and RP.packs[pack]
-    say(("Raid data for %s from %s."):format(info and info.name or pack, sender))
+    say(Addon.Tr("Raid data for %s from %s."):format(info and info.name or pack, sender))
     fire(pack, "ALL")
 end
 

@@ -23,17 +23,13 @@ local BG = {}
 Addon.BG = BG
 BG.MEDIA = "Interface\\AddOns\\FojjiCore_Battlegrounds\\media\\"
 
--- the battleground HUD is written in Expressway: narrow and easy to read at a glance
 BG.FONT = Addon.LocalFont("Interface\\AddOns\\FojjiCore\\font\\Expressway.ttf")
 function BG.T(parent, size, colorName, justify, exact)
     local K = Addon.UIKit
     local fs = K.T(parent, size, colorName, justify, exact)
-    local _, px, flags = fs:GetFont()
-    px = tonumber(px) or size or 12
-    fs.fcFontPath, fs.fcFontFlags = BG.FONT, flags
-    fs:SetFont(BG.FONT, px, flags or "")
-    if not fs:GetFont() then fs:SetFont(STANDARD_TEXT_FONT, px, flags or "") end
-    return fs
+    fs.fcFontPath = BG.FONT
+    K.setFont(fs, size or 12)
+    return K.Lift(fs)
 end
 
 ---------------------------------------------------------------- the window heading
@@ -230,7 +226,7 @@ function BG.HideItem(text, key, what)
     return { text = text, action = true, fn = function()
         BG.Cfg()[key] = false
         BG.Apply()
-        Addon.Print(what .. " hidden. Turn it back on in /fc, Battlegrounds.")
+        Addon.Print(Addon.Tr("%s hidden. Turn it back on in /fc, Battlegrounds."):format(Addon.Tr(what)))
     end }
 end
 function BG.SettingsItem()
@@ -508,7 +504,7 @@ BG.Defs = {
         pace = { [0] = 0, 10 / 12, 10 / 9, 10 / 6, 10 / 3, 30 },
         nodes = {
             node("stables", "Stables", "Stables", "base", 37.4, 29.3, nil, 36),
-            node("mine", "Gold Mine", "Mine", "base", 57.5, 30.9, nil, 16, "mine"),
+            node("mine", "Gold Mine", Addon.TrAs("Mine", "place"), "base", 57.5, 30.9, nil, 16, "mine"),
             node("smith", "Blacksmith", "Smith", "base", 46.2, 45.4, nil, 26),
             node("mill", "Lumber Mill", "Mill", "base", 40.4, 55.9, nil, 21),
             node("farm", "Farm", "Farm", "base", 56.2, 57.9, nil, 31),

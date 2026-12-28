@@ -121,12 +121,12 @@ end
 local function recall(i)
     local p = table.remove(pend, i)
     if not p then return end
-    local s = freeSlot()
+    local s = not slots[p.home] and p.home or freeSlot()
     if s then slots[s] = p.slot end
 end
 local function recallAll()
     for i = #pend, 1, -1 do recall(i) end
-    sel = nil
+    sel, lastEv = nil, nil
 end
 -- lays the tile at rack slot s on square idx; a blank asks which letter first
 local function lay(s, idx, letter)
@@ -138,7 +138,7 @@ local function lay(s, idx, letter)
         win.askBlank(function(pick) lay(s, idx, pick) end)
         return false
     end
-    pend[#pend + 1] = { slot = place, idx = idx, l = l == 0 and letter or l, b = l == 0 and true or nil }
+    pend[#pend + 1] = { slot = place, home = s, idx = idx, l = l == 0 and letter or l, b = l == 0 and true or nil }
     slots[s] = false
     sel = nil
     snd("arc-stone")
@@ -248,7 +248,7 @@ local function lookUp(text)
     local w = tostring(text or ""):gsub("%A", ""):upper()
     if w == "" then return nil end
     local good = WF.IsWord(w)
-    message = { good and (w .. " is a word.") or (w .. " is not a word."), good and GREEN or RED }
+    message = { Addon.Tr(good and "%s is a word." or "%s is not a word."):format(w), good and GREEN or RED }
     if win then paintSide() end
     return good
 end
@@ -303,12 +303,12 @@ local function hintFound(d)
     local g = game
     stopThinking()
     if d.kind ~= "play" then
-        message = { "No word fits. Try Swap.", RED }
+        message = { (g.daily or #g.bag < RACK) and "No word fits." or "No word fits. Try Swap.", RED }
     else
         g.hints = g.hints - 1
         hintAt = {}
         for _, t in ipairs(d.tiles) do hintAt[#hintAt + 1] = t.idx end
-        message = { ("A %d-letter word fits here for %d."):format(#d.word, d.score), GOLD }
+        message = { Addon.Tr("A %d-letter word fits here for %d."):format(#d.word, d.score), GOLD }
         snd("jewel-match1")
         save()
     end
@@ -500,6 +500,23 @@ function paintBoard()
     for k in pairs(shown) do shown[k] = nil end
     if fly then for i, t in ipairs(fly.tiles) do shown[t.idx] = i end end
     local bad = lastEv and not lastEv.ok
+    local fault = bad and lastEv.fault
+    local gaps = bad and lastEv.gaps
+    local marks = f.gapMarks
+    for i = 1, max(#marks, gaps and #gaps or 0) do
+        local mark = marks[i]
+        if gaps and gaps[i] then
+            if not mark then
+                mark = crisp(f.over:CreateTexture(nil, "OVERLAY"))
+                mark:SetColorTexture(RED[1], RED[2], RED[3], 1)
+                marks[i] = mark
+            end
+            mark:ClearAllPoints()
+            mark:SetPoint("BOTTOM", f.squares[gaps[i]], "BOTTOM", 0, 2 * u)
+            mark:SetSize(cell * u * .64, 3 * u)
+            mark:Show()
+        else mark:Hide() end
+    end
     for idx = 1, CELLS do
         local l, blank, tone = 0, false, nil
         if g then
@@ -511,7 +528,9 @@ function paintBoard()
             else
                 local p = pendAt(idx)
                 if p and not (drag and drag.moving and drag.pend == p) then
-                    l, blank, tone = p.l, p.b, (lastEv and (bad and "bad" or "good")) or "new"
+                    l, blank = p.l, p.b
+                    if not lastEv or fault or gaps or lastEv.err == "short" then tone = "new"
+                    else tone = bad and "bad" or "good" end
                 end
             end
         end
@@ -527,7 +546,7 @@ function paintBoard()
                 t:SetPoint("TOPLEFT", f.board, "TOPLEFT", x, -y)
             end
             t:Shape(cell - 1, u)
-            t:Set(l, blank, tone)
+            t:Set(l, blank, fault and fault[idx] and "bad" or tone)
         elseif t then
             t:Hide()
         end
@@ -588,9 +607,9 @@ end
 local function logLine(line)
     local who, what, n = line:match("^(.-)|(.-)|(%-?%d+)$")
     if not who then return line end
-    if who ~= "You" then who = foe().short end
-    if what == "pass" then return who .. " passed" end
-    if what == "swap" then return who .. " swapped " .. n end
+    if who ~= "You" then who = foe().short else who = Addon.Tr(who) end
+    if what == "pass" then return Addon.Tr("%s passed"):format(who) end
+    if what == "swap" then return Addon.Tr("%s swapped %s"):format(who, n) end
     return who .. "  " .. what .. "  " .. n
 end
 function paintSide()
@@ -612,12 +631,12 @@ function paintSide()
         f.them.score:SetText(fly and (g.score.foe - fly.score) or g.score.foe)
         f.them:SetEdge(GOLD[1], GOLD[2], GOLD[3], (not g.over and (g.turn == "foe" or fly)) and 1 or 0.15)
     end
-    f.bag:SetText(("Tiles in the bag: %d"):format(#g.bag))
+    f.bag:SetText(Addon.Tr("Tiles in the bag: %d"):format(#g.bag))
     -- the note box: what your tiles would score, what is wrong, or what to do
     local big, small, col = "", "", C.white
     local ev = lastEv
     if g.over then
-        big, col = daily and "Finished" or g.over == "me" and "You won" or g.over == "foe" and (foe().short .. " won") or "A draw", GOLD
+        big, col = daily and "Finished" or g.over == "me" and "You won" or g.over == "foe" and Addon.Tr("%s won"):format(foe().short) or "A draw", GOLD
         small = daily and ("Next one in " .. (Games.NextIn()) .. ".") or ""
     elseif thinkFor == "foe" or fly then
         big, col = foe().short .. (fly and " plays" or " is thinking..."), SOFT
@@ -633,12 +652,12 @@ function paintSide()
     elseif ev and ev.ok then
         big, col = ev.words[1][1] .. "  +" .. ev.score, GREEN
         local parts = {}
-        for i = 2, #ev.words do parts[#parts + 1] = "also " .. ev.words[i][1] end
+        for i = 2, #ev.words do parts[#parts + 1] = Addon.Tr("also %s"):format(ev.words[i][1]) end
         for kind = 1, 4 do if ev.bonus[kind] then parts[#parts + 1] = WF.BONUS_NAME[kind] end end
         if ev.all then parts[#parts + 1] = "+40 for all seven" end
         small = table.concat(parts, "  ·  ")
     elseif ev and ev.err == "word" then
-        big, col = "Not a word: " .. ev.bad, RED
+        big, col = Addon.Tr("Not a word: %s"):format(ev.bad), RED
     elseif ev and ERRORS[ev.err] then
         big, col = ERRORS[ev.err], RED
     else
@@ -668,7 +687,7 @@ function paintSide()
     f.swap:SetLabel(swapping and "Cancel" or "Swap")
     f.swap:SetEnabled(idle and not daily and (swapping ~= nil or #g.bag >= RACK))
     f.pass:SetEnabled(idle and not swapping)
-    f.hint:SetLabel(("Hint (%d)"):format(g.hints))
+    f.hint:SetLabel(Addon.Tr("Hint (%d)"):format(g.hints))
     f.hint:SetEnabled(idle and not swapping and g.hints > 0)
 end
 function paintAll()
@@ -691,8 +710,8 @@ function showResult()
     local lines, buttons = {}, nil
     if g.daily then
         local streak = (st.streakDay and st.streakDay >= Games.Today() - 1) and st.streak or 0
-        lines[1] = g.best and ("Best word: " .. g.best[1] .. " for " .. g.best[2]) or "No words today."
-        lines[2] = ("Daily streak %d  ·  your best ever %d"):format(streak, st.dBest or g.score.me)
+        lines[1] = g.best and Addon.Tr("Best word: %s for %s"):format(g.best[1], tostring(g.best[2])) or "No words today."
+        lines[2] = Addon.Tr("Daily streak %d  ·  your best ever %d"):format(streak, st.dBest or g.score.me)
         lines[3] = "Next one in " .. (Games.NextIn())
         buttons = { { "Close" } }
         f.card:Open({ title = "Today's forge is done", tone = "win", big = g.score.me, lines = lines, best = g.record and "New best!" or nil, buttons = buttons })
@@ -701,17 +720,17 @@ function showResult()
     local s = st.stats[g.level]
     local e = g.endNote
     if e and e.who then
-        lines[1] = (e.who == "me" and "You" or foe().short) .. " went out: +" .. e.value .. " from the tiles left."
+        lines[1] = e.who == "me" and Addon.Tr("You went out: +%d from the tiles left."):format(e.value) or Addon.Tr("%s went out: +%d from the tiles left."):format(foe().short, e.value)
     else
         lines[1] = "Nobody could move. Tiles left count against you."
     end
-    if g.best then lines[#lines + 1] = "Your best word: " .. g.best[1] .. " for " .. g.best[2] end
-    lines[#lines + 1] = ("Won %d of %d against %s  ·  best %d"):format(s.won, s.played, foe().short, s.best or g.score.me)
+    if g.best then lines[#lines + 1] = Addon.Tr("Your best word: %s for %s"):format(g.best[1], tostring(g.best[2])) end
+    lines[#lines + 1] = Addon.Tr("Won %d of %d against %s  ·  best %d"):format(s.won, s.played, foe().short, s.best or g.score.me)
     f.card:Open({
-        title = g.over == "me" and "You win!" or g.over == "foe" and (foe().short .. " wins") or "A draw",
+        title = g.over == "me" and "You win!" or g.over == "foe" and Addon.Tr("%s wins"):format(foe().short) or "A draw",
         tone = g.over == "foe" and "lose" or "win", big = g.score.me .. " - " .. g.score.foe,
         lines = lines, best = g.record and "New best!" or nil,
-        buttons = { { "Look" }, { "New game", function() games.play, game = nil, nil showSetup() end } },
+        buttons = { { Addon.TrAs("Look", "board") }, { "New game", function() games.play, game = nil, nil showSetup() end } },
     })
 end
 function showSetup()
@@ -720,7 +739,7 @@ function showSetup()
     local st = store()
     for i, row in ipairs(f.setup.rows) do
         local s = st.stats[i]
-        row.record:SetText(s.played > 0 and ("Won %d of %d  ·  best %d"):format(s.won, s.played, s.best or 0) or "Not played yet")
+        row.record:SetText(s.played > 0 and Addon.Tr("Won %d of %d  ·  best %d"):format(s.won, s.played, s.best or 0) or "Not played yet")
     end
     f.card:Close()
     f.setup:Show()
@@ -1072,7 +1091,7 @@ local function buildSide(f, board)
         sw:SetPoint("BOTTOMLEFT", 10, 10 + (4 - kind) * 16)
         local l = Kit.Text(side, 11, SOFT, "LEFT")
         l:SetPoint("LEFT", sw, "RIGHT", 6, 0)
-        l:SetText(SQUARE_TEXT[kind] .. "  " .. names[kind])
+        l:SetText(SQUARE_TEXT[kind] .. "  " .. Addon.Tr(names[kind]))
     end
 end
 
@@ -1090,12 +1109,14 @@ local function buildOverlays(f, board)
     title:SetText("Pick an opponent")
     local sub = Kit.Text(setup, 12, SOFT, "CENTER")
     sub:SetPoint("TOP", title, "BOTTOM", 0, -8)
+    sub:SetWidth(BOARD - 30)
+    sub:SetWordWrap(true)
     sub:SetText("Make words on the board, crossword style. Most points wins.")
     setup.rows = {}
     for i, o in ipairs(WF.FOES) do
         local row = CreateFrame("Button", nil, setup)
         row:SetSize(340, 62)
-        row:SetPoint("TOP", 0, -(130 + (i - 1) * 72))
+        row:SetPoint("TOP", 0, -(146 + (i - 1) * 72))
         Games.Panel(row, "raised")
         row.name = Kit.Text(row, 14, C.white, "LEFT")
         row.name:SetPoint("TOPLEFT", 12, -9)
@@ -1160,7 +1181,7 @@ local function build()
     band:SetColorTexture(Games.Plate[1], Games.Plate[2], Games.Plate[3], 0.86)
     f.ready = false
     f.tabs = Kit.Tabs(f, { { "play", "Play" }, { "daily", "Daily" } }, function(k) if f.ready then choose(k) end end)
-    f.tabs.first:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -HEAD)
+    f.tabs.first:SetPoint("TOPLEFT", f, "TOPLEFT", Kit.TabX(), -HEAD)
 
     local board = CreateFrame("Frame", nil, f)
     board:SetPoint("TOPLEFT", 12, -TOP)
@@ -1168,7 +1189,7 @@ local function build()
     f.board = board
     f.back = crisp(board:CreateTexture(nil, "BACKGROUND"))
     f.back:SetColorTexture(0.05, 0.05, 0.07, 1)
-    f.squares, f.labels, f.tiles, f.hints = {}, {}, {}, {}
+    f.squares, f.labels, f.tiles, f.hints, f.gapMarks = {}, {}, {}, {}, {}
     for idx = 1, CELLS do
         local t = crisp(board:CreateTexture(nil, "BORDER"))
         local col = SQUARE[BONUS[idx]]
@@ -1314,7 +1335,7 @@ Games.Register({
         if type(st) ~= "table" then return nil end
         local rec = st.game
         if type(rec) == "table" and WF.FOES[rec.level or 0] and tonumber(rec.s1) and tonumber(rec.s2) then
-            return { stat = ("%d - %d against %s"):format(rec.s1, rec.s2, WF.FOES[rec.level].short), badge = rec.turn == "foe" and "live" or "turn",
+            return { stat = Addon.Tr("%d - %d against %s"):format(rec.s1, rec.s2, WF.FOES[rec.level].short), badge = rec.turn == "foe" and "live" or "turn",
                 badgeText = rec.turn == "foe" and "In progress" or "Your turn" }
         end
         local played, won, best = 0, 0, 0
@@ -1325,7 +1346,7 @@ Games.Register({
             end
         end
         if played == 0 then return nil end
-        return { stat = ("Won %d of %d  ·  best %d"):format(won, played, best) }
+        return { stat = Addon.Tr("Won %d of %d  ·  best %d"):format(won, played, best) }
     end,
 })
 Games.Register({
@@ -1341,7 +1362,7 @@ Games.Register({
         if type(d) == "table" and d.day == day then
             if d.done then return { stat = "Scored " .. d.done, badge = "done" } end
             local n = type(d.game) == "table" and tonumber(d.game.n) or 0
-            if n > 0 then return { stat = ("%d turns left"):format(max(0, WF.DAILY_TURNS - n)), badge = "new" } end
+            if n > 0 then return { stat = Addon.Tr("%d turns left"):format(max(0, WF.DAILY_TURNS - n)), badge = "new" } end
         end
         return { stat = "Eight turns today", badge = "new" }
     end,

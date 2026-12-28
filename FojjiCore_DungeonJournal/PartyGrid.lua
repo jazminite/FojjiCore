@@ -14,10 +14,10 @@ PartyGrid.__index = PartyGrid
 FDJ.PartyGrid = PartyGrid
 
 local STATUS = {
-    done = { tex = "Interface\\RaidFrame\\ReadyCheck-Ready", size = 16 },
+    done = { line = "fc:icon-check", size = 14, tint = C.good },
     ready = { tex = "Interface\\GossipFrame\\ActiveQuestIcon", size = 16 },
-    active = { tex = "Interface\\RaidFrame\\ReadyCheck-Ready", size = 16, tint = { 0.35, 0.68, 1 } },
-    missing = { tex = "Interface\\RaidFrame\\ReadyCheck-NotReady", size = 14, alpha = 0.75 },
+    active = { line = "fc:icon-check", size = 14, tint = { 0.35, 0.68, 1 } },
+    missing = { line = "ui-close", size = 13, tint = C.bad, alpha = 0.75 },
     unknown = { glyph = "ui-dot", size = 7, tint = { 0.5, 0.52, 0.56 }, alpha = 0.8 },
 }
 -- the narrow pocket's own marks: small coloured pips instead of the full-size ready-check icons
@@ -32,6 +32,14 @@ local LEGEND = { "done", "ready", "active", "missing", "unknown" }
 
 local function paintStatus(tex, code, pips)
     local s = (pips and PIPS or STATUS)[code] or (pips and PIPS or STATUS).unknown
+    if s.line then
+        Kit.Crisp(tex, s.line, s.size)
+        tex:SetDesaturated(false)
+        tex:SetVertexColor(s.tint[1], s.tint[2], s.tint[3])
+        tex:SetAlpha(s.alpha or 1)
+        return
+    end
+    Kit.Crisp(tex, false)
     if s.dash then
         tex:SetTexture("Interface\\Buttons\\WHITE8X8")
         tex:SetSize(s.size, 2)
@@ -49,12 +57,31 @@ end
 
 function PartyGrid.PaintStatus(tex, code, max)
     paintStatus(tex, code)
-    local size = (STATUS[code] or STATUS.unknown).size
+    local style = STATUS[code] or STATUS.unknown
+    local size = style.size
+    if style.line then Kit.Crisp(tex, style.line, math.min(size, max or size)) return end
     if code == "unknown" or not STATUS[code] then tex:SetSize(6, 6) else tex:SetSize(math.min(size, max or size), math.min(size, max or size)) end
 end
 
 local CELL = 34
 local ROW = 30
+
+local function labels()
+    local lines = {}
+    for _, code in ipairs(LEGEND) do
+        local s = STATUS[code]
+        local icon
+        if s.line then
+            icon = Addon.UIKit.Inline(s.line:sub(1,3) == "fc:" and s.line:sub(4) or s.line, 14, unpack(s.tint))
+        else
+            local size = code == "ready" and 14 or 7
+            icon = ("|T%s:%d:%d|t"):format(s.tex or FDJ.Glyph(s.glyph), size, size)
+            if s.tint then icon = FDJ.Paint(s.tint, icon) end
+        end
+        lines[#lines+1] = {L["PARTY_" .. code:upper()], icon}
+    end
+    return lines
+end
 
 function PartyGrid.New(parent, compact)
     local self = setmetatable({}, PartyGrid)
@@ -64,77 +91,68 @@ function PartyGrid.New(parent, compact)
     local frame = CreateFrame("Frame", nil, parent)
     self.frame = frame
 
-    local bar = CreateFrame("Frame", nil, frame)
-    bar:SetPoint("TOPLEFT")
-    bar:SetPoint("TOPRIGHT")
-    bar:SetHeight(compact and 22 or 26)
-    local sync, report
-    if compact then
-        -- the narrow pocket: icon buttons instead of words
-        sync = Kit.IconButton(bar, "fc:icon-reset", 18, L.SYNC, function() Party.Request() end)
-        report = Kit.IconButton(bar, "fc:icon-export", 18, L.REPORT, function()
-            if self.dungeon then Party.Report(self.dungeon) end
-        end)
-    else
-        sync = Kit.Button(bar, L.SYNC, nil, 26, function() Party.Request() end)
-        report = Kit.Button(bar, L.REPORT, nil, 26, function()
-            if self.dungeon then Party.Report(self.dungeon) end
-        end)
-    end
-    report:SetPoint("RIGHT")
-    report.tip = L.REPORT_TIP
-    sync:SetPoint("RIGHT", report, "LEFT", -6, 0)
-    sync.tip = L.SYNC_TIP
-    self.note = Kit.Text(bar, compact and 10 or "small", C.muted)
-    self.note:SetPoint("LEFT", 2, 0)
-
     local head = CreateFrame("Frame", nil, frame)
-    head:SetPoint("TOPLEFT", bar, "BOTTOMLEFT", 0, -6)
-    head:SetPoint("TOPRIGHT", bar, "BOTTOMRIGHT", 0, -6)
-    head:SetHeight(compact and 22 or 30)
+    self.head = head
+    head:SetPoint("TOPLEFT", 0, compact and -28 or 0)
+    head:SetPoint("TOPRIGHT", -10, compact and -28 or 0)
+    head:SetHeight(compact and 20 or 40)
     Kit.Fill(head, C.field, 0.8)
     Kit.Line(head, "BOTTOM", C.borderDim)
-    self.head = head
+    local bar = CreateFrame("Frame", nil, compact and frame or head)
+    if compact then
+        bar:SetPoint("TOPLEFT")
+        bar:SetPoint("TOPRIGHT")
+        bar:SetHeight(22)
+    else
+        bar:SetPoint("TOPLEFT", 10, 0)
+        bar:SetPoint("BOTTOMLEFT", 10, 0)
+    end
+    self.bar = bar
     self.names = {}
+    local function send()
+        if self.dungeon then Party.Report(self.dungeon) end
+    end
+    local report = compact and Kit.IconButton(bar, "fc:icon-export", 18, L.REPORT, send)
+        or Kit.Button(bar, L.REPORT, nil, 26, send, "flat", "fc:icon-export")
+    report:SetPoint("RIGHT")
+    report:RegisterForClicks("LeftButtonUp")
+    report.tip, report.tipBody = L.REPORT, L.REPORT_TIP
+    local sync = Kit.IconButton(bar, "fc:icon-reset", compact and 18 or 26, L.SYNC, function() Party.Request() end)
+    sync:SetPoint("RIGHT", report, "LEFT", -3, 0)
+    self.report, self.sync = report, sync
+    local pager = CreateFrame("Frame", nil, bar)
+    pager:SetSize(compact and 80 or 92, compact and 20 or 26)
+    pager:SetPoint("RIGHT", sync, "LEFT", -6, 0)
+    pager.text = Kit.Text(pager, compact and 10 or "tiny", C.muted, "CENTER")
+    pager.text:SetPoint("CENTER")
+    local function arrow(left)
+        local b = Kit.IconButton(pager, left and "fc:icon-chevron-left" or "fc:icon-chevron-right",
+            compact and 18 or 22, left and "Previous" or "Next", function()
+                self.page = self.page + (left and -1 or 1)
+                self:Refresh()
+            end)
+        b:SetPoint(left and "LEFT" or "RIGHT")
+        return b
+    end
+    pager.prev, pager.next = arrow(true), arrow(false)
+    self.pager, self.page = pager, 1
+    self.note = Kit.Text(bar, compact and 10 or "small", C.text)
+    self.note:SetPoint("LEFT", 0, 0)
+    self.note:SetText(L.TAB_QUESTS)
+    if not compact then
+        local info = Kit.IconButton(bar, "fc:icon-info", 24, L.STATUS)
+        info.tipBody = labels()
+        info:SetPoint("LEFT", self.note, "RIGHT", 3, 0)
+        self.info = info
+    end
 
     local scroll = Kit.Scroller(frame)
     scroll:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -2)
     scroll:SetPoint("BOTTOMRIGHT", 0, 0)
     self.scroll = scroll
 
-    -- the key sits in the top bar, between the addon count and the buttons, right above the marks it explains
-    local legend = CreateFrame("Frame", nil, bar)
-    legend:SetHeight(18)
-    legend:SetShown(not compact) -- the narrow pocket explains the marks in each cell's tooltip
-    local first, prev
-    for _, code in ipairs(LEGEND) do
-        local icon = legend:CreateTexture(nil, "ARTWORK")
-        paintStatus(icon, code)
-        local s = STATUS[code]
-        icon:SetSize(math.min(s.size, 15), math.min(s.size, 15))
-        if code == "unknown" then icon:SetSize(7, 7) end
-        if prev then icon:SetPoint("LEFT", prev, "RIGHT", 14, 0) else icon:SetPoint("LEFT", 0, 0) first = icon end
-        local text = Kit.Text(legend, "small", C.muted)
-        text:SetPoint("LEFT", icon, "RIGHT", 5, 0)
-        text:SetText(L["PARTY_" .. code:upper()])
-        prev = text
-    end
-    -- sized to its contents once the text has a width, then anchored left of Sync
-    local function fit()
-        local l, r = first and first:GetLeft(), prev and prev:GetRight()
-        if l and r and r > l then legend:SetWidth(r - l + 2) else legend:SetWidth(360) end
-    end
-    legend:SetWidth(360)
-    legend:SetPoint("RIGHT", sync, "LEFT", -18, 0)
-    legend:SetScript("OnShow", function() C_Timer.After(0, fit) end)
-    if compact then
-        self.note:SetPoint("RIGHT", sync, "LEFT", -6, 0)
-    else
-        self.note:SetPoint("RIGHT", legend, "LEFT", -12, 0)
-    end
-
-    self.empty = Kit.Text(scroll, "normal", C.muted, "CENTER")
-    self.empty:SetPoint("TOP", 0, -30)
+    self.empty = Kit.Text(frame, "normal", C.muted, "CENTER")
+    self.empty:SetPoint("TOP", scroll, "TOP", 0, compact and -30 or -40)
 
     self.rows = Kit.Pool(function() return self:MakeRow() end)
 
@@ -153,6 +171,7 @@ function PartyGrid.New(parent, compact)
 end
 
 function PartyGrid:SetDungeon(d)
+    if self.dungeon ~= d then self.page = 1 self.scroll:To(0) end
     self.dungeon = d
     if self.frame:IsVisible() then self:Refresh() end
 end
@@ -217,7 +236,7 @@ local function headEnter(self)
     if not member then return end
     local c = Party.ClassColor(member.class)
     GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-    GameTooltip:SetText(member.name or "?", c[1], c[2], c[3])
+    GameTooltip:SetText(Addon.TrText(member.name or "?"), c[1], c[2], c[3])
     if member.me then
         GameTooltip:AddLine(L.PARTY_YOU, C.muted[1], C.muted[2], C.muted[3])
     elseif Party.HasAddon(member.name) then
@@ -234,30 +253,42 @@ local function firstName(name)
 end
 
 function PartyGrid:Layout(count)
-    local width = self.frame:GetWidth()
-    if not width or width < 50 then width = self.compact and 300 or 700 end
-    local room = width - (self.compact and 100 or 260)
-    self.cell = math.max(self.compact and 26 or 30, math.min(self.compact and 40 or 80, math.floor(room / math.max(count, 1))))
-    self.head:SetHeight(self.compact and 20 or 26)
+    local width = self.head:GetWidth()
+    if not width or width < 50 then width = self.compact and 290 or 690 end
+    if self.compact then
+        self.cell = math.max(26, math.min(40, math.floor((width - 90) / math.max(count, 1))))
+        return
+    end
+    local controls = self.report:GetWidth() + self.sync:GetWidth() + 3 + (self.pager:IsShown() and 98 or 0)
+    local wanted = math.max(252, Addon.UIKit.OwnWidth(self.note) + controls + 60)
+    self.cell = math.max(38, math.min(162, math.floor((width - math.max(wanted, width * 0.34)) / math.max(count, 1))))
+    self.bar:SetWidth(math.max(1, width - count * self.cell - 24))
 end
 
 function PartyGrid:Header(roster)
     for _, h in ipairs(self.names) do h:Hide() end
-    local count = math.min(#roster, 5)
-    self:Layout(count)
+    local pages = math.max(1, math.ceil((#roster - 1) / 4))
+    self.page = math.max(1, math.min(pages, self.page))
+    self.pager:SetShown(pages > 1)
+    if pages > 1 then
+        self.pager.text:SetText(self.page .. " / " .. pages)
+        self.pager.prev:SetEnabled(self.page > 1)
+        self.pager.next:SetEnabled(self.page < pages)
+    end
+    local count = math.min(#roster - 4 * (self.page - 1), 5)
+    self.columns = math.min(#roster, 5)
+    self:Layout(self.columns)
     local cell = self.cell
-    local size = self.compact and 9 or (cell < 40 and 11 or 12)
+    local height = self.compact and 20 or 40
     for i = 1, count do
-        local member = roster[i]
+        local member = roster[i == 1 and 1 or i + (self.page - 1) * 4]
         local h = self.names[i]
         if not h then
             h = CreateFrame("Button", nil, self.head)
-            h.text = Addon.Localize(h:CreateFontString(nil, "OVERLAY"))
-            h.text:SetShadowColor(0, 0, 0, 0.8)
-            h.text:SetShadowOffset(1, -1)
+            h.text = Kit.Text(h, self.compact and 9 or "small", C.text, "CENTER")
             h.text:SetPoint("CENTER")
-            h.text:SetJustifyH("CENTER")
-            h.text:SetWordWrap(false)
+            h.text:SetWordWrap(not self.compact)
+            h.text:SetNonSpaceWrap(not self.compact)
             h:SetScript("OnEnter", headEnter)
             h:SetScript("OnLeave", Kit.HideTip)
             self.names[i] = h
@@ -265,15 +296,18 @@ function PartyGrid:Header(roster)
         h.member = member
         local c = Party.ClassColor(member.class)
         local live = member.me or Party.HasAddon(member.name)
-        h.text:SetFont(STANDARD_TEXT_FONT, size, "")
-        h.text:SetWidth(cell - 2)
-        h.text:SetText(firstName(member.name))
-        h.text:SetTextColor(c[1], c[2], c[3], live and 1 or 0.75)
-        h:SetSize(cell, 20)
+        h.text:SetWidth(cell - (self.compact and 2 or 10))
+        h.text:SetText(self.compact and firstName(member.name) or ((member.name or "?"):gsub("%-.*$", "")))
+        h.text:SetTone(c)
+        h.text:SetAlpha(live and 1 or 0.85)
+        if not self.compact then height = math.max(height, math.ceil(h.text:GetStringHeight()) + 14) end
+        h:SetSize(cell, height)
         h:ClearAllPoints()
-        h:SetPoint("RIGHT", self.head, "RIGHT", -(self.compact and 2 or 6) - (count - i) * cell, 0)
+        h:SetPoint("RIGHT", self.head, "RIGHT", -(self.compact and 2 or 6) - (self.columns - i) * cell, 0)
         h:Show()
     end
+    self.head:SetHeight(height)
+    for i = 1, count do self.names[i]:SetHeight(height) end
     return count
 end
 
@@ -287,10 +321,24 @@ function PartyGrid:Refresh()
     for _, member in ipairs(roster) do
         if not member.me and Party.HasAddon(member.name) then withAddon = withAddon + 1 end
     end
-    if #roster < 2 then
-        self.note:SetText(L.PARTY_SOLO)
-    else
-        self.note:SetText(L.PARTY_NOTE:format(withAddon, #roster - 1))
+    local alone = #roster < 2
+    if not self.compact then
+        self.bar:SetShown(not alone)
+        self.head:SetShown(not alone)
+        if alone then
+            if self.footer then self.footer:Hide() end
+            if self.backdrop then self.backdrop:Hide() end
+            self.empty:SetPoint("TOP", self.frame, "TOP", 0, -40)
+            self.empty:SetText(L.PARTY_SOLO)
+            self.scroll:SetContentHeight(1)
+            return
+        end
+        self.empty:SetPoint("TOP", self.scroll, "TOP", 0, -40)
+    end
+    self.sync.tipBody = alone and L.SYNC_TIP or { L.SYNC_TIP, L.PARTY_NOTE:format(withAddon, #roster - 1) }
+    if self.compact then
+        self.note:SetPoint("RIGHT", self.pager:IsShown() and self.pager or self.sync, "LEFT", -5, 0)
+        self.note:SetText(alone and L.PARTY_SOLO or L.TAB_QUESTS)
     end
     -- the same rows as the quest list: chains and repeats of one quest fold together
     local list = Quests.Shown and Quests.Shown(d) or Quests.ForDungeon(d)
@@ -300,7 +348,7 @@ function PartyGrid:Refresh()
         local row = self.rows:Get()
         row:SetPoint("TOPLEFT", 0, -y)
         row:SetPoint("RIGHT", self.scroll.content, "RIGHT", 0, 0)
-        row.title:SetPoint("RIGHT", row, "RIGHT", -(self.compact and 4 or 10) - count * self.cell, 0)
+        row.title:SetPoint("RIGHT", row, "RIGHT", -(self.compact and 4 or 10) - self.columns * self.cell, 0)
         local code = Quests.Status(qid)
         local style = Quests.Style[code] or Quests.Style.unknown
         local q = FDJ.QuestBook[qid]
@@ -310,8 +358,8 @@ function PartyGrid:Refresh()
         row.title:SetText(title)
         for i = 1, 5 do
             local cell = row.cells[i]
-            local member = roster[i]
-            if member and i <= count then
+            local member = i <= count and self.names[i].member
+            if member then
                 local mc = Party.MemberStatus(member, qid)
                 cell.member, cell.qid, cell.code = member, qid, mc
                 paintStatus(cell.icon, mc, self.compact)
@@ -332,7 +380,7 @@ function PartyGrid:Refresh()
                 end
                 cell:SetWidth(self.cell)
                 cell:ClearAllPoints()
-                cell:SetPoint("RIGHT", row, "RIGHT", -(self.compact and 2 or 6) - (count - i) * self.cell, 0)
+                cell:SetPoint("RIGHT", row, "RIGHT", -(self.compact and 2 or 6) - (self.columns - i) * self.cell, 0)
                 cell:Show()
             else
                 cell:Hide()

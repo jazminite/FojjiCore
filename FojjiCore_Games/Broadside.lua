@@ -542,7 +542,7 @@ local FLIGHT, STAGGER = 0.42, 0.15
 
 local function reveal(side, shot)
     if not side.seen[shot.cell] then
-        side.latest = shot.cell
+        side.latest, side.lastResult = shot.cell, shot.res
     end
     side.seen[shot.cell] = true
     if shot.res == "s" then side.sunkSeen[shot.idx] = true end
@@ -774,7 +774,7 @@ local function newSolo()
         if queue[i].g == old then table.remove(queue, i) end
     end
     games.solo = g
-    if tab == "solo" then view = g end
+    if tab == "solo" then flush() view = g end
     if win then
         if win.card then win.card:Close() end
         paintAll()
@@ -799,6 +799,11 @@ local function ready()
     g.ready = true
     store().secret = { id = s.id, layout = g.layout, salt = g.salt }
     D:Send("P", g.myCommit)
+    local function retry()
+        if games.duel == g and D:Session() == s and not s.over and not g.acked and s.n == 0 then D:Send("P", g.myCommit) end
+    end
+    C_Timer.After(5, retry)
+    C_Timer.After(12, retry)
     D:Send("T", FLEETS[mineFleet()].wire)
     if g.foeCommit then beginDuelPlay(g, s) else g.phase = "wait" end
     D:Save()
@@ -922,8 +927,16 @@ D = Games.Duel.Make("BS", "Broadside", {
     onMessage = function(s, sub, rest)
         local g = games.duel
         if not g or g.sid ~= s.id then return end
-        if sub == "P" then
-            if g.foeCommit or not rest:match("^%x+$") or #rest ~= 16 or g.phase == "over" then return end
+        if sub == "K" then
+            if g.ready and rest == g.myCommit then g.acked = true end
+        elseif sub == "P" then
+            if not rest:match("^%x+$") or #rest ~= 16 or g.phase == "over" then return end
+            if g.foeCommit and g.foeCommit ~= rest then return end
+            if (g.replies or 0) < 3 and GetTime() - (g.ackAt or -2) > 1 then
+                g.replies, g.ackAt = (g.replies or 0) + 1, GetTime()
+                D:Send("K", rest)
+            end
+            if g.foeCommit then return end
             g.foeCommit = rest
             if g.ready and g.phase == "wait" then beginDuelPlay(g, s) end
             D:Save()
@@ -964,7 +977,7 @@ D = Games.Duel.Make("BS", "Broadside", {
         local g = games.duel
         if g and g.phase == "lobby" then
             g.invite = state == "sent" and Games.Name(name) or nil
-            g.note = state == "declined" and (Games.Name(name) .. " said no this time.") or state == "expired" and (Games.Name(name) .. " didn't answer.") or nil
+            g.note = state == "declined" and Addon.Tr("%s said no this time."):format(Games.Name(name)) or state == "expired" and Addon.Tr("%s didn't answer."):format(Games.Name(name)) or nil
         end
         if win and tab == "friend" then paintInfo() end
     end,
@@ -1121,7 +1134,7 @@ local function spawn(kind, x, y, vx, vy, life, s0, s1, r, g, b, a)
             p.tex:SetAlpha(p.a)
             p.tex:SetSize(s0, s0)
             p.tex:ClearAllPoints()
-            p.tex:SetPoint("CENTER", win.fx, "TOPLEFT", x, y)
+            p.tex:SetPoint("CENTER", win, "TOPLEFT", x, y)
             p.tex:Show()
             fx.live = fx.live + 1
             return p
@@ -1135,18 +1148,34 @@ local function burst(n, x, y, speed, life, size, r, g, b)
         spawn("drop", x, y, math.cos(ang) * sp, sin(ang) * sp + speed * 0.5, life * (0.6 + math.random() * 0.4), size, size * 0.4, r, g, b, 1)
     end
 end
-local function floatText(x, y, text, color)
+local function floatText(key, x, y, text, color)
     if not Games.Motion() then return end
     for _, chip in ipairs(fx.chips) do
         if not chip.live then
-            chip.live, chip.t, chip.x, chip.y = true, 0, x, y
             chip.text:SetText(text)
             chip.text:SetTextColor(color[1], color[2], color[3])
             chip:SetEdge(color[1], color[2], color[3], 0.9)
-            chip:SetWidth(max(44, (chip.text:GetStringWidth() or 40) + 18))
+            local width = max(44, chip.text:GetStringWidth() + 18)
+            local left = BOARD_X[key] + GUT
+            x = max(left + width / 2, min(left + GRID - width / 2, x))
+            local dir = y > BOARD_Y - BOARD / 2 and -1 or 1
+            y = y + dir * CELL
+            for i = 1, 4 do
+                local busy = false
+                for _, other in ipairs(fx.chips) do
+                    if other.live and math.abs(other.x - x) < (other:GetWidth() + width) / 2 + 2 and math.abs(other.y - y) < CELL then
+                        busy = true
+                        break
+                    end
+                end
+                if not busy then break end
+                y = y + dir * CELL
+            end
+            chip.live, chip.t, chip.x, chip.y = true, 0, x, y
+            chip:SetWidth(width)
             chip:SetAlpha(1)
             chip:ClearAllPoints()
-            chip:SetPoint("CENTER", win.fx, "TOPLEFT", x, y + 18)
+            chip:SetPoint("CENTER", win, "TOPLEFT", x, y)
             chip:Show()
             fx.live = fx.live + 1
             return
@@ -1195,7 +1224,7 @@ local function impact(ev)
         paintMark(key, shot.cell)
         spawn("ring", x, y, 0, 0, 0.55, 10, 52, 1, 1, 1, 0.95)
         burst(6, x, y, 70, 0.5, 6, 0.85, 0.95, 1)
-        floatText(x, y, "Miss", SOFT)
+        floatText(key, x, y, Addon.TrAs("Miss", "ship"), SOFT)
         sfx("arc-splash")
     else
         spawn("flash", x, y, 0, 0, 0.4, 30, 110, 1, 0.72, 0.3, 1)
@@ -1205,12 +1234,13 @@ local function impact(ev)
             paintShips()
             shake(key, 0.32, 3)
             spawn("ring", x, y, 0, 0, 0.8, 20, 150, 1, 0.8, 0.5, 0.9)
-            floatText(x, y, shipName(g, key, shot.idx) .. (key == "me" and " lost" or " sunk!"), key == "me" and RED or GOLD)
+            local label = Addon.Tr(key == "me" and "%s lost" or "%s sunk!"):format(Addon.Tr(shipName(g, key, shot.idx)))
+            floatText(key, x, y, label, key == "me" and RED or GOLD)
             sfx("arc-cannon")
         else
             paintMark(key, shot.cell)
             shake(key, 0.16, 1.5)
-            floatText(x, y, "Hit!", key == "me" and RED or GOLD)
+            floatText(key, x, y, Addon.TrAs("Hit", "ship"), key == "me" and RED or GOLD)
             sfx("arc-impact")
         end
         local t = win.boards[key].marks[shot.cell]
@@ -1257,7 +1287,7 @@ local function step(dt)
                         if p.vx ~= 0 or p.vy ~= 0 then
                             p.vy = p.vy - p.grav * dt
                             p.x, p.y = p.x + p.vx * dt, p.y + p.vy * dt
-                            p.tex:SetPoint("CENTER", win.fx, "TOPLEFT", p.x, p.y)
+                            p.tex:SetPoint("CENTER", win, "TOPLEFT", p.x, p.y)
                         end
                         local s = p.s0 + (p.s1 - p.s0) * (1 - (1 - k) * (1 - k))
                         p.tex:SetSize(s, s)
@@ -1277,7 +1307,7 @@ local function step(dt)
                         local arc = sin(k * pi)
                         local s = 11 + arc * 10
                         ball.tex:SetSize(s, s)
-                        ball.tex:SetPoint("CENTER", win.fx, "TOPLEFT", ball.x0 + (ball.x1 - ball.x0) * k, ball.y0 + (ball.y1 - ball.y0) * k + arc * 46)
+                        ball.tex:SetPoint("CENTER", win, "TOPLEFT", ball.x0 + (ball.x1 - ball.x0) * k, ball.y0 + (ball.y1 - ball.y0) * k + arc * 46)
                     end
                 end
             end
@@ -1290,7 +1320,7 @@ local function step(dt)
                         chip:Hide()
                         fx.live = fx.live - 1
                     else
-                        chip:SetPoint("CENTER", win.fx, "TOPLEFT", chip.x, chip.y + 18 + k * 22)
+                        chip:SetPoint("CENTER", win, "TOPLEFT", chip.x, chip.y + k * 8)
                         chip:SetAlpha(k < 0.7 and 1 or (1 - k) / 0.3)
                     end
                 end
@@ -1316,9 +1346,12 @@ function kick()
 end
 -- everything still in the air lands at once (the window was closed or the tab changed)
 function flush()
-    for i = #queue, 1, -1 do
+    local i = 1
+    while i <= #queue do
         local ev = queue[i]
-        if ev.kind ~= "ai" then
+        if ev.kind == "ai" then
+            i = i + 1
+        else
             if ev.kind == "impact" then reveal(ev.g[ev.key], ev.shot) end
             table.remove(queue, i)
         end
@@ -1450,34 +1483,34 @@ end
 local function statusLine(g)
     local foe = foeName(g) or "your opponent"
     if g.phase == "lobby" then
-        if g.invite then return ("Waiting for %s. Place your ships while you wait."):format(g.invite) end
+        if g.invite then return Addon.Tr("Waiting for %s. Place your ships while you wait."):format(g.invite) end
         return g.note or "Pick an opponent and send the challenge."
     elseif g.phase == "place" then
         if not complete(g.fleet) then return "Drag your ships into place, or press Scatter for me." end
         return g.mode == "solo" and "All set! Press Start battle." or "All set! Press Ready."
     elseif g.phase == "wait" then
-        return ("Waiting for %s to place their ships."):format(foe)
+        return Addon.Tr("Waiting for %s to place their ships."):format(foe)
     elseif g.phase == "play" then
         if g.turn == "me" then
             if g.salvo then
                 local n = shotsAllowed(g, "me")
-                return ("%d / %d targets   -   %s"):format(g.npicks, n, g.npicks == n and "Press Fire to launch." or "Right-click to mark.")
+                return Addon.Tr("%d / %d targets   -   %s"):format(g.npicks, n, Addon.Tr(g.npicks == n and "Press Fire to launch." or "Right-click to mark."))
             end
             return "Click to fire. Right-click to mark. Shift-right-click clears all marks."
         elseif g.turn == "wait" then
             return "Shot away..."
         end
-        return ("%s is taking aim."):format(foe)
+        return Addon.Tr("%s is taking aim."):format(foe)
     end
     if g.void then return "Something didn't add up. This game doesn't count." end
     if not g.winner then return "Called off before the battle began." end
     if g.winner == "me" then
-        if g.why == "resign" then return ("%s gave up. The sea is yours."):format(foe) end
-        if g.why == "leave" then return ("%s left the battle. The sea is yours."):format(foe) end
+        if g.why == "resign" then return Addon.Tr("%s gave up. The sea is yours."):format(foe) end
+        if g.why == "leave" then return Addon.Tr("%s left the battle. The sea is yours."):format(foe) end
         return "Every enemy ship is at the bottom of the sea. Victory!"
     end
     if g.why then return "You gave up this battle." end
-    return ("%s sank your whole fleet."):format(foe)
+    return Addon.Tr("%s sank your whole fleet."):format(foe)
 end
 local function afloatSeen(side)
     local n = #SHIPS
@@ -1534,13 +1567,18 @@ local function paintArt(g)
     setText(win.plates.foe.cap, cap)
 end
 
-local function fleetCaption(side)
-    local fleet = ("%d of %d afloat"):format(afloatSeen(side), #SHIPS)
-    if not side.latest then return fleet end
+local function fleetCaption(plate, side)
+    local n = afloatSeen(side)
+    local fleet = Addon.Tr("%d of %d afloat"):format(n, #SHIPS)
+    if not side.latest then setText(plate.count, fleet) return end
     local coord = string.char(64 + colOf(side.latest)) .. rowOf(side.latest)
-    local result = side.shots[side.latest]
-    local action = result == "m" and "Miss" or result == "s" and "Sunk" or "Hit"
-    return ("%s %s   ·   %s"):format(coord, action, fleet)
+    local result = side.lastResult
+    local action = Addon.TrAs(result == "m" and "Miss" or result == "s" and "Sunk" or "Hit", "ship")
+    local text = ("%s %s   ·   %s"):format(coord, action, fleet)
+    if plate.cap:GetStringWidth() + Addon.UIKit.TextWidth(text, 12) > BOARD - 32 then
+        text = ("%s %s  ·  %d/%d"):format(coord, action, n, #SHIPS)
+    end
+    setText(plate.count, text)
 end
 
 function paintInfo()
@@ -1554,20 +1592,29 @@ function paintInfo()
     setText(mine.name, paintName(g, "me"))
     setText(theirs.name, paintName(g, "foe"))
     if g.me then
-        setText(mine.count, fleetCaption(g.me))
-        setText(theirs.count, fleetCaption(g.foe))
+        fleetCaption(mine, g.me)
+        fleetCaption(theirs, g.foe)
     else
         local placed = 0
         for i = 1, #SHIPS do
             if g.fleet[i].c then placed = placed + 1 end
         end
-        setText(mine.count, g.ready and "Fleet ready" or ("%d of %d placed"):format(placed, #SHIPS))
+        setText(mine.count, g.ready and "Fleet ready" or Addon.Tr("%d of %d placed"):format(placed, #SHIPS))
         setText(theirs.count, g.mode == "duel" and g.sid and (g.foeCommit and "Fleet ready" or "Placing ships") or "")
     end
     local myTurn = g.phase == "play" and g.turn == "me"
     local theirTurn = g.phase == "play" and g.turn == "foe"
     for key, plate in pairs(win.plates) do
         local on = (key == "me" and myTurn) or (key == "foe" and theirTurn)
+        if plate.nameKey ~= plate.name.shownText then
+            plate.nameKey = plate.name.shownText
+            local size = 15
+            Kit.SetFont(plate.name, size)
+            while size > 10 and plate.name:GetStringWidth() + plate.tag:GetWidth() > BOARD - 30 do
+                size = size - 1
+                Kit.SetFont(plate.name, size)
+            end
+        end
         if plate.on ~= on then
             plate.on = on
             plate.tag:SetShown(on)
@@ -1606,13 +1653,13 @@ function paintInfo()
         local arranging = canArrange(g)
         local lobby = g.phase == "lobby"
         setText(u.title, g.ready and "Fleet ready" or "Place your fleet")
-        setText(u.hint, g.ready and ("The battle starts when %s is ready."):format(foeName(g) or "your opponent")
+        setText(u.hint, g.ready and Addon.Tr("The battle starts when %s is ready."):format(foeName(g) or "your opponent")
             or "Drag ships onto your waters. Right-click to turn one.")
         for i, label in ipairs(u.labels) do
             label:SetShown(arranging)
             if arranging then
                 local name = shipName(g, "me", i)
-                setText(label, g.fleet[i].c and ("|cff8fd694" .. name .. " placed|r") or (name .. ", " .. SHIPS[i].len .. " long"))
+                setText(label, g.fleet[i].c and ("|cff8fd694" .. Addon.Tr("%s placed"):format(Addon.Tr(name)) .. "|r") or Addon.Tr("%s, %d long"):format(Addon.Tr(name), SHIPS[i].len))
             end
         end
         u.scatter:SetShown(arranging)
@@ -1622,7 +1669,6 @@ function paintInfo()
         u.levels:SetShown(g.mode == "solo")
         u.levelCap:SetShown(g.mode == "solo" or (g.mode == "duel" and not lobby))
         u.name:SetShown(lobby)
-        u.people:SetShown(lobby)
         if g.mode == "solo" then
             setText(u.levelCap, "Opponent")
             if u.levels.value ~= g.level then u.levels:Select(g.level, true) end
@@ -1680,24 +1726,24 @@ function openCard(g)
         spec.lines = { "Something didn't add up.", "This game doesn't count." }
     elseif not g.winner then
         spec.title = "Game called off"
-        spec.lines = { g.byMe and "You left before the battle began." or (foe .. " left before the battle began.") }
+        spec.lines = { g.byMe and "You left before the battle began." or Addon.Tr("%s left before the battle began."):format(foe) }
     else
         local shots, hits = g.foe.taken, g.foe.hits
         local t = tally(g.mode == "solo" and g.level or "friend")
-        local record = g.mode == "solo" and ("Won %d, lost %d against %s."):format(t.w, t.l, foe) or ("Won %d, lost %d against friends."):format(t.w, t.l)
+        local record = g.mode == "solo" and Addon.Tr("Won %d, lost %d against %s."):format(t.w, t.l, foe) or Addon.Tr("Won %d, lost %d against friends."):format(t.w, t.l)
         if g.winner == "me" then
             spec.title, spec.tone = "Victory!", "win"
             if g.why then
-                spec.lines = { g.why == "resign" and (foe .. " gave up.") or (foe .. " left the battle."), record }
+                spec.lines = { g.why == "resign" and Addon.Tr("%s gave up."):format(foe) or Addon.Tr("%s left the battle."):format(foe), record }
             else
                 spec.big = shots .. " shots"
                 spec.stars = g.me.left >= 4 and 3 or g.me.left >= 2 and 2 or 1
-                spec.lines = { ("%d%% of your shots hit. %d of your ships afloat."):format(shots > 0 and floor(hits * 100 / shots + 0.5) or 0, g.me.left), record }
+                spec.lines = { Addon.Tr("%d%% of your shots hit. %d of your ships afloat."):format(shots > 0 and floor(hits * 100 / shots + 0.5) or 0, g.me.left), record }
             end
             sfx("sf-win")
         else
             spec.title, spec.tone = g.why and "You gave up" or "Your fleet is sunk", "lose"
-            spec.lines = { ("%s still had %d %s afloat."):format(foe, g.foe.left, g.foe.left == 1 and "ship" or "ships"), record }
+            spec.lines = { Addon.Tr(g.foe.left == 1 and "%s still had %d ship afloat." or "%s still had %d ships afloat."):format(foe, g.foe.left), record }
             sfx("sf-lose")
         end
     end
@@ -1711,7 +1757,7 @@ function openCard(g)
         end }
         if g.winner and not g.why then
             local best = tally(g.level)[g.salvo and "fewestSalvo" or "fewestClassic"]
-            if best then spec.lines[3] = ("%s best: %d shots"):format(g.salvo and "Salvo" or "Classic", best) end
+            if best then spec.lines[3] = Addon.Tr("%s best: %d shots"):format(Addon.Tr(g.salvo and "Salvo" or "Classic"), best) end
             if g.newRecord then spec.best = "Fewest shots!" end
         end
     else
@@ -1906,7 +1952,50 @@ local function buildCells(f)
     across:Hide()
     down:Hide()
     local lastCol, lastRow
+    local lanes = {}
+    b.lanes = lanes
+    local function plot(g, cell)
+        local side = g.foe
+        if not side.seen[cell] or side.shots[cell] ~= "h" or pendingImpacts(g) then return end
+        local c, r = colOf(cell), rowOf(cell)
+        for dir = 1, 4 do
+            local dc, dr = dir == 1 and -1 or dir == 2 and 1 or 0, dir == 3 and -1 or dir == 4 and 1 or 0
+            local nextCell, run, start, stop
+            for k = -4, 4 do
+                local x, y = c + dc * k, r + dr * k
+                local target = inside(x, y) and cellAt(x, y)
+                if not target or (side.seen[target] and side.shots[target] ~= "h") then
+                    if k > 0 then break end
+                    start = nil
+                else
+                    start, stop = start or k, k
+                    if k > 0 and not nextCell and not side.seen[target] then nextCell, run = target, k end
+                end
+            end
+            if nextCell and not g.picks[nextCell] then
+                for i, ship in ipairs(SHIPS) do
+                    if not side.sunkSeen[i] and run < ship.len and stop - start + 1 >= ship.len then
+                        local mark = lanes[dir]
+                        if not mark then
+                            mark = b.marksFrame:CreateTexture(nil, "OVERLAY", nil, 1)
+                            mark:SetTexture(MEDIA .. "board-reticle", nil, nil, "TRILINEAR")
+                            mark:SetSize(CELL - 4, CELL - 4)
+                            lanes[dir] = mark
+                        end
+                        mark.cell = nextCell
+                        mark:ClearAllPoints()
+                        mark:SetPoint("CENTER", b.cells[nextCell], "CENTER")
+                        if run > 1 then mark:SetVertexColor(1, .77, .23, .95)
+                        else mark:SetVertexColor(.35, .91, 1, .8) end
+                        mark:Show()
+                        break
+                    end
+                end
+            end
+        end
+    end
     local function leave()
+        for _, mark in pairs(lanes) do mark:Hide() end
         if not lastCol then return end
         b.columns[lastCol]:SetTextColor(SOFT[1], SOFT[2], SOFT[3])
         b.rows[lastRow]:SetTextColor(SOFT[1], SOFT[2], SOFT[3])
@@ -1919,7 +2008,8 @@ local function buildCells(f)
     local function enter(self)
         leave()
         local g = view
-        if not g or g.phase ~= "play" or g.turn ~= "me" or g.foe.shots[self.cell] or g.picks[self.cell] then return end
+        if not g or g.phase ~= "play" or g.turn ~= "me" or g.picks[self.cell] then return end
+        if g.foe.shots[self.cell] then plot(g, self.cell) return end
         lastCol, lastRow = colOf(self.cell), rowOf(self.cell)
         b.columns[lastCol]:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
         b.rows[lastRow]:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
@@ -2081,17 +2171,14 @@ local function buildSetup(f)
     u.levels:SetPoint("TOPLEFT", 12, -290)
     u.levels:Layout()
     u.levels:Select(store().level, true)
-    u.name = Kit.Input(u, BOARD - 24, 24, "Player name", nil, function(_, text)
+    u.name = Games.NameBox(u, BOARD - 24, 28, "Player name", function(_, text)
         text = (text or ""):gsub("^%s+", ""):gsub("%s+$", "")
         if text ~= "" then challengeNow(text) end
-    end)
-    u.name:SetPoint("TOPLEFT", 12, -266)
-    u.people = Games.PeopleRow(u, function(name)
-        u.name:SetText(name)
+    end, function()
         if games.duel then games.duel.note = nil end
         paintInfo()
     end, function() return D:Recent() end)
-    u.people:SetPoint("TOPLEFT", 12, -296)
+    u.name:SetPoint("TOPLEFT", 12, -278)
     return u
 end
 
@@ -2122,7 +2209,9 @@ end
 
 local function buildFx(f)
     local layer = CreateFrame("Frame", nil, f)
-    layer:SetAllPoints()
+    layer:SetPoint("TOPLEFT", f, "TOPLEFT", BOARD_X.me, BOARD_Y)
+    layer:SetSize(BOARD_X.foe + BOARD - BOARD_X.me, BOARD)
+    if layer.SetClipsChildren then layer:SetClipsChildren(true) end
     layer:SetFrameLevel(f:GetFrameLevel() + 40)
     f.fx = layer
     for i = 1, 56 do
@@ -2197,7 +2286,7 @@ local function build()
         paintAll()
         kick()
     end)
-    f.tabs.first:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -38)
+    f.tabs.first:SetPoint("TOPLEFT", f, "TOPLEFT", Kit.TabX(), -38)
     local rule = f:CreateTexture(nil, "ARTWORK")
     rule:SetPoint("TOPLEFT", 1, -72)
     rule:SetPoint("TOPRIGHT", -1, -72)
@@ -2307,7 +2396,7 @@ Games.Register({
     status = function()
         local s, g = D:Session(), games.duel
         if s and not s.over and g and g.sid == s.id then
-            local who = "vs " .. Games.Name(s.foe)
+            local who = Addon.Tr("vs %s"):format(Games.Name(s.foe))
             if (g.phase == "place" and not g.ready) or (g.phase == "play" and g.turn == "me") then
                 return { stat = who, badge = "turn", badgeText = "Your turn" }
             end

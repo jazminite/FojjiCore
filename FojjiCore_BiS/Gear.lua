@@ -314,7 +314,7 @@ function Gear.UnusedName(name, charKey)
     return final
 end
 
-function Gear.NewList(name, fromCurrent, charKey)
+function Gear.NewList(name, fromCurrent, charKey, raidTemplate)
     local all, active = lists(charKey)
     local phase = phaseOf(charKey)
     local pos
@@ -322,9 +322,10 @@ function Gear.NewList(name, fromCurrent, charKey)
         pos = {}
         for g, m in pairs(all[active].slotPos) do pos[g] = {} for id, p in pairs(m) do pos[g][id] = p end end
     end
+    if fromCurrent then raidTemplate = all[active].raidTemplate end
     local enchants = fromCurrent and Gear.Enchants and Gear.Enchants.Copy(all[active].enchants) or nil
     all[#all + 1] = { name = name, kept = true, spec = specOf(charKey), phase = phase > 1 and phase or nil,
-        picks = fromCurrent and copy(all[active].picks) or {}, slotPos = pos, enchants = enchants }
+        picks = fromCurrent and copy(all[active].picks) or {}, slotPos = pos, enchants = enchants, raidTemplate = raidTemplate }
     Gear.SetActive(#all, charKey)
 end
 
@@ -364,6 +365,7 @@ function Gear.DeleteList(charKey)
         all[active].picks = {}
         all[active].slotPos = nil
         all[active].enchants = nil
+        all[active].raidTemplate = nil
     else
         table.remove(all, active)
         o.bisActive = nil
@@ -502,6 +504,7 @@ local function clearAutoPlans()
             l.picks = {}
             l.slotPos = nil
             l.enchants = nil
+            l.raidTemplate = nil
             l.auto = nil
         end
     end
@@ -794,6 +797,7 @@ function Gear.ListToText(l)
     if name ~= "" then parts[#parts + 1] = "name=" .. name:gsub(" ", "_") end
     if l.spec and l.spec ~= "any" then parts[#parts + 1] = "spec=" .. l.spec end
     if l.phase and l.phase > 1 then parts[#parts + 1] = "phase=" .. l.phase end
+    if l.raidTemplate ~= nil then parts[#parts + 1] = l.raidTemplate and "template=raid" or "template=pre" end
     local enchants = Gear.Enchants and Gear.Enchants.ToText(l)
     if enchants then parts[#parts + 1] = enchants end
     return "FCPLAN1:" .. table.concat(parts, ";")
@@ -851,7 +855,7 @@ function Gear.FromText(text, charKey)
         local chunk = text:sub(a, (starts[k + 1] or (#text + 1)) - 1)
         if Gear.FromOneText(chunk, charKey) then ok = ok + 1 end
     end
-    if ok > 1 then FDJ.Print(("Imported %d plans."):format(ok)) end
+    if ok > 1 then FDJ.Print(Addon.Tr("Imported %d plans."):format(ok)) end
     return ok > 0
 end
 
@@ -884,7 +888,10 @@ function Gear.FromOneText(text, charKey)
     end
     if phase then Gear.SetPhase(phase, charKey) end
     local final = Gear.UnusedName(name, charKey)
-    Gear.NewList(final, false, charKey)
+    local template = (";" .. body .. ";"):match(";template=(%a+);")
+    local raidTemplate
+    if template == "raid" or template == "pre" then raidTemplate = template == "raid" end
+    Gear.NewList(final, false, charKey, raidTemplate)
     local s = store(charKey)
     for key, list in pairs(incoming) do s[key] = list end
     if Gear.Enchants then

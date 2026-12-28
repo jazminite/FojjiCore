@@ -133,11 +133,8 @@ local function capped()
 end
 
 -- one coin only: gold from 1 gold up, silver under that, copper under 1 silver, with its coin icon
-local COIN = { gold = "UI-GoldIcon", silver = "UI-SilverIcon", copper = "UI-CopperIcon" }
-local function icon(kind, size)
-    size = size or 14
-    return ("|TInterface\\MoneyFrame\\%s:%d:%d:2:0|t"):format(COIN[kind], size, size)
-end
+local COIN = { gold = "Gold", silver = "Silver", copper = "Copper" }
+local function icon(kind, size) return Addon.CoinIcon(COIN[kind], size) end
 local function group3(n)
     local out = tostring(n):reverse():gsub("(%d%d%d)", "%1,"):reverse()
     return (out:gsub("^,", ""))

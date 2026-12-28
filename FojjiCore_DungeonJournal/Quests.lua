@@ -9,26 +9,43 @@ local L = FDJ.L
 local Book = FDJ.QuestBook
 
 Quests.Style = {
-    done = { color = "muted", icon = "Interface\\RaidFrame\\ReadyCheck-Ready" },
+    done = { color = "muted", line = "fc:icon-check", tint = "good" },
     ready = { color = "warn", icon = "Interface\\GossipFrame\\ActiveQuestIcon" },
     active = { color = "info", icon = "Interface\\GossipFrame\\IncompleteQuestIcon" },
     open = { color = "good", icon = "Interface\\GossipFrame\\AvailableQuestIcon" },
     chain = { color = "good", icon = "Interface\\GossipFrame\\AvailableQuestIcon" },
     low = { color = "muted", icon = "Interface\\GossipFrame\\AvailableQuestIcon", grey = true },
-    faction = { color = "dim", icon = "Interface\\RaidFrame\\ReadyCheck-NotReady" },
-    missing = { color = "dim", icon = "Interface\\RaidFrame\\ReadyCheck-NotReady" },
-    unknown = { color = "dim", icon = "Interface\\RaidFrame\\ReadyCheck-Waiting" },
+    faction = { color = "dim", line = "ui-close", tint = "bad" },
+    missing = { color = "dim", line = "ui-close", tint = "bad" },
+    unknown = { color = "dim", line = "gui-help", tint = "muted" },
 }
+function Quests.PaintIcon(tex, style, size)
+    local Kit = FDJ.Kit
+    tex.full = tex.full or tex:GetWidth()
+    if style.line then
+        Kit.Crisp(tex, style.line, size)
+        tex:SetVertexColor(Kit.RGB(FDJ.Colors[style.tint]))
+    else
+        Kit.Crisp(tex, false)
+        tex:SetTexture(style.icon)
+        tex:SetSize(tex.full, tex.full)
+        tex:SetVertexColor(1, 1, 1)
+    end
+end
 
 local requested = {}
+
+local function ask(qid)
+    if requested[qid] or not C_QuestLog.RequestLoadQuestByID then return end
+    requested[qid] = true
+    C_QuestLog.RequestLoadQuestByID(qid)
+end
+Quests.Ask = ask
 
 function Quests.Title(qid)
     local title = C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(qid)
     if type(title) == "string" and title ~= "" then return title end
-    if not requested[qid] and C_QuestLog.RequestLoadQuestByID then
-        requested[qid] = true
-        C_QuestLog.RequestLoadQuestByID(qid)
-    end
+    ask(qid)
     local q = Book[qid]
     return q and q.t or ("#" .. qid)
 end
@@ -188,7 +205,7 @@ function Quests.ClassName(q)
             names[#names + 1] = type(loc) == "string" and loc or (file:sub(1, 1) .. file:sub(2):lower())
         end
     end
-    return table.concat(names, "/") .. " quest"
+    return FojjiCoreNS.Tr("%s quest"):format(table.concat(names, "/"))
 end
 
 function Quests.Where(q, compact, tone)
@@ -240,7 +257,7 @@ end
 
 function Quests.Bar(faint)
     local c = FDJ.Colors.accent
-    return ("  |TInterface\\Buttons\\WHITE8X8:11:1:0:0:8:8:0:8:0:8:%d:%d:%d|t  "):format(
+    return ("  |TInterface\\Buttons\\WHITE8X8:10:1:0:-3:8:8:0:8:0:8:%d:%d:%d|t  "):format(
         math.floor(c[1] * 255 * (faint and 0.5 or 0.85)), math.floor(c[2] * 255 * (faint and 0.5 or 0.85)), math.floor(c[3] * 255 * (faint and 0.5 or 0.85)))
 end
 
@@ -525,10 +542,7 @@ end
 local trusted
 local answers = {}
 local function probe(qid)
-    if not requested[qid] and C_QuestLog.RequestLoadQuestByID then
-        requested[qid] = true
-        C_QuestLog.RequestLoadQuestByID(qid)
-    end
+    ask(qid)
     local ok, xp = pcall(GetQuestLogRewardXP, qid)
     if ok and type(xp) == "number" and not FDJ.Secret(xp) and xp > 0 then return xp end
 end

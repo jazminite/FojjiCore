@@ -2,31 +2,175 @@ local Addon = FojjiCoreNS
 if not (Addon and Addon.IsForever and Addon.ForeverModules ~= false) then return end
 local FDJ = Addon.DJ
 
-FDJ.Guides = {
-    {
-        key = "sleepingbag",
-        name = "Cozy Sleeping Bag",
-        level = 14,
-        summary = "A hidden quest chain across both continents, started from a note in a burned cart. No dungeon needed.",
-        reward = "Cozy Sleeping Bag",
-        rewards = { 211527 },
-        extras = { 2459, 3388, 1652, 4471, 5432, 20709 },
-        questSteps = true,
-        steps = {
-            { zone = "Westfall", x = 37.0, y = 50.0, title = "...and that note you found", side = "Alliance",
-                textA = "Alexston Farmstead. Click the charred remains in the cart wreckage to start the chain.",
-                textH = "Alexston Farmstead. Hand the quest from the burned tower in here." },
-            { zone = "The Barrens", x = 46.0, y = 74.0, title = "The burned tower", side = "Horde",
-                textA = "The burned tower south of Camp Taurajo. Hand the quest from the cart in here and take Stepping Stones.",
-                textH = "The burned tower south of Camp Taurajo. Start the chain here." },
-            { zone = "Stonetalon Mountains", x = 40.6, y = 52.4, title = "Stepping Stones", quest = "Stepping Stones",
-                text = "Abandoned camp north-east of Sun Rock Retreat. Click the Pocket Litter on the crate to hand in and take Scramble. Lighting the fire gives the optional Rekindle." },
-            { zone = "Stonetalon Mountains", x = 39.6, y = 49.8, title = "Scramble", quest = "Scramble",
-                text = "Walk up the hill to the Mound of Dirt and jump on it. This finishes Scramble and starts Wet Job." },
-            { zone = "Loch Modan", x = 49.4, y = 12.9, title = "Wet Job", quest = "Wet Job",
-                text = "On the dam, use the carved heads as stepping stones to reach the ledge with the Eagle Figurine. This starts Eagle's Fist." },
-            { zone = "Hillsbrad Foothills", x = 87.3, y = 49.6, title = "Eagle's Fist", quest = "Eagle's Fist",
-                text = "Thoradin's Wall. Climb in using the cart and click the Messenger Bag on the wall, then click the Hastily Rolled-Up Satchel below it for the Cozy Sleeping Bag." },
-        },
+local function chain(from, own, rest)
+    local out = {}
+    for _, list in ipairs({ from, own, rest }) do for _, step in ipairs(list) do out[#out + 1] = step end end
+    return out
+end
+
+local bagRest = {
+    { q = 79192, t = "Stepping Stones", zone = "Stonetalon Mountains", x = 40.6, y = 52.4,
+        note = "Abandoned camp north-east of Sun Rock Retreat. Click the Pocket Litter on the crate to hand in and take Scramble. Lighting the fire gives the optional Rekindle." },
+    { q = 79980, t = "Scramble", zone = "Stonetalon Mountains", x = 39.6, y = 49.8, note = "Walk up the hill to the Mound of Dirt and jump on it. This finishes Scramble and starts Wet Job." },
+    { q = 79974, t = "Wet Job", zone = "Loch Modan", x = 49.4, y = 12.9, note = "On the dam, use the carved heads as stepping stones to reach the ledge with the Eagle Figurine. This starts Eagle's Fist." },
+    { q = 79975, t = "Eagle's Fist", zone = "Hillsbrad Foothills", x = 87.3, y = 49.6,
+        note = "Thoradin's Wall. Climb in using the cart and click the Messenger Bag on the wall, then click the Hastily Rolled-Up Satchel below it for the Cozy Sleeping Bag." },
+}
+
+local dawnStart = {
+    { t = "Night Watchman's Torch", named = true, q = 98372, alt = { 99267 }, item = 280612, zone = "Duskwood", x = 17.0, y = 54.8,
+        note = "Find a slain Night Watch guard, here or at 20.9, 34.4; 23.7, 33.4; 21.8, 72.6; 30.0, 67.4; 47.8, 59.4; 45.9, 78.3; 66.1, 34.0. Take his quest and hand it in on the spot. The torch burns for five minutes and goes out in a fight." },
+    { t = "Ancient Heirloom", named = true, q = 92460, item = 264908, zone = "Zephras Isle", x = 41.7, y = 23.4,
+        note = "A ring on the top floor of this house in Thendal Village. Skyborne get it from Coming of Age. Some people and things in this chain only show themselves while you wear it." },
+    { t = "The Ancient Hilt", q = 93161, zone = "Zephras Isle", x = 58.1, y = 24.1,
+        note = "Ruins of Ban'aethal. Light the torch at the back of the ruins to see the hilt. The world boss Altairus lies next to it: go while he sleeps. Take the hilt to Ealaane Nimbuswalker near Valanaar (65.9, 74.4)." },
+    { t = "Eluvi'ana", q = 97029, npc = "Ealaane Nimbuswalker", zone = "Zephras Isle", x = 65.9, y = 74.4, need = { { 264501 } },
+        note = "The blade she wants glows blue at one of five places: 48.9, 72.7; 47.6, 71.9; 50.4, 44.3; 66.3, 43.2; 59.9, 82.2. Keep the sword she gives you." },
+}
+local dawnRest = {
+    { t = "Highborne Spirit", zone = "Ashenvale", x = 15.7, y = 19.3, note = "Zoram Strand. He only appears while you wear the ring. Talk to him with the globe in your bags." },
+    { t = "Narassin's Tome", item = 282404, zone = "Darkshore", x = 56.4, y = 26.5, note = "Tower of Althalaxx. Kill Athrikus Narassin at the top, take his key and open the strongbox behind him." },
+    { t = "The spirit reads the tome", zone = "Ashenvale", x = 15.7, y = 19.3, note = "Bring it to the Highborne Spirit. He sends you to Shen'dralas." },
+    { t = "Mordent Evenshade", zone = "Shen'dralas", x = 35.0, y = 46.5, note = "Bring the tome, the hilt, the sword and the globe. Talk to him before you look for the next three things: the tears do not drop earlier." },
+    { t = "Star of Elune", item = 282548, par = 1, zone = "Feralas", x = 58.5, y = 71.6,
+        note = "Ruins of Isildien, four players who all wear the ring. Use the four switches together: 58.5, 71.0 (upstairs); 57.3, 71.7; 59.7, 72.0; 61.1, 73.6. Then open the vault. Everyone needs a star." },
+    { t = "Abyssal Mote", item = 282547, par = 1, zone = "Azshara", x = 66.0, y = 54.1,
+        note = "A chest under water in the Bay of Storms. It opens for you after The Name of the Beast, the end of the Azshara chain that starts with Petty Squabbles (Alliance) or Fall From Grace (Horde). Bring water breathing." },
+    { t = "Tears of Anguish", collect = true, par = 1, need = { { 282431, 20 } }, zone = "Winterspring", x = 53.6, y = 43.2, note = "The Highborne ghosts at Lake Kel'Theril drop them." },
+    { t = "Mordent again", zone = "Shen'dralas", x = 35.0, y = 46.5, note = "Talk to him with the star, the mote and the tears. He sends you to Mount Hyjal." },
+    { t = "Cleansed Water Globe", item = 282699, zone = "Mount Hyjal", x = 72.7, y = 37.2, note = "Shrine of Coalescence. Use the globe from your bags with the star, the mote and the tears on you." },
+    { t = "Elven Legends", q = { Alliance = 7482, Horde = 7481 }, npc = { Alliance = "Scholar Runethorn", Horde = "Sage Korolusk" }, zone = "Feralas", x = { Alliance = 31.6, Horde = 74.4 }, y = { Alliance = 43.5, Horde = 44.0 },
+        note = "It leads to the library of Dire Maul and back. Lydros only helps you afterwards. Someone in the group needs the Crescent Key." },
+    { t = "Libram of Binding", q = 98685, npc = "Lorekeeper Lydros", zone = "Dire Maul", need = { { 282712 }, { 18335 }, { 14344, 2 }, { 12363 } },
+        note = "In the library. Everything he asks for can be bought. Use the Arcanum of Binding he gives you on the Ancient Hilt in your bags; it works once." },
+    { t = "Scrawled Note", item = 283387, npc = "Prince Tortheldrin", zone = "Dire Maul", note = "At the end of Dire Maul West. Talk to him for the riddle about the last step." },
+    { t = "Eluvi'tor", item = 284042, zone = "Zephras Isle", x = 58.1, y = 24.1,
+        note = "Come with a raid. Put your hilt on the ground in front of Altairus before the pull and turn him so that his breath hits it; everyone else stays out. Then one player with Eluvi'ana and a warrior or paladin with Quel'Serrar click the hilt." },
+}
+
+local echoes = "The last hall of the Scarlet Monastery Library. Use the echoes in this order: Swamp Echo on the warrior, Arathi Echo on the mage, Theramore Echo on the paladin, Graveyard Echo on the priest. After a mistake the dungeon has to be reset."
+
+FDJ.GuideTabs = {
+    keys = {
+        { title = "Raids", keys = { { "raid_onyxia", "Onyxia's Lair" } } },
+        { title = "Dungeons", keys = { { "ubrs", "Upper Blackrock Spire" }, { "scholomance", "Scholomance" }, { "dm_west", "Dire Maul" }, { "sm_armory", "Scarlet Monastery" }, { "dalaran", "City of Dalaran" } } },
+        { title = "Shortcuts", keys = { { "brd", "Blackrock Depths" }, { "strat_undead", "Stratholme" }, { "kroldok", "Krol'dok Stronghold" }, { "gnomeregan", "Gnomeregan" }, { "zulfarrak", "Zul'Farrak" }, { "maraudon", "Maraudon" } } },
+    },
+    secrets = {
+        { title = "Weapon", guides = {
+            {
+                chain = true, key = "dawnwaker", name = "Dawn Waker", item = 284042, level = 60, fact = "Raid for the last step",
+                note = "Keep Eluvi'ana for the final step and bring a warrior or paladin with Quel'Serrar. You’ll receive Eluvi'tor and the Shen'dorei Wisp pet.",
+                sides = {
+                    Alliance = chain(dawnStart, {
+                        { t = "Mathystral Amulet", zone = "Darkshore", x = 59.0, y = 22.6, need = { { 279276, 20 } },
+                            note = "The naga at the Ruins of Mathystra drop the fragments. Combine them, use the amulet at the Fathom Stone at the bottom of the stairs and kill Baron Marinous, a level 21 elite." },
+                        { t = "Baron Marinous", q = 98028, npc = "Onu", zone = "Darkshore", x = 43.6, y = 76.4, note = "Grove of the Ancients. Hand in the globe that Marinous dropped." },
+                        { t = "Befouled Water Globe", item = 282337, npc = "Onu", zone = "Darkshore", x = 43.6, y = 76.4, note = "Talk to him again and ask for the globe back." },
+                    }, dawnRest),
+                    Horde = chain(dawnStart, {
+                        { t = "Baron Aquanis", named = true, zone = "Ashenvale", x = 14.3, y = 14.0,
+                            note = "Kill him at the Fathom Stone in Blackfathom Deeps. He only comes when someone in the group is on Amongst the Ruins, from Je'neu Sancrea in Zoram'gar Outpost." },
+                        { t = "Baron Aquanis", q = 6922, npc = "Je'neu Sancrea", zone = "Ashenvale", x = 11.6, y = 34.2, note = "Zoram'gar Outpost. Hand in the globe that Aquanis dropped." },
+                        { t = "Befouled Water Globe", item = 282337, npc = "Je'neu Sancrea", zone = "Ashenvale", x = 11.6, y = 34.2, note = "Talk to him again and ask for the globe back." },
+                    }, dawnRest),
+                },
+            },
+        } },
+        { title = "Bags", guides = {
+            {
+                chain = true, key = "hyjalsatchel", name = "Hyjal Postal Satchel", item = 260307, level = 56,
+                note = "18-slot bag. The Hyjal Postal Clasp increases running and swimming speed by 5%.", extras = { 260308 }, also = "You also get",
+                steps = {
+                    { q = 93197, t = "Mending Communications", npc = "Sebelia", zone = "Mount Hyjal", x = 70.8, y = 51.4,
+                        note = "In the inn at the Summit of Eternity. Take her parcel to Innkeeper Vizzie in Everlook (61.3, 38.9). The first way into Hyjal leads south from Everlook through Darkwhisper Gorge." },
+                    { q = 93406, t = "Unfrozen Deliveries", zone = "Winterspring", x = 66.9, y = 43.7, need = { { 258323, 4 } },
+                        note = "Ice Thistle Yetis carry the lost mail, here and in the hills north of Everlook (58.0, 33.2). Bring it to Vizzie." },
+                    { q = 93269, t = "Top of the Post", npc = "Sebelia", zone = "Mount Hyjal", x = 70.8, y = 51.4, note = "Bring her the parcel from Vizzie." },
+                },
+            },
+            {
+                chain = true, key = "redbag", name = "Red Bag", item = 226697, level = 55, note = "Unique 16-slot bag. Reduces your effective stealth level by 2 while equipped.",
+                steps = {
+                    { quest = "Beach Bot", t = "Beach Bot", zone = "Tanaris", x = 59.2, y = 91.5, note = "Click the half-buried mech on the south coast twice to get the swimming accelerant." },
+                    { quest = "Mechanical Romance", t = "Mechanical Romance", zone = "Tanaris", x = 59.2, y = 91.5,
+                        note = "Click the mech again and drink the accelerant. Swim due south through the fatigue zone to Sebastian Jurgens on an unmarked island." },
+                    { quest = "Frosty Favors", t = "Frosty Favors", npc = "Nami", zone = "Winterspring", x = 61.2, y = 37.0, note = "Speak to Nami in Everlook." },
+                    { quest = "Red Bag Blues", t = "Red Bag Blues", item = 226697, zone = "Burning Steppes", x = 53.0, y = 24.8, note = "Start the climb at 59, 29. Pick up the Red Bag at the camp." },
+                    { quest = "Poacher's Den", t = "Poacher's Den", optional = true, zone = "Burning Steppes", x = 53.0, y = 24.8, note = "Kill the bootleggers and smugglers at the camp, pick up the two parts and bring them to Nami." },
+                    { quest = "Bookin' it Back", t = "Bookin' it Back", optional = true, zone = "Tanaris", note = "Take the book to Sebastian on his island." },
+                    { q = 84213, t = "Rift Away", optional = true, note = "His teleporter sends you to Westfall (Alliance) or Tirisfal Glades (Horde)." },
+                    { t = "Harvest Golem V000-A", optional = true, note = "Bring a healer for this three-phase fight. Sebastian summons the elite golem. Loot the Mech Arm for Sun Shades and a toy." },
+                },
+            },
+        } },
+        { title = "Camp", guides = {
+            {
+                chain = true, key = "sleepingbag", name = "Cozy Sleeping Bag", item = 211527, level = 14, note = "A hidden quest chain across both continents, started from a note in a burned cart. No dungeon needed.",
+                extras = { 2459, 3388, 1652, 4471, 5432, 20709 },
+                sides = {
+                    Alliance = chain({
+                        { t = "...and that note you found", zone = "Westfall", x = 37.0, y = 50.0, note = "Alexston Farmstead. Click the charred remains in the cart wreckage to start the chain." },
+                        { t = "The burned tower", zone = "The Barrens", x = 46.0, y = 74.0, note = "South of Camp Taurajo. Hand the quest from the cart in here and take Stepping Stones." },
+                    }, {}, bagRest),
+                    Horde = chain({
+                        { t = "The burned tower", zone = "The Barrens", x = 46.0, y = 74.0, note = "South of Camp Taurajo. Start the chain here." },
+                        { t = "...and that note you found", zone = "Westfall", x = 37.0, y = 50.0, note = "Alexston Farmstead. Hand the quest from the burned tower in here." },
+                    }, {}, bagRest),
+                },
+            },
+            {
+                chain = true, key = "scarletbanner", name = "Scarlet Banner", item = 278030, note = "A banner for your campfire, with no effect on your stats. The four echoes lie in graves; you need all of them before you go to the Library.",
+                steps = {
+                    { t = "Arathi Echo", item = 215427, par = 1, zone = "Arathi Highlands", x = 62.2, y = 54.5, note = "The grave behind the barn at Go'shek Farm." },
+                    { t = "Theramore Echo", item = 215428, par = 1, zone = "Dustwallow Marsh", x = 63.7, y = 42.4, note = "The cemetery across the bridge from Theramore." },
+                    { t = "Swamp Echo", item = 215425, par = 1, zone = "Swamp of Sorrows", x = 16.8, y = 53.8, note = "The grave by the tree at Splinterspear Junction." },
+                    { t = "Graveyard Echo", item = 215426, par = 1, zone = "Tirisfal Glades", x = 84.8, y = 30.8, note = "Scarlet Monastery, Graveyard: a grave beside the mausoleum." },
+                    { t = "Scarlet Banner", item = 278030, zone = "Tirisfal Glades", x = 84.8, y = 30.8, note = echoes },
+                },
+            },
+        } },
+        { title = "Toys and pets", guides = {
+            {
+                chain = true, key = "alcaztoy", name = "Alcaz Operative Insignia", item = 279471, level = 48, note = "A toy that disguises you as one of the Defias from Alcaz Island for ten minutes.",
+                steps = {
+                    { q = 96335, t = "The Man in the Iron Chains", npc = "Mason Connery", zone = "Dustwallow Marsh", x = 75.5, y = 13.7, need = { { 274029 } },
+                        note = "At the end of Alcaz Prison. Leave The Questioner alive until you have this quest, then kill him for the key. If he is dead already, reset the dungeon." },
+                    { q = 96337, t = "More Valuable Than Gold", zone = "Westfall", x = 43.4, y = 67.8, note = "The inn in Moonbrook, upstairs: click the loose floorboard in the middle room for the Document Box. Do not sell the box." },
+                    { q = { Alliance = 96377, Horde = 96376 }, alt = { 96379 }, t = "State Secrets", npc = { Alliance = "Renzik \"The Shiv\"", Horde = "Nazgrel" }, zone = { Alliance = "Stormwind City", Horde = "Orgrimmar" },
+                        x = { Alliance = 78.4, Horde = 32.3 }, y = { Alliance = 71.0, Horde = 35.8 }, note = "Or Rix Xizzix in Booty Bay. You get one Fractured Insignia." },
+                    { t = "Fractured Insignia", collect = true, need = { { 279450, 6 } }, note = "Combine six into the toy. The rest come from your other characters or the auction house." },
+                },
+            },
+            {
+                chain = true, key = "secretpets", name = "Secret Pets", face = 11026, note = "Pets you get with an emote or a trick.",
+                sides = {
+                    Alliance = {
+                        { t = "Musical Gustjumper", par = 1, zone = "Zephras Isle", x = 51.5, y = 72.3, note = "On the fallen log above the waterfall north-west of Valanaar, target a frog on the rock and /sing. Then click the frog that jumps onto the log." },
+                        { t = "Prairie Chicken", par = 1, zone = "Westfall", x = 56.0, y = 31.2, note = "Buy Special Chicken Feed from Farmer Saldean. Target a chicken on his farm and /chicken until it has a quest for you, /cheer it, hand over the feed and pick up the egg." },
+                        { t = "Baby Crocolisk", par = 1, zone = "Stormwind City", x = 71.1, y = 48.8, note = "The Sewer Beast swims through the canals of Stormwind. It is level 50: bring a group." },
+                    },
+                    Horde = {
+                        { t = "Musical Gustjumper", par = 1, zone = "Zephras Isle", x = 51.5, y = 72.3, note = "On the fallen log above the waterfall north-west of Valanaar, target a frog on the rock and /sing. Then click the frog that jumps onto the log." },
+                        { t = "Excitable Slime", par = 1, zone = "Undercity", x = 55.4, y = 64.1, note = "Buy Nutritious Slime Sludge from Boyle. Stand on dry ground by the canal near the Apothecarium, target the slime and /dance until it has a quest for you. Hand in one sludge." },
+                    },
+                },
+            },
+        } },
+        { title = "Boss", guides = {
+            {
+                chain = true, key = "lyn", name = "Lyn the Ignored", face = 273053, level = 28, note = "A hidden boss in the City of Dalaran.", extras = { 273053, 273054, 273055 }, also = "Drops",
+                steps = {
+                    { t = "Black Tome", item = 276561, zone = "Silverpine Forest", x = 44.9, y = 67.6, note = "Shadowfang Keep. It lies on the table behind Archmage Arugal." },
+                    { t = "Tome of Dalaran", item = 275989, zone = "Silverpine Forest", x = 63.4, y = 64.3, note = "Ambermill. Use the Black Tome at the leyline focus next to Archmage Ataeric." },
+                    { t = "Lyn the Ignored", named = true, zone = "Alterac Mountains", x = 8.5, y = 59.3, note = "City of Dalaran. In the Underbelly behind Atrexis, use the tome on the rune in the small room over the water." },
+                },
+            },
+        } },
     },
 }
+
+FDJ.Guides = {}
+for _, group in ipairs(FDJ.GuideTabs.secrets) do
+    for _, g in ipairs(group.guides) do FDJ.Guides[#FDJ.Guides + 1] = g end
+end

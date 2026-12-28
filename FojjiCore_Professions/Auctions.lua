@@ -9,7 +9,8 @@ local HISTORY_DAYS = 7
 local FORGET_DAYS = 90
 local FULL_WAIT = 15 * 60
 local REPLY_WAIT = 300
-local MAX_ROWS, READ_MS = 320, 1.5
+local SAVE_ROWS, SAVE_MS = 320, 1.5
+local READ_ROWS, MIN_READ_MS, MAX_READ_MS = 2048, 1.5, 3.5
 local function inCombat() return InCombatLockdown and InCombatLockdown() end
 
 local function secret(v) return issecretvalue ~= nil and issecretvalue(v) == true end
@@ -128,7 +129,7 @@ function AH.LastScan()
         local cache = caches[s]
         if cache and cache.lastOld ~= nil then return cache.lastOld end
         -- older saves: the newest price we have
-        for _, e in pairs(s.items or {}) do if type(e) == "table" and (e.t or 0) > t then t = e.t end end
+        for _, e in pairs(s.items or {}) do if type(e) == "table" and not e.atr and (e.t or 0) > t then t = e.t end end
         for _, line in pairs(s.p or {}) do
             local seen = tonumber(line:match("^%S+ %S+ %S+ (%S+)"))
             if seen and seen > t and not line:find("^%S+ %S+ %S+ %S+ u ") then t = seen end
@@ -157,9 +158,9 @@ function AH.AuctionatorLatest()
 end
 local function readPrice(api, itemID)
     local ok, p = pcall(api.GetAuctionPriceByItemID, "FojjiCore", itemID)
-    if not (ok and type(p) == "number" and not secret(p) and p > 0 and p < math.huge) then return nil end
+    if not (ok and type(p) == "number" and not secret(p) and p > 0 and p < math.huge) then return nil, nil, not ok end
     local ok2, age = pcall(api.GetAuctionAgeByItemID, "FojjiCore", itemID)
-    if not (ok2 and type(age) == "number" and not secret(age) and age >= 0 and age <= FORGET_DAYS) then return nil end
+    if not (ok2 and type(age) == "number" and not secret(age) and age >= 0 and age <= FORGET_DAYS) then return nil, nil, not ok2 end
     return p, age
 end
 local function auctionator(itemID)
@@ -369,12 +370,12 @@ function AH.Money(copper, plain)
 end
 
 function AH.Ago(t)
-    if not t or t <= 0 then return "never" end
+    if not t or t <= 0 then return Addon.Tr("never") end
     local d = time() - t
-    if d < 90 then return "just now" end
-    if d < 3600 then return math.floor(d / 60) .. " min ago" end
-    if d < 86400 * 2 then return math.floor(d / 3600) .. " h ago" end
-    return math.floor(d / 86400) .. " days ago"
+    if d < 90 then return Addon.Tr("just now") end
+    if d < 3600 then return Addon.Tr("%d min ago"):format(math.floor(d / 60)) end
+    if d < 86400 * 2 then return Addon.Tr("%d h ago"):format(math.floor(d / 3600)) end
+    return Addon.Tr("%d days ago"):format(math.floor(d / 86400))
 end
 
 function AH.Seen(e)
@@ -423,6 +424,11 @@ local function classicWindow()
     return old ~= nil and old.IsShown ~= nil and old:IsShown() == true
 end
 
+local function house()
+    if _G.AuctionFrame and _G.AuctionFrame:IsShown() then return _G.AuctionFrame end
+    if _G.AuctionHouseFrame and _G.AuctionHouseFrame:IsShown() then return _G.AuctionHouseFrame end
+end
+
 local saving
 function AH.Scanning() return scan ~= nil or saving ~= nil end
 function AH.Progress() if scan and scan.total and scan.total > 0 then return (scan.index - 1) / scan.total end return 0 end
@@ -442,18 +448,19 @@ function AH.Phase()
 end
 function AH.StatusText(long)
     local p = AH.Phase()
+    if p and p ~= "waiting" and inCombat() then return Addon.Tr("Paused for combat") end
     if p == "auctionator" then
-        return ("Auctionator  %s prices"):format(group3(saving.n))
+        return Addon.Tr("Auctionator  %s prices"):format(group3(saving.n))
     elseif p == "waiting" then
         local secs = math.floor(GetTime() - (scan.t0 or GetTime()))
-        if long then return ("Waiting for the auction house. %ds of %ds elapsed."):format(secs, REPLY_WAIT) end
-        return ("Waiting for the server  %ds"):format(secs)
+        if long then return Addon.Tr("Waiting for the auction house. %ds of %ds elapsed."):format(secs, REPLY_WAIT) end
+        return Addon.Tr("Waiting for the server  %ds"):format(secs)
     elseif p == "reading" then
-        return ("Reading auctions  %s / %s"):format(group3(scan.index - 1), group3(scan.total))
+        return Addon.Tr("Reading auctions  %s / %s"):format(group3(scan.index - 1), group3(scan.total))
     elseif p == "retry" then
-        return ("Retrying %d auctions"):format(math.max(0, #(scan.retryList or scan.unread) - (scan.retryPos or 1) + 1))
+        return Addon.Tr("Retrying %d auctions"):format(math.max(0, #(scan.retryList or scan.unread) - (scan.retryPos or 1) + 1))
     elseif p == "saving" then
-        return ("Saving prices  %s / %s items"):format(group3(saving.n), group3(saving.of))
+        return Addon.Tr("Saving prices  %s / %s items"):format(group3(saving.n), group3(saving.of))
     end
     return ""
 end
@@ -461,24 +468,52 @@ end
 function AH.Wait()
     local left = (store().fullAt or 0) + FULL_WAIT - time()
     if classicWindow() and CanSendAuctionQuery then
-        local _, all = CanSendAuctionQuery()
-        if all then return 0 end
-        return math.max(1, left)
+        local ok, query, all = pcall(CanSendAuctionQuery)
+        if ok and not secret(query) and not secret(all) and query ~= false and all then return 0 end
+        if left <= 0 then return nil end
     end
     return math.max(0, left)
+end
+
+local function availability()
+    if not house() then return "closed", Addon.Tr("Open the auction house to scan.") end
+    if inCombat() then return "combat", Addon.Tr("In combat") end
+    if not classicWindow() and not modern() then return "unsupported", Addon.Tr("Scan unavailable") end
+    local wait = AH.Wait()
+    if not wait then return "blocked", Addon.Tr("Not ready yet") end
+    if wait > 0 then
+        local seconds = math.ceil(wait)
+        return "cooldown", Addon.Tr("Ready in %s"):format(("%d:%02d"):format(math.floor(seconds / 60), seconds % 60))
+    end
+    return "ready", Addon.Tr("Full scan")
+end
+
+function AH.ScanState()
+    local phase = AH.Phase()
+    if phase and phase ~= "waiting" and inCombat() then return "paused", Addon.Tr("Paused for combat") end
+    if phase == "auctionator" then return "import", Addon.Tr("Importing...") end
+    if phase == "waiting" then return "scanning", Addon.Tr("Sent %ds ago"):format(math.floor(GetTime() - scan.t0)) end
+    if phase == "reading" then return "scanning", Addon.Tr("Scanning %d%%"):format(math.floor(AH.Progress() * 100)) end
+    if phase == "retry" then return "saving", Addon.Tr("Finishing...") end
+    if phase == "saving" then return "saving", Addon.Tr("Saving...") end
+    return availability()
+end
+
+local scanResult, importResult
+local function notice(text)
+    return { text = text, untilTime = GetTime() + 3 }
 end
 
 local reader = CreateFrame("Frame")
 reader:Hide()
 local runner = CreateFrame("Frame")
-local failed
 
 -- Limit the number of entries as well as elapsed time, including on empty scans.
 local function slice()
     local start, count = debugprofilestop(), 0
     return function()
         count = count + 1
-        if count >= MAX_ROWS or debugprofilestop() - start >= READ_MS then
+        if count >= SAVE_ROWS or debugprofilestop() - start >= SAVE_MS then
             coroutine.yield()
             start, count = debugprofilestop(), 0
         end
@@ -576,7 +611,8 @@ local function finish(complete)
         if coroutine.status(merge) ~= "dead" then progress() return end
         self:SetScript("OnUpdate", nil)
         saving = nil
-        failed = not ok or not complete
+        local partial = not complete or (sc.missing or 0) > 0 or sc.unknownGap
+        scanResult = notice(not ok and "Scan failed" or partial and "Partial scan" or "Scan complete")
         if not ok and Addon.Report then Addon.Report(err) end
         if Addon.Print then
             if not ok then
@@ -585,10 +621,10 @@ local function finish(complete)
                 Addon.Print("Auction scan done: the auction house is empty.")
             elseif complete then
                 local gaps = sc.missing or 0
-                Addon.Print(("Auction scan done: %d auctions, prices for %d items%s."):format(sc.total, n,
-                    gaps > 0 and (" (" .. gaps .. " auctions the game didn't send in time were left out)") or ""))
+                Addon.Print(Addon.Tr("Auction scan done: %d auctions, prices for %d items%s."):format(sc.total, n,
+                    gaps > 0 and Addon.Tr(" (%d auctions the game didn't send in time were left out)"):format(gaps) or ""))
             else
-                Addon.Print(("Auction scan stopped: %d of %d auctions read, prices updated for %d items. The rest keep their last prices."):format(sc.index - 1, sc.total, n))
+                Addon.Print(Addon.Tr("Auction scan stopped: %d of %d auctions read, prices updated for %d items. The rest keep their last prices."):format(sc.index - 1, sc.total, n))
             end
         end
         changed()
@@ -610,14 +646,16 @@ local LOW_KEEP = 12
 function AH.Keep(low, itemID, unit, count)
     local l = low[itemID]
     if not l then l = {} low[itemID] = l end
-    local n = #l / 2
-    if n >= LOW_KEEP and unit >= l[2 * n - 1] then return end
-    local at = n + 1
-    for j = 1, n do if unit < l[2 * j - 1] then at = j break end end
-    for j = math.min(n, LOW_KEEP - 1), at, -1 do
-        l[2 * j + 1], l[2 * j + 2] = l[2 * j - 1], l[2 * j]
+    local at = #l + 1
+    if at > LOW_KEEP * 2 then
+        at = at - 2
+        if unit >= l[at] then return end
     end
-    l[2 * at - 1], l[2 * at] = unit, count
+    while at > 1 and unit < l[at - 2] do
+        l[at], l[at + 1] = l[at - 2], l[at - 1]
+        at = at - 2
+    end
+    l[at], l[at + 1] = unit, count
 end
 
 -- the price you'd pay for a fair share of what's up: lone cheap listings are passed over, so a few
@@ -652,8 +690,8 @@ local function readOne(i)
         gap(i, itemID)
         return
     end
-    if type(itemID) == "number" and type(name) == "string" and not secret(name) and name ~= "" then scan.names[itemID] = name end
-    if type(itemID) == "number" and type(buyout) == "number" and buyout > 0 and type(count) == "number" and count > 0 then
+    if type(name) == "string" and not secret(name) and name ~= "" then scan.names[itemID] = name end
+    if type(buyout) == "number" and buyout > 0 and type(count) == "number" and count > 0 then
         local unit = buyout / count
         local m = scan.mins[itemID]
         if not m then scan.distinct = (scan.distinct or 0) + 1 end
@@ -663,41 +701,32 @@ local function readOne(i)
     end
 end
 
-reader:SetScript("OnUpdate", function()
-    if not scan or not scan.total or inCombat() then return end
-    local start = debugprofilestop()
-    if scan.retryAt then
-        if GetTime() < scan.retryAt then return end
-        -- the second try at rows the game hadn't sent yet, a few milliseconds per frame like the first pass
-        if not scan.retrying then
-            scan.retrying, scan.retryList, scan.retryPos = true, scan.unread, 1
-            scan.unread = {}
-        end
-        local list, pos = scan.retryList, scan.retryPos
-        local last = math.min(#list, pos + MAX_ROWS - 1)
-        while pos <= last do
-            local ok = pcall(readOne, list[pos])
-            if not ok then scan.errors = (scan.errors or 0) + 1 gap(list[pos]) end
-            pos = pos + 1
-            if debugprofilestop() - start >= READ_MS then break end
-        end
-        scan.retryPos = pos
-        progress()
-        if pos > #list then finish(true) end
-        return
+reader:SetScript("OnUpdate", function(_, dt)
+    local sc = scan
+    if not sc or not sc.total or inCombat() then return end
+    if sc.retryAt and not sc.retrying then
+        if GetTime() < sc.retryAt then return end
+        sc.retrying, sc.retryList, sc.retryPos = true, sc.unread, 1
+        sc.unread = nil
     end
-    local i, last = scan.index, math.min(scan.total, scan.index + MAX_ROWS - 1)
-    while i <= last do
+    local list = sc.retryList
+    local pos, total = sc.retryPos or sc.index, list and #list or sc.total
+    local last = math.min(total, pos + READ_ROWS - 1)
+    local budget = math.max(MIN_READ_MS, math.min(MAX_READ_MS, (dt or 0) * 120))
+    local stop = debugprofilestop() + budget
+    while pos <= last do
+        local i = list and list[pos] or pos
         local ok = pcall(readOne, i)
-        if not ok then scan.errors = (scan.errors or 0) + 1 gap(i) end
-        i = i + 1
-        if debugprofilestop() - start >= READ_MS then break end
+        if sc ~= scan then return end
+        if not ok then sc.errors = (sc.errors or 0) + 1 gap(i) end
+        pos = pos + 1
+        if debugprofilestop() >= stop then break end
     end
-    scan.index = i
+    if list then sc.retryPos = pos else sc.index = pos end
+    if pos > total then
+        if not list and #sc.unread > 0 then sc.retryAt = GetTime() + 1.5 else finish(true) return end
+    end
     progress()
-    if scan.index > scan.total then
-        if #scan.unread > 0 then scan.retryAt = GetTime() + 1.5 else finish(true) end
-    end
 end)
 
 local function startReading(total)
@@ -710,7 +739,7 @@ end
 local function stopWaiting(token)
     if not scan or scan.token ~= token or scan.total then return end
     giveBack(scan)
-    scan, failed = nil, true
+    scan, scanResult = nil, notice("No reply")
     if Addon.Print then Addon.Print("The auction house didn't send the scan. Try again later.") end
     changed()
 end
@@ -721,61 +750,71 @@ pcall(events.RegisterEvent, events, "REPLICATE_ITEM_LIST_UPDATE")
 pcall(events.RegisterEvent, events, "AUCTION_ITEM_LIST_UPDATE")
 events:SetScript("OnEvent", function(_, event)
     if event == "AUCTION_HOUSE_CLOSED" then
-        if saving and saving.atr then saving.closed = true end
         if scan then
             if scan.total then finish(false) else
                 giveBack(scan)
-                scan, failed = nil, true
+                scan, scanResult = nil, nil
                 reader:Hide()
                 changed()
             end
         end
         return
     end
-    if not scan or scan.total then return end
+    if not scan then return end
     if event == "REPLICATE_ITEM_LIST_UPDATE" and scan.api == "modern" then
         startReading(C_AuctionHouse.GetNumReplicateItems())
     elseif event == "AUCTION_ITEM_LIST_UPDATE" and scan.api == "legacy" then
         local batch, total = GetNumAuctionItems("list")
         if secret(batch) or secret(total) then return end
-        if (batch or 0) > 0 and (batch or 0) >= (total or 0) then startReading(batch)
-        elseif batch == 0 and total == 0 then startReading(0) end
+        if type(batch) ~= "number" or type(total) ~= "number" then return end
+        if scan.total then
+            if batch ~= scan.total or total ~= scan.total then finish(false) end
+        elseif batch == total and (not scan.searched or batch > (NUM_AUCTION_ITEMS_PER_PAGE or 50)) then
+            startReading(batch)
+        end
     end
 end)
 
-local function fullScan()
-    if scan or saving or inCombat() then return false end
-    if AH.Wait() > 0 then
-        if Addon.Print then Addon.Print(("The auction house allows a full scan again in %d min."):format(math.ceil(AH.Wait() / 60))) end
+local watching
+local function watchSearch(_, _, _, _, _, _, all)
+    if scan and scan.api == "legacy" and not secret(all) and not all then scan.searched = true end
+end
+
+function AH.Scan()
+    local state, text = AH.ScanState()
+    if state ~= "ready" then
+        if Addon.Print and not AH.Scanning() then
+            Addon.Print(state == "blocked" and "The auction house is not allowing a full scan yet." or text)
+        end
         return false
     end
     local s = store()
-    local before = s.fullAt
     -- Retain only a token in the timeout, never the auction tables.
     local token = {}
     local sc = { token = token, mins = {}, counts = {}, low = {}, names = {}, unread = {}, unsure = {}, t0 = GetTime() }
-    failed = false
-    local ok
+    scanResult = nil
+    local ok, result
     if classicWindow() then
         sc.api = "legacy"
+        if not watching and hooksecurefunc then watching = pcall(hooksecurefunc, "QueryAuctionItems", watchSearch) end
         scan = sc
         local browse = _G.AuctionFrameBrowse
         if browse and browse.UnregisterEvent then
             browse:UnregisterEvent("AUCTION_ITEM_LIST_UPDATE")
             sc.blizzard = browse
         end
-        ok = pcall(QueryAuctionItems, "", nil, nil, 0, nil, nil, true, false, nil)
+        ok, result = pcall(QueryAuctionItems, "", nil, nil, 0, nil, nil, true, false, nil)
     elseif modern() then
         sc.api = "modern"
         scan = sc
-        ok = pcall(C_AuctionHouse.ReplicateItems)
+        ok, result = pcall(C_AuctionHouse.ReplicateItems)
     else
         return false
     end
-    if not ok then
+    if not ok or (not secret(result) and result == false) then
         scan = nil
         giveBack(sc)
-        s.fullAt = before
+        scanResult = notice("Scan failed")
         if Addon.Print then Addon.Print("The auction house scan couldn't start. Try again in a moment.") end
         changed()
         return false
@@ -792,7 +831,7 @@ local function readAuctionator(auto)
     local s, day = store(), today()
     local api = Auctionator.API.v1
     local job = { atr = true, n = 0 }
-    saving, failed = job, false
+    saving, importResult = job, nil
     resetAuctionator()
     local import = coroutine.create(function()
         local yieldIfLong = slice()
@@ -800,11 +839,13 @@ local function readAuctionator(auto)
         local function visit(id, name)
             if not seen[id] and type(id) == "number" then
                 seen[id] = true
-                local price, age = readPrice(api, id)
+                local price, age, unavailable = readPrice(api, id)
+                if unavailable then job.unavailable = true end
                 if price and age == 0 then
                     local e = s.items[id] or {}
                     -- A same-day native scan has real stock and buyouts, and is more precise.
-                    if (e.atr and e.n == nil) or math.max(e.t or 0, s.scanned or 0) < day * 86400 then
+                    local changedPrice = e.atr and e.n == nil and (e.t ~= day * 86400 or e.min ~= price)
+                    if changedPrice or math.max(e.t or 0, s.scanned or 0) < day * 86400 then
                         e.n, e.fair, e.before, e.atLeast = nil, nil, nil, nil
                         e.name, e.min, e.t, e.atr = e.name or name, price, day * 86400, true
                         local days = readDays(e, scratchDays)
@@ -829,12 +870,19 @@ local function readAuctionator(auto)
         self:SetScript("OnUpdate", nil)
         saving = nil
         if not ok and Addon.Report then Addon.Report(err) end
-        if ok and job.n > 0 then
-            s.atrAt, s.atrCount = time(), job.n
-            if not auto and Addon.Print then Addon.Print(("Updated %s prices from Auctionator."):format(group3(job.n))) end
-        else
-            if not auto and not job.closed and fullScan() then return end
-            failed = true
+        if job.n > 0 then s.atrAt, s.atrCount = time(), job.n end
+        if not auto then
+            local message, label
+            if not ok or job.unavailable then
+                message, label = "Could not read all Auctionator prices.", "Import error"
+            elseif job.n == 0 then
+                message, label = "No new Auctionator prices today.", "No new prices"
+            else
+                message = job.n == 1 and "Imported one price from Auctionator." or Addon.Tr("Imported %s prices from Auctionator."):format(group3(job.n))
+                label = "Imported"
+            end
+            importResult = notice(label)
+            if Addon.Print then Addon.Print(message) end
         end
         changed()
     end)
@@ -842,10 +890,9 @@ local function readAuctionator(auto)
     return true
 end
 
-function AH.Scan(forceFull)
-    if AH.Scanning() or inCombat() then return false end
-    if not forceFull and AH.HasAuctionator() then return readAuctionator(false) end
-    return fullScan()
+function AH.ImportAuctionator()
+    if AH.Scanning() or inCombat() or not AH.HasAuctionator() then return false end
+    return readAuctionator(false)
 end
 
 -- The public callback also fires for ordinary searches. Only bulk-read
@@ -857,7 +904,7 @@ local function subscribe()
     if type(api.RegisterForDBUpdate) ~= "function" then return end
     subscribed = pcall(api.RegisterForDBUpdate, "FojjiCore", function()
         resetAuctionator()
-        if AH.Scanning() or inCombat() or not GetNumAuctionItems then return end
+        if AH.Scanning() or inCombat() or not AH.HasAuctionator() or not GetNumAuctionItems then return end
         local ok, batch, total = pcall(GetNumAuctionItems, "list")
         if ok and not secret(batch) and not secret(total) and type(batch) == "number"
             and batch > (NUM_AUCTION_ITEMS_PER_PAGE or 50) and batch == total then
@@ -867,9 +914,6 @@ local function subscribe()
 end
 
 local button
-local ICON = "Interface\\AddOns\\FojjiCore\\textures\\UI\\ah-scan"
-
-local SHEEN_W = 20
 
 -- one screen pixel in this frame's units, so every edge lands on a whole pixel
 local function onePixel(f)
@@ -881,11 +925,10 @@ local function onePixel(f)
 end
 local function snap(v, px) return math.floor(v / px + 0.5) * px end
 
-local function buildButton(frame)
+local function action(parent, isImport)
     local K = Addon.UIKit
-    local b = CreateFrame("Button", "FojjiCoreAuctionScanButton", UIParent)
-    b:SetHeight(36)
-    -- the FojjiCore tab's own surface and 1px border
+    local name = isImport and "FojjiCoreAuctionImportButton" or "FojjiCoreAuctionScanButton"
+    local b = CreateFrame("Button", name, parent)
     K.Surface(b, "header", 1, "border", 1)
     local function crisp(t)
         if t.SetSnapToPixelGrid then t:SetSnapToPixelGrid(false) end
@@ -897,234 +940,154 @@ local function buildButton(frame)
         t:SetTexture(K.WHITE)
         return t
     end
-    -- the icon's square, the size of the FojjiCore tab above, and a 1px rule after it
     b.cell = tex("BACKGROUND", 2)
     b.rule = tex("BORDER", 1)
-    b.fill = tex("BACKGROUND", 3)
     b.line = tex("BORDER", 2)
-    -- a band of light that sweeps across once, clipped to the button
-    local c = CreateFrame("Frame", nil, b)
-    c:SetAllPoints()
-    if c.SetClipsChildren then c:SetClipsChildren(true) end
-    local sf = CreateFrame("Frame", nil, c)
-    sf:SetAllPoints()
-    sf:SetAlpha(0)
-    local function band(a1, a2)
-        local t = sf:CreateTexture(nil, "ARTWORK")
-        t:SetTexture(K.WHITE)
-        t:SetBlendMode("ADD")
-        t:SetSize(SHEEN_W / 2, 36)
-        if t.SetGradient and CreateColor then t:SetGradient("HORIZONTAL", CreateColor(1, 1, 1, a1), CreateColor(1, 1, 1, a2))
-        else t:SetVertexColor(1, 1, 1, 0.05) end
-        return t
-    end
-    b.sheenL, b.sheenR = band(0, 0.10), band(0.10, 0)
-    b.sheenL:SetPoint("LEFT", b, "LEFT", -SHEEN_W, 0)
-    b.sheenR:SetPoint("LEFT", b.sheenL, "RIGHT")
-    local over = CreateFrame("Frame", nil, b)
-    over:SetAllPoints()
-    over:SetFrameLevel(c:GetFrameLevel() + 2)
-    b.icon = crisp(over:CreateTexture(nil, "OVERLAY"))
-    b.icon:SetTexture(ICON)
-    b.text = K.T(over, 13, "white", "LEFT", true)
-    b.text:SetWordWrap(false)
-    b.flash = over:CreateTexture(nil, "OVERLAY", nil, 7)
-    b.flash:SetTexture(K.WHITE)
-    b.flash:SetBlendMode("ADD")
-    b.flash:SetAllPoints()
-    b.flash:SetAlpha(0)
+    b.icon = K.Glyph(b, isImport and "icon-import" or "icon-search", 17, "accent")
+    b.text = K.T(b, 12, "white", "LEFT", true)
     b.status = K.T(b, 11, "dim", "LEFT", true)
+    b.text:SetWordWrap(false)
     b.status:SetWordWrap(false)
 
-    -- every whole-pixel size and offset, worked out again when the scale changes
-    function b:Lay()
-        local px = onePixel(self)
-        self.px = px
-        local h = snap(36, px)
+    function b:Lay(px)
+        local h, cell = snap(40, px), snap(36, px)
         self:SetHeight(h)
-        local cell = h
-        self.cell:ClearAllPoints()
         self.cell:SetPoint("TOPLEFT", px, -px)
         self.cell:SetSize(cell - 2 * px, h - 2 * px)
-        self.rule:ClearAllPoints()
         self.rule:SetPoint("TOPLEFT", cell - px, -px)
         self.rule:SetSize(px, h - 2 * px)
-        local isz = snap(20, px)
-        local inset = snap((cell - isz) / 2, px)
-        self.icon:SetSize(isz, isz)
-        self.iconAt = inset
-        self.fill:ClearAllPoints()
-        self.fill:SetPoint("TOPLEFT", cell, -px)
-        self.fill:SetHeight(h - 2 * px)
-        self.line:ClearAllPoints()
+        self.icon:SetPoint("CENTER", self.cell, "CENTER")
+        self.text:SetPoint("LEFT", cell + snap(10, px), snap(7, px))
+        self.status:SetPoint("LEFT", cell + snap(10, px), -snap(7, px))
         self.line:SetPoint("BOTTOMLEFT", cell, px)
         self.line:SetHeight(px)
-        self.textAt = cell + snap(10, px)
-        self.cellW = cell
-        self.layScale = self:GetEffectiveScale()
     end
 
-    local function alphaGroup(region, from, to, dur, loop)
-        local ag = region:CreateAnimationGroup()
-        local a = ag:CreateAnimation("Alpha")
-        a:SetFromAlpha(from) a:SetToAlpha(to) a:SetDuration(dur)
-        if a.SetSmoothing then a:SetSmoothing(loop and "IN_OUT" or "OUT") end
-        if loop then ag:SetLooping("BOUNCE") end
-        return ag
+    local function tooltip()
+        if GameTooltip:IsOwned(b) then GameTooltip:ClearLines() else GameTooltip:SetOwner(b, "ANCHOR_TOP") end
+        GameTooltip:AddLine(Addon.Tr(isImport and "Auctionator import" or "Full scan"), 1, 1, 1)
+        local detail = isImport and "Imports today's saved prices from Auctionator. No live scan or stock counts." or "Checks current buyouts and stock."
+        GameTooltip:AddLine(Addon.Tr(detail), 0.85, 0.87, 0.9, true)
+        if AH.Scanning() then
+            GameTooltip:AddLine(AH.StatusText(true), 1, 0.82, 0.48, true)
+        elseif inCombat() then
+            GameTooltip:AddLine(Addon.Tr("In combat"), 1, 0.82, 0.48)
+        elseif not isImport and b.state ~= "ready" then
+            local why = b.state == "blocked" and Addon.Tr("The auction house is not allowing a full scan yet.") or b.detail
+            GameTooltip:AddLine(why, 1, 0.82, 0.48, true)
+        end
+        local imported = store().atrAt
+        GameTooltip:AddLine(Addon.Tr("Last FojjiCore scan: %s"):format(AH.Ago(AH.LastScan())), 0.68, 0.71, 0.76)
+        if imported then GameTooltip:AddLine(Addon.Tr("Auctionator import: %s"):format(AH.Ago(imported)), 0.68, 0.71, 0.76) end
+        GameTooltip:Show()
     end
-    do
-        local ag = sf:CreateAnimationGroup()
-        local hold = ag:CreateAnimation("Alpha")
-        hold:SetFromAlpha(1) hold:SetToAlpha(1) hold:SetDuration(0.6)
-        local move = ag:CreateAnimation("Translation")
-        move:SetDuration(0.6)
-        if move.SetSmoothing then move:SetSmoothing("IN_OUT") end
-        b.sheenMove = move
-        ag:SetScript("OnFinished", function() sf:SetAlpha(0) end)
-        ag:SetScript("OnStop", function() sf:SetAlpha(0) end)
-        b.sheenAG = ag
-    end
-    b.pulseAG = alphaGroup(b.icon, 1, 0.55, 0.8, true)
-    b.breatheAG = alphaGroup(b.fill, 0.6, 1, 0.9, true)
-    b.flashAG = alphaGroup(b.flash, 0.25, 0, 0.45)
-    b.flashAG:SetScript("OnFinished", function() b.flash:SetAlpha(0) end)
-    function b:Sheen()
-        if self.sheenAG:IsPlaying() then return end
-        self.sheenMove:SetOffset((self:GetWidth() or 100) + SHEEN_W * 2, 0)
-        sf:SetAlpha(1)
-        self.sheenAG:Play()
-    end
-    b:SetScript("OnHide", function(self)
-        for _, ag in ipairs({ self.sheenAG, self.pulseAG, self.breatheAG, self.flashAG }) do ag:Stop() end
-        self.state = nil
+    b:SetScript("OnClick", function()
+        if AH.Scanning() then return end
+        if isImport then AH.ImportAuctionator() else AH.Scan() end
     end)
-
-    b:SetScript("OnClick", function(self) if self.state == "ready" then AH.Scan(IsShiftKeyDown and IsShiftKeyDown()) end end)
-    b:SetScript("OnMouseDown", function(self) if self.state == "ready" then self.down = true self:Paint(true) end end)
-    b:SetScript("OnMouseUp", function(self) self.down = nil self:Paint(true) end)
     b:SetScript("OnEnter", function(self)
         self.hover = true
-        self:Paint(true)
-        if self.state == "ready" then self:Sheen() end
-        if not GameTooltip then return end
-        GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:AddLine("Scan prices", 1, 1, 1)
-        local wait = AH.Wait()
-        if AH.Scanning() then
-            GameTooltip:AddLine(AH.StatusText(true), 0.85, 0.87, 0.9, true)
-        else
-            if AH.HasAuctionator() then
-                GameTooltip:AddLine("Uses today's Auctionator prices when available.", 0.85, 0.87, 0.9, true)
-                if wait <= 0 then GameTooltip:AddLine("Shift-click for a full scan with stock counts.", 1, 0.82, 0.48, true) end
-            elseif wait <= 0 then
-                GameTooltip:AddLine("Checks current buyouts and stock.", 0.85, 0.87, 0.9)
-            end
-            if wait > 0 then GameTooltip:AddLine(("Next full scan in %d min."):format(math.ceil(wait / 60)), 1, 0.5, 0.5) end
-        end
-        GameTooltip:AddLine("Last FojjiCore scan: " .. AH.Ago(AH.LastScan()), 0.6, 0.62, 0.66)
-        if AH.AuctionatorLatest() then GameTooltip:AddLine("Auctionator import: " .. AH.Ago(AH.AuctionatorLatest()), 0.6, 0.62, 0.66) end
-        GameTooltip:Show()
+        self:Refresh(true)
+        if GameTooltip and not GameTooltip:IsOwned(self) then tooltip() end
     end)
-    b:SetScript("OnLeave", function(self) self.hover, self.down = nil, nil self:Paint(true) if GameTooltip then GameTooltip:Hide() end end)
+    local function leave(self)
+        self.hover = nil
+        if GameTooltip and GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+    end
+    b:SetScript("OnLeave", function(self) leave(self) self:Refresh(true) end)
+    b:SetScript("OnHide", leave)
 
-    local function fit(self, label, widest)
-        local px = self.px or 1
-        self.text:SetText(widest or label)
-        local w = math.ceil(self.text:GetStringWidth() or 40)
+    function b:Draw(state, label, detail, force)
+        local busy = state == "scanning" or state == "saving" or state == "import"
+        if not force and not busy and self.state == state and self.label == label and self.detail == detail then return end
+        self.state, self.label, self.detail = state, label, detail
+        local ready = state == "ready"
+        local hot = ready and self.hover
+        local active = busy or (ready and not isImport)
+        local r, g, blue = K.C("accent")
+        self.bd:Set(active and "accent" or "border", active and not hot and 0.65 or 1)
+        if active then self.cell:SetVertexColor(r, g, blue, hot and 0.24 or 0.13)
+        else self.cell:SetVertexColor(1, 1, 1, hot and 0.12 or 0.04) end
+        self.rule:SetVertexColor(K.C("border"))
+        self.icon:SetColorName(active and "accent" or hot and "white" or ready and "text" or "dim")
         self.text:SetText(label)
-        w = math.max(w, math.ceil(self.text:GetStringWidth() or 40))
-        self:SetWidth(snap(self.textAt + w + 14, px))
+        self.text:SetTextColor(K.C((ready or busy) and "white" or "dim"))
+        self.status:SetText(detail)
+        self.status:SetTextColor(K.C(busy and "accent" or ready and "dim" or "text"))
+        if state == "scanning" and AH.Phase() == "reading" then
+            local px = onePixel(self)
+            self.line:SetWidth(math.max(px, snap((self:GetWidth() - snap(36, px) - px) * AH.Progress(), px)))
+            self.line:SetVertexColor(r, g, blue, 1)
+            self.line:Show()
+        else
+            self.line:Hide()
+        end
+        if self.hover and GameTooltip and GameTooltip:IsOwned(self) then tooltip() end
     end
+    return b
+end
+
+local function buildButton()
+    local K = Addon.UIKit
+    local b = action(UIParent, false)
+    b:SetClampedToScreen(true)
+    local other = action(b, true)
+    b.import = other
     function b:Paint(force)
-        if self.layScale ~= self:GetEffectiveScale() then self:Lay() self.label = nil force = true end
-        local wait = AH.Wait()
-        local busy = AH.Scanning()
-        local phase = AH.Phase()
-        local now = GetTime()
-        -- a scan that just ended: a flash, then "Done" for a moment
-        if self.wasBusy and not busy and not failed then
-            self.doneUntil = now + 1.5
-            self.flash:SetAlpha(0.25)
-            self.flashAG:Play()
+        if not house() then self:Hide() return end
+        local hasImport = AH.HasAuctionator() and true or false
+        local scale = self:GetEffectiveScale()
+        if self.layScale ~= scale or self.hasImport ~= hasImport or self.font ~= K.FONT then
+            self.layScale, self.hasImport, self.font = scale, hasImport, K.FONT
+            local px = onePixel(self)
+            self:Lay(px)
+            other:Lay(px)
+            other:SetPoint("TOPLEFT", self, "BOTTOMLEFT", 0, -snap(4, px))
+            other:SetShown(hasImport)
+            if self.SetClampRectInsets then self:SetClampRectInsets(0, 0, 0, hasImport and -(other:GetHeight() + snap(4, px)) or 0) end
+            local w = 94
+            for _, label in ipairs({ "Full scan", "Scan failed", "Partial scan", "Scan complete", "No reply" }) do
+                w = math.max(w, K.TextWidth(label, 12))
+            end
+            if hasImport then
+                for _, label in ipairs({ "Import prices", "Imported", "Importing...", "Import error", "No new prices", "Paused" }) do
+                    w = math.max(w, K.TextWidth(label, 12))
+                end
+            end
+            for _, label in ipairs({ "Buyouts and stock", "Waiting...", "Scan unavailable", "Not ready yet", "In combat", "Paused for combat", "Saving...", "Finishing...",
+                Addon.Tr("Ready in %s"):format("15:00"), Addon.Tr("Scanning %d%%"):format(100), Addon.Tr("Sent %ds ago"):format(REPLY_WAIT) }) do
+                w = math.max(w, K.TextWidth(label, 11))
+            end
+            self:SetWidth(snap(w + 58, px))
+            other:SetWidth(self:GetWidth())
+            force = true
         end
-        self.wasBusy = busy
-        local state
-        if busy then state = (phase == "reading" or phase == "waiting") and "scanning" or "saving"
-        elseif self.doneUntil and now < self.doneUntil then state = "done"
-        elseif wait > 0 and not AH.HasAuctionator() then state = "cooldown"
-        else state = "ready" end
-        local was = self.state
-        self.state = state
-
-        local label, widest
-        if state == "scanning" then
-            label = phase == "reading" and ("Scanning " .. math.floor(AH.Progress() * 100) .. "%") or "Waiting..."
-            widest = "Scanning 100%"
-        elseif state == "saving" then
-            label = phase == "auctionator" and "Importing..." or phase == "saving" and "Saving..." or "Finishing..."
-            widest = "Finishing..."
-        elseif state == "done" then
-            label = "Done"
-        elseif state == "cooldown" then
-            label = wait >= 60 and ("Scan " .. math.ceil(wait / 60) .. "m") or ("Scan " .. math.ceil(wait) .. "s")
-            widest = "Scan 15m"
-        else
-            label = wait > 0 and "Auctionator" or "Scan"
+        local state, detail = AH.ScanState()
+        local phase, now = AH.Phase(), GetTime()
+        local label = "Full scan"
+        if state == "ready" then
+            detail = scanResult and now < scanResult.untilTime and scanResult.text or "Buyouts and stock"
+        elseif phase == "auctionator" then
+            local available, status = availability()
+            state, detail = "busy", available == "ready" and "Waiting..." or status
+        elseif not phase and scanResult and now < scanResult.untilTime then
+            label = scanResult.text
         end
-        if label ~= self.label or state ~= was then
-            self.label = label
-            fit(self, label, widest)
+        self:Draw(state, label, detail, force)
+        if hasImport then
+            local mode, title = "ready", "Import prices"
+            if phase == "auctionator" then
+                mode, title = "import", inCombat() and "Paused" or "Importing..."
+            elseif phase or inCombat() then
+                mode = "busy"
+            elseif importResult and now < importResult.untilTime then
+                title = importResult.text
+            end
+            other:Draw(mode, title, "Auctionator", force)
         end
-        if state == was and not force and state ~= "scanning" and state ~= "saving" and state ~= "cooldown" then return end
-
-        local px = self.px or 1
-        local r, g, bl = K.C("accent")
-        local lum = 0.2126 * r + 0.7152 * g + 0.0722 * bl
-        local lift = lum < 0.25 and 1.5 or 1
-        local live = state ~= "cooldown"
-        local hot = self.hover and state == "ready"
-        -- the border: the accent, softer until hovered; plain while waiting
-        if live then self.bd:Set("accent", math.min(1, (hot and 1 or (state == "ready" or state == "done") and 0.6 or 0.4) * lift))
-        else self.bd:Set("border", 1) end
-        if live then self.cell:SetVertexColor(r, g, bl, math.min(1, (hot and 0.24 or 0.14) * lift))
-        else self.cell:SetVertexColor(1, 1, 1, 0.03) end
-        self.rule:SetVertexColor(r, g, bl, live and 0.35 or 0)
-        if not live then self.rule:SetVertexColor(K.C("border")) end
-        -- progress: a faint fill behind the label and a 1px line along the bottom
-        local inner = self:GetWidth() - self.cellW - px
-        local pct
-        if state == "scanning" then pct = phase == "reading" and AH.Progress() or 0
-        elseif state == "saving" then pct = 1 end
-        if pct then
-            self.fill:Show() self.line:Show()
-            self.fill:SetVertexColor(r, g, bl, 0.16)
-            self.fill:SetWidth(math.max(px, snap(inner * pct, px)))
-            self.line:SetVertexColor(r, g, bl, 1)
-            self.line:SetWidth(math.max(px, snap(inner * pct, px)))
-        else
-            self.fill:Hide() self.line:Hide()
-        end
-        if state == "saving" then if not self.breatheAG:IsPlaying() then self.breatheAG:Play() end else self.breatheAG:Stop() end
-        if state == "scanning" then if not self.pulseAG:IsPlaying() then self.pulseAG:Play() end else self.pulseAG:Stop() end
-        self.icon:SetDesaturated(not live)
-        if not self.pulseAG:IsPlaying() then self.icon:SetAlpha(live and 1 or 0.4) end
-        if not live then self.text:SetTextColor(0.42, 0.44, 0.47)
-        elseif state == "done" then self.text:SetTextColor(r, g, bl)
-        else self.text:SetTextColor(1, 1, 1) end
-        local dy = self.down and -px or 0
-        self.icon:ClearAllPoints()
-        self.icon:SetPoint("TOPLEFT", self.iconAt, -self.iconAt + dy)
-        self.text:ClearAllPoints()
-        self.text:SetPoint("LEFT", self, "LEFT", self.textAt, dy)
-        -- the longer status beside it, or under it when there's no room on the right
-        self.status:SetText((state == "scanning" or state == "saving") and AH.StatusText() or "")
-        self.status:ClearAllPoints()
-        local right = (self:GetRight() or 0) + 8 + (self.status:GetStringWidth() or 0)
-        if right > (UIParent:GetRight() or right) then self.status:SetPoint("TOPRIGHT", self, "BOTTOMRIGHT", 0, -4)
-        else self.status:SetPoint("LEFT", self, "RIGHT", 8, 0) end
-        if state == "ready" and (was == "cooldown" or was == nil) then self:Sheen() end
     end
-    b:Lay()
+    b.Refresh = b.Paint
+    function other:Refresh(force) b:Paint(force) end
     AH.OnChange(function() if b:IsVisible() then b:Paint() end end)
     K.paint(function() if b:IsVisible() then b:Paint(true) end end)
     local tick = 0
@@ -1136,29 +1099,30 @@ local function buildButton(frame)
         self:Paint()
     end)
     function b:Place()
-        -- top right, outside the window, under the FojjiCore tab: the same spot whatever skin the window has
-        if self.at == self.host then return end
-        self.at = self.host
-        self:ClearAllPoints()
         local tab = _G.FojjiCoreProfessionsTab
-        if tab and tab:IsShown() then self:SetPoint("TOPLEFT", tab, "BOTTOMLEFT", 0, -4)
+        local anchor = tab and tab.host == self.host and tab:IsShown() and tab or self.host
+        if self.at == anchor then return end
+        self.at = anchor
+        self:ClearAllPoints()
+        if anchor == tab then self:SetPoint("TOPLEFT", tab, "BOTTOMLEFT", 0, -4)
         else self:SetPoint("TOPLEFT", self.host, "TOPRIGHT", 2, -44) end
     end
     return b
 end
 
 local function placeButton()
-    local frame = _G.AuctionHouseFrame or _G.AuctionFrame
-    if not frame or not frame:IsShown() or not Addon.UIKit then return end
-    if not button then button = buildButton(frame) end
+    local frame = house()
+    if not frame or not Addon.UIKit then return end
+    if not button then button = buildButton() end
     -- above the window's own art, and gone with it
     button.host = frame
     button:SetParent(UIParent)
     button:SetFrameStrata("HIGH")
     button:SetFrameLevel(50)
-    if not button.hooked then
-        button.hooked = true
-        frame:HookScript("OnHide", function() button:Hide() end)
+    button.hooked = button.hooked or {}
+    if not button.hooked[frame] then
+        button.hooked[frame] = true
+        frame:HookScript("OnHide", function() if button.host == frame then button:Hide() end end)
     end
     button.at = nil
     button:Place()
@@ -1262,7 +1226,7 @@ if Addon.Tooltips then
         add = function(tooltip, item)
             local avg, days = AH.Average(item.id)
             if not avg or (days or 0) < 2 then return end
-            return TT.Line(tooltip, ("Auction, %d-day average"):format(days), AH.Money(avg))
+            return TT.Line(tooltip, Addon.Tr("Auction, %d-day average"):format(days), AH.Money(avg))
         end })
     TT.Register({ key = "deValue", group = "Items", order = 12, kind = "item", default = true,
         label = "Show the disenchant value",

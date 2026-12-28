@@ -32,18 +32,13 @@ local SIDE_RGB = { Alliance = { 0.25, 0.55, 1 }, Horde = { 0.9, 0.22, 0.19 } }
 local PICK_ROW, PICK_COL, PICK_PAD, PICK_HEAD = 23, 218, 7, 36
 local picker
 
-local art = K.CONTROLS
-local sizes = { map = 24, world = 20, route = 18, down = 14 }
+local art = { map = "fc:icon-map", world = "fc:icon-globe", route = "ui-route", down = "fc:icon-chevron-down", up = "fc:icon-chevron-up" }
+local sizes = { map = 18, world = 18, route = 18, down = 14 }
 
-local function mapIcon(parent, key)
-    local t = parent:CreateTexture(nil, "ARTWORK")
-    K.SnapTexture(t)
-    t:SetTexture(art .. key .. ".tga", nil, nil, "TRILINEAR")
-    t:SetSize(sizes[key], sizes[key])
-    return t
-end
+local function mapIcon(parent, key) return Kit.Glyph(parent, art[key], sizes[key], C.text) end
+local function mapArrow(t, open) Kit.SetGlyph(t, open and art.up or art.down) end
 
-InstanceMap.Icon = mapIcon
+InstanceMap.Icon, InstanceMap.Arrow = mapIcon, mapArrow
 
 local function mapHalf(parent, key, text, onClick, tip, detail)
     local b = FDJ.NewFrame("Button", nil, parent)
@@ -69,7 +64,7 @@ local function mapHalf(parent, key, text, onClick, tip, detail)
         local active = self.over or self.pressed or self.expanded
         self.wash:SetColorTexture(RGB(C.accent, self.pressed and 0.36 or self.expanded and 0.22 or self.over and 0.13 or 0))
         if key == "down" then
-            self.glyph:SetTexCoord(0, 1, self.expanded and 1 or 0, self.expanded and 0 or 1)
+            mapArrow(self.glyph, self.expanded)
             self.glyph:SetVertexColor(RGB(active and C.accent or C.text))
         else
             self.glyph:SetVertexColor(RGB(self.pressed and C.white or C.accent))
@@ -85,15 +80,18 @@ local function mapHalf(parent, key, text, onClick, tip, detail)
     b:SetScript("OnLeave", function(self)
         self.over, self.pressed = false, false
         self:Paint()
-        Kit.HideTip()
+        K.DropTip(self)
     end)
     b:SetScript("OnMouseDown", function(self, btn)
         if btn == "LeftButton" then self.pressed = true self:Paint() end
     end)
     b:SetScript("OnMouseUp", function(self) self.pressed = false self:Paint() end)
-    b:SetScript("OnHide", function(self) self.over, self.pressed = false, false end)
+    b:SetScript("OnHide", function(self)
+        self.over, self.pressed = false, false
+        K.DropTip(self)
+    end)
     b:SetScript("OnShow", function(self) self:Measure() self:Paint() end)
-    b:SetScript("OnClick", function(self) Kit.HideTip() onClick(self) end)
+    b:SetScript("OnClick", function(self) K.DropTip(self) onClick(self) end)
     b:Measure()
     b:Paint()
     return b
@@ -132,10 +130,13 @@ local function mapPlate(left, right, level)
 end
 
 local function pickerState(owner, open)
-    if owner and owner == toggle then
+    if not owner then return end
+    K.DropTip(owner)
+    if owner == toggle then
+        K.DropTip(chooser)
         chooser.expanded = open
         chooser:Paint()
-    elseif owner and owner.SetPickerOpen then
+    elseif owner.SetPickerOpen then
         owner:SetPickerOpen(open)
     end
 end
@@ -217,7 +218,6 @@ local function dungeonMenu(anchor, current, onPick)
             picker.anchor, picker.onPick = nil, nil
         end)
     end
-    Kit.HideTip()
     if picker.anchor then pickerState(picker.anchor, false) end
     picker.anchor, picker.onPick = anchor, onPick
     pickerState(anchor, true)
@@ -444,7 +444,7 @@ local function build()
     local caret = mapIcon(titleBtn, "down")
     function titleBtn:SetPickerOpen(open)
         self.expanded = open
-        caret:SetTexCoord(0, 1, open and 1 or 0, open and 0 or 1)
+        mapArrow(caret, open)
         caret:SetVertexColor(RGB(open and C.accent or C.muted))
     end
     titleBtn:SetPickerOpen(false)
@@ -452,13 +452,15 @@ local function build()
     titleBtn:SetScript("OnEnter", function(self)
         self.hl:SetColorTexture(1, 1, 1, 0.05)
         caret:SetVertexColor(RGB(C.accent))
-        Kit.Tip(self, L.CHOOSE_DUNGEON, nil, "ANCHOR_BOTTOM")
+        if not self.expanded then Kit.Tip(self, L.CHOOSE_DUNGEON, nil, "ANCHOR_BOTTOM") end
     end)
-    titleBtn:SetScript("OnLeave", function(self)
+    local function leaveTitle(self)
         self.hl:SetColorTexture(1, 1, 1, 0)
         caret:SetVertexColor(RGB(self.expanded and C.accent or C.muted))
-        Kit.HideTip()
-    end)
+        K.DropTip(self)
+    end
+    titleBtn:SetScript("OnLeave", leaveTitle)
+    titleBtn:SetScript("OnHide", leaveTitle)
     titleBtn:SetScript("OnClick", function(self)
         dungeonMenu(self, dungeon, function(d) InstanceMap.ShowDungeon(d) end)
     end)
@@ -561,32 +563,18 @@ local function build()
     pick.label:SetJustifyH("LEFT")
     pick:SetScript("OnClick", function(_, button)
         if not dungeon then return end
-        if button == "RightButton" and chart.route then
-            FDJ.RouteList.Rename(chart.route)
-            return
-        end
-        local items = { { text = L.ROUTES, title = true }, { text = L.NO_ROUTE, checked = chart.route == nil, onClick = function()
-            chart:SetRoute(nil)
-            syncTools()
-        end } }
-        for _, route in ipairs(Routes.ForChart(dungeon)) do
-            items[#items + 1] = { text = route.name, checked = chart.route == route, color = Routes.Color(route), onClick = function()
-                chart:SetRoute(route)
-                syncTools()
-            end }
-        end
-        if chart.route then
-            items[#items + 1] = { text = L.RENAME_DOTS, color = C.accent, onClick = function() FDJ.RouteList.Rename(chart.route) end }
-        end
-        items[#items + 1] = { text = L.NEW_ROUTE_DOTS, color = C.accent, onClick = function()
+        local function newRoute()
             Kit.Prompt(L.NAME_ROUTE, FDJ.RouteTitle(L.ROUTE_DEFAULT, FDJ.DungeonTitle(dungeon)), function(text)
                 local route = Routes.Create("chart", dungeon.key, text ~= "" and text or nil)
                 chart:SetRoute(route)
                 chart:SetTool("draw")
                 syncTools()
             end)
-        end }
-        Kit.Menu(pick, items, 220)
+        end
+        FDJ.RouteList.OpenPicker(pick, button, dungeon, chart.route, function(route)
+            chart:SetRoute(route)
+            syncTools()
+        end, { { text = L.NEW_ROUTE_DOTS, color = C.accent, onClick = newRoute } })
     end)
     pick.tip = L.ROUTE_PICK_TIP
 
@@ -595,6 +583,7 @@ local function build()
     holder:SetPoint("TOPLEFT", 10, -10)
     holder:SetPoint("BOTTOMRIGHT", -10, 10)
     chart = FDJ.Chart.New(holder, 800)
+    chart.compactLinks = true
     chart.brush = FDJ.opt.brush or 2
     chart.view:SetPoint("CENTER")
     chart.onTool = syncTools
@@ -612,7 +601,6 @@ local function build()
     local worldBtn = mapHalf(float, "world", L.GAME_MAP, toWorld, L.GAME_MAP, L.GAME_MAP_TIP)
     worldBtn:SetPoint("RIGHT", 0, 0)
     local editBtn = mapHalf(float, "route", nil, function()
-        Kit.HideTip()
         chartMode = true
         syncTools()
     end, L.ROUTES, L.DUNGEON_ROUTES_TIP)
@@ -689,37 +677,26 @@ local function useTool(key)
     Layer.SetTool(key)
 end
 
-local function routePicker(anchor)
+local function routePicker(anchor, button)
     local Layer = FDJ.WorldLayer
-    local shown = Layer.route
-    local items = { { text = L.ROUTES_WORLD, title = true } }
-    items[#items + 1] = { text = L.NO_ROUTE, checked = shown == nil, onClick = function() Layer.ShowRoute(nil) end }
-    for _, route in ipairs(Routes.World()) do
-        items[#items + 1] = {
-            text = route.name, tag = Routes.Where(route),
-            checked = shown == route,
-            color = Routes.Color(route),
-            onClick = function() Layer.ShowRoute(route, false) end,
-        }
-    end
-    items[#items + 1] = { text = L.NEW_ROUTE_DOTS, color = C.accent, onClick = function()
+    local function newRoute()
         local mapID = Layer.MapID()
         Kit.Prompt(L.NAME_ROUTE, FDJ.RouteTitle(L.WORLD_ROUTE_DEFAULT, FDJ.MapName(mapID)), function(text)
             local route = Routes.Create("world", nil, text ~= "" and text or nil)
             Layer.ShowRoute(route, true)
             Layer.SetTool("draw")
         end)
-    end }
-    if shown then
-        items[#items + 1] = { text = L.RENAME_DOTS, color = C.accent, onClick = function() FDJ.RouteList.Rename(shown) end }
     end
-    items[#items + 1] = { text = L.IMPORT_DOTS, color = C.accent, onClick = function()
+    local function importRoute()
         FDJ.RouteList.ImportDialog(function(route)
             if route.scope == "world" then Layer.ShowRoute(route, false) end
         end)
-    end }
-    items[#items + 1] = { text = L.ROUTES_MANAGE, color = C.accent, onClick = function() FDJ.OpenWorldRoutes() end }
-    Kit.Menu(anchor, items, 240)
+    end
+    FDJ.RouteList.OpenPicker(anchor, button, nil, Layer.route, Layer.ShowRoute, {
+        { text = L.NEW_ROUTE_DOTS, color = C.accent, onClick = newRoute },
+        { text = L.IMPORT_DOTS, color = C.accent, onClick = importRoute },
+        { text = L.ROUTES_MANAGE, color = C.accent, onClick = function() FDJ.OpenWorldRoutes() end },
+    })
 end
 
 function InstanceMap.BuildRouteBar(scroll)
@@ -744,7 +721,7 @@ function InstanceMap.BuildRouteBar(scroll)
     pickBtn.swatch:SetPoint("LEFT", 8, 0)
     local caret = Kit.Glyph(pickBtn, "fc:icon-chevron-down", 12, C.muted)
     caret:SetPoint("RIGHT", -8, 0)
-    pickBtn:SetScript("OnClick", function(self) routePicker(self) end)
+    pickBtn:SetScript("OnClick", routePicker)
     pickBtn.tip = L.ROUTE_PICK_TIP
     rbar.pick = pickBtn
 
@@ -951,6 +928,7 @@ function InstanceMap.Update()
         return
     end
     if dungeon ~= d then
+        K.DropTip(cover.titleBtn)
         dungeon = d
         hidden = false
         chart:SetRoute(nil)

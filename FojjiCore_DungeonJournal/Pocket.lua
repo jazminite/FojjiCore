@@ -155,10 +155,6 @@ local function layout()
         body:SetPoint("BOTTOMRIGHT", head, "TOPRIGHT", -7, 7)
         grip:SetPoint("TOPRIGHT", -2, -2)
         grip.corner = "TOPRIGHT"
-        -- flip the corner glyph upside down within its own atlas cell (plain 0-1 coords show the whole sheet)
-        grip.tc = grip.tc or { grip.tex:GetTexCoord() }
-        local t = grip.tc
-        grip.tex:SetTexCoord(t[3], t[4], t[1], t[2], t[7], t[8], t[5], t[6])
     else
         head:SetPoint("TOPLEFT", 1, -1)
         head:SetPoint("TOPRIGHT", -1, -1)
@@ -166,9 +162,8 @@ local function layout()
         body:SetPoint("BOTTOMRIGHT", -7, 8)
         grip:SetPoint("BOTTOMRIGHT", -2, 2)
         grip.corner = nil
-        grip.tc = grip.tc or { grip.tex:GetTexCoord() }
-        grip.tex:SetTexCoord(unpack(grip.tc))
     end
+    Kit.FlipGlyph(grip.tex, up)
     if seg then seg:SetPoint("TOPRIGHT", up and -14 or 0, 0) end
     body:SetShown(open)
     grip:SetShown(open)
@@ -308,9 +303,9 @@ local function build()
     icon:SetPoint("LEFT", 6, 0)
     Kit.Logo(icon)
 
-    local gear = Kit.IconButton(head, "Interface\\AddOns\\FojjiCore\\textures\\Speedrun\\gear", 18, L.SETTINGS, function() FDJ.Journal.Settings() end)
+    local gear = Kit.IconButton(head, "fc:icon-gear", 18, L.SETTINGS, function() FDJ.Journal.Settings() end)
     gear:SetPoint("RIGHT", -3, 0)
-    gear.glyph:SetSize(13, 13)
+    Kit.Crisp(gear.glyph, "fc:icon-gear", 13)
     local close = Kit.CloseButton(head, function()
         FDJ:SetOption("pocketWhen", "never")
         FDJ.Print(L.POCKET_HIDDEN)
