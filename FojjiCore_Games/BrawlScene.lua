@@ -829,6 +829,8 @@ end
 local function opening(f, at)
     return f.act == Sim.FREE or f.act == Sim.REST and f.t1 <= at and f.nxt == 0
 end
+local LAND = { grow = .8, alpha = .62 }
+local DUST = { vy = -42, grow = .6, alpha = .55 }
 local function animate(a, f, t, at, dt, x, flip, mine, over, held)
     local lift = 0
     local active = f.act == Sim.REST and f.slot == 8 or f.act == Sim.JUMP and f.airTill > t
@@ -849,6 +851,13 @@ local function animate(a, f, t, at, dt, x, flip, mine, over, held)
     elseif f.act == Sim.SHOVE and t < f.safe then lift = sin(min(1, max(0, (at - f.t0) / 16)) * pi) * 72 end
     if flying or a.airborne and not over and f.act ~= Sim.STUN then a.lift = lift
     else a.lift = (a.lift or 0) + (lift - (a.lift or 0)) * (1 - exp(-dt * 40)) end
+    if a.airborne and not flying and not over and f.act == Sim.FREE and Games.Motion() and t >= f.veil then
+        puff("ring", x, FLOOR, 72, 15, a.r, a.g, a.b, .22, LAND)
+        for sign = -1, 1, 2 do
+            DUST.vx = sign * 121
+            puff("smoke", x + sign * 18, FLOOR - 5, 43, 16, .86, .67, .43, .23, DUST)
+        end
+    end
     a.airborne = flying
     if a.lift < .4 and lift == 0 then a.lift = 0 end
     if a.hurt then
@@ -941,6 +950,7 @@ local function shotLook(m)
     return SHOT[m.fx] or "comet", m.slot == 5 and 150 or m.slot == 2 and 112 or 78
 end
 local function flying(view, link, flip, frac, dt)
+    local motion = Games.Motion()
     for i = 1, 10 do
         local s = view.s[i]
         local d = root.shots[i]
@@ -962,10 +972,15 @@ local function flying(view, link, flip, frac, dt)
                 cut(d.trail, "beam", not right)
                 d.trail:SetVertexColor(c[1], c[2], c[3], .68)
                 d.trail:SetSize(size * 1.4, size * .42)
-                d.trail:SetShown(Games.Motion())
             end
-            d.trail:ClearAllPoints()
-            d.trail:SetPoint("CENTER", root, "TOPLEFT", x + (right and -1 or 1) * size * .56, -y)
+            if not d.live or d.motion ~= motion then
+                d.motion = motion
+                d.trail:SetShown(motion)
+            end
+            if motion then
+                d.trail:ClearAllPoints()
+                d.trail:SetPoint("CENTER", root, "TOPLEFT", x + (right and -1 or 1) * size * .56, -y)
+            end
             for k = 1, n do
                 local t = d[k]
                 if not t then
@@ -982,7 +997,7 @@ local function flying(view, link, flip, frac, dt)
                 t:Show()
                 t:ClearAllPoints()
                 t:SetPoint("CENTER", root, "TOPLEFT", x - (right and 1 or -1) * abs(k - (n + 1) / 2) * 14, -(y + (k - (n + 1) / 2) * 13))
-                if name == "hammer" then
+                if motion and name == "hammer" then
                     d.spin = (d.spin or 0) - dt * 13 * (right and 1 or -1)
                     t:SetRotation(d.spin)
                 end
@@ -1215,6 +1230,13 @@ function Scene.Event(link, t, kind, p, a, b, c)
         local huge = b == 5 and a >= 150
         local heavy = huge or b == 2 and a >= 60 or a >= 140
         impact(me, foe, m, a > 0, heavy, huge, kind == E.BREAK)
+        local striker = link.view[3 - p]
+        if Games.Motion() and a > 0 and striker.streak > 1 and striker.landed == t then
+            local x = me.x + (foe.x > me.x and 24 or -24)
+            local y = m.height and FLOOR - m.height or jabHeight(me, foe)
+            puff("ring", x, y, 56, 56, foe.r, foe.g, foe.b, .24, { grow = 1.3, alpha = .80 })
+            puff("glint", x, y, 98, 26, 1, .88, .53, .16, { rot = foe.x > me.x and .56 or -.56, grow = .55 })
+        end
         local size = huge and 44 or heavy and 34 or 24
         if a > 0 then number(me, Games.Commas(a), size, foe.r, foe.g, foe.b, heavy and 1.15 or .85, m.height and m.height > 150 or (me.lift or 0) > 40)
         else number(me, "Absorbed", 19, FX.holy[1], FX.holy[2], FX.holy[3], .85) end
@@ -1249,7 +1271,13 @@ function Scene.Event(link, t, kind, p, a, b, c)
         puff("ring", me.x, CHEST, 150, 150, 1, .86, .44, .28, { grow = 1.5, alpha = .66 })
         Scene.Shake(6)
         number(me, "Parried", 28, 1, .86, .44, 1.1)
-    elseif kind == E.DODGE then number(me, "Dodged", 19, .70, .95, 1, .8)
+    elseif kind == E.DODGE then
+        local shot = other[a]
+        if shot and shot.height and t >= link.view[p].veil and Games.Motion() then
+            local y, to = FLOOR - shot.height, me.x > foe.x and 1 or -1
+            streaks(me.x, y, to, FX.frost, 2, 52, shot.height > 150 and .16 or -.16)
+        end
+        number(me, "Dodged", 19, .70, .95, 1, .8)
     elseif kind == E.STOP then
         puff("ring", me.x, HEAD + 40, 90, 90, JOB[3].color[1], JOB[3].color[2], JOB[3].color[3], .36, { grow = 1.4 })
         word(me.x, HEAD + 18, "Interrupted", 24, JOB[3].color[1], JOB[3].color[2], JOB[3].color[3], 1.2, nil, 8)

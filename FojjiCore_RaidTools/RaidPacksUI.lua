@@ -304,7 +304,7 @@ local CAP_TOP = 17
 
 local PLAY_CHOICES = { "Text to speech", "Sound file" }
 local ICON_LOOKS = { "text", "icon", "largeicon", "barlarge", "bar", "barsmall", "special", "list" }
-local TEXT_LOOKS = { "text", "soon", "barlarge", "bar", "barsmall", "special", "list", "circle", "icon", "largeicon" }
+local TEXT_LOOKS = { "text", "soon", "countdown", "barlarge", "bar", "barsmall", "special", "list", "circle", "icon", "largeicon" }
 local CAST_BAR_LOOKS = { "barlarge", "bar", "barsmall" }
 local function lookExtras(sf, dep)
     local pw = sf == "pwStyle"
@@ -891,9 +891,9 @@ local function LookChips(parent, onToggle, onSelect)
             t:SetPoint("CENTER", b, "TOP", x, -17)
             b.image = t
         end
-        local function letters(label, size, colour)
+        local function letters(label, size, colour, offset)
             local t = T(b, size, colour, "CENTER")
-            t:SetPoint("CENTER", b, "TOP", 0, -17)
+            t:SetPoint("CENTER", b, "TOP", 0, -17 + (offset or 0))
             t:SetText(label)
         end
         if k == "icon" or k == "largeicon" then
@@ -902,6 +902,9 @@ local function LookChips(parent, onToggle, onSelect)
             spell(0, size)
         elseif k == "text" or k == "soon" then
             letters(prewarn and k == "text" and "Aa  3" or "Aa", 17, "white")
+        elseif prewarn and k == "countdown" then
+            letters("3", 20, "white", 3)
+            box(0, -10, 22, 2, "accent", 1)
         elseif k == "circle" then
             Glyph(b, "ui-ring", 24, "accent"):SetPoint("CENTER", b, "TOP", 0, -17)
             letters("3", 12, "white")
@@ -3221,6 +3224,7 @@ function Addon.CreateRaidPackPage(page, UI)
         c.value:SetPoint("LEFT", 3, 0)
         c.value:SetPoint("RIGHT", -3, 0)
         local s = CreateFrame("Slider", nil, c)
+        c.slider = s
         s:SetPoint("LEFT", 0, 0)
         s:SetPoint("RIGHT", c.box, "LEFT", -10, 0)
         s:SetHeight(18)
@@ -3598,6 +3602,28 @@ function Addon.CreateRaidPackPage(page, UI)
     pv.rShowFrom.half = true
     pv.showFrom = pv.slider(pv.rShowFrom, { min = 0, max = 120, step = 5, box = 58, format = function(v) return (tonumber(v) or 0) <= 0 and "Always" or ("%d"):format(v) end },
         function(v) pv.set("timerShowFrom", v) end)
+    pv.rSimple = pv.toggle(pv.sTimers, "simpleTimers", "Simple timers", function() return pv.declares("simpleTimers") end)
+
+    function pv.timerTip(row, text)
+        local function attach(owner)
+            Tip(owner, row.cap:GetText(), text)
+            owner:HookScript("OnHide", K.DropTip)
+        end
+        local control = row.items[1]
+        if control.slider then
+            row:EnableMouse(true)
+            attach(control.slider)
+            attach(control.box)
+            control.box:HookScript("OnClick", K.DropTip)
+        else
+            attach(control)
+        end
+        attach(row)
+    end
+    pv.timerTip(pv.rEmphAll, "Moves each boss timer to the Emphasised group for its final seconds. Abilities with their own emphasis settings keep their timing.")
+    pv.timerTip(pv.rEmphAt, "Moves the bar to the Emphasised group when this many seconds remain.")
+    pv.timerTip(pv.rShowFrom, "Hides normal bars until this many seconds remain. 'Always' shows them from the start. Warnings and emphasis keep their own timing.")
+    pv.timerTip(pv.rSimple, "New bars use short names like 'Roots' for 'Entangling Roots' and match the warning colour. Your own names and colour settings take priority.")
 
     pv.sDebuffs = pv.section("Debuffs", function()
         if st.all then return true end
@@ -3667,7 +3693,7 @@ function Addon.CreateRaidPackPage(page, UI)
     pv.resetAll:SetScript("OnClick", function()
         if not st.pack then return end
         if st.all then
-            W.AskBox("Reset all", "The settings for all packs go back to their defaults. A pack's own settings stay.", "Reset", function() RP:ResetAllGlobals() end)
+            W.AskBox("Reset all", "Reset shared settings? Individual pack settings stay the same.", "Reset", function() RP:ResetAllGlobals() end)
             return
         end
         W.AskBox("Reset all", "Everything you changed in this pack goes back to its defaults.", "Reset", function()
@@ -3820,7 +3846,7 @@ function Addon.CreateRaidPackPage(page, UI)
         pv.preview:SetEnabled(canPreview)
         pv.preview:SetAlpha(canPreview and 1 or 0.45)
         pv.noAnchors:SetShown(not canPreview and not st.all)
-        for _, f in ipairs({ "emphasizeAll", "autoGossip", "skipCinematics" }) do pv[f]:SetValue(pv.get(f)) end
+        for _, f in ipairs({ "emphasizeAll", "simpleTimers", "autoGossip", "skipCinematics" }) do pv[f]:SetValue(pv.get(f)) end
         pv.emphAt:SetValue(pv.get("emphasizeAllAt") or 10)
         pv.showFrom:SetValue(pv.get("timerShowFrom") or 0)
         for _, sw in ipairs(RP.DEBUFF_SWITCHES or {}) do pv[sw.field]:SetValue(pv.get(sw.field)) end
@@ -3831,7 +3857,7 @@ function Addon.CreateRaidPackPage(page, UI)
     pScroll:HookScript("OnSizeChanged", function() if packView:IsShown() and st.pack then pv.layout() end end)
 
     local layAbility
-    local LOOK_NAME = { text = "Text", soon = "Text, no countdown", icon = "Icon", largeicon = "Large icon", barlarge = "Large bar", bar = "Bar", barsmall = "Small bar", special = "Special bar", circle = "Circle", list = "List",
+    local LOOK_NAME = { text = "Text", soon = "Text, no countdown", countdown = "Countdown", icon = "Icon", largeicon = "Large icon", barlarge = "Large bar", bar = "Bar", barsmall = "Small bar", special = "Special bar", circle = "Circle", list = "List",
         timer = "Boss timer", emph = "Emphasised", count = "Countdown", active = "Effect bar" }
     local function looksOf(ab, field)
         local out = {}
@@ -4146,6 +4172,9 @@ function Addon.CreateRaidPackPage(page, UI)
         c:SetClipsChildren(true)
         c.text = T(c, 20, "white", "CENTER")
         c.text.colorName = nil
+        c.number = T(c, 32, "white", "CENTER")
+        c.number.colorName = nil
+        c.number:SetPoint("TOP", c, "TOP", 0, -3)
         c.icons = { Icon(c, 30), Icon(c, 42) }
         c.ringBg = c:CreateTexture(nil, "ARTWORK", nil, 1)
         c.ringBg:SetTexture(K.TEX .. "ui-ring", nil, nil, "TRILINEAR")
@@ -4409,7 +4438,7 @@ function Addon.CreateRaidPackPage(page, UI)
             words.picked = true
         end
         local LSM = LibStub and LibStub("LibSharedMedia-3.0", true)
-        for _, o in ipairs({ c.text, c.icons[1], c.icons[2], c.ring, c.ringBg, c.bars[1], c.bars[2], c.list }) do o:Hide() end
+        for _, o in ipairs({ c.text, c.number, c.icons[1], c.icons[2], c.ring, c.ringBg, c.bars[1], c.bars[2], c.list }) do o:Hide() end
         if not c.host then
             c.host = CreateFrame("Frame", nil, c)
             c.host.bg = c.host:CreateTexture(nil, "BACKGROUND")
@@ -4534,7 +4563,7 @@ function Addon.CreateRaidPackPage(page, UI)
         if allowed(ab, field) and not (field == "timerAlpha" and part and part ~= "timer" and part ~= "emph") then
             op = math.max(0.1, math.min(1, tonumber(get(ab, field)) or 1))
         end
-        for _, o in ipairs({ c.text, c.icons[1], c.icons[2], c.ring, c.ringBg, c.bars[1], c.bars[2], c.list }) do o:SetAlpha(op) end
+        for _, o in ipairs({ c.text, c.number, c.icons[1], c.icons[2], c.ring, c.ringBg, c.bars[1], c.bars[2], c.list }) do o:SetAlpha(op) end
         if c.host then c.host:SetAlpha(op) end
         for _, side in ipairs(c.sides or {}) do side:SetAlpha(op) end
     end
@@ -4554,7 +4583,9 @@ function Addon.CreateRaidPackPage(page, UI)
         strip.title:SetText(label)
         c:SetAlpha((isOn and not RP:IsOff(st.pack, ab.key)) and 1 or 0.45)
         for _, side in ipairs(c.sides or {}) do side:Hide() end
-        if k ~= "count" then
+        local countdown = m.key == "prewarn" and k == "countdown"
+        c.number:SetShown(countdown)
+        if k ~= "count" and not countdown then
             local rh = strip.real(c, ab, m, k, w)
             if rh then strip.fade(c, ab, m, k) return rh end
         end
@@ -4594,20 +4625,32 @@ function Addon.CreateRaidPackPage(page, UI)
             if have.circle then c.ringBg:ClearAllPoints(); c.ringBg:SetPoint("CENTER", c.ring, "CENTER") end
             y = y + 42 + 8
         end
-        c.text:SetShown((have.text or have.soon or have.count) and true or false)
-        if have.text or have.soon or have.count then
-            local txt = have.count and tostring(get(ab, "countdownFrom") or 5) or (m.text and get(ab, m.text))
-            if type(txt) ~= "string" or txt == "" then txt = name end
+        local showText = have.text or have.soon or have.count or countdown
+        c.text:SetShown(showText and true or false)
+        if showText then
+            local txt = have.count and tostring(get(ab, "countdownFrom") or 5) or displayName
             local tc = get(ab, pw and "pwTextColor" or "textColor")
+            if countdown and not (type(tc) == "table" and tc[1]) and RP.LookTextColor then
+                tc = RP:LookTextColor(strip.anchorOf(m.f, k), k)
+            end
             if not (type(tc) == "table" and tc[1]) then tc = { 1, 1, 1 } end
-            setFont(c.text, 20)
+            local labelSize = countdown and math.max(12, math.floor(strip.H * 0.21)) or 20
+            K.Type(c.text, labelSize, K.Style.shadow)
             c.text:SetTextColor(tc[1], tc[2], tc[3])
             c.text:SetWordWrap(true)
             c.text:SetWidth(w - 20)
             c.text:SetText(txt)
+            local th = math.ceil(tonumber(c.text:GetStringHeight()) or labelSize)
+            if countdown then
+                local size = math.min(math.floor(strip.H * 0.55), math.max(16, strip.H - th - 10))
+                K.Type(c.number, size, K.Style.shadow)
+                c.number:SetTextColor(tc[1], tc[2], tc[3])
+                c.number:SetText(tostring(math.min(3, math.ceil(tonumber(get(ab, "pwt")) or 3))))
+                y = 4 + math.ceil(c.number:GetStringHeight())
+            end
             c.text:ClearAllPoints()
             c.text:SetPoint("TOP", c, "TOP", 0, -y)
-            y = y + math.ceil(tonumber(c.text:GetStringHeight()) or 22) + 8
+            y = y + th + (countdown and 5 or 8)
         end
         local function bar(k, show, h, time, barC)
             local b = c.bars[k]

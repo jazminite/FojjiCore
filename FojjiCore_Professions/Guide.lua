@@ -328,19 +328,26 @@ local function readQuantities(prof)
             elseif entry.name and entry.item then byName[entry.name] = entry end
         end
     end
+    local changed
     for _, rec in ipairs(D.recipes[p.slug] or {}) do
         local entry = bySpell[rec.s] or byName[rec.n]
         local rg = rec.rg
         if entry and rg and #rg == #entry.reagents * 2 and (entry.spell or rec.i == entry.item) then
-            local match = true
-            for j, row in ipairs(entry.reagents) do
-                if row[1] ~= rg[j*2 - 1] or type(row[2]) ~= "number" or row[2] < 1 then match = false break end
+            local amounts, match = {}, true
+            for _, row in ipairs(entry.reagents) do
+                if not row[1] or amounts[row[1]] or type(row[2]) ~= "number" or row[2] < 1 then match = false break end
+                amounts[row[1]] = row[2]
             end
+            for j = 1, #rg, 2 do if not amounts[rg[j]] then match = false break end end
             if match then
-                for j, row in ipairs(entry.reagents) do rg[j*2] = row[2] end
+                for j = 1, #rg, 2 do
+                    local n = amounts[rg[j]]
+                    if rg[j + 1] ~= n then rg[j + 1], changed = n, true end
+                end
             end
         end
     end
+    if changed and Addon.GuildMats then Addon.GuildMats.QuantitiesChanged() end
 end
 if R and R.OnChange then R.OnChange(readQuantities) end
 
@@ -710,7 +717,7 @@ function PG.Gettable(rec)
 end
 
 function PG.LearnText(rec)
-    if rec.extra then return "Not in our recipe list yet. Read from your profession window." end
+    if rec.extra then return "Read from your profession window." end
     if rec.m == "a" then return "Known when you learn the profession" end
     if rec.m == "t" then return "Trainer" .. (rec.cost and rec.cost > 0 and AH and ("  " .. AH.Money(rec.cost)) or "") end
     if rec.m == "b" then
@@ -1405,7 +1412,11 @@ function PG.Route(slug, from, to, opts)
                 local alts = {}
                 for _, o in ipairs(g[4] or {}) do
                     local rec = recBySpell[o[1]]
-                    if rec then alts[#alts + 1] = { rec = rec, n = math.max(1, math.ceil(o[2] * share - 0.01)) } end
+                    if rec and rec.k and rec.k[4] and rec.k[4] >= hi and (known[rec.n] and rec.k[1] or PG.LearnAt(slug, rec)) <= lo then
+                        local expected = 0
+                        for skill = lo, hi - 1 do expected = expected + 1 / PG.Chance(rec, skill) end
+                        alts[#alts + 1] = { rec = rec, n = math.max(1, math.ceil(o[2] * share - 0.01), math.ceil(expected - 0.05)) }
+                    end
                 end
                 for _, m in ipairs(g[3]) do
                     local rec = recBySpell[m[1]]

@@ -361,10 +361,13 @@ do
     ev:SetScript("OnEvent", K.RefreshScale)
 end
 
-function K.FollowDisplay(win, minW, minH)
+function K.FollowDisplay(win, minW, minH, scaleFactor)
+    local function targetScale()
+        return Addon.WindowScale() * (scaleFactor or 1)
+    end
     local wide, high, width, height, desiredW, desiredH
     local function fit()
-        local old, new = win:GetScale(), Addon.WindowScale()
+        local old, new = win:GetScale(), targetScale()
         local sw, sh = UIParent:GetWidth(), UIParent:GetHeight()
         if not (sw and sh and sw > 0 and sh > 0 and new and new > 0) then return end
         local roof = win.nativeRoof or 0
@@ -395,7 +398,7 @@ function K.FollowDisplay(win, minW, minH)
     K.resnapHooks[#K.resnapHooks + 1] = function()
         if not win:IsShown() then return end
         local sw, sh = UIParent:GetWidth(), UIParent:GetHeight()
-        if sw ~= wide or sh ~= high or math.abs(win:GetScale() - math.min(Addon.WindowScale(), sw / minW, sh / (minH + (win.nativeRoof or 0)))) > .00001 then fit() end
+        if sw ~= wide or sh ~= high or math.abs(win:GetScale() - math.min(targetScale(), sw / minW, sh / (minH + (win.nativeRoof or 0)))) > .00001 then fit() end
     end
     return fit
 end
@@ -2389,6 +2392,8 @@ local newsBox
 
     local function build()
         local f = CreateFrame("Frame", "FojjiCoreNewsBox", UIParent)
+        f:Hide()
+        f:SetSize(NEWS.width, NEWS.top)
         f:SetFrameStrata("DIALOG")
         Addon.FreeWindow(f)
         f:EnableMouse(true)
@@ -2401,7 +2406,6 @@ local newsBox
         end)
         roundLayout(f)
         f:HookScript("OnShow", K.SnapWindow)
-        K.ScaleLayout(f, K.SnapWindow)
         Surface(f, "frame", 0.98, "accent", 0.7)
         Sheen(f, 84, 0.16)
         Addon.EscapeCloses("FojjiCoreNewsBox")
@@ -2428,8 +2432,10 @@ local newsBox
 
         local brand = T(f, 10, "accent", nil, true)
         brand:SetPoint("LEFT", logo, "RIGHT", 13, 10)
-        brand:SetText("FOJJICORE")
+        brand:SetHeight(16)
+        f.brand = brand
         f.title = T(f, 18, "white", nil, true)
+        f.title:SetHeight(24)
         f.title:SetPoint("LEFT", logo, "RIGHT", 13, -7)
 
         local pill = CreateFrame("Frame", nil, f)
@@ -2439,6 +2445,7 @@ local newsBox
         Surface(pill, "accent", 0.14, "accent", 0.6)
         pill.text = T(pill, 11, "accent", "CENTER", true)
         pill.text:SetPoint("CENTER")
+        pill.text:SetHeight(20)
         f.pill = pill
 
         local line = hairline(f)
@@ -2450,6 +2457,7 @@ local newsBox
 
         f.rows = {}
         f.close = W.Button(f, "Close", 104, 28, "primary")
+        f.close.label:SetHeight(24)
         f.close:SetPoint("BOTTOMRIGHT", -NEWS.pad, 16)
         f.close:SetScript("OnClick", function() f:Hide() end)
         return f
@@ -2481,42 +2489,56 @@ local newsBox
         return ("|cff%s%s:|r %s"):format(hexOf(C("white")), head, rest)
     end
 
-    function W.NewsBox(version, lines)
-        newsBox = newsBox or build()
-        local f = newsBox
-        version = tostring(version or "")
-        local number = version:match("%d[%d%.]*$")
-        f.title:SetText(number and "What's new" or version)
-        f.pill:SetShown(number ~= nil)
-        if number then
-            f.pill.text:SetText(number)
+    -- At login the first measurements can precede the final font scale. Give each
+    -- label room for rounding and measure wrapped notes again at the visible scale.
+    local function layout(f)
+        f.brand:SetText("FOJJICORE")
+        f.title:SetText(f.number and "What's new" or f.caption)
+        f.close.label:SetText("Close")
+        f.pill:SetShown(f.number ~= nil)
+        if f.number then
+            f.pill.text:SetText(f.number)
             f.pill:SetWidth(math.ceil(f.pill.text:GetStringWidth() or 0) + 18)
         end
-
-        -- the width comes first: a line only knows how tall it wraps to once it has one
-        f:SetWidth(NEWS.width)
         local textW = NEWS.width - NEWS.pad * 2 - NEWS.indent
         local y, count = NEWS.top, 0
-        for _, line in ipairs(lines or {}) do
+        for _, line in ipairs(f.lines) do
             count = count + 1
             local r = row(f, count)
             r.text:ClearAllPoints()
             r.text:SetPoint("TOPLEFT", f, "TOPLEFT", NEWS.pad + NEWS.indent, -y)
-            r.text:SetWidth(textW)
+            r.text:SetSize(textW, 0)
             r.text:SetText(markUp(line))
             r.text:Show()
             r.mark:Show()
-            y = y + math.ceil(r.text:GetStringHeight() or 0) + NEWS.gap
+            local h = math.max(12, math.ceil(r.text:GetStringHeight() or 0))
+            r.text:SetHeight(h + 4)
+            y = y + h + NEWS.gap
         end
         for i = count + 1, #f.rows do f.rows[i].text:Hide() f.rows[i].mark:Hide() end
         f:SetHeight(y + 8 + 28 + 16)
+        K.SnapWindow(f)
+    end
 
+    local function settleNews()
+        if newsBox:IsShown() then layout(newsBox) end
+    end
+
+    function W.NewsBox(version, lines)
+        if not newsBox then
+            newsBox = build()
+            K.resnapHooks[#K.resnapHooks + 1] = settleNews
+        end
+        local f = newsBox
+        f.caption = tostring(version or "")
+        f.number = f.caption:match("%d[%d%.]*$")
+        f.lines = lines or {}
         f:ClearAllPoints()
         f:SetPoint("CENTER", UIParent, "CENTER", 0, 120)
-        K.SnapWindow(f)
-        repaint()
-        if Addon.FadeIn then Addon.FadeIn(f, 0.25, 1) else f:Show() end
+        layout(f)
+        f:Show()
         f:Raise()
+        C_Timer.After(0, settleNews)
         if f.spin then f.spin:Stop() f.spin:Play() end
     end
 end

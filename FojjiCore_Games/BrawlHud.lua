@@ -93,6 +93,14 @@ local function lifeBar(h, dir)
         mask:SetTexture(MEDIA .. (dir == 1 and "st-bar" or "st-bar2"), "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
         for _, t in ipairs({ b.ghost, b.fill, b.shine, b.shade }) do t:AddMaskTexture(mask) end
     end
+    for i = 1, 3 do
+        local mark = box(b, "ARTWORK", -1, .02, .01, .03, i == 2 and .62 or .4)
+        mark:SetSize(i == 2 and 2 or 1, BAR_H - 5)
+        mark:SetPoint("CENTER", b, "LEFT", BAR_W * i / 4, 0)
+    end
+    b.label = box(b, "ARTWORK", 1, .025, .015, .025, .72)
+    b.label:SetSize(52, BAR_H - 6)
+    b.label:SetPoint(dir == 1 and "LEFT" or "RIGHT", dir * 5, 0)
     b.trim = tex(b, "ARTWORK", 0, MEDIA .. "st-bartrim")
     b.trim:SetAllPoints()
     b.trim:SetVertexColor(1, .81, .42)
@@ -193,11 +201,26 @@ local function side(h, i)
     s.fin.glow:SetPoint("BOTTOMRIGHT", 16, -12)
     s.fin.glow:SetVertexColor(1, .66, .20)
     s.fin.glow:SetAlpha(0)
+    local seat = box(h.top, "BACKGROUND", 1, .022, .018, .03, .81)
+    seat:SetSize(318, 31)
+    seat:SetPoint(dir == 1 and "TOPLEFT" or "TOPRIGHT", dir * 22, -53)
+    s.colour = box(h.top, "BORDER", 0, 1, 1, 1)
+    s.colour:SetSize(3, 31)
+    s.colour:SetPoint(dir == 1 and "LEFT" or "RIGHT", seat)
     s.icon = Hud.Icon(h.top, 26)
     s.icon:SetPoint(dir == 1 and "TOPLEFT" or "TOPRIGHT", dir * 26, -56)
     s.name = Stage.Text(h.top, dir == 1 and 60 or W - 60, 69, 18, C.white, dir == 1 and "LEFT" or "RIGHT")
     for k = 1, KINDS do s.st[k] = statusIcon(h, dir, k) end
-    s.chain = Stage.Text(h.top, dir == 1 and 26 or W - 26, 132, 22, GOLD, dir == 1 and "LEFT" or "RIGHT", 2)
+    s.combo = CreateFrame("Frame", nil, h.top)
+    s.combo:SetSize(205, 37)
+    s.combo:SetPoint(dir == 1 and "TOPLEFT" or "TOPRIGHT", dir * 22, -115)
+    local shade = Kit.Gradient(s.combo, "HORIZONTAL", { .045, .021, .016 }, i == 1 and .92 or 0, i == 1 and 0 or .92)
+    shade:SetAllPoints()
+    local edge = box(s.combo, "BORDER", 0, 1, .71, .19)
+    edge:SetSize(3, 37)
+    edge:SetPoint(dir == 1 and "LEFT" or "RIGHT")
+    s.chain = Stage.Text(s.combo, dir == 1 and 12 or 193, 18, 22, GOLD, dir == 1 and "LEFT" or "RIGHT", 2)
+    s.combo:Hide()
     s.chain:Hide()
     s.mask = 0
     return s
@@ -400,8 +423,20 @@ function Hud.New(ui, act)
     h.drill:HookScript("OnHide", Addon.UIKit.DropTip)
     h.reset = Kit.Button(h.pad, "Reset", 96, 38, function() act.Drill(false) end)
     h.reset:SetPoint("RIGHT", -6, 0)
-    h.mode = Stage.Text(h.top, W / 2, 38, 15, GOLD, "CENTER", 2)
-    Stage.Fit(h.mode, Addon.Tr("Practice"), 15, 98, 9)
+    h.mode = Stage.Text(h.top, W / 2, 25, 13, GOLD, "CENTER", 2)
+    Stage.Fit(h.mode, Addon.Tr("Practice"), 13, 98, 9)
+    h.review = Kit.Button(h.top, "Replay", 92, 24, act.Replay)
+    h.review:SetPoint("TOP", 0, -37)
+    h.track = box(h.top, "ARTWORK", 0, .03, .03, .06, .82)
+    h.track:SetSize(154, 5)
+    h.track:SetPoint("TOP", 0, -76)
+    h.sequence = Stage.Text(h.top, W / 2, 95, 14, INK, "CENTER", 1)
+    h.sequence:Hide()
+    h.playhead = box(h.top, "ARTWORK", 1, 1, .80, .32)
+    h.playhead:SetPoint("LEFT", h.track)
+    h.playhead:SetSize(1, 3)
+    h.track:Hide()
+    h.playhead:Hide()
     h.tip = Stage.Text(h.top, W / 2, 91, 13, INK, "CENTER", 1)
     h.casts[1].t, h.casts[2].t = 0, 0
     h.pulse = 0
@@ -409,6 +444,7 @@ function Hud.New(ui, act)
 end
 
 function Hud:Keys(labels)
+    self.letters = labels
     for i = 1, 5 do Stage.Fit(self.moves[i].key, labels[i] or "", 13, 40, 9) end
     Stage.Fit(self.keys[1].key, labels.left or "", 11, 40, 8)
     Stage.Fit(self.keys[2].key, labels.right or "", 11, 40, 8)
@@ -431,7 +467,11 @@ local function firstKind(cls, kind)
 end
 
 function Hud:Open(link, names)
-    self.training = nil
+    self.training, self.playing, self.available = nil, nil, nil
+    self.review:SetShown(link.practice ~= nil)
+    self.sequence:Hide()
+    self.track:Hide()
+    self.playhead:Hide()
     for _, widget in ipairs({self.drill, self.reset, self.tip, self.mode}) do widget:SetShown(link.practice ~= nil) end
     for _, widget in ipairs({self.note, self.more, self.delay, self.clock}) do widget:SetShown(not link.practice) end
     for _, pip in ipairs(self.pips) do pip:SetShown(not link.practice) end
@@ -441,6 +481,9 @@ function Hud:Open(link, names)
         local s, cls, foe = self.sides[i], CLASSES[v[p].cls], CLASSES[v[3 - p].cls]
         local r, g, b = classRGB(cls.key)
         s.bar.fill:SetVertexColor(r, g, b)
+        s.colour:SetColorTexture(r, g, b)
+        self.pips[i * 2 - 1].on:SetColorTexture(r, g, b)
+        self.pips[i * 2].on:SetColorTexture(r, g, b)
         local pc = POWER[cls.power]
         s.res.fill:SetVertexColor(pc[1], pc[2], pc[3])
         Hud.ClassIcon(s.icon, cls.key)
@@ -486,6 +529,7 @@ function Hud:Fresh()
         local b = self.sides[i].bar
         b.at, b.behind, b.goal = 0, 0, 1
         self.sides[i].life, self.sides[i].last = nil, nil
+        self.sides[i].combo:Hide()
         self.sides[i].chain:Hide()
         drawLife(b)
     end
@@ -755,11 +799,12 @@ function Hud:Update(link, dt, frac)
             if s.last ~= f.landed or s.damage ~= f.chainDmg then
                 s.last, s.damage = f.landed, f.chainDmg
                 Stage.Fit(s.chain, Addon.Tr("%d hits"):format(f.streak) .. "  |cfffff4d9" .. f.chainDmg .. "|r", 22, 185, 13)
+                s.combo:Show()
                 s.chain:Show()
                 if Games.Motion() then Games.Pop(s.chain, 1.18, .16) end
             end
-            s.chain:SetAlpha(min(1, (42 - age) / 10))
-        elseif s.last then s.chain:Hide() s.last = nil end
+            s.combo:SetAlpha(min(1, (42 - age) / 10))
+        elseif s.last then s.chain:Hide() s.combo:Hide() s.last = nil end
         local hp = max(0, f.hp)
         if hp ~= s.life then
             if s.life and hp < s.life then s.bar.hold = .26 end
@@ -800,6 +845,40 @@ function Hud:Update(link, dt, frac)
         self.drill:SetLabel(link.practice == 1 and "Target dummy" or link.practice == 2 and "Guard" or "Sparring")
         Stage.Fit(self.drill.label, Addon.Tr(link.practice == 1 and "Target dummy" or link.practice == 2 and "Guard" or "Sparring"), 13, 86, 9)
         Stage.Fit(self.reset.label, Addon.Tr("Reset"), 13, 86, 9)
+    end
+    if link.practice then
+        local running = link.review ~= nil
+        local ready = running or t - link.film.first >= 8
+        if ready ~= self.available then
+            self.available = ready
+            self.review:SetEnabled(ready)
+        end
+        if running ~= self.playing then
+            self.playing = running
+            self.review:SetLabel(running and "Stop" or "Replay")
+            Stage.Fit(self.review.label, Addon.Tr(running and "Stop" or "Replay"), 13, 80, 9)
+            Stage.Fit(self.mode, running and (Addon.Tr("Replay") .. "  50%") or Addon.Tr("Practice"), 13, 98, 9)
+            self.track:SetShown(running)
+            self.playhead:SetShown(running)
+            self.tip:SetShown(not running)
+            self.sequence:SetShown(running)
+            self.sequence:SetText("")
+            self.keyAt = nil
+        end
+        if running then
+            self.playhead:SetWidth(max(1, 154 * (t - link.review) / (link.g.tick - link.review)))
+            if link.keyAt and self.keyAt ~= link.keyAt then
+                self.keyAt = link.keyAt
+                local names = self.letters
+                local text = "|cffffce63" .. (names[link.k4 == 6 and "dodge" or link.k4] or "") .. "|r"
+                for i = 3, 1, -1 do
+                    local key = i == 3 and link.k3 or i == 2 and link.k2 or link.k1
+                    if not key then break end
+                    text = (names[key == 6 and "dodge" or key] or "") .. "    " .. text
+                end
+                Stage.Fit(self.sequence, text, 14, 242, 9)
+            end
+        end
     end
     local sec = Sim.Clock(v)
     if sec ~= self.second then

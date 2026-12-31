@@ -268,7 +268,7 @@ local function wipeCanvas()
     inbox:Reset()
     if not canvas then return end
     if pen then
-        pen.down, pen.full, pen.enc = false, false, nil
+        pen.down, pen.full, pen.enc, pen.shape = false, false, nil, nil
     end
     canvas:Clear()
     if enc then enc:Reset() end
@@ -335,8 +335,9 @@ local function pickPractice()
     if game or plobby:Active() then return end
     pen:Up()
     local used = ui.drill and ui.drill.used or {}
+    local five = ui.drill and ui.drill.five
     ui.drill = { localOnly = true, phase = "pick", t0 = GetTime(), time = timeSet(), seat = 1, artist = 1,
-        used = used, options = SKT.Offer(setSet(), used, math.random), hinted = {}, mask = {} }
+        used = used, five = five, options = SKT.Offer(setSet(), used, math.random), hinted = {}, mask = {} }
     ui.sec = nil
     paintAll()
     play("turn")
@@ -838,6 +839,7 @@ end
 plobby = Games.Party.Make("SKT", "Draw Aggro", {
     -- Send the word and first strokes in order for whisper groups.
     fastRelay = true,
+    guildBusy = function() return game and not game.over or ui and ui.drill end,
     onLobby = function(L)
         if ui and not game then
             if L:Active() then ui.drill, ui.practice = nil, nil end
@@ -1357,17 +1359,17 @@ function paintDock()
         b:SetFrameLevel(ui.tools.level + (on and 3 or 1))
     end
     local p = SKT.Palette[tool.colour]
+    local ink = tool.eraser and (SKT.Palette[canvas.bg] or SKT.Paper) or p
     for i, b in ipairs(ui.sizes) do
         b.sel:SetShown(i - 1 == tool.size)
         b.under:SetShown(i - 1 == tool.size)
-        if tool.eraser then
-            b.dot:SetVertexColor(CREAM[1], CREAM[2], CREAM[3])
-        else
-            b.dot:SetVertexColor(p[1], p[2], p[3])
-        end
+        b.dot:SetVertexColor(ink[1], ink[2], ink[3])
     end
-    ui.penBtn.sel:SetShown(not tool.eraser)
-    ui.penBtn.under:SetShown(not tool.eraser)
+    for id, b in pairs(ui.brushes) do
+        local active = not tool.eraser and id == (tool.shape or "pen")
+        b.sel:SetShown(active)
+        b.under:SetShown(active)
+    end
     ui.eraser.sel:SetShown(tool.eraser)
     ui.eraser.under:SetShown(tool.eraser)
     ui.full:SetShown(pen.full)
@@ -1384,6 +1386,7 @@ function splash(g)
     s:SetWidth((s.text:GetStringWidth() or 120) + 66)
     s:Show()
     if s.anim:IsPlaying() then s.anim:Stop() end
+    s.drop:SetOffset(0, Games.Motion() and -8 or 0)
     s.anim:Play()
 end
 local function showPick(g)
@@ -1394,7 +1397,7 @@ local function showPick(g)
     p.mine = mine
     p.title:ClearAllPoints()
     p.title:SetPoint("TOP", 0, mine and -34 or -150)
-    p.title:SetText(mine and "Choose a word" or Addon.Tr("%s is choosing a word"):format(nameOf(name)))
+    fit(p.title, mine and "Choose a word" or Addon.Tr("%s is choosing a word"):format(nameOf(name)), CW - 28, 23, 10)
     p.face:SetShown(not mine)
     if not mine then
         setFace(p.face, name)
@@ -1633,8 +1636,10 @@ local function finalStep(dt)
                 if col.win then
                     col.crown:Show()
                     FX.PopIn(col.crown, 0, 1.5)
-                    burst(col)
-                    if i == 1 then shower() end
+                    if Games.Motion() then
+                        burst(col)
+                        if i == 1 then shower() end
+                    end
                 end
             else
                 busy = true
@@ -1696,9 +1701,19 @@ function paintRight()
     if d then
         local picked = d.word ~= nil
         t.level:SetText(picked and SKT.Tiers[d.tier] or "Choose a word")
+        local tone = picked and TIER_TONE[d.tier] or INK
+        t.level:SetTextColor(.4 + tone[1] * .6, .4 + tone[2] * .6, .4 + tone[3] * .6)
         t.duration:SetText(Addon.Tr("%d seconds"):format(d.spent or d.time))
         t.finish:SetShown(d.phase == "draw")
         t.retry:SetShown(d.phase == "finished")
+        t.five:SetShown(not picked)
+        t.five.label:SetText((d.five and "|cff88ffbc" or "") .. Addon.Tr("Five strokes") .. (d.five and "|r" or ""))
+        t.check:SetShown(d.five or false)
+        t.rule:SetShown(not picked)
+        for i, pip in ipairs(t.ink) do
+            pip:SetShown(picked and d.five or false)
+            pip:SetAlpha(i <= canvas.ns and .2 or 1)
+        end
         t.preview:SetShown(picked)
         t.blanks:SetShown(picked)
         if picked then
@@ -1764,6 +1779,9 @@ function paintLobby()
     s.title:SetText(inLobby and "Your lobby" or "Play together")
     if guest then s.title:SetText("In the lobby") end
     s.hostBtn:SetShown(not inLobby)
+    local guild = not inLobby and Games.Party.CanAskGuild(L.kind)
+    s.ask:SetShown(guild)
+    s.hostBtn:SetHeight(guild and 38 or 48)
     s.go:SetShown(host and true or false)
     -- the host: Start, then asking people by name, then closing the lobby beside asking the group again
     local grouped = FDJ.GroupChannel() ~= nil
@@ -1789,7 +1807,7 @@ function paintLobby()
     s.msg:SetText(msg or "")
     s.msg:ClearAllPoints()
     -- the host's panel is full: their note takes the place of the record line
-    s.msg:SetPoint("TOPLEFT", 14, host and -39 or guest and -232 or -338)
+    s.msg:SetPoint("TOPLEFT", 14, host and -39 or guest and -232 or guild and -362 or -338)
     s.word:SetShown(not inLobby)
     s.timed:SetShown(not inLobby)
     local st = store()
@@ -1847,12 +1865,23 @@ local function cursor()
     if s <= 0 then s = 1 end
     return x / s - (page:GetLeft() or 0), y / s - (page:GetBottom() or 0)
 end
+local function hasInk()
+    local d = ui.drill
+    if not d or not d.five or d.phase ~= "draw" or canvas.ns + (pen.shape and 1 or 0) < 5 then return true end
+    Games.Pop(ui.undo, 1.18, .16)
+    play("pop")
+    return false
+end
 local function penDown(x, y, button)
-    if pen.down or not canDraw() then return false end
-    local ok = pen:Down(x, y, (button == "RightButton" or tool.eraser) and 0 or tool.colour, tool.size)
+    if pen.down or not canDraw() or not hasInk() then return false end
+    local erase = button == "RightButton" or tool.eraser
+    local straight = not erase and tool.shape == "line" or IsShiftKeyDown and IsShiftKeyDown()
+    local shape = not erase and not straight and tool.shape
+    if shape and pen.enc and pen.enc:Pending() >= SKT.Limits.hold then return false end
+    local ok = pen:Down(x, y, erase and 0 or tool.colour, tool.size, shape)
     if ok then
         pen.button = button or "LeftButton"
-        pen.straight = IsShiftKeyDown and IsShiftKeyDown()
+        pen.straight = straight
     end
     ui.sx, ui.sy = x, y
     if ui.full:IsShown() ~= pen.full then ui.full:SetShown(pen.full) end
@@ -1894,9 +1923,10 @@ local function tick(dt)
     if pen.down then
         if not canDraw() or (IsMouseButtonDown and not IsMouseButtonDown(pen.button or "LeftButton")) then
             pen:Up()
+            ui.full:SetShown(pen.full)
         else
             local x, y = cursor()
-            local k = pen.straight and 1 or 1 - math.exp(-dt * 45)
+            local k = (pen.straight or pen.shape) and 1 or 1 - math.exp(-dt * 45)
             ui.sx, ui.sy = ui.sx + (x - ui.sx) * k, ui.sy + (y - ui.sy) * k
             pen:Move(ui.sx, ui.sy)
             if pen.full then ui.full:Show() end
@@ -1936,6 +1966,11 @@ local function tick(dt)
         return
     end
     if g.localOnly and g.phase ~= "draw" then return end
+    if g.localOnly and g.five and g.strokes ~= canvas.ns then
+        g.strokes = canvas.ns
+        for i, pip in ipairs(ui.trial.ink) do pip:SetAlpha(i <= canvas.ns and .2 or 1) end
+        if g.strokes == 5 then Games.Pop(ui.trial.finish, 1.05, .25) end
+    end
     if g.over then
         finalStep(dt)
         return
@@ -2092,7 +2127,7 @@ function make.top(f)
     badge.icon:SetSize(22, 22)
     badge.icon:SetPoint("CENTER")
     badge.icon:SetVertexColor(ACCENT[1], ACCENT[2], ACCENT[3])
-    badge.num = Kit.Text(badge, 19, CREAM, "CENTER")
+    badge.num = Kit.Text(badge, 22, CREAM, "CENTER")
     badge.num:SetPoint("CENTER")
     ui.badge = badge
     ui.sideTitle = Kit.Text(f, 17, CREAM, "LEFT")
@@ -2222,23 +2257,24 @@ function make.side(f)
     local alone = CreateFrame("Frame", nil, side)
     alone:SetAllPoints()
     alone.art = alone:CreateTexture(nil, "ARTWORK")
-    alone.art:SetTexture(MEDIA .. "icon-sketch", nil, nil, "TRILINEAR")
-    alone.art:SetSize(84, 84)
-    alone.art:SetPoint("TOP", 0, -22)
+    alone.art:SetTexture(MEDIA .. "cover-sketch", nil, nil, "TRILINEAR")
+    alone.art:SetSize(ROW_W, ROW_W / 2)
+    alone.art:SetPoint("TOP", 0, -8)
     alone.glow = alone:CreateTexture(nil, "BACKGROUND")
     alone.glow:SetTexture(GLOW)
     alone.glow:SetBlendMode("ADD")
     alone.glow:SetVertexColor(ACCENT[1], ACCENT[2], ACCENT[3])
-    alone.glow:SetSize(190, 170)
+    alone.glow:SetSize(180, 112)
     alone.glow:SetPoint("CENTER", alone.art, "CENTER", 0, 0)
     alone.glow:SetAlpha(0.22)
     local steps = { { "da-i-pencil", "One draws", ACCENT }, { "da-i-chat", "The rest guess", { 0.52, 0.78, 1.00 } },
         { "da-i-crown", "Quick guesses win", GOLD } }
     for i, d in ipairs(steps) do
         local card = CreateFrame("Frame", nil, alone)
-        card:SetSize(ROW_W, 46)
-        card:SetPoint("TOPLEFT", 6, -124 - (i - 1) * 52)
-        make.slab(card):Tint(1, 0.93, 0.85, 0.07)
+        card:SetSize(ROW_W, 52)
+        card:SetPoint("TOPLEFT", 6, -104 - (i - 1) * 58)
+        local wash = Kit.Gradient(card, "HORIZONTAL", d[3], .19, .045)
+        wash:SetAllPoints()
         local disc = card:CreateTexture(nil, "BORDER")
         disc:SetTexture(MEDIA .. "da-dot", nil, nil, "TRILINEAR")
         disc:SetSize(32, 32)
@@ -2249,11 +2285,11 @@ function make.side(f)
         icon:SetSize(18, 18)
         icon:SetPoint("CENTER", disc, "CENTER", 0, 0)
         icon:SetVertexColor(0.13, 0.08, 0.06)
-        local num = Kit.Text(card, 11, SOFT, "LEFT")
-        num:SetPoint("TOPLEFT", 50, -8)
+        local num = Kit.Text(card, 12, d[3], "LEFT")
+        num:SetPoint("TOPLEFT", 50, -9)
         num:SetText("Step " .. i)
         local text = Kit.Text(card, 13, CREAM, "LEFT")
-        text:SetPoint("BOTTOMLEFT", 50, 8)
+        text:SetPoint("BOTTOMLEFT", 50, 10)
         fit(text, d[2], ROW_W - 58, 13)
     end
     local function stat(x, label, tone)
@@ -2289,7 +2325,7 @@ function make.side(f)
     rate.bar:SetSize(1, 6)
     rate.bar:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 1)
     alone.rate = rate
-    alone.size = Kit.Text(alone, 12, { 0.50, 0.44, 0.40 }, "CENTER")
+    alone.size = Kit.Text(alone, 13, SOFT, "CENTER")
     alone.size:SetPoint("BOTTOM", 0, 22)
     alone.size:SetText("Two to ten players")
     ui.alone = alone
@@ -2340,6 +2376,7 @@ function make.page(f)
             local x, y = cursor()
             pen:Move(x, y)
             pen:Up()
+            ui.full:SetShown(pen.full)
         end
     end)
     ui.ringDot = canvas.top:CreateTexture(nil, "OVERLAY")
@@ -2396,7 +2433,7 @@ function make.page(f)
     a:SetDuration(0.18)
     local drop = s.anim:CreateAnimation("Translation")
     drop:SetOrder(1)
-    drop:SetOffset(0, -8)
+    s.drop = drop
     drop:SetDuration(0.18)
     if drop.SetSmoothing then drop:SetSmoothing("OUT") end
     local hold = s.anim:CreateAnimation("Alpha")
@@ -2423,10 +2460,21 @@ function make.pick(th, top)
     pick:EnableMouse(true)
     local veil = pick:CreateTexture(nil, "BACKGROUND")
     veil:SetAllPoints()
-    veil:SetColorTexture(0.05, 0.04, 0.05, 0.88)
+    veil:SetColorTexture(.097, .055, .036, 1)
+    pick.veil = veil
+    local tableTop = pick:CreateTexture(nil, "BACKGROUND", nil, 1)
+    tableTop:SetAllPoints()
+    tableTop:SetTexture(MEDIA .. "da-desk")
+    tableTop:SetTexCoord(0, 1, .125, .875)
+    tableTop:SetAlpha(.64)
+    local vignette = pick:CreateTexture(nil, "BACKGROUND", nil, 2)
+    vignette:SetAllPoints()
+    vignette:SetTexture(MEDIA .. "da-inset")
     pick.face = newFace(pick, 64)
     pick.face:SetPoint("TOP", 0, -74)
-    pick.title = Kit.Text(pick, 22, C.white, "CENTER")
+    pick.title = Kit.Text(pick, 23, CREAM, "CENTER")
+    pick.title:SetShadowColor(0, 0, 0, .85)
+    pick.title:SetShadowOffset(1, -1)
     pick.title:SetPoint("TOP", 0, -34)
     pick.count = Kit.Text(pick, 30, th.accent, "CENTER")
     pick.count:SetPoint("TOP", 0, -302)
@@ -2434,9 +2482,9 @@ function make.pick(th, top)
     for i = 1, 3 do
         local tone = TIER_TONE[i]
         local c = CreateFrame("Button", nil, pick)
-        c:SetSize(156, 150)
-        c:SetPoint("TOP", (i - 2) * 168, -92)
-        shadowUnder(c, 156, 150)
+        c:SetSize(156, 164)
+        c:SetPoint("TOP", (i - 2) * 168, -98)
+        shadowUnder(c, 156, 164)
         -- a card in the colour of its shelf, with a sheet of paper set into it
         make.slab(c):Tint(tone[1], tone[2], tone[3], 1)
         local sheet = CreateFrame("Frame", nil, c)
@@ -2448,11 +2496,18 @@ function make.pick(th, top)
         c.grain:SetAllPoints()
         c.grain:SetTexture(MEDIA .. "da-paper")
         c.grain:SetTexCoord(0.1 + i * 0.2, 0.4 + i * 0.2, 0.2, 0.55)
-        c.tier = Kit.Text(c, 13, CREAM, "CENTER")
+        c.tier = Kit.Text(c, 14, C.white, "CENTER")
+        for rank = 1, i do
+            local dot = sheet:CreateTexture(nil, "ARTWORK")
+            dot:SetTexture(MEDIA .. "da-dot", nil, nil, "TRILINEAR")
+            dot:SetVertexColor(tone[1], tone[2], tone[3])
+            dot:SetSize(8, 8)
+            dot:SetPoint("TOP", (rank - (i + 1) / 2) * 11, -11)
+        end
         c.tier:SetPoint("CENTER", c, "TOP", 0, -15)
         c.tier:SetText(SKT.Tiers[i])
         c.word = Kit.Text(sheet, 19, DARK, "CENTER")
-        c.word:SetPoint("CENTER", c, "CENTER", 0, -6)
+        c.word:SetPoint("CENTER", sheet, "CENTER", 0, 2)
         c.word:SetWidth(136)
         c.word:SetWordWrap(true)
         c.word:SetShadowColor(0, 0, 0, 0)
@@ -2650,14 +2705,15 @@ function make.dock(f)
     -- the brushes, each shown as the dot it leaves
     for i = 0, 3 do
         local b = toolButton(tools, nil, nil, function() tool.size = i end)
-        b:SetPoint("TOPLEFT", 242 + i * 29, -16)
-        local px = ({ 5, 9, 14, 20 })[i + 1]
+        b:SetPoint("TOPLEFT", 242 + i * 29, -8)
+        b:SetHeight(44)
+        local px = SKT.Sizes[i] * 32 / 28
         -- a pale rim, so a dark paint still shows on the dark button
         b.halo = b:CreateTexture(nil, "ARTWORK")
         b.halo:SetTexture(MEDIA .. "da-dot", nil, nil, "TRILINEAR")
         b.halo:SetSize(px + 3, px + 3)
         b.halo:SetPoint("CENTER")
-        b.halo:SetVertexColor(1, 0.93, 0.85, 0.30)
+        b.halo:SetVertexColor(1, 0.93, 0.85, 0.53)
         b.dot = b:CreateTexture(nil, "ARTWORK", nil, 1)
         b.dot:SetTexture(MEDIA .. "da-dot", nil, nil, "TRILINEAR")
         b.dot:SetSize(px, px)
@@ -2665,23 +2721,43 @@ function make.dock(f)
         ui.sizes[i + 1] = b
     end
     rule(362)
-    ui.penBtn = toolButton(tools, "da-i-pencil", "Pencil  ·  Shift-drag for a line", function() tool.eraser = false end)
-    ui.penBtn:SetPoint("TOPLEFT", 368, -16)
-    ui.eraser = toolButton(tools, "da-i-eraser", "Eraser  ·  Right-drag", function() tool.eraser = true end)
-    ui.eraser:SetPoint("TOPLEFT", 397, -16)
-    ui.fillBtn = toolButton(tools, "da-i-fill", "Fill", function()
-        if canDraw() then pen:Fill(tool.colour) end
+    -- Drawing tools above, corrections below. All send ordinary strokes.
+    local function toolAt(col, row, icon, tip, fn)
+        local b = toolButton(tools, icon, tip, fn)
+        b:SetSize(36, 25)
+        b:SetPoint("TOPLEFT", 370 + col * 38, -4 - row * 27)
+        return b
+    end
+    local function selectBrush(shape)
+        return function() tool.eraser, tool.shape = false, shape end
+    end
+    ui.penBtn = toolAt(0, 0, "da-i-pencil", "Pencil  ·  Shift-drag for a line", selectBrush())
+    local line = toolAt(1, 0, nil, "Straight line", selectBrush("line"))
+    local mark = line:CreateLine(nil, "ARTWORK")
+    mark:SetThickness(2)
+    mark:SetColorTexture(CREAM[1], CREAM[2], CREAM[3])
+    mark:SetStartPoint("CENTER", line, -7, -6)
+    mark:SetEndPoint("CENTER", line, 7, 6)
+    local oval = toolAt(2, 0, "da-hoop", "Oval", selectBrush("oval"))
+    oval.icon:SetSize(18, 15)
+    local box = toolAt(3, 0, nil, "Rectangle", selectBrush("box"))
+    for j = 1, 4 do
+        local t = box:CreateTexture(nil, "ARTWORK")
+        t:SetSize(j <= 2 and 15 or 2, j <= 2 and 2 or 11)
+        t:SetPoint("CENTER", j == 3 and -7 or j == 4 and 7 or 0, j == 1 and -5 or j == 2 and 5 or 0)
+        t:SetColorTexture(CREAM[1], CREAM[2], CREAM[3])
+    end
+    ui.brushes = { pen = ui.penBtn, line = line, oval = oval, box = box }
+    ui.eraser = toolAt(0, 1, "da-i-eraser", "Eraser  ·  Right-drag", function() tool.eraser = true end)
+    ui.fillBtn = toolAt(1, 1, "da-i-fill", "Fill", function()
+        if canDraw() and hasInk() then pen:Fill(tool.colour) end
     end)
-    ui.fillBtn:SetPoint("TOPLEFT", 426, -16)
-    rule(459)
-    ui.undo = toolButton(tools, "da-i-undo", "Undo", function()
+    ui.undo = toolAt(2, 1, "da-i-undo", "Undo", function()
         if canDraw() then pen:Undo() ui.full:Hide() end
     end)
-    ui.undo:SetPoint("TOPLEFT", 465, -16)
-    ui.clear = toolButton(tools, "da-i-clear", "Clear", function()
+    ui.clear = toolAt(3, 1, "da-i-clear", "Clear", function()
         if canDraw() then pen:Clear() ui.full:Hide() end
     end)
-    ui.clear:SetPoint("TOPLEFT", 494, -16)
 
     local bar = CreateFrame("Frame", nil, dock)
     bar:SetAllPoints()
@@ -2721,7 +2797,11 @@ function make.setup(right)
     s:SetAllPoints()
     ui.setup = s
     local wide = RIGHT_W - 28
-    s.title = Kit.Text(s, 17, CREAM, "LEFT")
+    local wash = Kit.Gradient(s, "VERTICAL", ACCENT, 0, .16)
+    wash:SetPoint("TOPLEFT", 1, -1)
+    wash:SetPoint("TOPRIGHT", -1, -1)
+    wash:SetHeight(60)
+    s.title = Kit.Text(s, 18, CREAM, "LEFT")
     s.title:SetPoint("TOPLEFT", 14, -15)
     s.title:SetText("Play together")
     s.record = Kit.Text(s, 12, GOLD, "LEFT")
@@ -2792,6 +2872,10 @@ function make.setup(right)
         paintAll()
     end, true, 17)
     s.hostBtn:SetPoint("TOPLEFT", 14, -278)
+    s.ask = make.pill(s, "Ask guild", wide, 34, function()
+        if not game and plobby:AskGuild() then play("turn") end
+    end, false, 15)
+    s.ask:SetPoint("TOPLEFT", 14, -322)
     s.go = make.pill(s, "Start for everyone", wide, 48, function()
         if plobby:Active() and plobby:IsHost() and not plobby.started and #plobby:Players() >= 2 then plobby:Start() end
     end, true, 17)
@@ -2838,9 +2922,34 @@ function make.setup(right)
         l:SetText(text or "")
         return l
     end
-    line(22, 16, CREAM, "Timed practice")
-    t.duration = line(61, 24, ACCENT)
-    t.level = line(101, 14, INK)
+    local glow = Kit.Gradient(t, "VERTICAL", ACCENT, 0, .18)
+    glow:SetPoint("TOPLEFT", 1, -1)
+    glow:SetPoint("TOPRIGHT", -1, -1)
+    glow:SetHeight(125)
+    line(22, 17, CREAM, "Timed practice")
+    t.duration = line(54, 16, SOFT)
+    t.level = line(92, 18, INK)
+    t.five = make.pill(t, "Five strokes", wide, 36, function()
+        local d = ui.drill
+        if d and d.phase == "pick" then d.five = not d.five paintRight() end
+    end)
+    t.five:SetPoint("TOP", 0, -157)
+    t.check = t.five:CreateTexture(nil, "ARTWORK")
+    t.check:SetPoint("RIGHT", -10, 0)
+    t.check:SetTexture(MEDIA .. "sk-select")
+    t.check:SetTexCoord(.5, 1, 0, 1)
+    t.check:SetVertexColor(.49, 1, .71)
+    t.check:SetSize(16, 16)
+    t.rule = line(206, 13, SOFT, "Draw using five strokes or fewer. Undo gives one back.")
+    t.ink = {}
+    for i = 1, 5 do
+        local pip = t:CreateTexture(nil, "ARTWORK")
+        pip:SetTexture(MEDIA .. "da-pot")
+        pip:SetVertexColor(ACCENT[1], ACCENT[2], ACCENT[3])
+        pip:SetSize(22, 22)
+        pip:SetPoint("TOP", (i - 3) * 26, -126)
+        t.ink[i] = pip
+    end
     t.preview = line(166, 13, SOFT, "What guessers see")
     t.blanks = line(198, 16, GOLD)
     t.finish = make.pill(t, "Done", wide, 42, finishPractice, true, 16)

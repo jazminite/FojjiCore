@@ -147,6 +147,7 @@ function Chart:ChartID()
 end
 
 function Chart:SetWorldMap(mapID)
+    self:PressCancel()
     self.worldMap = mapID
     self.dungeon = nil
     self.floor = 1
@@ -171,6 +172,7 @@ function Chart:SetFloor(index)
     if not d then return end
     index = FDJ.Clamp(index, 1, #d.floors)
     if index == self.floor then return end
+    self:PressCancel()
     self.floor = index
     self.selected = nil
     self:ResetView()
@@ -214,10 +216,19 @@ function Chart:FloorOfChart(chartID)
     return nil
 end
 
-function Chart:SetRoute(route)
-    if self.route ~= route then self.selected = nil end
+function Chart:SetRoute(route, start)
+    if self.route ~= route then
+        self:PressCancel()
+        self.selected = nil
+    end
     self.route = route and Routes.Normalize(route) or nil
     if not route then self.tool = "view" end
+    if start and route and self.dungeon then
+        local first = route.points[1] or route.strokes[1] or route.marks[1]
+        local floor = first and self:FloorOfChart(first.m)
+        if floor and floor ~= self.floor then self:SetFloor(floor) return end
+        if self.zoom > 1 then self:ResetView() return end
+    end
     self:Draw()
 end
 
@@ -835,14 +846,19 @@ function Chart:MakeHandle()
                 Routes.Remove(route, btn.index)
                 self.selected = nil
             elseif IsShiftKeyDown() then
-                local p = route.points[btn.index]
-                Kit.Prompt(L.LABEL_STOP:format(btn.index), p and p.label or "", function(text) Routes.Label(route, btn.index, text) end)
+                local index = btn.index
+                local p = route.points[index]
+                Kit.Prompt(L.LABEL_STOP:format(index), p and p.label or "", function(text)
+                    if route.points[index] == p then Routes.Label(route, index, text) end
+                end)
             else
                 if self.selected == btn.index then self.selected = nil else self.selected = btn.index end
                 self:Draw()
             end
         elseif btn.leadsTo or btn.comesFrom then
             self:SetFloor(btn.leadsTo or btn.comesFrom)
+        elseif self.worldMap and button == "LeftButton" then
+            Routes.Follow(route, btn.index)
         end
     end)
     h:SetScript("OnDragStart", function(btn)
@@ -930,7 +946,14 @@ function Chart:DrawRoute(cw, ch)
     if route and chartID then
         local color = Routes.Color(route)
         for _, s in ipairs(route.strokes) do
-            if s.m == chartID then pen:Path(s.p, cw, ch, Routes.StrokeColor(route, s), s.w or 2) end
+            local strokeColor = Routes.StrokeColor(route, s)
+            if s.m == chartID then
+                pen:Path(s.p, cw, ch, strokeColor, s.w or 2)
+            elseif self.worldMap and FDJ.WorldLayer then
+                for _, piece in ipairs(FDJ.WorldLayer.StrokeOn(s, chartID)) do
+                    pen:Path(piece, cw, ch, strokeColor, s.w or 2)
+                end
+            end
         end
         local pts = route.points
         local spots = {}
@@ -959,7 +982,7 @@ function Chart:DrawRoute(cw, ch)
                 h.label:Set(p.label, color)
                 h:SetSize(16, 16)
                 placeAt(h, self.canvas, spot.x, spot.y, cw, ch)
-                h:EnableMouse(false)
+                h:EnableMouse(not self:Editing())
             elseif p.m == chartID then
                 local h = self.handles:Get()
                 h.index = i
@@ -1004,7 +1027,8 @@ function Chart:DrawLive()
 end
 
 function Chart:Draw()
-    if self.route and not FDJ.db.routes[self.route.id] then
+    if self.route and Routes.Get(self.route.id) ~= self.route then
+        self:PressCancel()
         self.route = nil
         self.selected = nil
         self.tool = "view"

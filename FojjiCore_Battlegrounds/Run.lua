@@ -417,7 +417,7 @@ local SAMPLE = {
 function BG.Preview(key, force)
     local S = BG.state
     if S and not S.preview then
-        Addon.Print("The preview is for outside battlegrounds.")
+        Addon.Print("Leave the battleground to start a preview.")
         return false
     end
     if S then BG.Leave() end

@@ -102,7 +102,7 @@ function Tables.Add(T)
 
     local function saveSolo()
         local g = T.game
-        store().solo = g and g.mode == "bot" and not g.over and { level = g.level, me = g.me, moves = T.MovesText(g.pos) } or nil
+        store().solo = g and not g.practice and g.mode == "bot" and not g.over and { level = g.level, me = g.me, moves = T.MovesText(g.pos) } or nil
     end
     local function stopThinking()
         if ai.co and T.Forget then T.Forget() end
@@ -119,7 +119,7 @@ function Tables.Add(T)
     T.StartThinking = startThinking
 
     local function tally(g)
-        if g.counted then return end
+        if g.counted or g.practice then return end
         g.counted = true
         local field = g.result == "win" and "w" or g.result == "lose" and "l" or "d"
         local st, r = store(), T.Record(g)
@@ -219,6 +219,34 @@ function Tables.Add(T)
         Games.Notify(KEY)
         return true
     end
+    function T.Practice()
+        local endgame = T.game
+        if not (endgame and endgame.mode == "bot" and endgame.over) or D:Active() then return false end
+        local original = endgame.practice or endgame
+        local moves = endgame.startMoves or original.review and T.MovesText(original.review.pos)
+        if not moves then
+            for n = original.pos.n - 1, 0, -1 do
+                local text = T.MovesText({ moves = original.pos.moves, n = n })
+                if T.Side((T.FromText(text))) == original.me then moves = text break end
+            end
+        end
+        if not moves then return false end
+        local pos, ended = T.FromText(moves)
+        if ended then return false end
+        local g = begin("bot", T.Side(pos))
+        g.practice, g.startMoves, g.level, g.pos = original, moves, original.level, pos
+        Tables.Started(T)
+        Games.Notify(KEY)
+        return true
+    end
+    function T.Back()
+        local g = T.game
+        if not (g and g.practice) then return end
+        stopThinking()
+        T.game = g.practice
+        Tables.Changed(T, true)
+        Games.Notify(KEY)
+    end
     function T.Resume()
         if T.game then return true end
         local st = store()
@@ -254,7 +282,10 @@ function Tables.Add(T)
     function T.Again()
         local g = T.game
         if not T.CanAgain() then return end
-        if g.mode == "bot" then T.StartBot(g.level) return end
+        if g.mode == "bot" then
+            if g.practice then T.Practice() else T.StartBot(g.level) end
+            return
+        end
         if D:Rematch() then
             g.asked = true
             Tables.Changed(T)

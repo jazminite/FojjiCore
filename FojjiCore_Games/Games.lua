@@ -460,7 +460,7 @@ local LEGACY = {
     ["Darkmoon Solitaire"] = { key = "solitaire", category = "classic", order = 20, players = "1", slash = { "solitaire", "sol", "cards" },
         desc = "Classic patience on the Faire's felt table." },
     ["Krillion"] = { key = "krillion", category = "daily", order = 20, players = "1", slash = { "krillion", "dive", "trivia" },
-        desc = "Seven Warcraft questions a day. Rare answers dive deeper." },
+        desc = "Answer seven Warcraft questions. Rarer answers take you deeper.", cardDesc = "Seven questions. Rarer answers take you deeper." },
     ["High Low"] = { key = "hilo", category = "party", order = 11, players = "2-40", slash = { "hilo", "higher", "hl", "highlow" },
         desc = "Everyone rolls. Lowest pays highest the difference." },
     ["Goblin Minefield"] = { key = "mines", category = "classic", order = 30, players = "1", slash = { "mines", "minesweeper", "ms" },
@@ -681,7 +681,7 @@ Remind._frame = remindAt
 function Games.HasSlash(word)
     if type(word) ~= "string" then return false end
     word = word:lower()
-    if word == "games" or word == "names" or word == "join" or word == "resume" then return true end
+    if word == "games" or word == "names" or word == "join" or word == "challenges" or word == "resume" then return true end
     adopt()
     return slashWords[word] ~= nil
 end
@@ -798,6 +798,23 @@ function Games.Resume()
     FDJ.Print("No game to resume.")
 end
 
+function Games.PrintChallenge(text)
+    local hint = Addon.Tr("Type %s and choose %s."):format("|cffffd100/fc challenges|r", Addon.Tr("Accept"))
+    FDJ.Print(text .. " " .. hint, true)
+end
+
+local function showChallenges()
+    if Games.Fighting() then
+        Games.AfterCombat(showChallenges)
+        FDJ.Print(Addon.Tr("Pending game challenges will open after combat."), true)
+        return
+    end
+    local shown = Games.Duel and Games.Duel.ShowAsks(true)
+    if Games.Deathroll and Games.Deathroll.ShowAsks(true) then shown = true end
+    if Games.Chess and Games.Chess.ShowChallenge(true) then shown = true end
+    if not shown then FDJ.Print(Addon.Tr("No pending game challenges."), true) end
+end
+
 -- /fc <word> [rest]. Returns true when the word belonged to a game.
 function Games.Slash(cmd, rest)
     cmd = (cmd or ""):lower()
@@ -825,8 +842,12 @@ function Games.Slash(cmd, rest)
         Games.Resume()
         return true
     end
+    if cmd == "challenges" then
+        showChallenges()
+        return true
+    end
     if cmd == "join" and Games.Party then
-        Games.Party.JoinLatest()
+        Games.Party.JoinLatest(arg)
         return true
     end
     if cmd == "names" then
@@ -973,8 +994,8 @@ function Games.PeopleMenu(anchor, onPick, picked, recent)
     Kit.Menu(anchor, items, math.max(200, math.floor((anchor:GetWidth() or 0) + 0.5)))
 end
 
-function Games.NamePicker(box, onPick, picked, recent)
-    local Kit = FDJ.Kit
+function Games.NamePicker(box, onPick, picked, recent, controls)
+    local Kit = controls or FDJ.Kit
     local size = math.min(26, math.floor(box:GetHeight() + 0.5) - 4)
     local b = Kit.IconButton(box, "fc:icon-chevron-down", size, nil, function()
         box:ClearFocus()
@@ -1015,8 +1036,8 @@ function Games.People()
     return list
 end
 
-function Games.InviteRow(parent, L, width, label)
-    local Kit = FDJ.Kit
+function Games.InviteRow(parent, L, width, label, controls)
+    local Kit = controls or FDJ.Kit
     local row = CreateFrame("Frame", nil, parent)
     local box
     local function names()
@@ -1056,15 +1077,49 @@ function Games.InviteRow(parent, L, width, label)
         box:ClearFocus()
     end
     local tight = width < 300
-    local h = tight and 26 or 28
-    local go = Kit.Button(row, "Invite", tight and width or 84, h, send, L.kind ~= "SKP" and "primary" or nil)
+    local h = controls and controls.height or tight and 26 or 28
+    local go = Kit.Button(row, "Invite", 84, h, send, L.kind ~= "SKP" and "primary" or nil)
     go:SetPoint("BOTTOMRIGHT")
+    local ask
+    if L.AskGuild then
+        ask = Kit.Button(row, "Ask guild", 106, h, function()
+            box:ClearFocus()
+            L:AskGuild()
+        end)
+        ask:RegisterForClicks("LeftButtonUp")
+        ask:SetPoint("RIGHT", go, "LEFT", -6, 0)
+    end
     box = Kit.Input(row, tight and width or width - 90, h, "Player names", nil, send)
     box:SetMaxLetters(0)
     box:SetPoint("TOPLEFT")
-    Games.NamePicker(box, toggle, has)
+    Games.NamePicker(box, toggle, has, nil, controls)
     row:SetSize(width, tight and 2 * h + 5 or h)
-    row.box, row.go = box, go
+    local function fit()
+        local offered = ask and Games.Party.CanAskGuild(L.kind)
+        if ask then ask:SetShown(offered) end
+        local invite = math.max(84, math.ceil(go.label:GetStringWidth()) + 14)
+        if tight then
+            if offered then
+                for size = 13, 10, -1 do
+                    Kit.SetFont(ask.label, size)
+                    Kit.SetFont(go.label, size)
+                    invite = math.ceil(go.label:GetStringWidth()) + 12
+                    if invite + ask.label:GetStringWidth() + 18 <= width then break end
+                end
+                invite = math.max(invite, math.min(math.floor((width - 6) / 2), width - math.ceil(ask.label:GetStringWidth()) - 18))
+                ask:SetWidth(width - invite - 6)
+            end
+            go:SetWidth(offered and invite or width)
+        else
+            go:SetWidth(invite)
+            local guild = offered and math.max(106, math.ceil(ask.label:GetStringWidth()) + 16) or 0
+            if ask then ask:SetWidth(math.max(1, guild)) end
+            box:SetWidth(width - invite - 6 - (offered and guild + 6 or 0))
+        end
+    end
+    row:SetScript("OnShow", fit)
+    fit()
+    row.box, row.go, row.ask = box, go, ask
     return row
 end
 

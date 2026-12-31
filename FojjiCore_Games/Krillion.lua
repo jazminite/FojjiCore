@@ -332,7 +332,7 @@ local function playDepth(tier, ratio)
 end
 
 local function makeGauge(parent)
-    local g = glass(parent, GAUGE_W, GAUGE_H, .63)
+    local g = glass(parent, GAUGE_W, GAUGE_H, .74)
     g.max, g.shown, g.target, g.tubeH = 1, 0, 0, GAUGE_H - 148
     surface(g, "DEPTH")
     g.value = label(g, 24, C.white, "CENTER")
@@ -340,13 +340,31 @@ local function makeGauge(parent)
     g.goal = label(g, 13, SOFT, "CENTER")
     g.goal:SetPoint("BOTTOM", 0, 17)
     local tube = CreateFrame("Frame", nil, g)
-    tube:SetPoint("TOPLEFT", 40, -95)
+    tube:SetPoint("TOPLEFT", 34, -95)
     tube:SetSize(3, g.tubeH)
     Kit.Fill(tube, ACCENT, .20)
     g.water = tube:CreateTexture(nil, "ARTWORK")
     g.water:SetPoint("TOPLEFT")
     g.water:SetPoint("TOPRIGHT")
     g.water:SetColorTexture(.42, .87, 1, .93)
+    g.band = tube:CreateTexture(nil, "BORDER")
+    g.band:SetColorTexture(.38, .92, 1, .34)
+    g.band:SetWidth(10)
+    g.goalTick = tube:CreateTexture(nil, "ARTWORK")
+    g.goalTick:SetSize(25, 4)
+    g.goalTick:SetColorTexture(1, .83, .4, 1)
+    function g:Reach(base, gain)
+        self.band:SetShown(gain > 0)
+        self.goalTick:SetShown(gain > 0)
+        if gain == 0 then return end
+        local y = -self.tubeH * base / self.max
+        local length = self.tubeH * gain / self.max
+        self.band:ClearAllPoints()
+        self.band:SetPoint("TOP", tube, "TOP", 0, y)
+        self.band:SetHeight(max(1, length))
+        self.goalTick:ClearAllPoints()
+        self.goalTick:SetPoint("CENTER", tube, "TOP", 0, y-length)
+    end
     g.marker = art(g, "diver", 41, "OVERLAY")
     local glow = g:CreateTexture(nil, "BORDER")
     glow:SetTexture(UI .. "glow-soft")
@@ -354,15 +372,23 @@ local function makeGauge(parent)
     glow:SetPoint("CENTER", g.marker)
     glow:SetVertexColor(.25,.85,1,.40)
     glow:SetBlendMode("ADD")
-    g.marks = {}
+    g.marks, g.layers = {}, {}
     for i, name in ipairs({ "Surface", "Sunlit", "Twilight", "Midnight", "Abyss" }) do
         local y = -g.tubeH * (i - 1) / 4
+        local zone = g:CreateTexture(nil, "BACKGROUND", nil, 2)
+        zone:SetColorTexture(.24, .75, 1, 1)
+        zone:SetPoint("LEFT", tube, "TOPLEFT", -26, y)
+        zone:SetSize(GAUGE_W - 16, 38)
+        g.layers[i] = zone
         local tick = g:CreateTexture(nil, "ARTWORK")
         tick:SetColorTexture(.65, .95, 1, .75)
         tick:SetSize(11, 2)
         tick:SetPoint("CENTER", tube, "TOP", 0, y)
         local title = label(g, 13, SOFT, "LEFT", name)
-        title:SetPoint("LEFT", tube, "TOPRIGHT", 24, y)
+        title:SetPoint("LEFT", tube, "TOPRIGHT", 21, y)
+        title:SetWidth(GAUGE_W - 68)
+        title:SetWordWrap(true)
+        title:SetSpacing(1)
         g.marks[i] = title
     end
     function g:Paint()
@@ -381,6 +407,7 @@ local function makeGauge(parent)
             self.layer = layer
             for i, mark in ipairs(self.marks) do
                 mark:SetTone(i == layer and (i == 5 and GOLD or ACCENT) or SOFT)
+                self.layers[i]:SetAlpha(i == layer and .19 or i < layer and .065 or 0)
             end
         end
         ocean(frac)
@@ -409,7 +436,7 @@ local function makeGauge(parent)
 end
 
 -- The answer clock: a thin bar that grows thicker, turns red and throbs in the last five seconds.
-local function makeTimer(parent, width)
+local function makeTimer(parent, width, duration)
     local holder = CreateFrame("Frame", nil, parent)
     holder:SetSize(width, 12)
     holder.w = width
@@ -423,6 +450,12 @@ local function makeTimer(parent, width)
     holder.bar:SetPoint("LEFT")
     holder.bar:SetHeight(6)
     holder.bar:SetColorTexture(ACCENT[1], ACCENT[2], ACCENT[3], 1)
+    for sec = 5, duration - 1, 5 do
+        local tick = holder:CreateTexture(nil, "OVERLAY")
+        tick:SetSize(2, 10)
+        tick:SetPoint("CENTER", holder, "LEFT", width * sec / duration, 0)
+        tick:SetColorTexture(.025, .085, .14, .89)
+    end
     holder.pulse = holder.bar:CreateAnimationGroup()
     holder.pulse:SetLooping("BOUNCE")
     local a = holder.pulse:CreateAnimation("Alpha")
@@ -575,15 +608,45 @@ local function paintPips(f, r)
             if a then
                 local c = a.tier and TIERS[a.tier].read or MISS
                 pip:SetColorTexture(c[1], c[2], c[3], 1)
-            elseif i == #r.answers + 1 then
-                pip:SetColorTexture(1, 1, 1, 0.9)
+                pip:SetSize(a.tier and 24 or 8, a.tier and 4 + a.tier or 8)
+            elseif not f.waiting and i == #r.answers + 1 then
+                pip:SetColorTexture(1, 1, 1, .97)
+                pip:SetSize(24, 6)
             else
-                pip:SetColorTexture(1, 1, 1, 0.22)
+                pip:SetColorTexture(.58, .79, 1, .4)
+                pip:SetSize(24, 3)
             end
         end
     end
 end
 
+local function meter(parent, w, caption, ink)
+    local p = glass(parent, w, 44, .77)
+    p.caption = label(p, 12, SOFT, "LEFT", caption)
+    p.caption:SetPoint("TOPLEFT", 10, -8)
+    p.value = label(p, 14, C.white, "RIGHT")
+    p.value:SetPoint("TOPRIGHT", -10, -7)
+    local track = p:CreateTexture(nil, "BACKGROUND", nil, 4)
+    track:SetPoint("BOTTOMLEFT", 10, 9)
+    track:SetSize(w-20, 5)
+    track:SetColorTexture(.46, .74, .96, .22)
+    p.fill = p:CreateTexture(nil, "ARTWORK")
+    p.fill:SetPoint("LEFT", track)
+    p.fill:SetHeight(5)
+    p.fill:SetColorTexture(ink[1], ink[2], ink[3], 1)
+    function p:Set(amount, cap, flash)
+        local old = self.amount
+        self.amount = amount
+        self.fill:SetShown(amount > 0)
+        self.fill:SetWidth(max(1, (w-20)*min(1, amount/max(1, cap))))
+        self.value:SetText(commas(amount) .. " m")
+        if flash and old ~= amount then
+            Games.Pop(self.value, 1.14, .18)
+            if amount > (old or 0) then Games.Glint(self.value, "mint", 31) end
+        end
+    end
+    return p
+end
 local function submit(text, why)
     local f = win.play
     if f.waiting or not f.run or f.run.done or not f.run.qStart then return end
@@ -601,7 +664,7 @@ local function submit(text, why)
     local practice = r.practice and r or nil
     if a.tier then
         local best = a.pts == p.best
-        plateFor(f.plate, a, nil, a.name .. (best and "   |cffffd67bBest answer|r" or ""))
+        plateFor(f.plate, a, nil, a.name .. (best and "   |cffffd67b"..Addon.Tr("Best answer").."|r" or ""))
         Games.Glint(f.plate.pts, "sky", 44, a.tier >= 4)
         playDepth(a.tier, depth(r.answers) / course(r))
         if a.tier == 6 then Games.Glint(f.plate.title, "gold", 66, true) end
@@ -610,7 +673,19 @@ local function submit(text, why)
         sound.Play("sk-edge")
     end
     paintPips(f, r)
+    f.gauge:Reach(0, 0)
     f.gauge:Set(depth(r.answers))
+    if a.tier and a.pts == p.best then Games.Glint(f.gauge.marker, "gold", 42, true) end
+    if r.previous then
+        local before = r.previous[was.list[#r.answers]]
+        f.benchmark:Set(before, p.best * 10)
+        f.attempt.caption:SetText("Now")
+        f.attempt:Set(a.pts * 10, p.best * 10)
+        if a.pts * 10 > before then
+            Games.Pop(f.attempt.value, 1.15, .20)
+            Games.Glint(f.attempt.value, "mint", 48, true)
+        end
+    end
     local ticket = (f.ticket or 0) + 1
     f.ticket = ticket
     C_Timer.After(a.tier and (a.tier == 6 and 2 or PAUSE) or 2.3, function()
@@ -689,6 +764,14 @@ function showPlay()
     paintPips(f, r)
     f.gauge:Set(depth(r.answers), not f.gauge:IsVisible() or f.gauge.fresh ~= r, course(r))
     f.gauge.fresh = r
+    f.gauge:Reach(depth(r.answers), p.best * 10)
+    f.benchmark:SetShown(r.previous ~= nil)
+    f.attempt:SetShown(r.previous ~= nil)
+    if r.previous then
+        f.benchmark:Set(r.previous[r.list[i]], p.best * 10)
+        f.attempt.caption:SetText("Best possible")
+        f.attempt:Set(p.best * 10, p.best * 10)
+    end
     loop:Start()
 end
 
@@ -723,8 +806,8 @@ function showSummary(celebrate)
     local perfect = total == ceiling
     ocean(total / ceiling)
     f.medal:SetShown(perfect)
-    f.title:SetText((perfect and "|cffffd67bPERFECT DIVE|r" or "FINAL DEPTH") ..
-        (r.practice and "   ·   PRACTICE" or "   ·   #" .. Games.Number(store().day, EPOCH)))
+    f.title:SetText((perfect and "|cffffd67b"..Addon.Tr("PERFECT DIVE").."|r" or Addon.Tr("FINAL DEPTH")) ..
+        (r.practice and "   ·   "..Addon.Tr("PRACTICE") or "   ·   #" .. Games.Number(store().day, EPOCH)))
     f.big:SetText(commas(total) .. " / " .. commas(ceiling) .. " m   " .. percentText(rate))
     if celebrate then
         if perfect then
@@ -784,7 +867,7 @@ function showSummary(celebrate)
         if a.tier then
             row.a:SetText(a.name or a.text)
         else
-            row.a:SetText(soft("Best answer    ") .. example(p))
+            row.a:SetText(soft(Addon.Tr("Best answer").."    ") .. example(p))
         end
         if a.pts and a.pts > 0 then
             row.p:SetText("|cff" .. hexOf(c) .. "+" .. commas(a.pts * 10) .. " m|r")
@@ -902,7 +985,13 @@ KR._draw = drawQuestions
 
 local function startPractice(retry)
     sound.Play("dive-start")
-    run = { practice = true, list = retry or drawQuestions(PER_DAY), answers = {} }
+    local previous
+    if retry then
+        local old = current()
+        previous = {}
+        for i, id in ipairs(old.list) do previous[id] = ((old.answers[i] and old.answers[i].pts) or 0) * 10 end
+    end
+    run = { practice = true, list = retry or drawQuestions(PER_DAY), answers = {}, previous = previous }
     showPlay()
 end
 
@@ -1033,9 +1122,10 @@ function KR.Awards()
         if #names > 0 then awards[#awards + 1] = { title = title, names = names, reason = reason } end
     end
     award("Deepest dive", "m", best, commas(best) .. " m")
-    award("Lone diver", "lone", lonely, lonely .. (lonely == 1 and " unique answer" or " unique answers"))
+    local reason = Addon.Tr(lonely == 1 and "%d unique answer" or "%d unique answers"):format(lonely)
+    award("Lone diver", "lone", lonely, reason)
     if rare > 0 then award("Hidden gem", "rare", rare, rareName or TIERS[rare].name) end
-    award("Perfect run", "count", g.rounds, g.rounds .. " of " .. g.rounds)
+    award("Perfect run", "count", g.rounds, Addon.Tr("%d of %d"):format(g.rounds,g.rounds))
     return awards
 end
 function KR._pShare()
@@ -1520,6 +1610,7 @@ local function receive(L, sub, rest, from, private)
 end
 plobby = Games.Party.Make("KP", "Krillion Party Dive", {
     fastRelay = true, hello = VERSION, rosterDelay = 1.5,
+    guildBusy = function() return party and not party.over end,
     canStart = function(L) return #L:Players() >= 2 and #L:Players() <= 10 end,
     onLobby = function(L)
         if L:Active() and not L.started then
@@ -1736,6 +1827,26 @@ local function showRace(f, standings, reveal)
 end
 
 
+local function stakes(f, risk, animate)
+    local a = party and party.phase == "ask" and party.mine
+    if not a or party.spectator or #party.players < 2 then
+        f.unique:Hide()
+        f.shared:Hide()
+        return
+    end
+    local m = TIERS[a.tier].pts*10
+    local doubled = party.betRound == party.round or (risk and KR.CanDouble())
+    f.unique:Show()
+    f.shared:Show()
+    f.unique:SetEdge(GOLD[1], GOLD[2], GOLD[3], doubled and .92 or .36)
+    f.unique.caption:SetTone(doubled and GOLD or SOFT)
+    f.shared.caption:SetTone(doubled and MISS or SOFT)
+    f.shared.value:SetTone(doubled and MISS or C.white)
+    if doubled then f.shared:SetEdge(MISS[1], MISS[2], MISS[3], .92)
+    else f.shared:SetEdge(ACCENT[1], ACCENT[2], ACCENT[3], .36) end
+    f.unique:Set(doubled and m*2 or floor(m*1.5), m*2, animate)
+    f.shared:Set(doubled and 0 or m, m*2, animate)
+end
 local function step(dt, self)
     local busy = false
     local f = win.play
@@ -1808,7 +1919,11 @@ local function step(dt, self)
             -- keep going until the host wraps the round up
             if left > -(P_GRACE + 1) then busy = true end
         end
-        if pp.double:IsShown() and not KR.CanDouble() then pp.double:Hide() pp.risk:SetText("") end
+        if pp.double:IsShown() and not KR.CanDouble() then
+            pp.double:Hide()
+            pp.risk:SetText("Answer locked in")
+            stakes(pp, false)
+        end
         if moveBars(pp,dt) then busy=true end
     end
     if not busy then self:Stop() end
@@ -2001,7 +2116,7 @@ local function finalResults(f)
             r:SetWidth(expanded and 598 or 302)
             r:ClearAllPoints()
             r:SetPoint("TOPLEFT",4,-y)
-            r:SetText("|cffffd77d"..a.title.."|r    "..soft(a.reason).."\n"..table.concat(names,", "))
+            r:SetText("|cffffd77d"..Addon.Tr(a.title).."|r    "..soft(a.reason).."\n"..table.concat(names,", "))
             y=y+max(46,math.ceil(r:GetStringHeight() or 28)+15)
         end
         if r then r:SetShown(a~=nil) end
@@ -2068,6 +2183,7 @@ local function build()
         "Party dives give 50% extra for a unique answer.",
         "Double or nothing can be used once per dive. A shared answer scores zero.",
         "Wrong guesses are free. Keep trying.",
+        "Click a question in your results to practise it on its own.",
     } })
     f.sub = Kit.Text(f.head, "small", SOFT, "RIGHT")
     f.sub:SetPoint("RIGHT", tools.list[#tools.list], "LEFT", -8, 0)
@@ -2082,19 +2198,25 @@ local function build()
     home.title:SetPoint("TOP", 0, -125)
     local intro = label(home, 15, C.white, "CENTER", "7 questions     ·     25 seconds each")
     intro:SetPoint("TOP", 0, -169)
-    local legend = glass(home, 468, 149, .69)
-    legend:SetPoint("TOP", 0, -212)
+    local legend = glass(home, 468, 165, .79)
+    legend:SetPoint("TOP", 0, -204)
+    home.bars = {}
     surface(legend, "RARER ANSWERS GO DEEPER")
     for t = 1, #TIERS do
         local tier = TIERS[t]
-        local x, y = 22 + floor((t-1)/3)*220, -55 - ((t-1)%3)*31
-        local dot = legend:CreateTexture(nil, "ARTWORK")
-        dot:SetSize(6, 6)
-        dot:SetPoint("LEFT", legend, "TOPLEFT", x, y)
+        local x, y = 24 + floor((t-1)/3)*223, -51 - ((t-1)%3)*38
+        local track = legend:CreateTexture(nil, "BACKGROUND", nil, 2)
+        track:SetSize(197, 4)
+        track:SetPoint("TOPLEFT", x, y-12)
+        track:SetColorTexture(.46, .74, .96, .19)
+        local bar = legend:CreateTexture(nil, "ARTWORK")
+        bar:SetSize(197 * tier.pts / TIERS[#TIERS].pts, 4)
+        bar:SetPoint("LEFT", track)
         local c = tier.read
-        dot:SetColorTexture(c[1], c[2], c[3], 1)
+        bar:SetColorTexture(c[1], c[2], c[3], 1)
+        home.bars[t] = bar
         local title = label(legend, 13, C.white, "LEFT", tier.name)
-        title:SetPoint("LEFT", dot, "RIGHT", 8, 0)
+        title:SetPoint("LEFT", legend, "TOPLEFT", x, y)
         local val = label(legend, 13, c, "RIGHT", commas(tier.pts * 10) .. " m")
         val:SetPoint("RIGHT", legend, "TOPLEFT", x + 197, y)
     end
@@ -2137,7 +2259,7 @@ local function build()
         pip:SetPoint("BOTTOM", (i - (PER_DAY + 1) / 2) * 29, 17)
         play.pips[i] = pip
     end
-    play.timer = makeTimer(body, bw)
+    play.timer = makeTimer(body, bw, ROUND)
     play.timer:SetPoint("TOPLEFT", 12, -211)
     play.box = Kit.Input(body, bw - 110, 38, "Your answer")
     play.box:SetPoint("TOPLEFT", 12, -239)
@@ -2160,6 +2282,10 @@ local function build()
     play.plate = makePlate(body, bw)
     play.plate:SetFill(.02,.06,.11,.79)
     play.plate:SetPoint("TOPLEFT", 12, -291)
+    play.benchmark = meter(body, (bw-10)/2, "Before", ACCENT)
+    play.benchmark:SetPoint("TOPLEFT", 12, -363)
+    play.attempt = meter(body, (bw-10)/2, "Best possible", GOLD)
+    play.attempt:SetPoint("TOPLEFT", play.benchmark, "TOPRIGHT", 10, 0)
     local skip = Kit.Button(body, "Skip", 94, 28, function() submit("", "Skipped") end)
     skip:SetPoint("BOTTOMRIGHT", -16, 17)
     skip.tip = "Skip"
@@ -2250,6 +2376,13 @@ local function build()
             if #d>0 then lines[#lines+1] = Addon.Tr("Rare picks") .. "    " .. table.concat(d,", ") end
             Kit.Tip(self, self.prompt.q, lines)
         end)
+        row:SetScript("OnMouseUp", function(self, button)
+            local old = current()
+            if button == "LeftButton" and sum:IsVisible() and self:IsMouseOver() and old.done and old.list[i] then
+                if GameTooltip then GameTooltip:Hide() end
+                startPractice({old.list[i]})
+            end
+        end)
         row:SetScript("OnLeave", function(self)
             self.hl:SetColorTexture(1, 1, 1, 0)
             if GameTooltip then GameTooltip:Hide() end
@@ -2335,9 +2468,13 @@ local function build()
     intro:SetPoint("TOP",0,-166)
     local deck=glass(setup,446,117,.81)
     deck:SetPoint("TOP",0,-203)
-    local note=label(deck,14,C.white,"CENTER","Unique answers earn 50% extra.")
+    local rule=deck:CreateTexture(nil,"ARTWORK")
+    rule:SetSize(358,1)
+    rule:SetPoint("TOP",0,-66)
+    rule:SetColorTexture(.46,.74,.96,.31)
+    local note=label(deck,15,ACCENT,"CENTER","Unique answers earn 50% extra.")
     note:SetPoint("TOP",0,-17)
-    local risk=label(deck,13,SOFT,"CENTER","Once per dive, risk double or nothing.")
+    local risk=label(deck,13,C.white,"CENTER","Once per dive, risk double or nothing.")
     risk:SetPoint("TOP",0,-40)
     local count=label(deck,13,C.white,"LEFT","Questions")
     count:SetPoint("BOTTOMLEFT",47,23)
@@ -2362,11 +2499,17 @@ local function build()
     local w= W-224-32
     pp.qcard = glass(pb,w,125)
     pp.qcard:SetPoint("TOPLEFT",16,-55)
+    pp.rounds = {}
+    for i=1,10 do
+        local pip=pp.qcard:CreateTexture(nil,"ARTWORK")
+        pip:Hide()
+        pp.rounds[i]=pip
+    end
     pp.prompt = label(pp.qcard,20,C.white,"CENTER")
     pp.prompt:SetPoint("CENTER")
     pp.prompt:SetWidth(w-32)
     pp.prompt:SetWordWrap(true)
-    pp.timer = makeTimer(pb,w)
+    pp.timer = makeTimer(pb,w,P_ROUND)
     pp.timer:SetPoint("TOPLEFT",16,-182)
     pp.box = Kit.Input(pb,w-100,36,"Your answer")
     pp.box:SetPoint("TOPLEFT",16,-206)
@@ -2396,6 +2539,12 @@ local function build()
         if ok then sound.Play("dive-stake") else report(ok,reason) end
     end,"primary")
     pp.double:SetPoint("TOP",0,-328)
+    pp.unique = meter(pb, (w-10)/2, "Unique", GOLD)
+    pp.unique:SetPoint("TOPLEFT",16,-201)
+    pp.shared = meter(pb, (w-10)/2, "Shared", ACCENT)
+    pp.shared:SetPoint("TOPLEFT",pp.unique,"TOPRIGHT",10,0)
+    pp.double:HookScript("OnEnter", function() stakes(pp,true,true) end)
+    pp.double:HookScript("OnLeave", function() stakes(pp,false,true) end)
     pp.risk=label(pb,13,C.white,"CENTER")
     pp.risk:SetWidth(w-22)
     pp.risk:SetPoint("TOP",0,-375)
@@ -2431,6 +2580,11 @@ local function build()
             paintParty()
         end
     end,"primary")
+    pp.ask = Kit.Button(setup, "Ask guild", 198, 36, function()
+        if plobby:AskGuild() then Games.Notify("krillion-party") end
+    end)
+    pp.ask:RegisterForClicks("LeftButtonUp")
+    pp.ask:SetPoint("TOP",103,-342)
     pp.inviteRow=Games.InviteRow(pb,plobby,W-86)
     pp.inviteRow:SetPoint("TOPLEFT",43,-139)
     pp.cancel=Kit.Button(pb,"Leave",114,32,KR.LeaveParty)
@@ -2591,7 +2745,7 @@ local function arrive(b, delay)
 end
 
 local PARTS = { "head", "card", "setup", "length", "qcard", "timer", "box", "answer", "note", "go",
-    "cancel", "share", "count", "race", "reveal", "finish", "double", "risk" }
+    "cancel", "share", "count", "race", "reveal", "finish", "double", "risk", "unique", "shared" }
 local want = {}
 local function only(f, ...)
     for k in pairs(want) do want[k] = nil end
@@ -2608,7 +2762,9 @@ local function prepParty(f)
     if not active then
         only(f, "setup", "length", "go")
         f.length:SetPoint("TOP",57,-274)
-        f.go:SetPoint("TOP",0,-342)
+        local guild = Games.Party.CanAskGuild(plobby.kind)
+        f.ask:SetShown(guild)
+        f.go:SetPoint("TOP",guild and -103 or 0,-342)
         f.go:SetEnabled(true)
         f.go:SetAlpha(1)
         f.go:SetLabel(FDJ.GroupChannel() and "Invite group" or "Create lobby")
@@ -2661,6 +2817,16 @@ local function ask(f, standings)
         f.countShown=nil
         f.secs = nil
         f.clock:SetText("")
+        f.prompt:SetPoint("CENTER",0,5)
+        for i,pip in ipairs(f.rounds) do
+            pip:SetShown(i<=party.rounds)
+            if i<=party.rounds then
+                local c=i==party.round and C.white or ACCENT
+                pip:SetPoint("BOTTOM",(i-(party.rounds+1)/2)*29,8)
+                pip:SetSize(24,i==party.round and 6 or 3)
+                pip:SetColorTexture(c[1],c[2],c[3],i>party.round and .27 or 1)
+            end
+        end
     end
     f.count:SetShown(party.allAt~=nil)
     f.qcard:SetHeight(125)
@@ -2680,12 +2846,13 @@ local function ask(f, standings)
         f.risk:Show()
         if KR.CanDouble() then
             f.double:Show()
-            f.risk:SetText("Unique    |cffffd57a+" .. commas(TIERS[a.tier].pts*20) .. " m|r     ·     Shared    |cffff99800 m|r")
+            f.risk:SetText("Once per dive, risk double or nothing.")
         elseif party.betRound==party.round then
             f.risk:SetText("|cffffd57aDouble or nothing|r")
         else
             f.risk:SetText("Answer locked in")
         end
+        stakes(f, f.double:IsShown() and f.double:IsMouseOver())
     elseif party.timeUp then
         f.result:SetText("Time's up")
     else
@@ -2742,6 +2909,8 @@ function paintParty()
         f.head.text:SetText(("ANSWERS    ·    %d / %d"):format(party.round,party.rounds))
         f.prompt:SetText(load()[party.idx].q)
         f.qcard:SetHeight(66)
+        f.prompt:SetPoint("CENTER",0,0)
+        for _,pip in ipairs(f.rounds) do pip:Hide() end
         Kit.SetFont(f.prompt,15)
 
         local answers = party.answers[party.round] or {}
@@ -2870,7 +3039,7 @@ end
 
 Games.Register({
     key = "krillion", name = "Krillion", category = "daily", order = 20, players = "1",
-    desc = "Seven Warcraft questions a day. Rare answers dive deeper.",
+    desc = "Answer seven Warcraft questions. Rarer answers take you deeper.", cardDesc = "Seven questions. Rarer answers take you deeper.",
     slash = { "krillion", "dive", "trivia" },
     draw = drawTile, cover = "cover-krillion", theme = "krillion",
     open = function(arg)
@@ -2886,7 +3055,7 @@ Games.Register({
 -- the same game's party mode, listed with the party games
 Games.Register({
     key = "krillion-party", name = "Krillion Party Dive", category = "party", order = 30, players = "2-10",
-    desc = "Race your friends. Unique answers earn extra depth.",
+    desc = "Pick an answer no one else does for a 50% bonus.",
     slash = { "partydive", "krillionparty" },
     draw = drawTile, cover = "cover-krillion-party", theme = "krillion",
     open = function() KR.Party() end,

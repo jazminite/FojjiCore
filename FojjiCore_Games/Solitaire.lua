@@ -13,7 +13,7 @@ Games.Solitaire = Sol
 
 local CW, CH, GX = 66, 92, 24
 local X0, Y0 = 16, 12
-local DOWN_OFF, UP_OFF = 9, 27
+local DOWN_OFF, UP_OFF, FAN = 10, 32, 22
 local floor, abs, max, min = math.floor, math.abs, math.max, math.min
 local TEX = "Interface\\AddOns\\FojjiCore\\textures\\UI\\"
 local MEDIA = Games.Media or "Interface\\AddOns\\FojjiCore_Games\\media\\"
@@ -139,24 +139,29 @@ end
 
 local function layout(instant)
     if tbl.ClearGuide then tbl.ClearGuide() end
+    Games.Cards.ShowRanks(tbl, game.p.found, instant)
     local level = tbl:GetFrameLevel()
-    local function put(c, x, y, z)
+    local function put(c, x, y, z, stacked)
+        if c.stacked ~= stacked then
+            c.stacked = stacked
+            if not c.lifted then c.frame.shadow:SetShown(not stacked) end
+        end
         c.tx, c.ty = x, y
         if instant or not c.x then c.x, c.y, c.goX, c.goY = x, y, nil, nil end
         c.z = z
         if not c.flying then c.frame:SetFrameLevel(level + z) end
     end
     local p = game.p
-    for i, c in ipairs(p.stock) do put(c, X0, Y0, 2 + i) end
+    for i, c in ipairs(p.stock) do put(c, X0, Y0, 2 + i, i > 1) end
     local wx, wy = wasteXY()
-    local n = #p.waste
+    local first = max(1, #p.waste - 2)
     for i, c in ipairs(p.waste) do
-        local fan = game.draw3 and max(0, i - (n - 3)) - 1 or 0
-        put(c, wx + max(0, fan) * 16, wy, 2 + i)
+        local fan = game.draw3 and max(0, i - first) or 0
+        put(c, wx + fan * FAN, wy, 2 + i, fan == 0 and i > 1)
     end
     for k = 1, 4 do
         local fx, fy = foundXY(k)
-        for i, c in ipairs(p.found[k]) do put(c, fx, fy, 2 + i) end
+        for i, c in ipairs(p.found[k]) do put(c, fx, fy, 2 + i, i > 1) end
     end
     for k = 1, 7 do
         local col = p.tab[k]
@@ -194,6 +199,7 @@ local function lift(c, on)
     local sh = c.frame.shadow
     if c.lifted == on then return end
     c.lifted = on
+    if c.stacked then sh:SetShown(on and true or false) end
     if on == "drag" then
         around(sh, c.frame, 7)
         sh:SetPoint("TOPLEFT", c.frame, "TOPLEFT", -34 * CW / 150 - 7 + 9, 24 * CH / 206 + 7 - 15)
@@ -205,7 +211,7 @@ local function lift(c, on)
     else
         around(sh, c.frame)
         sh:SetPoint("TOPLEFT", c.frame, "TOPLEFT", -34 * CW / 150 + 1, 24 * CH / 206 - 2)
-        sh:SetAlpha(0.55)
+        sh:SetAlpha(0.40)
     end
 end
 local function side(c, up)
@@ -295,6 +301,7 @@ local function sparkle(x, y, ink, n)
     end
 end
 local function sparkStep(dt)
+    if not Games.Motion() then Cards.Settle(tbl, sparks) return false end
     local any = false
     for _, p in ipairs(sparks) do
         if p.on then
@@ -347,8 +354,7 @@ end
 
 local paintHud, checkEnd
 local function remember()
-    game.hist[#game.hist + 1] = { encode(), game.moves }
-    if #game.hist > 300 then table.remove(game.hist, 1) end
+    Cards.Remember(game, encode())
 end
 local function started()
     if not game.started then
@@ -683,6 +689,7 @@ end
 
 local function onDown(button)
     if drag or (button ~= "LeftButton" and button ~= "RightButton") then return end
+    local guide = tbl.guided
     tbl.ClearGuide()
     if bounce.on then bounce.stop() return end
     if not game or game.won or game.auto or (win and win.paused) then return end
@@ -695,7 +702,7 @@ local function onDown(button)
         return
     end
     -- a second click in the same spot: send the card you just clicked home, and nothing else
-    if last.card and GetTime() - last.t <= 0.35 and abs(x - last.x) <= 6 and abs(y - last.y) <= 6 then
+    if not guide and last.card and GetTime() - last.t <= 0.35 and abs(x - last.x) <= 6 and abs(y - last.y) <= 6 then
         local lc = last.card
         last.card = nil
         local lp = pileOf(lc)
@@ -712,6 +719,7 @@ local function onDown(button)
     if p.kind == "waste" and i ~= #p then return end
     if p.kind == "found" and i ~= #p then return end
     drag = { p = p, i = i, x0 = x, y0 = y, ox = x - c.x, oy = y - c.y, cards = {} }
+    tbl.PickGuide(drag, guide)
     for k = i, #p do drag.cards[#drag.cards + 1] = p[k] end
 end
 local function trackDrag()
@@ -757,6 +765,10 @@ local function onUp()
     drag = nil
     if not d or not game then return end
     if not d.moving then
+        if d.hinted then
+            moveCards(d.p, d.hinted, d.to)
+            return
+        end
         local c = d.p[d.i]
         if smart(c) then
             last.card, last.t, last.x, last.y = c, GetTime(), d.x0, d.y0
@@ -775,7 +787,7 @@ end
 function onUpdate(dt, loop)
     local busy = trackDrag()
     if bounce.on then
-        bounceStep(dt)
+        if not Games.Motion() then bounce.stop() else bounceStep(dt) end
         busy = true
     elseif game then
         for _, c in ipairs(CARDS) do
@@ -807,7 +819,7 @@ function onUpdate(dt, loop)
                         c.frame:SetFrameLevel(tbl:GetFrameLevel() + 150 + c.z)
                         lift(c, true)
                     end
-                    c.x, c.y = c.fromX + (c.tx - c.fromX) * e, c.fromY + (c.ty - c.fromY) * e
+                    c.x, c.y = Cards.Flight(c, e)
                     busy = true
                 end
                 place(c)
@@ -849,13 +861,20 @@ function paintHud()
     hud:Set("moves", game.moves)
     hud:Set("won", ("%d of %d"):format(s.won or 0, s.played or 0))
     hud:Set("streak", s.streak or 0, (s.streak or 0) >= 2 and STREAK_INK or C.white)
+    if tbl.draw3 ~= game.draw3 then
+        tbl.draw3 = game.draw3
+        tbl.wasteSlot:SetWidth(CW + (game.draw3 and 2 * FAN or 0))
+        for _, mark in ipairs(tbl.fanMarks) do mark:SetShown(game.draw3) end
+    end
     local n = #game.p.stock
     if tbl.stockN ~= n then
         tbl.stockN = n
         tbl.count.text:SetText(n)
         tbl.count:SetShown(n > 0)
     end
+    tbl.recycle:SetShown(n == 0 and #game.p.waste > 0)
     win.undo:SetEnabled(#game.hist > 0 and not game.won and not game.auto)
+    win.redo:SetEnabled(#game.future > 0 and not game.won and not game.auto)
     win.three:SetEnabled(game.moves == 0 or game.won == true)
 end
 
@@ -869,9 +888,10 @@ local function deal(seed, from)
         if d.moving then letGo(d) end
     end
     hideHints()
+    Cards.Settle(tbl, sparks)
     last.card = nil
     if bounce.on then bounce.on = false for _, g in ipairs(ghosts) do g.on = nil g:Hide() end end
-    game = { p = newPiles(), moves = 0, elapsed = 0, hist = {}, seed = seed or floor(math.random() * 2000000000), draw3 = s.draw3 and true or false }
+    game = { p = newPiles(), moves = 0, elapsed = 0, hist = {}, future = {}, seed = seed or floor(math.random() * 2000000000), draw3 = s.draw3 and true or false }
     win.card:Close()
     win.finish:Hide()
     local ok = false
@@ -938,15 +958,20 @@ local function deal(seed, from)
     Games.Notify("solitaire")
 end
 
-local function undo()
-    if not game or game.won or game.auto or #game.hist == 0 or win.paused then return end
+local function undo(forward)
+    if not game or game.won or game.auto or win.paused then return end
+    if #(forward and game.future or game.hist) == 0 then return end
     cancelDrag()
     last.card = nil
-    local h = table.remove(game.hist)
-    decode(h[1])
-    game.p.lastCard, game.p.lastPile = nil, nil
-    game.moves = h[2]
-    for _, c in ipairs(CARDS) do paintCard(c) end
+    Cards.Settle(tbl, sparks)
+    decode(Cards.Restore(game, encode(), forward))
+    for _, c in ipairs(CARDS) do
+        c.wait, c.homeAt, c.shake, c.shakeX = nil, nil, nil, nil
+        c.travel, c.goX, c.goY = nil, nil, nil
+        lift(c, false)
+        place(c)
+        paintCard(c)
+    end
     layout()
     animate()
     save()
@@ -1064,10 +1089,11 @@ local function build()
     inner:SetPoint("BOTTOMRIGHT", -3, 3)
     Kit.Edge(inner, { 0, 0, 0 }, 0.45)
     tbl = t
+    Cards.Inlay(t, TAB_Y - 1, Games.Themes.solitaire.accent)
     t.trail = CreateFrame("Frame", nil, t)
     t.trail:SetAllPoints()
     t.trail:SetFrameLevel(t:GetFrameLevel() + 100)
-    local function spot(x, y, label, suit)
+    local function spot(x, y, label)
         local e = CreateFrame("Frame", nil, t)
         e:SetSize(CW, CH)
         e:SetPoint("TOPLEFT", x, -y)
@@ -1079,15 +1105,8 @@ local function build()
         if label == "reset" then
             local g = Kit.Glyph(e, "fc:icon-reset", 22, { 0.95, 0.80, 0.50 })
             g:SetPoint("CENTER")
-            g:SetAlpha(0.5)
-        elseif suit then
-            -- a faint suit mark: where that suit's Ace would like to go
-            local g = e:CreateTexture(nil, "ARTWORK")
-            g:SetTexture(MEDIA .. "sol-suits", nil, nil, "TRILINEAR")
-            g:SetTexCoord((suit - 1) / 4, suit / 4, 0, 1)
-            g:SetSize(36, 36)
-            g:SetPoint("CENTER")
-            if SUITS[suit][2] == 1 then g:SetVertexColor(1.00, 0.50, 0.48, 0.42) else g:SetVertexColor(0.86, 0.90, 0.96, 0.36) end
+            g:SetAlpha(0.92)
+            t.recycle = g
         elseif label then
             local l = Kit.Text(e, 22, { 0.95, 0.80, 0.50 }, "CENTER")
             l:SetPoint("CENTER")
@@ -1097,11 +1116,20 @@ local function build()
         return e
     end
     spot(X0, Y0, "reset")
-    spot(wasteXY())
+    t.wasteSlot = spot(wasteXY())
+    t.fanMarks = {}
+    for i = 1, 2 do
+        local notch = t.wasteSlot:CreateTexture(nil, "ARTWORK")
+        notch:SetPoint("TOPLEFT", FAN * i, -3)
+        notch:SetPoint("BOTTOMLEFT", FAN * i, 3)
+        notch:SetWidth(1)
+        notch:SetColorTexture(.91, .82, .57, .21)
+        t.fanMarks[i] = notch
+    end
     t.pulse = {}
     for k = 1, 4 do
         local fx, fy = foundXY(k)
-        local e = spot(fx, fy, nil, k)
+        local e = spot(fx, fy)
         local pl = t:CreateTexture(nil, "ARTWORK")
         pl:SetTexture(TEX .. "card-glow")
         pl:SetBlendMode("ADD")
@@ -1109,13 +1137,15 @@ local function build()
         around(pl, e, 2)
         pl:Hide()
         t.pulse[k] = pl
+        Cards.Ranks(t, fx, fy + CH + 5, k, Games.Themes.solitaire.accent, e)
     end
     for k = 1, 7 do local x, y = tabXY(k) spot(x, y, "K") end
     fit = Cards.Fit(t, CW)
     for _, c in ipairs(CARDS) do makeCard(c) end
 
     -- how many cards are left in the deck
-    t.count = Games.Chip(t, 30, 17)
+    t.count = Games.Chip(t, 33, 18)
+    Kit.SetFont(t.count.text, 12)
     t.count:SetPoint("TOP", t, "TOPLEFT", X0 + CW / 2, -(Y0 + CH - 8))
     t.count:SetFrameLevel(t:GetFrameLevel() + 58)
     t.count:SetEdge(GOLD[1], GOLD[2], GOLD[3], 0.7)
@@ -1197,11 +1227,8 @@ local function build()
     plate:SetPoint("BOTTOMRIGHT", -1, 1)
     plate:SetHeight(52)
     plate:SetColorTexture(Games.Plate[1], Games.Plate[2], Games.Plate[3], 0.86)
-    f.undo = Kit.Button(f, "Undo", 76, 26, function() undo() end)
-    f.undo:SetPoint("BOTTOMLEFT", 12, 14)
-    f.undo.tip = "Undo"
-    f.undo.tipBody = "Take back your last move."
-    local restart = Kit.Button(f, "Restart", 82, 26, function()
+    Cards.History(f, undo)
+    local restart = Kit.Button(f, "Restart", 85, 26, function()
         if not game or game.won then return end
         local sd, st = game.seed, game.started
         game.started = false
@@ -1209,10 +1236,10 @@ local function build()
         game.started = st
         save()
     end)
-    restart:SetPoint("LEFT", f.undo, "RIGHT", 6, 0)
+    restart:SetPoint("LEFT", f.redo, "RIGHT", 6, 0)
     restart.tip = "Restart"
     restart.tipBody = "Start this deal over."
-    local stop = Kit.Button(f, "Give up", 82, 26, giveUp)
+    local stop = Kit.Button(f, "Give up", 72, 26, giveUp)
     stop:SetPoint("LEFT", restart, "RIGHT", 6, 0)
     stop.tip = "Give up"
     stop.tipBody = "End this deal. It counts as a loss."
@@ -1224,6 +1251,7 @@ local function build()
     f.hint.tipBody = Addon.Tr(f.hint.tipBody) .. " " .. Addon.Tr("A single 1 means draw or recycle the stock.")
     local newDeal = Kit.Button(f, "New deal", 96, 26, askDeal, "primary")
     newDeal:SetPoint("BOTTOMRIGHT", -12, 14)
+    Cards.Footer(f, restart, stop, newDeal)
     f.three = Kit.Check(f, "Draw three", function()
         if game and not game.won then return game.draw3 end
         return store().draw3 and true or false
@@ -1231,10 +1259,12 @@ local function build()
         store().draw3 = on and true or nil
         if game and game.moves == 0 then
             game.draw3 = on
+            wipe(game.future)
+            paintHud()
             save()
         end
     end, "Turn over three cards at a time.")
-    f.three:SetPoint("RIGHT", newDeal, "LEFT", -14, 0)
+    f.three:SetPoint("RIGHT", newDeal, "LEFT", -9, 0)
 
     Games.Loop(f, onUpdate)
     -- Only the clock pauses. Cards already on the move are left to settle, so the pause is given a

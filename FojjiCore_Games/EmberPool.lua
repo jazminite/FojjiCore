@@ -8,6 +8,14 @@ local floor, min, max, abs = math.floor, math.min, math.max, math.abs
 local Amber, Ice, Gold, White, Dim = {1,.64,.21}, {.36,.88,1}, {1,.83,.51}, {.98,.98,.96}, {.69,.76,.78}
 local tones, nick = { Amber, Ice, Gold }, { "Suns", "Moons", "Crown" }
 local film = { n=0 }
+local lessons={
+    {2700,320,228,320,80},
+    {3333,336,152,533,54},
+    {300,155,84,310,193},
+    {1592,420,99,110,220,372,89,223,205},
+    {3180,89,160,604,263,248,172,425,207,530,134},
+    {1290,480,50,36,25,377,69,270,73,421,47,135,222},
+}
 local ui, loop, duel, game, mine, versus, rival, level, notice
 local playing, frame, last, delay, overTable, charging, power, angle, replaying
 local refresh, build, launch
@@ -23,7 +31,7 @@ local function shown() return ui and ui:IsVisible() end
 -- The sim decides the winner before the last shot plays. Reveal sharing only
 -- when the actual result is on screen. A disconnect isn't a completed rack.
 local function shareable()
-    return game and game.winner and game.counted and not playing and shown()
+    return game and not game.drill and game.winner and game.counted and not playing and shown()
         and ui.results:IsShown() and IsInGuild and IsInGuild()
 end
 local function canShare()
@@ -129,7 +137,11 @@ local function ball(i,x,y)
     if show then at(b,x,y); at(b.shadow,x+1,y+2.6) end
 end
 local function still(g)
-    for i=1,10 do ball(i,g[i].out and -1 or g[i].x,g[i].y) end
+    for i=1,10 do
+        local x=g[i].x
+        if g==ui.rack then x=x+(i==1 and -72 or 64) end
+        ball(i,g[i].out and -1 or x,g[i].y)
+    end
 end
 local function title(text,tone)
     ui.status:SetText(text)
@@ -145,7 +157,15 @@ local function resetAim()
         ui.fill:SetWidth(1)
     end
 end
+local function clearWake()
+    if not ui or not ui.tracing then return end
+    for i=1,#ui.wake do ui.wake[i]:Hide() end
+    ui.spark:Hide()
+    ui.spark.born=nil
+    ui.tracing=nil
+end
 local function clearRings()
+    clearWake()
     if not (ui and ui.ringing) then return end
     for i=1,6 do ui.rings[i]:Hide() end
     ui.ringing=nil
@@ -160,11 +180,15 @@ local function start(g,side,opponent,online)
     stopMotion()
     game,mine,rival,versus=g,side,opponent,online
     film.n,notice=0,nil
-    if shown() then ui.opponent:ClearFocus();snd.Play("arc-pool"); refresh() end
+    if shown() then
+        ui.opponent:ClearFocus()
+        if not g.drill or g.tries==0 then snd.Play("arc-pool") end
+        refresh()
+    end
     Games.Notify("pool")
 end
 local function finish()
-    if not game or game.counted then return end
+    if not game or game.drill or game.counted then return end
     game.counted=true
     local t=db()
     local win=game.winner==mine
@@ -185,6 +209,33 @@ local function bot(n)
     if duel:Session() then duel:Leave() end
     level=n
     start(P.Rack(),1,n==1 and "Apprentice" or "Hustler",false)
+end
+local function lesson(n,tries,flip,hint)
+    if duel:Active() or duel.invite then return end
+    if duel:Session() then duel:Leave() end
+    local g=P.Rack()
+    local s=lessons[n]
+    g.drill,g.tries,g.flip=n,tries,flip
+    if hint then g.hint=flip and (1800-s[1])%3600 or s[1] end
+    local slot=6
+    for i=1,10 do
+        local b=g[i]
+        if i==1 then b.x,b.y=s[2],s[3]
+        elseif i==6 then b.x,b.y=s[4],s[5]
+        elseif b.side==2 and s[slot] then
+            b.x,b.y=s[slot],s[slot+1]
+            slot=slot+2
+        else b.out=true end
+        if flip then b.x=640-b.x end
+    end
+    start(g,1,"Practice",false)
+end
+local function advance(hint)
+    local g=game
+    if not g or not g.drill or not g.winner or playing then return end
+    if g.winner~=1 then lesson(g.drill,g.tries,g.flip,hint)
+    elseif g.drill==#lessons then lesson(1,0,not g.flip)
+    else lesson(g.drill+1,g.tries,g.flip) end
 end
 local function invite()
     if duel.invite then duel:Cancel(); return end
@@ -209,6 +260,7 @@ local function animate(replay)
     -- frame zero so a replay never reveals the last ball too early.
     for side=1,2 do
         local h=ui.sides[side]
+        if replay then h.rail:Hide() end
         local left=0
         for i=2,10 do if P.colours[i]==side and film[i*2-1]>=0 then left=left+1 end end
         h.left=left
@@ -218,12 +270,15 @@ local function animate(replay)
     local strike=Games.Motion() and not replay and charging and angle~=nil
     local distance=strike and ui.guide.lastGap or 16
     ui.clack=0
+    ui.touched=nil
     ui.sunk=0
     resetAim()
     ui.results:Hide()
+    ui.drill:Hide()
+    ui.pin:Hide()
     ui.tools:Sync()
     title(replay and "Replay" or "In play")
-    ui.context:SetText(Addon.Tr("Shot %d"):format(game.shots))
+    ui.context:SetText(Addon.Tr("Shot %d"):format(game.tries or game.shots))
     ui.hint:SetTextColor(unpack(Dim))
     ui.hint:SetText("")
     loop:Start()
@@ -238,6 +293,12 @@ end
 launch=function(a,p,fromPeer)
     if not game or game.winner or (not fromPeer and versus and not duel:Active()) then return end
     if not P.Shoot(game,a,p,shown() and film or nil) then return end
+    if game.drill then
+        game.tries=game.tries+1
+        game.winner=game.winner or 2
+        game.strength=p
+        ui.strength:SetText(p.."%")
+    end
     if versus and not fromPeer then duel:Move(a..","..p) end
     if game.winner then finish() end
     if shown() then animate(false)
@@ -335,7 +396,10 @@ local function aim(cursor,force)
         local a,b=GetCursorPosition()
         local s=ui.board:GetEffectiveScale()
         local x,y=a/s-ui.board:GetLeft()-32,ui.board:GetTop()-b/s-32
-        if abs(x-c.x)+abs(y-c.y)>3 then angle=P.Angle(x-c.x,y-c.y) else angle=nil end
+        if abs(x-c.x)+abs(y-c.y)>3 then
+            angle=P.Angle(x-c.x,y-c.y)
+            if game.hint and abs(angle-game.hint)<24 then angle=game.hint end
+        else angle=nil end
     end
     if not angle or not overTable then
         if q:IsShown() then ui.hint:SetText(ui.aimHint or "");ui.hint:SetTextColor(unpack(Dim)) end
@@ -359,6 +423,10 @@ local function aim(cursor,force)
         if q.bank.count>0 then lane(q.bank,0,0,0,0,0) end
     end
     q.length,q.second,q.loss=hit and d or nil,second,loss
+    if game.hint then
+        ui.pin:SetAlpha(angle==game.hint and 1 or .6)
+        ui.pin:SetVertexColor(unpack(angle==game.hint and Gold or White))
+    end
     local ink=scratch and warning or hit and (hit.side==P.Target(game) and tones[hit.side] or warning) or White
     -- Highlight the actual contact ball as well as the ghost position.
     local danger=ink==warning
@@ -400,6 +468,7 @@ local function roster(g)
         local left=P.Left(g,side)
         local self=side==mine
         local name=game and (self and "You" or rival) or nick[side]
+        if g.drill then name=self and "Practice" or Addon.Tr("Shot %d"):format(max(1,g.tries+(g.winner and 0 or 1))) end
         if h.name~=name then
             h.name=name
             h.label:SetText(name)
@@ -408,9 +477,12 @@ local function roster(g)
                 Kit.SetFont(h.label,12)
             end
         end
-        local bright=not game or g.winner==side or (not g.winner and g.turn==side)
-        h.plate:SetAlpha(bright and 1 or .53)
+        local bright=g.drill or not game or g.winner==side or (not g.winner and g.turn==side)
+        h.plate:SetAlpha(bright and 1 or .49)
+        h.rail:SetShown(bright and game~=nil and not g.drill)
         h.label:SetTextColor(unpack(bright and White or Dim))
+        for i=1,4 do h.pips[i]:SetShown(not g.drill or side==2) end
+        h.crown:SetShown(not g.drill)
         for i=1,4 do h.pips[i]:SetAlpha(i<=left and 1 or .16) end
         h.crown:SetAlpha(left==0 and 1 or .28)
     end
@@ -419,21 +491,63 @@ refresh=function()
     if not shown() or playing then return end
     resetAim()
     ui.lobby:SetShown(not game)
-    ui.results:SetShown(game and game.winner~=nil or false)
+    ui.results:SetShown(game and game.winner~=nil and not game.drill or false)
     ui.board:EnableMouse(ready() and true or false)
     if not ready() then overTable=nil end
     syncShare()
     local g=game or ui.rack
     still(g);roster(g)
+    ui.pin:Hide()
+    ui.drill:SetShown(g.drill and g.winner~=nil or false)
+    ui.strength:SetShown(g.drill~=nil)
+    ui.strength:SetText(g.strength and (g.strength.."%") or g.hint and "100%" or "")
+    local cleared=g.drill and (g.drill-(g.winner==1 and 0 or 1)) or 0
+    for i=1,#lessons do
+        local t=ui.crowns[i]
+        t:SetShown(g.drill~=nil)
+        if g.drill then t:SetAlpha(i<=cleared and 1 or i==g.drill and .55 or .15) end
+    end
     ui.hint:SetTextColor(unpack(Dim))
     if not game then
         title("Four each  ·  Crown last")
         ui.context:SetText("Choose an opponent")
         ui.note:SetText(notice or record())
+        ui.art:SetShown(not notice)
+        ui.note:SetWidth(notice and 328 or 221)
         ui.invite:SetLabel(duel.invite and "Cancel" or "Challenge")
         ui.easy:SetEnabled(not duel.invite)
         ui.hard:SetEnabled(not duel.invite)
+        ui.practice:SetEnabled(not duel.invite)
         ui.hint:SetText("Play the computer or invite a guild or group member.")
+    elseif g.drill then
+        local stage=Addon.Tr("Stage %d of %d"):format(g.drill,#lessons)
+        if g.winner then
+            local win=g.winner==mine
+            local done=win and g.drill==#lessons
+            title(win and "Crown pocketed" or g.reason or g.foul or "Try again",win and Gold or warning)
+            ui.context:SetText(done and Addon.Tr("%d shots"):format(g.tries) or stage)
+            ui.drill.hint:SetShown(not win)
+            ui.drill:ClearAllPoints()
+            ui.drill:SetPoint("TOP",ui.board,"BOTTOM",0,-7)
+            ui.drill:SetWidth(win and 434 or 564)
+            ui.drill.go:ClearAllPoints()
+            ui.drill.go:SetPoint("TOPRIGHT")
+            ui.drill.go:SetLabel(done and "New practice" or win and "Next" or "Retry")
+            ui.hint:SetText("")
+        else
+            title(stage)
+            ui.context:SetText("Hit the crown first")
+            ui.aimHint="Hold to charge   ·   Release to shoot   ·   Right-click to cancel"
+            ui.hint:SetText(ui.aimHint)
+            overTable=ui.board:IsMouseOver()
+            if g.hint then
+                local x,y=P.Trace(g,g.hint)
+                at(ui.pin,x,y)
+                ui.pin:SetVertexColor(unpack(White))
+                ui.pin:SetAlpha(.6)
+                ui.pin:Show()
+            end
+        end
     elseif g.winner then
         local win=g.winner==mine
         title("Rack complete")
@@ -498,7 +612,7 @@ local function rings(t)
         local r=ui.rings[i]
         if r:IsShown() then
             local age=(t-r.born)/17
-            if age>=1 then r:Hide()
+            if age>=1 or not Games.Motion() then r:Hide()
             else
                 local size=28+30*age
                 r:SetSize(size,size)
@@ -506,6 +620,55 @@ local function rings(t)
                 ui.ringing=true
             end
         end
+    end
+end
+local function impact(k)
+    if ui.touched or not Games.Motion() then return end
+    ui.touched=true
+    local n=(k-1)*21+1
+    local x,y=film[n],film[n+1]
+    if x<0 then return end
+    local near,which=40*40
+    for i=2,10 do
+        local j=n+(i-1)*2
+        if film[j]>=0 and P.colours[i]==game.first then
+            local d=(x-film[j])^2+(y-film[j+1])^2
+            if d<near then near,which=d,j end
+        end
+    end
+    if not which then return end
+    local s=ui.spark
+    at(s,(x+film[which])*.5,(y+film[which+1])*.5)
+    s:SetVertexColor(unpack(game.foul=="Wrong ball" and warning or tones[game.first]))
+    s.born=k
+    s:Show()
+end
+local function wake(k,frac)
+    if not Games.Motion() or k==0 then clearWake();return end
+    ui.tracing=true
+    local spark=ui.spark
+    if spark.born then
+        local age=(k+frac-spark.born)/12
+        if age>=1 then spark:Hide();spark.born=nil
+        else
+            local size=18+43*age
+            spark:SetSize(size,size)
+            spark:SetAlpha(.72*(1-age))
+        end
+    end
+    for i=1,#ui.wake do
+        local t=ui.wake[i]
+        local n=(k-t.lag)*21+t.ball*2-1
+        if n>0 and film[n]>=0 and film[n+21]>=0 then
+            local x,y=film[n],film[n+1]
+            local dx,dy=film[n+21]-x,film[n+22]-y
+            local v=dx*dx+dy*dy
+            if v>7 then
+                at(t,x+dx*frac,y+dy*frac)
+                t:SetAlpha(t.light*min(1,v/90))
+                t:Show()
+            else t:Hide() end
+        else t:Hide() end
     end
 end
 local function tick(dt)
@@ -528,18 +691,31 @@ local function tick(dt)
         for i=last+1,k do
             local hit=film[i*21+21]
             if hit==2 then pocket(i);snd.Play("pool-pocket")
-            elseif hit==1 and i>=(ui.clack or 0) then snd.Play("pool-click");ui.clack=i+5 end
+            elseif hit==1 and i>=(ui.clack or 0) then
+                impact(i)
+                snd.Play("pool-click")
+                ui.clack=i+5
+            end
         end
         last=k
         if ui.ringing then rings(frame) end
         if k>=film.n-1 then
+            clearWake()
             if ui.ringing then still(game);return end
+            if game.winner and not replaying then
+                if game.drill then
+                    if game.winner==mine then
+                        Games.Glint(ui.crowns[game.drill],"gold",31,true)
+                        snd.Play(game.drill==#lessons and "arc-victory" or "arc-coin")
+                    else snd.Play("arc-click") end
+                else snd.Play(game.winner==mine and "arc-victory" or "arc-rest") end
+            end
             playing,replaying,ui.clack=nil,nil,0
-            if game.winner then snd.Play(game.winner==mine and "arc-victory" or "arc-rest") end
             refresh()
             return
         end
         local f=frame-k
+        wake(k,f)
         for i=1,10 do
             local n=k*21+i*2
             local x,y=film[n-1],film[n]
@@ -556,6 +732,7 @@ local function tick(dt)
             ui.pct:SetText(power.."%")
             if ui.required and power>=ui.required then
                 ui.guide.contact:SetAlpha(.87)
+                ui.fill:SetColorTexture(unpack(Amber))
                 ui.required=nil
             end
             local q=ui.guide
@@ -587,13 +764,18 @@ end
 local function panel(board,w,h)
     local f=frameAt(board,w,h,(704-w)/2,(352-h)/2)
     f:EnableMouse(true)
-    Kit.Fill(f,{.045,.072,.087},.97)
+    Kit.Fill(f,{.026,.055,.065},.98)
+    local shade=Kit.Gradient(f,"VERTICAL",{.02,.29,.29},0,.44,"BACKGROUND",2)
+    shade:SetPoint("TOPLEFT",1,-1)
+    shade:SetPoint("TOPRIGHT",-1,-1)
+    shade:SetHeight(100)
     Kit.Edge(f,{.50,.39,.24})
     local seal=image(f,"hud","BORDER")
     seal:SetTexCoord(255/704,449/704,0,1)
     seal:SetSize(194,64)
     seal:SetVertexColor(unpack(Gold))
     seal:SetPoint("TOP",0,-3)
+    f.seal=seal
     return f
 end
 local function button(parent,x,y,width,label,fn,kind)
@@ -623,11 +805,14 @@ local function input(board)
         local need=q.length and P.ContactPower(q.length,q.second,q.loss)
         ui.required=need and need>power and need or nil
         ui.marker:SetShown(need~=nil)
+        ui.markerBack:SetShown(need~=nil)
+        ui.fill:SetColorTexture(unpack(ui.required and warning or Amber))
         if need then
             ui.marker:ClearAllPoints()
-            ui.marker:SetPoint("TOPLEFT",ui.power,"TOPLEFT",65+3.36*min(100,need),-5)
+            ui.marker:SetPoint("TOPLEFT",ui.power,"TOPLEFT",65+3.36*min(100,need),-3)
             q.contact:SetAlpha(ui.required and .32 or .87)
         end
+        ui.goal:SetShown(game.hint and angle==game.hint or false)
         ui.power:Show()
         ui.pct:SetText("20%")
         ui.fill:SetWidth(67.2)
@@ -656,7 +841,9 @@ build=function()
         "Sink the crown early or scratch on it and you lose."
     },share={can=canShare,run=shareResult,tip="Share result to guild"},
     endGame={manualSync=true,active=function()return game~=nil and not game.winner end,finish=lobby,
-        ask=function()return versus and "Concede this rack?" or "Leave this rack?" end}})
+        ask=function()return game and game.drill and "End practice?" or versus and "Concede this rack?" or "Leave this rack?" end}})
+    strip(f,{.016,.043,.054},12,39,tableW,64,.96)
+    strip(f,{.016,.043,.054},12,tableH+104,tableW,42,.96)
     f.rack=P.Rack()
     f.sides={}
     for side=1,2 do
@@ -664,6 +851,11 @@ build=function()
         local x=left and 12 or width-262
         local tone=tones[side]
         local h={pips={}}
+        local wash=Kit.Gradient(f,"HORIZONTAL",tone,left and .17 or 0,left and 0 or .17,"BACKGROUND",2)
+        wash:SetPoint("TOPLEFT",x,-39)
+        wash:SetSize(250,64)
+        h.rail=strip(f,tone,x+6,100,238,3,.94)
+        h.rail:SetDrawLayer("BORDER",3)
         h.plate=image(f,"hud","BORDER",1)
         h.plate:SetSize(250,64)
         h.plate:SetTexCoord(left and 0 or 454/704,left and 250/704 or 1,0,1)
@@ -680,18 +872,37 @@ build=function()
         end
         f.sides[side]=h
     end
-    f.status=text(f,17,Gold,262,54,width-524)
-    f.context=text(f,11,Dim,262,77,width-524)
+    f.crowns={}
+    for i=1,#lessons do
+        local t=orb(f,9,17)
+        t:SetPoint("CENTER",f,"TOPLEFT",87+(i-1)*18,-78)
+        f.crowns[i]=t
+    end
+    f.strength=Kit.Text(f,12,Gold,"RIGHT")
+    f.strength:SetPoint("RIGHT",f,"TOPRIGHT",-178,-78)
+    f.status=text(f,19,Gold,262,50,width-524)
+    f.context=text(f,13,Dim,262,76,width-524)
     f.hint=text(f,13,Dim,12,tableH+116,tableW)
     f.power=frameAt(f,470,28,(width-470)/2,tableH+108)
     text(f.power,11,Gold,0,6,62,"POWER")
     f.pct=text(f.power,13,White,404,5,66)
-    strip(f.power,Dim,66,9,336,8,.2)
-    f.fill=strip(f.power,Amber,66,9,1,8)
-    f.marker=strip(f.power,White,66,5,2,16)
+    strip(f.power,Dim,65,6,338,15,.22)
+    f.fill=strip(f.power,Amber,66,7,1,13)
+    local edge=strip(f.power,White,66,7,2,13,.92)
+    edge:ClearAllPoints()
+    edge:SetPoint("RIGHT",f.fill)
+    edge:SetDrawLayer("BORDER",2)
+    f.marker=strip(f.power,White,66,3,2,21)
+    local mark=strip(f.power,{.04,.025,.01},66,3,5,21,.95)
+    mark:ClearAllPoints()
+    mark:SetPoint("CENTER",f.marker)
+    mark:SetDrawLayer("BORDER",3)
+    f.markerBack=mark
     f.marker:SetDrawLayer("ARTWORK",2)
+    f.goal=strip(f.power,Gold,399,2,3,23)
+    f.goal:SetDrawLayer("ARTWORK",3)
     for i=1,9 do
-        local t=strip(f.power,{.06,.07,.09},66+33.6*i,9,1,8,.7)
+        local t=strip(f.power,{.06,.07,.09},66+33.6*i,7,i==5 and 2 or 1,13,.68)
         t:SetDrawLayer("ARTWORK",1)
     end
     local b=frameAt(f,704,352,12/zoom,104/zoom)
@@ -705,6 +916,21 @@ build=function()
         o.shadow=orb(b,4,30,1)
         f.balls[i]=o
     end
+    f.wake={}
+    for i=1,8 do
+        local lag=(i-1)%4+1
+        local t=orb(b,10,31-lag*4,0)
+        t:SetVertexColor(unpack(i<=4 and Ice or Gold))
+        t:SetBlendMode("ADD")
+        t.ball,t.lag,t.light=i<=4 and 1 or 6,lag,(5-lag)*.16
+        t:Hide()
+        f.wake[i]=t
+    end
+    f.spark=orb(b,5,18,4)
+    f.spark:SetBlendMode("ADD")
+    f.spark:Hide()
+    f.pin=orb(b,5,39,4)
+    f.pin:Hide()
     f.rings={}
     for i=1,6 do
         local r=orb(b,5,30,3)
@@ -731,7 +957,7 @@ build=function()
         for i=1,15 do
             local t=image(q,"rays")
             line.trail[i]=t
-            t:SetAlpha(line==q and .78 or .58)
+            t:SetAlpha(line==q and .94 or .72)
             t:Hide()
         end
     end
@@ -739,18 +965,35 @@ build=function()
     q.drift=image(q,"rays")
     q.drift:SetAlpha(.6)
     input(b)
-    local m=panel(b,370,232)
+    local d=frameAt(f,564,30,(width-564)/2,tableH+111)
+    f.drill=d
+    d.menu=button(d,0,0,122,"Menu",lobby)
+    d.replay=button(d,130,0,122,"Replay",function()animate(true)end)
+    d.hint=button(d,260,0,122,"Hint",function()advance(true)end)
+    d.go=button(d,390,0,174,"Retry",function()advance(false)end,"primary")
+    local m=panel(b,370,269)
     f.lobby=m
-    local emblem=orb(m,3,42)
-    emblem:SetPoint("TOP",0,-13)
-    text(m,21,Gold,5,61,360,"Ember Pool")
-    f.note=text(m,12,Dim,10,90,350)
+    m.seal:Hide()
+    local scene=m:CreateTexture(nil,"BACKGROUND",nil,3)
+    scene:SetTexture(Games.Media.."icon-pool",nil,nil,"TRILINEAR")
+    scene:SetSize(98,98)
+    scene:SetPoint("TOPRIGHT",-18,-4)
+    f.art=scene
+    local name=Kit.Text(m,24,Gold,"LEFT")
+    name:SetPoint("TOPLEFT",21,-23)
+    name:SetText("Ember Pool")
+    f.note=Kit.Text(m,13,White,"LEFT")
+    f.note:SetPoint("TOPLEFT",21,-58)
+    f.note:SetWidth(221)
+    f.note:SetWordWrap(true)
+    strip(m,Gold,1,105,368,1,.50)
     f.easy=button(m,21,119,159,"Apprentice",function()bot(1)end,"primary")
     f.hard=button(m,190,119,159,"Hustler",function()bot(2)end)
-    strip(m,Dim,21,163,328,1,.24)
+    f.practice=button(m,21,156,328,"Practice",function()lesson(1,0,false)end)
+    strip(m,Dim,21,200,328,1,.24)
     f.opponent=Games.NameBox(m,194,30,"Player name",invite,nil,function()return duel:Recent()end)
-    f.opponent:SetPoint("TOPLEFT",21,-178)
-    f.invite=button(m,223,178,126,"Challenge",invite)
+    f.opponent:SetPoint("TOPLEFT",21,-215)
+    f.invite=button(m,223,215,126,"Challenge",invite)
     local r=panel(b,370,215)
     r:ClearAllPoints()
     r:SetPoint("CENTER",b,"CENTER")

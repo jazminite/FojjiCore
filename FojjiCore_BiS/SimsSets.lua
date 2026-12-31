@@ -60,6 +60,78 @@ Gear.SimsSets = {
 Gear.SimsSets["HUNTER:marksmanship"] = Gear.SimsSets["HUNTER:beastmastery"]
 Gear.SimsSets["PRIEST:discipline"] = Gear.SimsSets["PRIEST:holy"]
 
+local rangedBudget = { items = { head = { 18421 }, neck = { 12103 }, shoulder = { 18686 }, back = { 13340 }, chest = { 18530 }, wrist = { 270125 }, hands = { 15063 }, waist = { 272397 }, legs = { 15062 }, feet = { 13967 }, rings = { 272408, 272406 }, trinkets = { 13965, 22321 }, mainhand = { 279910 }, ranged = { 19107 } }, enchants = { head = 1508, neck = 904, back = 7667, chest = 1891, wrist = 7656, hands = 8206, legs = 1508, feet = 911, mainhand = 2646, ranged = 664 } }
+Gear.SimsVariants = {
+    ["PALADIN:retribution"] = { tag = "Unsealed Wrath",
+        { key = "shock", tag = "Holy Shock",
+            pre = { items = { head = { 250599 }, neck = { 22403 }, shoulder = { 226969 }, back = { 272411 }, chest = { 226973 }, wrist = { 226970 }, hands = { 226975 }, waist = { 226971 }, legs = { 252606 }, feet = { 226974 }, rings = { 272406, 19325 }, trinkets = { 13213, 22321 }, mainhand = { 647 }, ranged = { 23203 } }, enchants = { head = 2543, neck = 8218, back = 7667, chest = 1891, wrist = 7665, hands = 7646, legs = 2543, feet = 8492, mainhand = 7662 } },
+            raid = { items = { head = { 278488 }, neck = { 279498 }, shoulder = { 278915 }, back = { 278412 }, chest = { 278500 }, wrist = { 278948 }, hands = { 279503 }, waist = { 278308 }, legs = { 278932 }, feet = { 278459 }, rings = { 278921, 280212 }, trinkets = { 22321, 270275 }, mainhand = { 278678 }, ranged = { 23203 } }, enchants = { head = 2543, neck = 8218, back = 7667, chest = 1891, wrist = 7665, hands = 7646, legs = 2543, feet = 1887, mainhand = 7662 } },
+        },
+        { key = "justice", tag = "Unsealed Wrath · Justice 5-piece",
+            raid = { items = { head = { 280930 }, neck = { 278475 }, shoulder = { 280929 }, back = { 278446 }, chest = { 280928 }, wrist = { 278948 }, hands = { 280925 }, waist = { 278616 }, legs = { 278932 }, feet = { 280926 }, rings = { 278921, 280212 }, trinkets = { 11815, 22321 }, mainhand = { 278217 }, ranged = { 23203 } }, enchants = { head = 2543, neck = 8218, back = 7667, chest = 1891, wrist = 7665, hands = 7646, legs = 2543, feet = 1887, mainhand = 1900 } },
+        },
+        { key = "shockjustice", tag = "Holy Shock · Justice 5-piece",
+            raid = { items = { head = { 12640 }, neck = { 278475 }, shoulder = { 280929 }, back = { 278446 }, chest = { 280928 }, wrist = { 278948 }, hands = { 280925 }, waist = { 278616 }, legs = { 280927 }, feet = { 280926 }, rings = { 278921, 280212 }, trinkets = { 22321, 270275 }, mainhand = { 278217 }, ranged = { 23203 } }, enchants = { head = 2543, neck = 8218, back = 7667, chest = 1891, wrist = 7665, hands = 7646, legs = 2543, feet = 1887, mainhand = 7662 } },
+        },
+    },
+    ["ROGUE:combat"] = { tag = "Sinister Strike",
+        { key = "backstab", tag = "Backstab",
+            pre = { items = { head = { 226829 }, neck = { 15411 }, shoulder = { 226826 }, back = { 272414 }, chest = { 252483 }, wrist = { 226830 }, hands = { 15063 }, waist = { 272395 }, legs = { 15062 }, feet = { 226831 }, rings = { 19325, 272408 }, trinkets = { 11815, 22321 }, mainhand = { 12590 }, offhand = { 18392 }, ranged = { 18323 } }, enchants = { head = 1508, neck = 904, back = 7667, chest = 1891, wrist = 7656, hands = 8206, legs = 1508, feet = 8737, mainhand = 1900, offhand = 1900 } },
+            raid = { items = { head = { 278488 }, neck = { 279498 }, shoulder = { 280876 }, back = { 18204 }, chest = { 280879 }, wrist = { 278977 }, hands = { 280875 }, waist = { 278308 }, legs = { 280872 }, feet = { 280878 }, rings = { 280212, 278945 }, trinkets = { 22321, 19120 }, mainhand = { 272596 }, offhand = { 278218 }, ranged = { 278260 } }, enchants = { head = 1508, neck = 904, back = 7667, chest = 1891, wrist = 7656, hands = 8206, legs = 1508, feet = 8737, mainhand = 1900, offhand = 1900 } },
+        },
+    },
+    ["WARLOCK:demonology"] = { tag = "Shadow Brand",
+        { key = "fire", tag = "Fire Brand",
+            pre = { items = { head = { 22267 }, neck = { 22403 }, shoulder = { 18681 }, back = { 272411 }, chest = { 14153 }, wrist = { 18497 }, hands = { 226911 }, waist = { 18405 }, legs = { 13170 }, feet = { 11822 }, rings = { 272406, 22339 }, trinkets = { 18467, 13968 }, mainhand = { 13937 }, ranged = { 13938 } }, enchants = { head = 2544, neck = 8218, chest = 8492, wrist = 7665, hands = 8492, legs = 2544, feet = 8492, mainhand = 7662 } },
+            raid = { items = { head = { 278615 }, neck = { 278495 }, shoulder = { 278946 }, back = { 278539 }, chest = { 278236 }, wrist = { 279047 }, hands = { 278971 }, waist = { 18405 }, legs = { 278389 }, feet = { 278463 }, rings = { 278981, 278395 }, trinkets = { 18467, 272438 }, mainhand = { 278229 }, ranged = { 278226 } }, enchants = { head = 2544, neck = 8218, chest = 8492, wrist = 7665, hands = 8492, legs = 2544, feet = 8492, mainhand = 7662 } },
+        },
+    },
+    ["WARRIOR:protection"] = { tag = "Balanced",
+        { key = "offensive", tag = "Offensive",
+            pre = { items = { head = { 12640 }, neck = { 15411 }, shoulder = { 287022 }, back = { 272414 }, chest = { 226862 }, wrist = { 12936 }, hands = { 226861 }, waist = { 276742 }, legs = { 13498 }, feet = { 287033 }, rings = { 272408, 19325 }, trinkets = { 272437, 22321 }, mainhand = { 11684 }, offhand = { 19321 }, ranged = { 18323 } }, enchants = { head = 1506, neck = 856, back = 7667, chest = 1891, wrist = 1885, hands = 8207, legs = 1506, feet = 1887, mainhand = 1900, offhand = 1704 } },
+            raid = { items = { head = { 278488 }, neck = { 278475 }, shoulder = { 278297 }, back = { 278412 }, chest = { 280902 }, wrist = { 278948 }, hands = { 280899 }, waist = { 278303 }, legs = { 278486 }, feet = { 278961 }, rings = { 278311, 280212 }, trinkets = { 18466, 272437 }, mainhand = { 280207 }, offhand = { 272591 }, ranged = { 278666 } }, enchants = { head = 1506, neck = 856, shoulder = 2488, back = 7667, chest = 1891, wrist = 1885, hands = 2563, legs = 1506, feet = 1887, mainhand = 1900, offhand = 1704 } },
+        },
+    },
+    ["HUNTER:beastmastery"] = { tag = "Ranged",
+        { key = "budget", tag = "Budget",
+            pre = rangedBudget,
+        },
+    },
+    ["HUNTER:survival"] = { tag = "Weaving",
+        { key = "cheapweave", tag = "Weaving · Budget",
+            pre = { items = { head = { 18421 }, neck = { 15411 }, shoulder = { 18686 }, back = { 13340 }, chest = { 18530 }, wrist = { 18375 }, hands = { 15063 }, waist = { 272397 }, legs = { 15062 }, feet = { 13967 }, rings = { 272408, 18500 }, trinkets = { 13965, 22321 }, mainhand = { 13285 }, ranged = { 19107 } }, enchants = { head = 1508, neck = 904, back = 7667, chest = 1891, wrist = 7656, hands = 8206, legs = 1508, feet = 911, mainhand = 2646, ranged = 664 } },
+        },
+        { key = "melee", tag = "Melee",
+            pre = { items = { head = { 252605 }, neck = { 15411 }, shoulder = { 18686 }, back = { 13340 }, chest = { 252483 }, wrist = { 18375 }, hands = { 15063 }, waist = { 272397 }, legs = { 15062 }, feet = { 226881 }, rings = { 272408, 19325 }, trinkets = { 22321, 260205 }, mainhand = { 1728 }, offhand = { 18392 }, ranged = { 18323 } }, enchants = { head = 2543, neck = 904, back = 7667, chest = 1891, wrist = 7656, hands = 931, legs = 2543, feet = 911, mainhand = 1900, offhand = 2564, ranged = 664 } },
+            raid = { items = { head = { 278488 }, neck = { 18205 }, shoulder = { 280897 }, back = { 18204 }, chest = { 278935 }, wrist = { 278499 }, hands = { 278205 }, waist = { 278308 }, legs = { 278436 }, feet = { 280894 }, rings = { 278433, 19325 }, trinkets = { 22321, 19289 }, mainhand = { 17068 }, offhand = { 18202 }, ranged = { 278666 } }, enchants = { head = 2543, neck = 904, back = 7667, chest = 1891, wrist = 7656, hands = 931, legs = 2543, feet = 8737, mainhand = 803, offhand = 2564, ranged = 8720 } },
+        },
+        { key = "cheapmelee", tag = "Melee · Budget",
+            pre = { items = { head = { 18421 }, neck = { 15411 }, shoulder = { 12927 }, back = { 13340 }, chest = { 18530 }, wrist = { 18375 }, hands = { 15063 }, waist = { 272397 }, legs = { 15062 }, feet = { 13967 }, rings = { 272408, 13098 }, trinkets = { 22321, 260205 }, mainhand = { 6622 }, offhand = { 18392 }, ranged = { 12653 } }, enchants = { head = 2543, neck = 904, back = 7667, chest = 1891, wrist = 7656, hands = 931, legs = 2543, feet = 911, mainhand = 1900, offhand = 2564, ranged = 664 } },
+        },
+        { key = "turret", tag = "Ranged",
+            pre = Gear.SimsSets["HUNTER:beastmastery"],
+            raid = Gear.SimsRaidSets["HUNTER:beastmastery"],
+        },
+        { key = "budget", tag = "Ranged · Budget",
+            pre = rangedBudget,
+        },
+    },
+    ["PALADIN:protection"] = { tag = "Balanced",
+        { key = "offensive", tag = "Offensive",
+            pre = { items = { head = { 250599 }, neck = { 19426 }, shoulder = { 226969 }, back = { 272411 }, chest = { 226973 }, wrist = { 226970 }, hands = { 226975 }, waist = { 226971 }, legs = { 22753 }, feet = { 226974 }, rings = { 22433, 19325 }, trinkets = { 272437, 20512 }, mainhand = { 871 }, offhand = { 1169 }, ranged = { 23203 } }, enchants = { head = 2543, neck = 8218, shoulder = 2488, back = 7667, chest = 8492, wrist = 7665, hands = 7646, legs = 2544, feet = 8492, mainhand = 1900, offhand = 1704 } },
+        },
+    },
+}
+Gear.SimsVariants["HUNTER:marksmanship"] = Gear.SimsVariants["HUNTER:beastmastery"]
+
+function Gear.SimVariant(key, raid, variant)
+    local variants = variant and Gear.SimsVariants[key]
+    if not variants or raid == nil then return end
+    for _, v in ipairs(variants) do
+        if v.key == variant then return v[raid and "raid" or "pre"] end
+    end
+end
+
 -- items numbered 200000-249999 come from the Season of Discovery item range; only the ones WoWSims
 -- Forever has in its item list are on Forever (the rest, like Sanctified or SoD PvP gear, aren't)
 Gear.SodRangeOnForever = {

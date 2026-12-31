@@ -159,7 +159,14 @@ local function fxFlap(g)
 end
 local function fxPass(g, q)
     if not win then return end
-    if q.closeY then
+    if q.centred then
+        floatText(Addon.Tr("Perfect") .. (g.streak > 1 and "  x"..g.streak or ""), BIRD_X, min(H-16, g.y+40), Games.Gold)
+        Games.Glint(win.bird, "gold", 52, true)
+        for i = 1, 10 do
+            local a = i * .6283
+            emit(3,BIRD_X,g.y,cos(a)*145-g.speed*.42,sin(a)*145,.38,12,-8,.55,1,.96,.85,-50)
+        end
+    elseif q.closeY then
         local x = BIRD_X - HALF - R
         floatText("+1", x - 22, q.cy, Games.Gold)
         for i = 1, 4 do
@@ -233,9 +240,16 @@ local function paintHud()
     end
     local goal = m or MEDALS[#MEDALS]
     local base = g.tier > 0 and MEDALS[g.tier].at or 0
+    for i = 1, #MEDALS do
+        hud.medals[i]:SetAlpha(i <= g.tier and 1 or i == g.tier + 1 and .78 or .22)
+    end
+    hud.track:SetShown(not m or g.score > base)
     hud.track:SetWidth(m and max(1, 148 * (g.score - base) / (goal.at - base)) or 148)
     hud.track:SetVertexColor(unpack(goal.color))
     win.flightStats:SetText(("%d %s   ·   %d %s"):format(g.passed, g.passed == 1 and "spire" or "spires", g.feathers, g.feathers == 1 and "feather" or "feathers"))
+    local stats = win.flightStats
+    local width = stats.GetUnboundedStringWidth and stats:GetUnboundedStringWidth() or stats:GetStringWidth()
+    stats:SetWidth(width + 16)
     local best = g.practice or board:Best()
     if g.state == "play" and best and g.score > best then best = g.score end
     hud:Set("best", best and Games.Commas(best) or "–")
@@ -281,7 +295,7 @@ local function spawnGate(g)
     end
     slot.on, slot.i, slot.wx, slot.cy, slot.gap, slot.passed = true, i, wx, cy, gap, false
     slot.zone, slot.zx = zone, zone > 0 and (g.lastWx + HALF + 34 + ZONE_W / 2) or 0 -- a wind starts just past the last spire
-    slot.closeY = nil
+    slot.closeY, slot.centred = nil, false
     slot.feather, slot.fx, slot.fy = false, 0, 0
     if i > 1 then
         local midX, midY = (g.lastWx + wx) / 2, (g.lastCy + cy) / 2
@@ -337,6 +351,15 @@ local function sim(g, dt)
     g.time = g.time + dt
     g.wing = g.wing + dt
     if g.state == "play" then
+        local track = g.track
+        if g.dist >= track.next or g.queued then
+            local k = floor(g.dist / 15)
+            local slot = k % 96 + 1
+            if track.at[slot] ~= k or g.queued then
+                track.at[slot], track.x[slot], track.y[slot], track.flap[slot] = k, g.dist, g.y, g.queued
+            end
+            track.next = (k+1)*15
+        end
         if g.queued then
             g.queued = false
             g.vy = FLAP
@@ -345,6 +368,7 @@ local function sim(g, dt)
             fxFlap(g)
         end
         g.speed = tune(g.passed + 1)
+        local oldDist = g.dist
         g.dist = g.dist + g.speed * dt
         local dist = g.dist
         -- which wind are we in?
@@ -374,6 +398,7 @@ local function sim(g, dt)
             local q = g.gates[i]
             if q.on then
                 local dx = dist - q.wx
+                if dx >= 0 and oldDist < q.wx then q.centred = abs(y-vy*dx/g.speed-q.cy) <= 14 end
                 if dx > -(HALF + R) and dx < HALF + R then
                     local nx = dx < -HALF and -HALF or (dx > HALF and HALF or dx)
                     local ex = dx - nx
@@ -389,6 +414,8 @@ local function sim(g, dt)
                 elseif dx >= HALF + R and not q.passed then
                     q.passed = true
                     g.passed = g.passed + 1
+                    g.streak = q.centred and g.streak+1 or 0
+                    g.record = max(g.record,g.streak)
                     addScore(g, 1)
                     fxPass(g, q)
                 end
@@ -436,6 +463,7 @@ local function newGame(seed)
         score = 0, passed = 0, feathers = 0, flaps = 0, tier = 0, wind = 0,
         speed = tune(1), queued = false, gates = {}, nextGate = 1, lastWx = 0, lastCy = 0, lastZone = 0,
         tint = { 1, 1, 1 },
+        streak = 0, record = 0, track = {at={}, x={}, y={}, flap={}, next=0},
     }
     for i = 1, POOL do g.gates[i] = { on = false } end
     fillCourse(g)
@@ -454,6 +482,7 @@ local function showCard()
     local lines = {}
     -- the card holds three lines: where you got to, the tally, then your best (or the next medal on a new best)
     lines[1] = GD.Journey(g.tier)
+    if g.record > 0 then lines[1] = lines[1] .. "   ·   " .. Addon.Tr("Perfect") .. "  x" .. g.record end
     lines[2] = Addon.Tr(g.passed == 1 and "%d spire" or "%d spires"):format(g.passed) .. "  ·  " .. Addon.Tr(g.feathers == 1 and "%d golden feather" or "%d golden feathers"):format(g.feathers)
     if g.practice then
         lines[3] = "Practice. Scores are not saved."
@@ -513,6 +542,7 @@ reset = function(seed, previous)
     if previous then
         game.practice = max(previous.practice or 0, previous.score)
         game.markX, game.markY = previous.lastX, previous.lastY
+        game.echo = previous.track
     end
     acc = 0
     if not win then return game end
@@ -642,6 +672,7 @@ render = function(dt)
 
     -- gates, winds and golden feathers
     local now = Games.Motion() and g.time or 0
+    local target
     for i = 1, POOL do
         local q, a = g.gates[i], win.gateArt[i]
         if q.on then
@@ -650,6 +681,30 @@ render = function(dt)
                 dressGate(a, q)
             end
             local sx = q.wx - dist + BIRD_X
+            local line = (g.state == "play" or g.state == "ready") and not q.passed and q.i == g.passed+1 and sx < W+20 and sx > BIRD_X
+            if line then
+                local align = abs(y-q.cy) <= 14
+                if a.align ~= align then
+                    a.align = align
+                    if align then a.centre:SetVertexColor(.32,1,.75) else a.centre:SetVertexColor(.80,.92,1) end
+                end
+                target = a
+                local fade = min(1, (sx - BIRD_X) / 44)
+                a.centre:SetPoint("CENTER",world,"BOTTOMLEFT",sx,q.cy)
+                a.centre:SetAlpha(fade)
+                if win.sight.gate ~= a then
+                    win.sight.gate = a
+                    win.sight:SetPoint("CENTER", a.centre)
+                end
+                if win.sight.fade ~= fade or win.sight.align ~= align then
+                    win.sight.fade, win.sight.align = fade, align
+                    win.sight:SetAlpha(fade * .48)
+                    for j = 1, 2 do
+                        win.sight[j]:SetAlpha(fade * (align and 1 or .28))
+                    end
+                end
+            end
+            if a.centre:IsShown() ~= line then a.centre:SetShown(line) end
             a.low:SetPoint("TOP", world, "BOTTOMLEFT", sx, q.cy - q.gap / 2)
             a.up:SetPoint("BOTTOM", world, "BOTTOMLEFT", sx, q.cy + q.gap / 2)
             if q.zone > 0 then
@@ -675,12 +730,51 @@ render = function(dt)
                 a.glow:Hide()
             end
         elseif a.shown ~= false then
+            a.centre:Hide()
             a.low:Hide() a.up:Hide() a.beam:Hide() a.pick:Hide() a.glow:Hide()
             for k = 1, 6 do a.chev[k]:Hide() end
         end
         a.shown = q.on
     end
 
+    if win.sight:IsShown() ~= (target ~= nil) then
+        win.sight:SetShown(target ~= nil)
+        for j = 1, 2 do win.sight[j]:SetShown(target ~= nil) end
+    end
+
+    local path, trace = win.path, g.echo
+    local used = 0
+    if trace and g.state == "play" then
+        local start = floor(dist/15)
+        for k = start, start + 32 do
+            local slot = k % 96 + 1
+            if trace.at[slot] == k then
+                local dx = trace.x[slot]-dist
+                if dx > 20 and dx < W-BIRD_X-8 then
+                    used = used+1
+                    local t = path[used]
+                    local lifted = trace.flap[slot]
+                    if t.lifted ~= lifted then
+                        t.lifted = lifted
+                        t:SetTexture(MEDIA .. (lifted and "gd-chevron" or "sb-ball"))
+                        local size = lifted and 18 or 6
+                        t:SetSize(size,size)
+                        if lifted then t:SetVertexColor(.35,1,1) else t:SetVertexColor(.79,.92,1) end
+                    end
+                    t:SetAlpha((lifted and .94 or .51) * min(1,(dx-20)/22))
+                    t:SetPoint("CENTER",world,"BOTTOMLEFT",BIRD_X+dx,trace.y[slot])
+                    if used > path.count then t:Show() end
+                end
+            end
+        end
+        if g.markX and not g.beyond and dist > g.markX then
+            g.beyond = true
+            Games.Glint(win.bird, "sky", 55, true)
+            Games.Pop(hud.blocks.score.label, 1.26, .24)
+        end
+    end
+    for i = used+1, path.count do path[i]:Hide() end
+    path.count = used
     local mark = win.retryMark
     local target = g.markX and g.markX - dist + BIRD_X
     if target and target > -20 and target < W + 20 then
@@ -867,9 +961,21 @@ local function build()
     hud = Games.Hud(play, { { "SCORE", "score", "LEFT" }, { "NEXT MEDAL", "next", "CENTER" }, { "BEST", "best", "RIGHT" } })
     hud:SetPoint("TOPLEFT", 24, -2) hud:SetPoint("TOPRIGHT", -24, -2)
     f.hud = hud
-    local rail = play:CreateTexture(nil, "ARTWORK")
-    rail:SetPoint("TOP", 0, -45); rail:SetSize(148, 2); rail:SetColorTexture(.18,.22,.28,.9)
-    hud.track = play:CreateTexture(nil, "OVERLAY")
+    hud.medals = {}
+    for i = 1, #MEDALS do
+        local t = hud:CreateTexture(nil, "ARTWORK")
+        t:SetTexture(MEDIA .. "gd-medals", nil, nil, "TRILINEAR")
+        t:SetSize(28,28)
+        t:SetTexCoord((i - 1) * .25, i * .25, 0, 1)
+        local inset = (i == 1 or i == 4) and 175 or 141
+        t:SetPoint("CENTER", hud, "CENTER", i <= 2 and -inset or inset, 0)
+        hud.medals[i] = t
+    end
+    local rail = hud:CreateTexture(nil, "ARTWORK")
+    rail:SetPoint("BOTTOM", 0, 0)
+    rail:SetSize(148, 2)
+    rail:SetColorTexture(.18,.22,.28,.9)
+    hud.track = hud:CreateTexture(nil, "OVERLAY")
     hud.track:SetPoint("LEFT",rail);hud.track:SetHeight(2);hud.track:SetColorTexture(1,1,1,1)
 
     local field = CreateFrame("Frame", nil, play)
@@ -896,6 +1002,10 @@ local function build()
     f.gateArt = {}
     for i = 1, POOL do
         local a = { chev = {} }
+        a.centre = world:CreateTexture(nil, "ARTWORK", nil, 1)
+        a.centre:SetTexture(MEDIA .. "arc-pulse",nil,nil,"TRILINEAR")
+        a.centre:SetSize(38,38)
+        a.centre:Hide()
         a.beam = world:CreateTexture(nil, "BORDER", nil, 0)
         a.beam:SetTexture(MEDIA .. "gd-beam")
         a.beam:SetSize(ZONE_W, H)
@@ -927,6 +1037,18 @@ local function build()
         a.shown = false
         f.gateArt[i] = a
     end
+    f.sight = world:CreateTexture(nil, "ARTWORK", nil, 0)
+    f.sight:SetTexture(GLOW)
+    f.sight:SetVertexColor(.01,.08,.18)
+    f.sight:SetSize(90,64)
+    for i = 1, 2 do
+        local t = world:CreateTexture(nil, "ARTWORK", nil, 2)
+        t:SetTexture(MEDIA .. "arc-sheen",nil,nil,"TRILINEAR")
+        t:SetPoint("CENTER", f.sight, "CENTER", i == 1 and -21 or 21, 0)
+        t:SetSize(29,10)
+        t:SetVertexColor(.89,.99,1)
+        f.sight[i] = t
+    end
     f.shadow = world:CreateTexture(nil, "ARTWORK", nil, 4)
     f.shadow:SetTexture(GLOW)
     f.shadow:SetVertexColor(0, 0, 0)
@@ -934,6 +1056,12 @@ local function build()
         local t = world:CreateTexture(nil, "OVERLAY", nil, 1)
         t:Hide()
         parts[i] = { t = t, on = false, kind = 0 }
+    end
+    f.path = {count=0}
+    for i = 1, 33 do
+        local t = world:CreateTexture(nil, "OVERLAY")
+        t:Hide()
+        f.path[i] = t
     end
     f.retryMark = world:CreateTexture(nil, "OVERLAY", nil, 2)
     f.retryMark:SetTexture(MEDIA .. (horde() and "gd-rider" or "gd-falcon"), nil, nil, "TRILINEAR")
@@ -984,9 +1112,11 @@ local function build()
     banner.chip:Hide()
     f.banner = banner
     f.hint = Games.Chip(fx, 250, 28)
-    f.hint:SetPoint("CENTER", fx, "BOTTOMLEFT", W / 2, 96)
     Kit.SetFont(f.hint.text, 13)
     f.hint.text:SetText("Click or press Space to flap")
+    local hintW = max(250, f.hint.text:GetStringWidth() + 30)
+    f.hint:SetWidth(hintW)
+    f.hint:SetPoint("CENTER", fx, "BOTTOMLEFT", min(W / 2, 436 - hintW / 2), 96)
     f.hint:SetEdge(th.accent[1], th.accent[2], th.accent[3], 0.9)
 
     field:EnableMouse(true)
@@ -997,12 +1127,11 @@ local function build()
     local help = Kit.Text(play, 11, { 0.72, 0.74, 0.78 }, "LEFT")
     help:SetPoint("TOPLEFT", field, "BOTTOMLEFT", 2, -9)
     help:SetText("Warm winds lift you. Cold gusts push you down.")
-    local again = Kit.Button(play, "Start again", 92, 24, function() reset() end)
+    local again = Kit.Button(play, "Start again", nil, 24, function() reset() end)
     again:SetPoint("BOTTOMRIGHT", -24, 12)
-    f.flightStats = Kit.Text(play, 11, Games.Gold, "RIGHT")
-    f.flightStats:SetPoint("TOPRIGHT",field,"BOTTOMRIGHT",-114,-9)
-    f.flightStats:SetWidth(175)
-    help:SetPoint("RIGHT", f.flightStats, "LEFT", -8, 0)
+    f.flightStats = Kit.Text(play, 11, Games.Gold, "LEFT")
+    f.flightStats:SetPoint("TOPRIGHT",field,"BOTTOMRIGHT",-again:GetWidth()-12,-9)
+    help:SetPoint("TOPRIGHT", f.flightStats, "TOPLEFT", -8, 0)
     help:SetJustifyV("TOP")
     help:SetWordWrap(true)
     if help.SetMaxLines then help:SetMaxLines(2) end

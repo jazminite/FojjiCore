@@ -19,12 +19,62 @@ Games.Party = Party
 local GROUP = { PARTY = true, RAID = true, INSTANCE_CHAT = true }
 local key = Games.Key
 local function me() return FDJ.PlayerName() end
-local function newSid() return ("%x%x"):format(math.random(0, 0xfff), GetTime() * 1000 % 0xfff) end
+local function newSid() return ("%x%x"):format(math.random(0, 0xfff), math.floor(GetTime() * 1000) % 0xfff) end
 
 local lobbies, relayed = {}, {}
+local guildKinds = { SKP = true, KP = true, SKT = true, PKR = true }
+local guildOffers, nextAsk = {}, 0
+local OFFER_TIME, ASK_GAP = 120, 30
+
+function Party.CanAskGuild(kind)
+    if not guildKinds[kind] or not Games.CanShare() or FDJ.Quiet() then return false end
+    local member = IsInGuild and IsInGuild()
+    return not FDJ.Secret(member) and member and true or false
+end
+
+local function guildLabel(L, mode)
+    if L.cb.offerLabel then return L.cb.offerLabel(mode) end
+    if not mode or mode == "" then return L.label end
+end
+
+local function askGuild(self)
+    if not Party.CanAskGuild(self.kind) or self.started or self.sid and not self:IsHost()
+        or self.cb.occupied and self.cb.occupied() or self.cb.guildBusy and self.cb.guildBusy()
+        or #self:Players() >= (self.cb.max or 10) then return false end
+    if Games.Fighting() or FDJ.ChatLocked() then
+        FDJ.Print("WoW has paused invites. Try again when chat is available.")
+        return false
+    end
+    local now = GetTime()
+    local wait = math.max(nextAsk, self.guildUntil or 0) - now
+    if wait > 0 then
+        FDJ.Print(Addon.Tr("Wait %d seconds before asking again."):format(math.ceil(wait)))
+        return false
+    end
+    if not self.sid and (self.cb.private or not self:Host(true, nil, true)) then return false end
+    local sid, mode = self.sid, self.terms
+    local label = guildLabel(self, mode)
+    if not label then return false end
+    local ticket, untilTime = {}, now + OFFER_TIME
+    self.guildUntil, nextAsk = untilTime, now + ASK_GAP
+    function ticket.valid()
+        return self.sid == sid and self.guildUntil == untilTime and self.terms == mode and self:IsHost()
+            and not self.started and GetTime() < untilTime and #self:Players() < (self.cb.max or 10)
+            and Party.CanAskGuild(self.kind) and not Games.Fighting()
+    end
+    function ticket.failed()
+        if self.sid == sid and self.guildUntil == untilTime then self.guildUntil = nil end
+    end
+    if not FDJ.Comm.Send("FIND", self.kind .. "~" .. sid .. "~" .. (mode or ""), "GUILD", nil, false, ticket) then
+        ticket.failed()
+        return false
+    end
+    FDJ.Print(Addon.Tr("Asked your guild to play %s."):format(label))
+    return true
+end
 function Party.Active()
     for _, lobby in pairs(lobbies) do
-        if lobby.sid then return true end
+        if lobby.sid and not (lobby.cb.finished and lobby.cb.finished()) then return true end
     end
     return false
 end
@@ -36,6 +86,7 @@ function FDJ.IsLobbyPacket(text)
 end
 
 local function reset(L)
+    L.guildUntil, L.guildOnly, L.guildJoin = nil, nil, nil
     L.sid, L.host, L.players, L.started, L.invited, L.hostNear = nil, nil, nil, nil, nil, nil
     L.remote, L.viaRelay, L.hello, L.pendingRoll, L.fast, L.guest, L.terms = nil, nil, nil, nil, nil, nil, nil
 end
@@ -43,6 +94,7 @@ end
 function Party.Make(kind, label, cb)
     local L = { kind = kind, label = label, cb = cb or {} }
     lobbies[kind] = L
+    if guildKinds[kind] then L.AskGuild = askGuild end
     relayed[kind .. "G"] = L
 
     -- To your group, and as whispers to the players who joined from outside it (the host marks them).
@@ -53,7 +105,8 @@ function Party.Make(kind, label, cb)
         for i = 1, select("#", ...) do parts[#parts + 1] = tostring((select(i, ...))) end
         local text = table.concat(parts, "~")
         local remote = self.remote or {}
-        if not self.viaRelay and FDJ.GroupChannel() then FDJ.Comm.Send(kind, text, FDJ.GroupChannel(), nil, bulk) end
+        if sub == "O" and self:IsHost() then self.guildOnly = nil end
+        if not self.viaRelay and not self.guildOnly and FDJ.GroupChannel() then FDJ.Comm.Send(kind, text, FDJ.GroupChannel(), nil, bulk) end
         for _, p in ipairs(self.players or {}) do
             local k = key(p)
             if k ~= key(me()) and (self.viaRelay or remote[k]) then FDJ.Comm.Send(kind .. "G", text, "WHISPER", p, bulk) end
@@ -69,7 +122,7 @@ function Party.Make(kind, label, cb)
     -- how many messages one Send costs: one for the group, and one for each player outside it
     function L:Reach()
         local n, remote = 0, self.remote or {}
-        if not self.viaRelay and FDJ.GroupChannel() then n = 1 end
+        if not self.viaRelay and not self.guildOnly and FDJ.GroupChannel() then n = 1 end
         for _, p in ipairs(self.players or {}) do
             local k = key(p)
             if k ~= key(me()) and (self.viaRelay or remote[k]) then n = n + 1 end
@@ -151,22 +204,25 @@ function Party.Make(kind, label, cb)
     end
 
     -- alone is fine too when the game invites by name
-    function L:Host(alone, mode)
+    function L:Host(alone, mode, silent)
         self.offerMode = mode
         if not FDJ.GroupChannel() and not alone then return false end
+        self.guildUntil, self.guildOnly, self.guildJoin = nil, silent and true or nil, nil
         self.sid, self.host, self.players, self.started, self.invited = newSid(), Games.Wire(me()), { Games.Wire(me()) }, false, nil
         self.remote, self.viaRelay, self.hostNear, self.guest, self.terms = {}, nil, nil, {}, mode
         self.hello, self.fast, self.pendingRoll = {}, nil, nil
-        if FDJ.GroupChannel() then
+        if self.cb.private then self.viaRelay = true end
+        if FDJ.GroupChannel() and not silent and not self.cb.private then
             if self.offerMode then self:Send("O", self.offerMode) else self:Send("O") end
         end
         changed()
         return true
     end
     function L:Join(sid, host, viaRelay)
+        self.guildUntil, self.guildOnly, self.guildJoin = nil, nil, nil
         self.sid, self.host, self.players, self.started = sid, host, { host, Games.Wire(me()) }, false
         self.viaRelay, self.remote = viaRelay and true or nil, {}
-        self.hostNear = Games.Near(host) or Games.Near(Games.Name(host))
+        self.hostNear = not self.cb.private and (Games.Near(host) or Games.Near(Games.Name(host)))
         self.hello, self.fast, self.pendingRoll = {}, nil, nil
         if self.cb.hello then self:Send("J", self.cb.hello) else self:Send("J") end
         changed()
@@ -176,7 +232,7 @@ function Party.Make(kind, label, cb)
         if self.cb.canStart and not self.cb.canStart(self) then return end
         local bulk = self:Reach() > 1 or (self.cb.bulkStart and #self.players > 4)
         self.fast = self.cb.fastRelay and bulk
-        self.started = true
+        self.started, self.guildUntil = true, nil
         -- S includes the full roster even if the host skipped the final P.
         out(self, bulk, "S", self:Roll())
         if self.cb.onStart then pcall(self.cb.onStart, self) end
@@ -199,14 +255,48 @@ function Party.Make(kind, label, cb)
 end
 
 -- the newest lobby someone opened, for /fc join and for a toast held back by combat
-local OFFER_TIME = 120
 local offer
 
 local function join(L, sid, host, viaRelay, terms)
+    if L.cb.private and L.cb.finished and L.cb.finished() then L:Leave() end
+    if L.cb.private and (L.sid or L.cb.occupied and L.cb.occupied()) then return false end
     if L.sid then L:Leave() end
     L:Join(sid, host, viaRelay)
     L.terms = terms
     if L.cb.onJoined then pcall(L.cb.onJoined, L) end
+end
+
+local function receiveGuild(payload, who)
+    if type(payload) ~= "string" or #payload > 28 then return end
+    local kind, sid, mode = payload:match("^(%u+)~(%x+)~(%w*)$")
+    if not kind or #sid > 8 or not Party.CanAskGuild(kind) then return end
+    local L = lobbies[kind]
+    if not L or L.sid and not (L.cb.finished and L.cb.finished()) or L.cb.occupied and L.cb.occupied() then return end
+    if mode == "" then mode = nil end
+    local label = guildLabel(L, mode)
+    if not label then return end
+    local host = Games.Wire(FDJ.Comm.GuildMember(who))
+    if not host or not key(host) or #host > 64 or host:find("[~|%c]") or Games.Same(host, me()) then return end
+    local now = GetTime()
+    for i = #guildOffers, 1, -1 do
+        local o = guildOffers[i]
+        if now - o.t >= OFFER_TIME then table.remove(guildOffers, i)
+        elseif Games.Same(o.host, host) then
+            if now - o.t < ASK_GAP or o.sid == sid and o.L == L then return end
+            if o.L == L then o.used = true end
+        end
+    end
+    local code = sid:lower()
+    for i = 1, #guildOffers do
+        local used
+        for _, o in ipairs(guildOffers) do if o.code == code then used = true break end end
+        if not used then break end
+        code = sid:lower() .. ("%x"):format(i)
+    end
+    if #guildOffers >= 16 then table.remove(guildOffers, 1) end
+    guildOffers[#guildOffers + 1] = { L = L, sid = sid, host = host, code = code, terms = mode, t = now }
+    local name = "|cff" .. Games.ClassHex(Games.Name(host)) .. Games.Name(host) .. "|r"
+    FDJ.Print(Addon.Tr("%s is looking for players for %s. Type |cffffd100/fc join %s|r to play."):format(name, "|cffffd100" .. label .. "|r", code), true)
 end
 
 local function fresh(o) return o and o == offer and GetTime() - o.t < OFFER_TIME end
@@ -256,8 +346,35 @@ local function dropOffer(L, sid)
     end
 end
 
--- /fc join: joins the lobby someone opened most recently
-function Party.JoinLatest()
+local function joinGuild(code)
+    if Games.Fighting() or FDJ.ChatLocked() then
+        FDJ.Print("WoW has paused invites. Try again when chat is available.")
+        return false
+    end
+    for _, o in ipairs(guildOffers) do
+        local L = o.L
+        if o.code == code and not o.used and GetTime() - o.t < OFFER_TIME and (not L.sid or L.cb.finished and L.cb.finished())
+            and Party.CanAskGuild(L.kind) and FDJ.Comm.GuildMember(o.host)
+            and not (L.cb.occupied and L.cb.occupied()) and not (L.cb.guildBusy and L.cb.guildBusy()) then
+            o.used = true
+            if offer and Games.Same(offer.host, o.host) then dropOffer(L, o.sid) end
+            join(L, o.sid, o.host, true, o.terms)
+            if L.sid ~= o.sid then return false end
+            L.guildJoin, L.hostNear = o, false
+            C_Timer.After(15, function()
+                if L.guildJoin ~= o or L.started then return end
+                L:Leave()
+                if L.cb.onClosed then pcall(L.cb.onClosed, L, "There's no game lobby to join right now.") end
+            end)
+            return true
+        end
+    end
+    FDJ.Print("There's no game lobby to join right now.")
+    return false
+end
+
+function Party.JoinLatest(code)
+    if code and code ~= "" then return joinGuild(code) end
     if not fresh(offer) then
         FDJ.Print("There's no game lobby to join right now.")
         return false
@@ -273,14 +390,27 @@ function Party.Offer(kind)
 end
 
 FDJ:On("FDJ_COMM", function(kind, payload, who, channel, bulk, received)
+    if kind == "FIND" then
+        if channel == "GUILD" and not bulk then receiveGuild(payload, who) end
+        return
+    end
     local L = lobbies[kind]
     -- a whisper under the "G" kind is a message meant for everyone in the game
     local relay = not L and channel == "WHISPER" and relayed[kind]
     if relay then L = relay end
-    if not L or type(payload) ~= "string" then return end
+    if not L or type(payload) ~= "string" or L.cb.private and not relay then return end
     local sub, sid, rest = payload:match("^(%u)~(%x+)~?(.*)$")
     if not sub then return end
+    if relay and sub == "J" and (L.guildOnly or L.guildUntil) and not (L.invited and L.invited[key(who)]) then
+        if sid ~= L.sid or not L:IsHost() or not L.guildUntil or L.guildUntil <= GetTime()
+            or not FDJ.Comm.GuildMember(who) then return end
+    end
     -- an invite by name, or a message from a game you're in
+    if L.cb.private then
+        if #sid > 8 then return end
+        if sub == "J" and (L:Has(who) or rest ~= tostring(L.cb.hello) or not L:IsHost() or not (L.invited and L.invited[key(who)] or L.guildUntil and L.guildUntil > GetTime())) then return end
+        if (sub == "P" or sub == "S") and not L.cb.rosterOK(L, sub, rest, who) then return end
+    end
     if relay then
         if sub == "O" then
             local mode
@@ -292,7 +422,7 @@ FDJ:On("FDJ_COMM", function(kind, payload, who, channel, bulk, received)
             if request and #request > 5 then return end
             local host = Games.Wire(who)
             if not key(host) then return end
-            local busy = L.sid and L.started
+            local busy = L.sid and (L.started or L.cb.private) and not (L.cb.finished and L.cb.finished()) or L.cb.occupied and L.cb.occupied()
             local same = fresh(offer) and offer.L == L and offer.sid == sid and key(offer.host) == key(host)
             if not busy and not (L.sid == sid and key(L.host) == key(host)) then
                 -- Keep the group route if this player already has the group invitation.
@@ -373,6 +503,7 @@ FDJ:On("FDJ_COMM", function(kind, payload, who, channel, bulk, received)
             if far == "!" then remote[key(name)] = true end
         end
         L.players, L.remote = list, remote
+        if L.guildJoin and L:Has(me()) then L.guildJoin = nil end
         if L.cb.onLobby then pcall(L.cb.onLobby, L) end
     elseif sub == "L" and L:Has(who) then
         for i = #(L.players or {}), 1, -1 do if Games.Same(L.players[i], who) then table.remove(L.players, i) end end
@@ -397,6 +528,7 @@ FDJ:On("FDJ_COMM", function(kind, payload, who, channel, bulk, received)
             if far == "!" then remote[key(name)] = true end
         end
         L.players, L.started, L.remote = list, true, remote
+        L.guildJoin, L.guildUntil = nil, nil
         if not L:Has(me()) then reset(L) return end
         if L.cb.onStart then pcall(L.cb.onStart, L) end
     elseif L.cb.onMessage then

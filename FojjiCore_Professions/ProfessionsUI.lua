@@ -209,7 +209,7 @@ local function RecipeTable(parent, detailed)
             if delta then
                 GameTooltip:AddDoubleLine(Addon.Tr("Profit at average price"), (delta < 0 and "-" or "") .. money(math.abs(delta)), 0.85, 0.87, 0.9, delta < 0 and 1 or 0.4, delta < 0 and 0.4 or 0.9, 0.45)
             end
-            if rec.unresolved then GameTooltip:AddLine(Addon.TrText("Some materials aren't known yet. Open the profession again to fill them in."), 0.6, 0.62, 0.66, true) end
+            if rec.unresolved then GameTooltip:AddLine(Addon.TrText("Some materials haven’t loaded. Reopen the profession to refresh them."), 0.6, 0.62, 0.66, true) end
             GameTooltip:Show()
         end)
         r:SetScript("OnLeave", function(self)

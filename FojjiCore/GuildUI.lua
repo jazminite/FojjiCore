@@ -132,7 +132,7 @@ local function build(page, opts)
     ui.onlineBtn = onlineBtn
     local gear = K.Button(top, "", 28, 28, nil, "icon-gear")
     gear:SetPoint("RIGHT", 0, 0)
-    K.Tip(gear, "Sharing", "What you share with your guild, and the guild crafter lines on tooltips.")
+    K.Tip(gear, "Sharing", "Guild sharing and crafter tooltips")
     gear:SetScript("OnClick", function(self)
         local GR = Addon.GuildRecipes
         local items = {
@@ -154,7 +154,7 @@ local function build(page, opts)
         GameTooltip:AddLine(Addon.TrText("Scan the whole guild"), 1, 1, 1)
         GameTooltip:AddLine(Addon.TrText(ok and ("Asks " .. people .. " guildmates online for their recipes, in " .. n .. (n == 1 and " profession." or " professions."))
             or (G.Calm and not G.Calm() and "Can't scan in a raid.")
-            or "Nothing to ask for right now: every profession was scanned lately, or you have everyone's recipes."), 0.75, 0.78, 0.82, true)
+            or "No guild recipes to check right now. Recent scans are skipped."), 0.75, 0.78, 0.82, true)
         GameTooltip:Show()
     end)
     scanAll:HookScript("OnLeave", function() GameTooltip:Hide() end)
@@ -990,11 +990,11 @@ local function build(page, opts)
             empty:SetText("Turn on FojjiCore: Professions to see recipes.")
         elseif how == "empty" then
             if prof.gather then empty:SetText(Addon.Tr("No recipes to show for %s."):format(prof.name))
-            elseif e.mine then empty:SetText(Addon.Tr("Open %s on %s once and the recipes show up here."):format(prof.name, who))
+            elseif e.mine then empty:SetText(Addon.Tr("Open %s on %s to load recipes."):format(prof.name, who))
             else empty:SetText(Addon.Tr("%s hasn't opened %s with FojjiCore yet."):format(who, Addon.Tr(prof.name))) end
         elseif how == "ask" then
             if not reachable then
-                empty:SetText(Addon.Tr("%s is offline. The recipes arrive next time you're both on."):format(e.main or who))
+                empty:SetText(Addon.Tr("%s is offline. Recipes will sync when you’re both online."):format(e.main or who))
             else
                 local sent, why = G.AskRecipes(sel.key, sel.code)
                 if why == "town" then
@@ -1051,7 +1051,7 @@ local function build(page, opts)
                     Addon.Print("Soulbound materials failed to show: " .. tostring(err))
                 end
             else
-                empty:SetText(#(ui.members or {}) > 0 and "Pick someone to see what they can make." or "")
+                empty:SetText(#(ui.members or {}) > 0 and "Select a guild member to see their recipes." or "")
             end
             return
         end

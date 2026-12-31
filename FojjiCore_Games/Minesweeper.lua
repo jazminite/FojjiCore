@@ -26,6 +26,11 @@ local INK = {
     { 0.44, 0.72, 1.00 }, { 0.48, 0.88, 0.54 }, { 1.00, 0.48, 0.42 }, { 0.72, 0.61, 1.00 },
     { 1.00, 0.72, 0.30 }, { 0.37, 0.89, 0.84 }, { 1.00, 0.95, 0.80 }, { 0.79, 0.80, 0.83 },
 }
+local FIELD = {
+    easy = { tile = { .91, 1, .90 }, soil = { .61, .84, .91 }, trim = { .9, .76, .4 } },
+    medium = { tile = { 1, .76, .60 }, soil = { .87, .71, .78 }, trim = { 1, .58, .26 } },
+    hard = { tile = { .71, .88, 1 }, soil = { .48, .76, 1 }, trim = { .48, .84, 1 } },
+}
 local BRASS = { 0.72, 0.56, 0.28 }
 local SOFT = { 0.74, 0.76, 0.80 }
 local EMBER = { 1.00, 0.62, 0.25 }
@@ -216,6 +221,32 @@ local function fire(a)
     return false
 end
 
+local function setProgress(g, n)
+    local fill = win.progress
+    g.shown = n
+    fill:SetShown(n > 0)
+    if n > 0 then fill:SetWidth((win.board:GetWidth() - 10) * n / (g.cols * g.rows - g.mines)) end
+end
+
+local function mark(i, ink, hold)
+    local cue = win.cue
+    win.holdCue = hold and i or nil
+    cue:ClearAllPoints()
+    cue:SetAllPoints(win.cells[i])
+    cue:SetVertexColor(ink[1], ink[2], ink[3])
+    cue:SetAlpha(.94)
+    cue:Show()
+    if not hold and Games.Motion() then
+        win.cueAge = 0
+        win.loop:Start()
+    end
+end
+
+local function clearMark()
+    win.cueAge, win.holdCue = nil, nil
+    win.cue:Hide()
+end
+
 local flush
 local function step(dt, loop)
     if not Games.Motion() then flush() return end
@@ -248,6 +279,19 @@ local function step(dt, loop)
             settleFrame()
         end
     end
+    if g and g.progressTime then
+        local k = min(1, g.progressTime + dt * 4)
+        setProgress(g, g.opened - (g.opened - g.progressFrom) * (1 - k) ^ 3)
+        if k == 1 then g.progressTime = nil else g.progressTime, busy = k, true end
+    end
+    if win.cueAge then
+        local k = win.cueAge + dt
+        if k >= .85 then clearMark() else
+            win.cueAge = k
+            win.cue:SetAlpha((1 - k / .85) * (.76 + .23 * math.cos(k * 14)))
+            busy = true
+        end
+    end
     if puffStep(dt) then busy = true end
     if not busy then loop:Stop() end
 end
@@ -269,10 +313,12 @@ function flush()
             pool[#pool + 1] = a
             g.anim[k] = nil
         end
-        g.animN = 0
+        g.animN, g.progressTime = 0, nil
+        setProgress(g, g.opened)
     end
     if win.shake then win.shake = nil settleFrame() end
     puffClear()
+    if not win.holdCue then clearMark() end
     if win.loop then win.loop:Stop() end
     if g then paintAll() end
     if card then showCard() end
@@ -284,16 +330,19 @@ local function finish(won, at)
     local g = game
     clockStop(g)
     g.over, g.won = true, won
+    clearMark()
     g.time = g.elapsed
     local s = store()
     local st = s.stats[g.level]
-    st.played = st.played + 1
+    if not g.practice then st.played = st.played + 1 end
     local size, motion = g.cols, Games.Motion()
     local ac, ar = (at - 1) % size, floor((at - 1) / size)
     if won then
-        st.won = st.won + 1
-        g.oldBest = st.best
-        if not st.best or g.time < st.best then st.best = g.time g.record = true end
+        if not g.practice then
+            st.won = st.won + 1
+            g.oldBest = st.best
+            if not st.best or g.time < st.best then st.best = g.time g.record = true end
+        end
         -- flags pop up on the mines you never marked, rippling out from the last dig
         for i, cell in ipairs(g.cells) do
             if cell.mine and not cell.flag then
@@ -315,6 +364,7 @@ local function finish(won, at)
         setFace("lose")
         snd.Play("sb-explode")
         if motion then win.shake = 0.35 end
+        if g.lastDig and g.lastDig ~= at then mark(g.lastDig, EMBER, true) end
         g.cells[at].scorch = true
         puff(at, 8, true)
         -- the other mines go off one after another, nearest first
@@ -353,7 +403,7 @@ local function open(i)
         for _, j in ipairs(wave) do
             local c = g.cells[j]
             if not c.open and not c.flag and not c.mine then
-                c.open = true
+                c.open, c.dugAt = true, g.turn
                 total = total + 1
                 g.opened = g.opened + 1
                 if motion and stepN > 0 then queue(j, min(0.5, stepN * 0.035), "open") end
@@ -395,6 +445,7 @@ local function click(i, button)
     if not g or g.over or (win and win.paused) then return end
     local cell = g.cells[i]
     if not cell then return end
+    clearMark()
     if button == "RightButton" then
         if cell.open then return end
         cell.flag = not cell.flag
@@ -407,6 +458,7 @@ local function click(i, button)
         return
     end
     if cell.flag or (button == "chord" and not cell.open) then return end
+    g.turn, g.lastDig = (g.turn or 0) + 1, i
     local dug = 0
     if not g.laid then
         layMines(i)
@@ -424,12 +476,21 @@ local function click(i, button)
                 chordOpened = 0
                 around(i, openAround)
                 dug = chordOpened
+                if dug > 0 and not g.over and Games.Motion() then mark(i, INK[6]) end
             else
                 Games.Pop(win.cells[i].num, 1.3, 0.16)
             end
         end
     else
         dug = open(i)
+    end
+    if g.opened ~= g.shown and not g.progressTime then
+        if Games.Motion() then
+            g.progressTime, g.progressFrom = 0, g.shown
+            win.loop:Start()
+        else
+            setProgress(g, g.opened)
+        end
     end
     if dug > 0 and not g.over then snd.Play(dug > 6 and "jewel-match2" or "jewel-swap") end
     paintAll()
@@ -454,6 +515,7 @@ local function chordHide()
     if not (win and win.chordAt) then return end
     local i = win.chordAt
     win.chordAt, win.clue = nil, nil
+    win.focus:Hide()
     if game and game.cells[i] then
         around(i, pressOff)
         if not game.over then win.msgText = "" win.msg:SetText("") end
@@ -473,13 +535,24 @@ local function chordShow(i)
     local text = Addon.Tr("Flags %d/%d  ·  Unmarked %d"):format(win.nearFlags, cell.n, win.unmarked)
     win.msgText = left < 0 and FDJ.Paint("bad", text) or text
     win.msg:SetText(win.msgText)
+    if win.unmarked > 0 and win.holdCue ~= i then
+        local focus = win.focus
+        focus:ClearAllPoints()
+        focus:SetAllPoints(win.cells[i])
+        focus:SetVertexColor(1, .90, .59, .88)
+        focus:Show()
+    end
     around(i, pressOn)
 end
 
 ---------------------------------------------------------------- drawing
 
 function setFace(mood)
-    if not win or win.mood == mood then return end
+    if not win then return end
+    local trim = mood == "win" and INK[2] or mood == "lose" and INK[3] or mood == "worry" and EMBER
+        or game.practice and INK[6] or FIELD[game.level].trim
+    win.face.trim:SetVertexColor(trim[1], trim[2], trim[3], .84)
+    if win.mood == mood then return end
     win.mood = mood
     local file = mood == "win" and "ms-face-win" or mood == "lose" and "ms-face-lose" or mood == "worry" and "ms-face-worry" or "ms-face"
     win.face.icon:SetTexture(TEX .. file, nil, nil, "TRILINEAR")
@@ -530,11 +603,26 @@ function paintCell(i)
 
     if raised then
         if b.face ~= "tile" then b.face = "tile" b.tile:SetTexture(TEX .. "ms-tile") end
-        local v = cell.press and 0.60 or hot and 1 or b.shade
-        b.tile:SetVertexColor(v, v, v * (hot and 0.92 or 1))
+        local ink = FIELD[g.level].tile
+        if flag then
+            local light = hot and .86 or .61
+            b.tile:SetVertexColor(light, light * .92, light * .84)
+        elseif hot then
+            b.tile:SetVertexColor(1, 1, 1)
+        else
+            local v = cell.press and .57 or b.shade
+            b.tile:SetVertexColor(ink[1] * v, ink[2] * v, ink[3] * v)
+        end
     else
         if b.face ~= "open" then b.face = "open" b.tile:SetTexture(TEX .. "ms-open") end
-        if cell.mine and g.boom == i then b.tile:SetVertexColor(1, 0.45, 0.35) else b.tile:SetVertexColor(1, 1, 1) end
+        local ink = FIELD[g.level].soil
+        if cell.mine then
+            if g.boom == i then b.tile:SetVertexColor(1, .28, .17)
+            else b.tile:SetVertexColor(.98, .61, .55) end
+        else
+            local v = cell.n > 0 and 1 or .8
+            b.tile:SetVertexColor(ink[1] * v, ink[2] * v, ink[3] * v)
+        end
     end
     if not raised and not cell.mine and cell.n > 0 then
         if b.shownN ~= cell.n then
@@ -576,15 +664,27 @@ function paintFoot()
     local st = s.stats[g.level]
     local L = LEVELS[g.level]
     local foot = ("%s  ·  %s  ·  best %s  ·  won %d of %d"):format(L.name, L.sub, st.best and clock(st.best) or "-", st.won, st.played)
+    if g.practice then foot = Addon.Tr("Practice run. The score isn't saved.") end
+    local retry = g.over and not g.won or false
+    if win.retry ~= retry then
+        win.retry = retry
+        win.practice:SetShown(retry)
+        win.again:SetShown(retry)
+        win.swap:SetShown(not retry)
+        win.foot:SetPoint("RIGHT", retry and win.practice or win.swap, "LEFT", -8, 0)
+    end
+    if retry then
+        foot = g.practice and Addon.Tr("Practice") or Addon.Tr("Won %d of %d"):format(st.won, st.played)
+    end
     local room = win.foot:GetWidth() or 0
-    if room > 0 and Addon.UIKit.TextWidth(foot, 11) > room then foot = ("%s  ·  best %s  ·  won %d of %d"):format(L.name, st.best and clock(st.best) or "-", st.won, st.played) end
+    if not retry and not g.practice and room > 0 and Addon.UIKit.TextWidth(foot, 11) > room then foot = ("%s  ·  best %s  ·  won %d of %d"):format(L.name, st.best and clock(st.best) or "-", st.won, st.played) end
     if win.footText ~= foot then win.footText = foot win.foot:SetText(foot) end
     local msg
     if g.over then
         if g.won then
-            msg = FDJ.Paint("good", g.line)
+            msg = FDJ.Paint("good", Addon.Tr(g.line))
         else
-            msg = FDJ.Paint("bad", g.line) .. "   Click the goblin to dig again."
+            msg = FDJ.Paint("bad", Addon.Tr(g.line))
         end
     elseif g.laid then
         msg = win.chordAt and win.msgText or ""
@@ -613,7 +713,9 @@ function showCard()
         bests[#bests + 1] = LEVELS[k].name .. " " .. (b and clock(b) or "-")
     end
     local second
-    if g.record then
+    if g.practice then
+        second = Addon.Tr("Practice run. The score isn't saved.")
+    elseif g.record then
         second = g.oldBest and ("Your old best here was " .. clock(g.oldBest)) or "Your first clear of this field"
     else
         second = "Your best here is " .. clock(s.stats[g.level].best or g.time)
@@ -621,7 +723,7 @@ function showCard()
     local buttons = { { "Look at the field" }, { "Dig again", function() newGame(game and game.level) end } }
     win.card:Open({
         title = "Field cleared!", tone = "win", big = clock(g.time),
-        lines = { L.name .. "  ·  " .. L.sub, second, table.concat(bests, "  ·  ") },
+        lines = { L.name .. "  ·  " .. L.sub, second, not g.practice and table.concat(bests, "  ·  ") or nil },
         best = g.record and "New best!" or nil,
         buttons = buttons,
     })
@@ -708,11 +810,11 @@ local function newCell(parent, i)
     b.boom:Hide()
     b.flag = b:CreateTexture(nil, "ARTWORK", nil, 1)
     b.flag:SetTexture(TEX .. "ms-flag", nil, nil, "TRILINEAR")
-    b.flag:SetPoint("CENTER", 0, 1)
+    b.flag:SetPoint("CENTER", -1, 1)
     b.flag:Hide()
     b.cross = b:CreateTexture(nil, "OVERLAY", nil, 2)
     b.cross:SetTexture(TEX .. "wp-cancel", nil, nil, "TRILINEAR")
-    b.cross:SetVertexColor(1, 0.3, 0.25)
+    b.cross:SetVertexColor(1, .89, .7)
     b.cross:SetPoint("CENTER")
     b.cross:Hide()
     b:SetScript("OnClick", cellClick)
@@ -727,21 +829,23 @@ end
 local function sizeCell(b, cell)
     if b.sized == cell then return end
     b.sized = cell
+    b.tile:SetDesaturated(game.level == "hard")
     b:SetSize(cell, cell)
     Addon.UIKit.Type(b.num, floor(cell * 0.62), nil, nil, "OUTLINE")
     b.mine:SetSize(floor(cell * 0.82), floor(cell * 0.82))
-    b.boom:SetSize(floor(cell * 1.5), floor(cell * 1.5))
-    b.flag:SetSize(floor(cell * 0.8), floor(cell * 0.8))
+    b.boom:SetSize(floor(cell * 1.25), floor(cell * 1.25))
+    b.flag:SetSize(floor(cell * .91), floor(cell * .91))
     b.cross:SetSize(floor(cell * 0.62), floor(cell * 0.62))
 end
 
 local HEAD, TABS, HUD, FOOT, PAD = 38, 34, 44, 50, 16
 
-function newGame(level)
+function newGame(level, retry)
     local s = store()
     level = LEVELS[level or ""] and level or s.level
     if win.paused then win:Resume(true) end
     if game then flush() end
+    clearMark()
     win.card:Close()
     chordHide()
     wipe(held)
@@ -750,7 +854,19 @@ function newGame(level)
     local L = LEVELS[level]
     game = { level = level, cols = L.cols, rows = L.rows, mines = L.mines, cells = {}, opened = 0, flags = 0,
         anim = {}, animN = 0, elapsed = 0 }
-    for i = 1, L.cols * L.rows do game.cells[i] = { n = 0 } end
+    for i = 1, L.cols * L.rows do
+        local c = { n = 0 }
+        if retry then
+            local old = retry.cells[i]
+            c.mine, c.n, c.flag = old.mine, old.n, old.flag
+            if c.flag then game.flags = game.flags + 1 end
+            if old.open and not c.mine and old.dugAt ~= retry.turn then
+                c.open = true
+                game.opened = game.opened + 1
+            end
+        end
+        game.cells[i] = c
+    end
     local cell = L.cell
     local bw, bh = L.cols * cell, L.rows * cell
     win:SetSize(max(420, bw + PAD * 2 + 8), HEAD + TABS + 6 + HUD + 10 + bh + 8 + 8 + FOOT)
@@ -766,13 +882,25 @@ function newGame(level)
         local c, r = (i - 1) % L.cols, floor((i - 1) / L.cols)
         b:SetPoint("TOPLEFT", c * cell, -r * cell)
         -- a faint chequer so rows and columns are easy to follow
-        b.shade = (c + r) % 2 == 0 and 0.90 or 0.80
+        b.shade = (c + r) % 2 == 0 and .95 or .82
         b.hot, b.code = nil, nil
         b:Show()
     end
     for i = L.cols * L.rows + 1, #win.cells do win.cells[i]:Hide() end
     win.board:SetSize(bw, bh)
+    local trim = FIELD[level].trim
+    Kit.EdgeColor(win.frame, trim, .88)
+    for _, t in ipairs(win.frame.rivets) do t:SetVertexColor(trim[1], trim[2], trim[3]) end
+    if retry then win.progress:SetColorTexture(.3, .88, .91, 1)
+    else win.progress:SetColorTexture(1, .73, .28, 1) end
+    setProgress(game, game.opened)
     if win.levels.current ~= level then win.levels:Select(level) end
+    if retry then
+        game.practice, game.laid, game.started = true, true, true
+        mark(retry.lastDig, EMBER, true)
+        clockGo(game)
+        win.startClock()
+    end
     setFace("idle")
     paintAll()
     Games.Notify("mines")
@@ -782,7 +910,7 @@ local function rivet(parent, point, x, y)
     local t = parent:CreateTexture(nil, "OVERLAY")
     t:SetTexture(TEX .. "ui-dot")
     t:SetSize(6, 6)
-    t:SetVertexColor(0.95, 0.80, 0.45)
+    parent.rivets[#parent.rivets + 1] = t
     t:SetPoint(point, x, y)
 end
 local function plate(parent, alpha)
@@ -854,6 +982,9 @@ local function build()
     face.ring:SetAllPoints()
     face.ring:SetTexture(TEX .. "ui-dot")
     face.ring:SetVertexColor(BRASS[1] * 0.5, BRASS[2] * 0.5, BRASS[3] * 0.5)
+    face.trim = face:CreateTexture(nil, "BORDER")
+    face.trim:SetTexture(TEX .. "ui-ring", nil, nil, "TRILINEAR")
+    face.trim:SetAllPoints()
     face.icon = face:CreateTexture(nil, "ARTWORK")
     face.icon:SetPoint("TOPLEFT", 3, -3)
     face.icon:SetPoint("BOTTOMRIGHT", -3, 3)
@@ -882,6 +1013,7 @@ local function build()
     drop:SetColorTexture(0, 0, 0, 0.45)
     drop:SetPoint("TOPLEFT", frame, "TOPLEFT", -3, 3)
     drop:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 3, -3)
+    frame.rivets = {}
     rivet(frame, "TOPLEFT", 1, -1)
     rivet(frame, "TOPRIGHT", -1, -1)
     rivet(frame, "BOTTOMLEFT", 1, 1)
@@ -889,10 +1021,28 @@ local function build()
     f.frame = frame
     f.board = CreateFrame("Frame", nil, frame)
     f.board:SetPoint("CENTER")
+    local track = frame:CreateTexture(nil, "ARTWORK")
+    track:SetPoint("BOTTOMLEFT", 9, 1)
+    track:SetPoint("BOTTOMRIGHT", -9, 1)
+    track:SetHeight(3)
+    track:SetColorTexture(.12, .09, .06, 1)
+    f.progress = frame:CreateTexture(nil, "OVERLAY")
+    f.progress:SetPoint("BOTTOMLEFT", 9, 1)
+    f.progress:SetHeight(3)
+    f.progress:Hide()
     -- dust and embers fly above the squares and never take clicks
     f.fx = CreateFrame("Frame", nil, f.board)
     f.fx:SetAllPoints()
     f.fx:SetFrameLevel(f.board:GetFrameLevel() + 6)
+    if f.fx.SetClipsChildren then f.fx:SetClipsChildren(true) end
+    f.cue = f.fx:CreateTexture(nil, "OVERLAY", nil, 4)
+    f.cue:SetTexture(MEDIA .. "ms-chord", nil, nil, "TRILINEAR")
+    f.cue:SetBlendMode("ADD")
+    f.cue:Hide()
+    f.focus = f.fx:CreateTexture(nil, "OVERLAY", nil, 3)
+    f.focus:SetTexture(MEDIA .. "ms-chord", nil, nil, "TRILINEAR")
+    f.focus:SetBlendMode("ADD")
+    f.focus:Hide()
 
     -- footer: a line of help or the result, then the tally and the click switch, on a dark plate
     local foot = CreateFrame("Frame", nil, f)
@@ -910,7 +1060,14 @@ local function build()
         paintFoot()
     end, "Left-click flags and right-click digs.")
     f.swap:SetPoint("BOTTOMRIGHT", -10, 5)
-    f.foot:SetPoint("RIGHT", f.swap, "LEFT", -8, 0)
+    f.practice = Kit.Button(foot, "Practice", 110, 23, function()
+        if game and game.over and not game.won then newGame(game.level, game) end
+    end)
+    f.again = Kit.Button(foot, "Dig again", 110, 23, function()
+        if game and game.over then newGame(game.level) end
+    end, "primary")
+    f.again:SetPoint("BOTTOMRIGHT", -10, 4)
+    f.practice:SetPoint("RIGHT", f.again, "LEFT", -6, 0)
 
     f.loop = nil
     Games.Loop(f, step)

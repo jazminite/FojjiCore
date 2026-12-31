@@ -55,7 +55,7 @@ local SAMPLE_LEN = 7
 local function playSamples(pack, timersOnly)
     local scan = api and api.ScanEvents
     if not scan then return end
-    local icons, debuffs = sampleIcons(pack)
+    local icons, debuffs, p = sampleIcons(pack)
     local function icon(i) return icons[(i - 1) % #icons + 1] end
     local n = L.cycle or 0
     L.cycle = n + 1
@@ -87,8 +87,12 @@ local function playSamples(pack, timersOnly)
     for i = 1, timersOnly and 0 or many("Fojji Anchors - Lists", 2) do
         scan("WA_FJI_ALERT", "LAYOUT_LIST" .. i, i == 1 and "Run out" or "Stack up", icon(5 + i), len, i, "list", "List")
     end
-    for i = 1, timersOnly and 0 or many("Fojji Anchors - Special Warnings", 1) do
-        scan("WA_FJI_PREWARN", "LAYOUT_PW" .. i, len, 1, "p" .. n .. "_" .. i, "Pre-warning", icon(6 + i), i == 1 and "SOAK SOON" or "ADDS SOON", "text")
+    local warnings = timersOnly and 0 or many("Fojji Anchors - Special Warnings", 1)
+    local countdown = p and p.looks and p.looks.prewarn and p.looks.prewarn.countdown
+    for i = 1, warnings do
+        local number = countdown and i == 1 and (warnings > 1 or n % 2 == 0)
+        local text = number and "SOAK" or (i == 1 and "SOAK SOON" or "ADDS SOON")
+        scan("WA_FJI_PREWARN", "LAYOUT_PW" .. i, number and 5 or len, 1, "p" .. n .. "_" .. i, "Pre-warning", icon(6 + i), text, number and "countdown" or "text")
     end
     for i = 1, many("Fojji Anchors - Boss Timers", 3) do
         scan("WA_FJI_TIMER", "LAYOUT_T" .. i, 12 + i * 6, i, "t" .. i, "", "Boss timer", icon(7 + i))
@@ -1310,7 +1314,7 @@ local function buildBar()
             if L.set == "class" then
                 self.info:SetText("Drag a box to move that anchor. Right-click puts it back.")
             else
-                self.info:SetText("Drag a box to move that look; click one for its spacing, growth and limit. Right-click puts it back.")
+                self.info:SetText("Drag to move. Click to adjust spacing, growth and limits. Right-click to reset.")
             end
             row:Hide()
             self:SetHeight(64)

@@ -127,24 +127,30 @@ end
 
 function FDJ.IsDuelKind(kind) return duels[kind] ~= nil end
 
-local function showAsk(D, k, entry)
-    if entry.toast or D.asking[k] ~= entry then return end
+local function showAsk(D, k, entry, manual)
+    if D.asking[k] ~= entry then return end
     local left = CHALLENGE_TIME - (GetTime() - entry.t)
-    if left < 1 then return end
+    if left <= 0 then return end
+    if entry.toast and (not manual or entry.toast:IsShown()) then return true end
     entry.toast = Kit.Toast(entry.text, {
         { "Decline", function()
             if D.asking[k] == entry then D.asking[k] = nil end
             wire(D, entry.from, "D", entry.id)
         end },
-        { "Accept", function() D:Accept(entry.from) end },
+        { "Accept", function() if D.asking[k] == entry then D:Accept(entry.from) end end },
     }, left)
+    return true
 end
 -- shows every invite that is still waiting (they queue up during combat)
 function Duel.ShowAsks(manual)
-    if not manual and FDJ.Quiet() then return end
+    if Games.Fighting() or (not manual and FDJ.Quiet()) then return end
+    local shown = false
     for _, D in pairs(duels) do
-        for k, entry in pairs(D.asking) do showAsk(D, k, entry) end
+        for k, entry in pairs(D.asking) do
+            if showAsk(D, k, entry, manual) then shown = true end
+        end
     end
+    return shown
 end
 local function ask(D, from, id, opts, rematch, received)
     local k = key(from)
@@ -160,7 +166,7 @@ local function ask(D, from, id, opts, rematch, received)
     local text = rematch and Addon.Tr("%s wants a rematch of %s%s."):format(paint(from), gold(D.label), extra)
         or Addon.Tr("%s challenges you to a game of %s%s."):format(paint(from), gold(D.label), extra)
     if D:Active() then text = text .. " " .. Addon.Tr("Your game with %s would end."):format(paint(D.session.foe)) end
-    FDJ.Print(text, true)
+    Games.PrintChallenge(text)
     local entry = { id = id, from = from, opts = opts, text = text, t = received or GetTime() }
     D.asking[k] = entry
     C_Timer.After(CHALLENGE_TIME - (GetTime() - entry.t), function() if D.asking[k] == entry then D.asking[k] = nil end end)

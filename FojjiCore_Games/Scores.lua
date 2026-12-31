@@ -202,7 +202,7 @@ FDJ:On("FDJ_COMM", function(kind, payload, who, channel)
     day, value = tonumber(day), tonumber(value)
     if not value or math.abs(value) > (B.opts.max or 1e9) then return end
     local d = data(B)
-    if B.daily and day ~= d.day then return end
+    if B.daily and (day ~= d.day or value < 0) then return end
     local k = Games.Slot(d.guild, who)
     if not k then return end
     local was = d.guild[k]

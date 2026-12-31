@@ -24,7 +24,8 @@ local SOFT = { 0.74, 0.76, 0.80 }
 local GOLD, RED, GREEN = { 1.00, 0.82, 0.36 }, { 1.00, 0.48, 0.42 }, { 0.50, 0.88, 0.58 }
 local EMBER = { 1.00, 0.62, 0.30 }
 -- squares: plain, double letter, triple letter, double word, triple word
-local SQUARE = { [0] = { 0.15, 0.16, 0.20 }, { 0.20, 0.36, 0.52 }, { 0.16, 0.26, 0.70 }, { 0.56, 0.26, 0.36 }, { 0.78, 0.30, 0.16 } }
+local SQUARE = { [0] = { .123, .124, .158 }, { .16, .39, .48 }, { .26, .3, .63 }, { .55, .25, .4 }, { .68, .28, .1 } }
+local STONE = { .154, .157, .195 }
 local SQUARE_TEXT = { "2L", "3L", "2W", "3W" }
 local FACE, FACE_NEW, LIGHT, DARK, INK, INK_BLANK = { 0.90, 0.84, 0.68 }, { 1.00, 0.95, 0.78 }, { 1.00, 0.98, 0.88 }, { 0.50, 0.42, 0.26 }, { 0.15, 0.11, 0.07 }, { 0.62, 0.16, 0.20 }
 -- a tile's face by what is going on: just laid, a good word so far, a bad one, picked up, the last move
@@ -33,6 +34,7 @@ local HELP = {
     "Take turns making words on the board with your tiles, like a crossword.",
     "Every new word must join one already there. The first word crosses the star.",
     "Drag a tile to a square, or click a tile and then a square. Click a tile you've laid to take it back.",
+    "Drag a tile onto one you just laid to swap them.",
     "Coloured squares double or triple a letter (2L, 3L) or the whole word (2W, 3W).",
     "Use all seven tiles in one go for 40 extra.",
     "It ends when the bag is empty and someone has no tiles left. Most points wins.",
@@ -486,15 +488,40 @@ local function arrange()
     end
     f.star:ClearAllPoints()
     f.star:SetPoint("CENTER", f.squares[CENTRE], "CENTER", 0, 0)
-    f.star:SetSize(floor(cell * 0.6) * u, floor(cell * 0.6) * u)
+    f.star:SetSize(floor(cell * .76) * u, floor(cell * .76) * u)
+    for s = 1, RACK do
+        local slot = f.sockets[s]
+        slot:ClearAllPoints()
+        slot:SetPoint("TOPLEFT", f.rack, "TOPLEFT", rackX(s), 0)
+        slot:SetSize(f.tile * u, f.tile * u)
+    end
     for _, t in pairs(f.tiles) do t.px = nil end
     for s = 1, RACK do f.rackTiles[s].px = nil end
 end
 
+local function settleTrade(f)
+    if not f.returning then return end
+    f.returning:Show()
+    f.returning = nil
+    f.held:Hide()
+end
+local function slideTrade(f, dt)
+    if not f.returning then return false end
+    local left = f.travel - dt
+    if left <= 0 or f.paused or not Games.Motion() then settleTrade(f) return false end
+    f.travel = left
+    local k = (left / .17)^2
+    local x = f.endX + (f.startX - f.endX) * k
+    local y = f.endY + (f.startY - f.endY) * k
+    f.held:ClearAllPoints()
+    f.held:SetPoint("TOPLEFT", f.board, "TOPLEFT", x, -y)
+    return true
+end
 local shown = {} -- how many of the flying tiles have landed, by square
 function paintBoard()
     local f, g = win, game
     if not f then return end
+    settleTrade(f)
     arrange()
     local u, cell = f.u, f.cell
     for k in pairs(shown) do shown[k] = nil end
@@ -502,6 +529,9 @@ function paintBoard()
     local bad = lastEv and not lastEv.ok
     local fault = bad and lastEv.fault
     local gaps = bad and lastEv.gaps
+    local opening = g and g.l[CENTRE] == 0 and not g.over and g.turn == "me"
+    f.across:SetShown(not not opening)
+    f.down:SetShown(not not opening)
     local marks = f.gapMarks
     for i = 1, max(#marks, gaps and #gaps or 0) do
         local mark = marks[i]
@@ -587,9 +617,11 @@ function paintRack()
     local f, g = win, game
     if not f then return end
     arrange()
+    f.shelf:SetShown(g ~= nil)
     for s = 1, RACK do
         local t = f.rackTiles[s]
         local place = g and slots[s]
+        f.sockets[s]:SetShown(g ~= nil and (not place or (drag and drag.moving and drag.slot == s)) or false)
         local l = place and g.rack.me[place]
         if l and not (drag and drag.moving and drag.slot == s) then
             if not t.px then
@@ -622,6 +654,10 @@ function paintSide()
     f.me.name:SetText("You")
     f.me.score:SetText(g.score.me)
     f.me:SetEdge(GOLD[1], GOLD[2], GOLD[3], (not g.over and g.turn == "me" and not fly) and 1 or 0.15)
+    for i, pip in ipairs(f.turns) do
+        pip:SetShown(daily)
+        if daily then pip:SetAlpha(i <= WF.DAILY_TURNS - g.n and .9 or .18) end
+    end
     if daily then
         f.them.name:SetText("Turns left")
         f.them.score:SetText(max(0, WF.DAILY_TURNS - g.n))
@@ -678,10 +714,11 @@ function paintSide()
     end
     -- buttons
     local idle = mine and not thinker
-    f.play:SetLabel(swapping and "Swap" or "Play")
+    local ended = g.over and not fly
+    f.play:SetLabel(ended and "Results" or swapping and "Swap" or "Play")
     local nSwap = 0
     if swapping then for _ in pairs(swapping) do nSwap = nSwap + 1 end end
-    f.play:SetEnabled(idle and ((swapping and nSwap > 0) or (not swapping and ev ~= nil and ev.ok)))
+    f.play:SetEnabled(ended or (idle and ((swapping and nSwap > 0) or (not swapping and ev ~= nil and ev.ok))))
     f.recall:SetEnabled(idle and #pend > 0)
     f.shuffle:SetEnabled(not g.over)
     f.swap:SetLabel(swapping and "Cancel" or "Swap")
@@ -712,8 +749,8 @@ function showResult()
         local streak = (st.streakDay and st.streakDay >= Games.Today() - 1) and st.streak or 0
         lines[1] = g.best and Addon.Tr("Best word: %s for %s"):format(g.best[1], tostring(g.best[2])) or "No words today."
         lines[2] = Addon.Tr("Daily streak %d  ·  your best ever %d"):format(streak, st.dBest or g.score.me)
-        lines[3] = "Next one in " .. (Games.NextIn())
-        buttons = { { "Close" } }
+        lines[3] = "Next one in " .. (Games.NextIn()) .. "."
+        buttons = { { Addon.TrAs("Look", "board") }, { "Free play", function() f.tabs:Select("play") end } }
         f.card:Open({ title = "Today's forge is done", tone = "win", big = g.score.me, lines = lines, best = g.record and "New best!" or nil, buttons = buttons })
         return
     end
@@ -730,7 +767,11 @@ function showResult()
         title = g.over == "me" and "You win!" or g.over == "foe" and Addon.Tr("%s wins"):format(foe().short) or "A draw",
         tone = g.over == "foe" and "lose" or "win", big = g.score.me .. " - " .. g.score.foe,
         lines = lines, best = g.record and "New best!" or nil,
-        buttons = { { Addon.TrAs("Look", "board") }, { "New game", function() games.play, game = nil, nil showSetup() end } },
+        buttons = {
+            { Addon.TrAs("Look", "board") },
+            { "Opponent", function() games.play, game = nil, nil showSetup() end },
+            { "Rematch", function() begin(g.level) end },
+        },
     })
 end
 function showSetup()
@@ -743,9 +784,11 @@ function showSetup()
     end
     f.card:Close()
     f.setup:Show()
+    for _, pip in ipairs(f.turns) do pip:Hide() end
     resetRack()
     paintBoard()
     paintRack()
+    f.play:SetLabel("Play")
     f.note:SetText("Pick an opponent.")
     f.note:SetTextColor(SOFT[1], SOFT[2], SOFT[3])
     f.noteSmall:SetText("")
@@ -759,6 +802,7 @@ end
 
 local function choose(mode)
     local f = win
+    if fly and game and game.over then conclude() end
     if game then recallAll() save() end
     stopThinking()
     fly, drag = nil, nil
@@ -811,9 +855,46 @@ local function slotAt()
     return s
 end
 local function pickUp(d)
+    settleTrade(win)
     drag = d
     d.x0, d.y0 = GetCursorPosition()
     win.loop:Start()
+end
+local function exchanged(idx, other)
+    sel = nil
+    snd("arc-stone")
+    refresh()
+    local good = lastEv and lastEv.ok
+    Games.Glint(win.tiles[idx], good and "mint" or "gold", 26, good, true)
+    Games.Pop(win.tiles[idx], 1.12, .17)
+    if other and Games.Motion() then
+        local p = pendAt(other)
+        win.returning, win.travel = win.tiles[other], .17
+        win.startX, win.startY = cellXY(idx)
+        win.endX, win.endY = cellXY(other)
+        win.returning:Hide()
+        win.held:Shape(win.cell - 1, win.u)
+        win.held:Set(p.l, p.b, "pick")
+        slideTrade(win, 0)
+        win.loop:Start()
+    end
+end
+local function replace(s, target, letter)
+    local place = slots[s]
+    if not (place and myTurn()) or thinker or swapping or win.paused or pendAt(target.idx) ~= target then return end
+    local l = game.rack.me[place]
+    if l == 0 and not letter then
+        win.askBlank(function(pick)
+            if slots[s] == place then replace(s, target, pick) end
+        end)
+        return
+    end
+    local home = not slots[target.home] and target.home or s
+    slots[s] = false
+    slots[home] = target.slot
+    target.slot, target.home = place, s
+    target.l, target.b = l == 0 and letter or l, l == 0 and true or nil
+    exchanged(target.idx)
 end
 local function boardDown(button)
     local g = game
@@ -823,6 +904,7 @@ local function boardDown(button)
     local p, i = pendAt(idx)
     if p then
         if button == "RightButton" then recall(i) snd("arc-stone") refresh() return end
+        if sel and slots[sel] then replace(sel, p) return end
         pickUp({ pend = p, l = p.l, b = p.b })
     elseif button == "RightButton" then
         sel = nil
@@ -857,14 +939,19 @@ local function landing(f, d)
     local tag = f.landing
     tag:Hide()
     if d.offer then d.offer=nil paintSide() end
-    if not idx or not myTurn() or thinker or game.l[idx] ~= 0 or pendAt(idx) then return end
+    if not idx or not myTurn() or thinker or game.l[idx] ~= 0 then return end
+    local target, at = pendAt(idx)
+    if target and target == d.pend then return end
     local score, word
     if d.l ~= 0 then
         local tiles = pendTiles()
         if d.pend then
             local _, i = pendAt(d.pend.idx)
             if not i then return end
+            if at then tiles[at].idx = d.pend.idx end
             tiles[i].idx = idx
+        elseif at then
+            tiles[at] = {idx = idx, l = d.l}
         else
             tiles[#tiles+1] = {idx = idx, l = d.l}
         end
@@ -915,8 +1002,18 @@ local function drop()
         return
     end
     local idx, s = cellAt(), slotAt()
-    if idx and g.l[idx] == 0 and not pendAt(idx) and myTurn() and not thinker then
-        if d.slot then
+    if idx and g.l[idx] == 0 and myTurn() and not thinker and not swapping and not win.paused then
+        local target = pendAt(idx)
+        if target and target ~= d.pend then
+            if d.slot then
+                refresh()
+                replace(d.slot, target)
+            else
+                target.idx, d.pend.idx = d.pend.idx, idx
+                exchanged(idx, target.idx)
+            end
+            return
+        elseif d.slot then
             if lay(d.slot, idx) then return end
         else
             d.pend.idx = idx
@@ -968,6 +1065,7 @@ local function step(dt, loop)
             busy = true
         end
     end
+    if slideTrade(f, dt) then busy = true end
     if thinker and not f.paused then
         thinkT = thinkT + dt
         if not f.decided then
@@ -1028,6 +1126,16 @@ local function buildSide(f, board)
         return p
     end
     f.me, f.them = plate(8), plate(52)
+    f.turns = {}
+    local step = (SIDE - 32) / WF.DAILY_TURNS
+    for i = 1, WF.DAILY_TURNS do
+        local pip = f.them:CreateTexture(nil, "ARTWORK")
+        pip:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 1)
+        pip:SetPoint("BOTTOMLEFT", 8 + (i - 1) * step, 3)
+        pip:SetSize(step - 3, 3)
+        pip:Hide()
+        f.turns[i] = pip
+    end
     function f.popScore(who)
         local score = (who == "me" and f.me or f.them).score
         Games.Pop(score, 1.15, 0.18)
@@ -1049,7 +1157,9 @@ local function buildSide(f, board)
     f.noteSmall:SetWordWrap(true)
 
     local bw = (SIDE - 16 - 6) / 2
-    f.play = Kit.Button(side, "Play", SIDE - 16, 30, function() play() end, "primary")
+    f.play = Kit.Button(side, "Play", SIDE - 16, 30, function()
+        if game and game.over and not fly then showResult() else play() end
+    end, "primary")
     f.play:SetPoint("TOPLEFT", 8, -208)
     f.recall = Kit.Button(side, "Recall", bw, 26, function() recallAll() snd("arc-stone") refresh() end)
     f.recall:SetPoint("TOPLEFT", 8, -244)
@@ -1103,9 +1213,13 @@ local function buildOverlays(f, board)
     setup:EnableMouse(true)
     local veil = setup:CreateTexture(nil, "BACKGROUND")
     veil:SetAllPoints()
-    veil:SetColorTexture(0, 0, 0, 0.72)
-    local title = Kit.Text(setup, 20, C.white, "CENTER")
-    title:SetPoint("TOP", 0, -70)
+    veil:SetColorTexture(.035, .019, .012, .81)
+    local cover = setup:CreateTexture(nil, "ARTWORK")
+    cover:SetTexture(MEDIA .. "cover-wordforge", nil, nil, "TRILINEAR")
+    cover:SetPoint("TOPLEFT", f.me)
+    cover:SetPoint("BOTTOMRIGHT", f.them)
+    local title = Kit.Text(setup, 22, C.white, "CENTER")
+    title:SetPoint("TOP", 0, -55)
     title:SetText("Pick an opponent")
     local sub = Kit.Text(setup, 12, SOFT, "CENTER")
     sub:SetPoint("TOP", title, "BOTTOM", 0, -8)
@@ -1115,17 +1229,29 @@ local function buildOverlays(f, board)
     setup.rows = {}
     for i, o in ipairs(WF.FOES) do
         local row = CreateFrame("Button", nil, setup)
-        row:SetSize(340, 62)
-        row:SetPoint("TOP", 0, -(146 + (i - 1) * 72))
+        row:SetSize(368, 74)
+        row:SetPoint("TOP", 0, -(139 + (i - 1) * 84))
         Games.Panel(row, "raised")
-        row.name = Kit.Text(row, 14, C.white, "LEFT")
-        row.name:SetPoint("TOPLEFT", 12, -9)
+        local stripe = row:CreateTexture(nil, "ARTWORK")
+        stripe:SetPoint("TOPLEFT", 1, -1)
+        stripe:SetPoint("BOTTOMLEFT", 1, 1)
+        stripe:SetWidth(3)
+        stripe:SetColorTexture(EMBER[1], EMBER[2], EMBER[3], .35 + i * .2)
+        for k = 1, #WF.FOES do
+            local star = row:CreateTexture(nil, "ARTWORK")
+            star:SetPoint("TOPRIGHT", -12 - (#WF.FOES - k) * 18, -10)
+            star:SetTexture(MEDIA .. "gui-star", nil, nil, "TRILINEAR")
+            star:SetSize(16, 16)
+            star:SetVertexColor(GOLD[1], GOLD[2], GOLD[3], k <= i and 1 or .19)
+        end
+        row.name = Kit.Text(row, 15, C.white, "LEFT")
+        row.name:SetPoint("TOPLEFT", 16, -10)
         row.name:SetText(o.name)
-        row.blurb = Kit.Text(row, 11, SOFT, "LEFT")
-        row.blurb:SetPoint("TOPLEFT", 12, -28)
+        row.blurb = Kit.Text(row, 12, SOFT, "LEFT")
+        row.blurb:SetPoint("TOPLEFT", 16, -31)
         row.blurb:SetText(o.blurb)
         row.record = Kit.Text(row, 11, EMBER, "LEFT")
-        row.record:SetPoint("TOPLEFT", 12, -43)
+        row.record:SetPoint("TOPLEFT", 16, -51)
         row:SetScript("OnEnter", function(self) Kit.EdgeColor(self, EMBER, 1) end)
         row:SetScript("OnLeave", function(self) Kit.EdgeColor(self, C.borderDim, 1) end)
         row:SetScript("OnClick", function() begin(i) end)
@@ -1192,16 +1318,27 @@ local function build()
     f.squares, f.labels, f.tiles, f.hints, f.gapMarks = {}, {}, {}, {}, {}
     for idx = 1, CELLS do
         local t = crisp(board:CreateTexture(nil, "BORDER"))
-        local col = SQUARE[BONUS[idx]]
+        local col = BONUS[idx] == 0 and idx % 2 == 0 and STONE or SQUARE[BONUS[idx]]
         t:SetColorTexture(col[1], col[2], col[3], 1)
         f.squares[idx] = t
         if BONUS[idx] > 0 and idx ~= CENTRE then
             local lab = Kit.Text(board, 11, { 1, 1, 1 }, "CENTER", "ARTWORK")
             lab:SetText(SQUARE_TEXT[BONUS[idx]])
-            lab:SetAlpha(0.85)
+            lab:SetAlpha(.97)
             f.labels[idx] = lab
         end
     end
+    local function axis(from, to)
+        local t = board:CreateTexture(nil, "BORDER", nil, 1)
+        t:SetPoint("TOPLEFT", f.squares[from])
+        t:SetPoint("BOTTOMRIGHT", f.squares[to])
+        t:SetColorTexture(.98, .68, .32, .115)
+        t:Hide()
+        return t
+    end
+    local half = floor(SIZE / 2)
+    f.across = axis(CENTRE - half, CENTRE + half)
+    f.down = axis(half + 1, CELLS - half)
     f.star = board:CreateTexture(nil, "ARTWORK")
     f.star:SetTexture(MEDIA .. "gui-star", nil, nil, "TRILINEAR")
     f.star:SetVertexColor(GOLD[1], GOLD[2], GOLD[3], 0.95)
@@ -1218,11 +1355,17 @@ local function build()
     rack:SetSize(BOARD, TILE + 2)
     f.rack = rack
     local shelf = rack:CreateTexture(nil, "BACKGROUND")
-    shelf:SetPoint("TOPLEFT", 60, 4)
-    shelf:SetPoint("BOTTOMRIGHT", -60, -4)
-    shelf:SetColorTexture(Games.Plate[1], Games.Plate[2], Games.Plate[3], 0.86)
-    f.rackTiles = {}
-    for s = 1, RACK do f.rackTiles[s] = newTile(rack, 2) end
+    f.shelf = shelf
+    shelf:SetColorTexture(.17, .11, .085, .91)
+    f.rackTiles, f.sockets = {}, {}
+    for s = 1, RACK do
+        local slot = crisp(rack:CreateTexture(nil, "BORDER"))
+        slot:SetColorTexture(.046, .034, .03, 1)
+        f.sockets[s] = slot
+        f.rackTiles[s] = newTile(rack, 2)
+    end
+    shelf:SetPoint("TOPLEFT", f.sockets[1], "TOPLEFT", -8, 5)
+    shelf:SetPoint("BOTTOMRIGHT", f.sockets[RACK], "BOTTOMRIGHT", 8, -5)
     rack:EnableMouse(true)
     rack:SetScript("OnMouseDown", function(_, button) if button == "LeftButton" then rackDown() end end)
     rack:SetScript("OnMouseUp", function() if drag then drop() end end)
@@ -1257,7 +1400,10 @@ local function build()
         cover = f.cover,
         hideBoard = true,
         theme = "wordforge",
-        onPause = function() if drag then drag = nil f.held:Hide() f.landing:Hide() refresh() end end,
+        onPause = function()
+            settleTrade(f)
+            if drag then drag = nil f.held:Hide() f.landing:Hide() refresh() end
+        end,
     })
     Games.HeaderTools(f, { help = HELP, sound = sound, pause = true, endGame = {
         active = canEnd, finish = endGame,
@@ -1279,6 +1425,7 @@ local function build()
     end)
     f:HookScript("OnHide", function()
         -- nothing is left working: a move half thought out is thought out afresh next time
+        settleTrade(f)
         if drag then drag = nil f.held:Hide() f.landing:Hide() end
         local wasFly = fly
         stopThinking()
@@ -1351,7 +1498,7 @@ Games.Register({
 })
 Games.Register({
     key = "wordforge-daily", name = "Daily Wordforge", category = "daily", order = 40, players = "1",
-    desc = "Eight turns, the same tiles for everyone. Highest score.",
+    desc = "How much can you score in eight turns with today’s tiles?",
     theme = "wordforge", cover = "cover-wordforge",
     icon = MEDIA .. "icon-wordforge-daily",
     open = function() WF.Open("daily") end,

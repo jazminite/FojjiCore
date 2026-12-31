@@ -144,14 +144,14 @@ function Addon.CreateBattlegroundsPage(page, UI)
         repaint()
         g:Refresh()
     end)
-    K.Tip(head.reset, "Use All", "Drops this battleground's own settings.")
+    K.Tip(head.reset, "Use All", "Clear this battleground’s overrides and use the shared settings.")
     head.prev = K.Button(sub.strip, "Preview", 120, 24, nil, "icon-eye")
     head.prev:SetPoint("RIGHT", sub.strip, "RIGHT", 0, 2)
     head.prev:SetScript("OnClick", function()
         if BG.Previewing() then
             BG.Leave()
         elseif BG.state then
-            Addon.Print("The preview is for outside battlegrounds.")
+            Addon.Print("Leave the battleground to start a preview.")
         else
             BG.Preview(sel or "AB", true)
         end
@@ -216,7 +216,7 @@ function Addon.CreateBattlegroundsPage(page, UI)
     mark(g:Segment("Map style", { "Dark", "Colour" },
         function() return cfg().mapStyle == "colour" and 2 or 1 end,
         function(i) cfg().mapStyle = i == 2 and "colour" or "dark" redraw() repaint() end, 150,
-        "Dark tones the map down to sit in the window. Colour draws it as the game paints it."), "mapStyle")
+        "Dark dims the map. Colour keeps the original colours."), "mapStyle")
     local NAMES = { "auto", "all", "off" }
     mark(g:Segment("Objective names", { "Auto", "All", "Off" },
         function() for i, k in ipairs(NAMES) do if cfg().names == k then return i end end return 1 end,
@@ -245,7 +245,7 @@ function Addon.CreateBattlegroundsPage(page, UI)
     g:Column()
     mark(g:Slider("Width", 110, 240, 5, get("enemyWidth"), set("enemyWidth")), "enemyWidth")
     mark(g:Slider("Keep last health", 0, 15, 1, get("keepSeen"), set("keepSeen"), function(v) return v == 0 and "off" or (v .. "s") end,
-        "How long an enemy you have lost sight of keeps the last health you saw, faded.", 180), "keepSeen")
+        "How long to show an enemy’s last known health after they leave sight.", 180), "keepSeen")
 
     ---------------------------------------------------------------- Queues
     local q = K.Grid(sub.views.queues, -38, UI)

@@ -123,14 +123,16 @@ function Cards.Guide(t, f, stop, width, height, current, eligible, canDrop, pile
     local function marker(rgb)
         local m = CreateFrame("Frame", nil, t)
         m:SetFrameLevel(t:GetFrameLevel() + 240)
-        Kit.Edge(m, rgb, 1)
+        local edges = Kit.Edge(m, rgb, 1)
+        for i, edge in ipairs(edges) do Addon.UIKit.PixelLine(edge, i > 2, 2) end
         local badge = CreateFrame("Frame", nil, m)
-        badge:SetPoint("TOPRIGHT", 1, 1)
-        badge:SetSize(20, 18)
+        badge:SetPoint("TOPRIGHT", -1, -1)
+        badge:SetSize(19, 19)
+        Kit.Edge(badge, rgb, 1)
         local bg = badge:CreateTexture(nil, "BACKGROUND")
         bg:SetAllPoints()
-        bg:SetColorTexture(rgb[1], rgb[2], rgb[3], 1)
-        m.label = Kit.Text(badge, 13, { .04, .06, .11 }, "CENTER")
+        bg:SetColorTexture(.035, .06, .09, 1)
+        m.label = Kit.Text(badge, 14, rgb, "CENTER")
         m.label:SetPoint("CENTER")
         m:Hide()
         return m
@@ -144,10 +146,20 @@ function Cards.Guide(t, f, stop, width, height, current, eligible, canDrop, pile
         m:Show()
     end
     local list, index
+    function t.PickGuide(drag, guide)
+        if not guide then return end
+        local p = drag.p
+        for j = 1, drag.i do
+            if p[j] == guide[1] and canDrop(guide[1], #p - j + 1, guide[2], p) then
+                drag.hinted, drag.to = j, guide[2]
+                return
+            end
+        end
+    end
     function t.ClearGuide()
         src:Hide()
         dst:Hide()
-        list, index = nil, 0
+        list, index, t.guided = nil, 0, nil
     end
     f:HookScript("OnHide", t.ClearGuide)
     local function suggest()
@@ -160,7 +172,8 @@ function Cards.Guide(t, f, stop, width, height, current, eligible, canDrop, pile
                     if eligible(p, i, c) then
                         local empty, n = {}, #p - i + 1
                         for _, q in ipairs(piles.all) do
-                            if not (#q == 0 and (empty[q.kind] or (i == 1 and p.kind == q.kind)))
+                            local otherSuit = piles.stock and q.kind == "found" and c.r == 1 and q.n ~= c.s and #piles.found[c.s] == 0
+                            if not otherSuit and not (#q == 0 and (empty[q.kind] or (i == 1 and p.kind == q.kind)))
                                 and canDrop(c, n, q, p) then
                                 if #q == 0 then empty[q.kind] = true end
                                 local rank = priority(p, i, q)
@@ -179,6 +192,7 @@ function Cards.Guide(t, f, stop, width, height, current, eligible, canDrop, pile
         if #list == 0 then return end
         index = index % #list + 1
         local m = list[index]
+        t.guided = m[1] and m or nil
         if not m[1] then
             local x, y = pileXY(piles.stock)
             show(src, x, y, 0, "1")
@@ -196,4 +210,137 @@ function Cards.Guide(t, f, stop, width, height, current, eligible, canDrop, pile
     f.hint.tip = "Hint"
     f.hint.tipBody = "Move 1 to 2. Click again for another move."
     t.guide = src
+end
+
+function Cards.Remember(g, state)
+    g.hist[#g.hist + 1] = { state, g.moves }
+    if #g.hist > 300 then table.remove(g.hist, 1) end
+    if #g.future > 0 then wipe(g.future) end
+end
+
+function Cards.Restore(g, state, forward)
+    local stack = forward and g.hist or g.future
+    stack[#stack + 1] = { state, g.moves, g.sweep, g.p.lastCard, g.p.lastPile }
+    local step = table.remove(forward and g.future or g.hist)
+    g.moves, g.sweep = step[2], step[3]
+    if g.sweep then g.sweepIn = .22 end
+    g.p.lastCard, g.p.lastPile = step[4], step[5]
+    return step[1]
+end
+
+function Cards.History(f, undo)
+    local Kit = Games.Base.Kit
+    f.undo = Kit.Button(f, "Undo", 68, 26, function() undo() end)
+    f.undo:SetPoint("BOTTOMLEFT", 12, 14)
+    f.undo.tip = "Undo"
+    f.undo.tipBody = "Take back your last move."
+    f.redo = Kit.Button(f, "Redo", 68, 26, function() undo(true) end)
+    f.redo:SetPoint("LEFT", f.undo, "RIGHT", 6, 0)
+end
+
+function Cards.Footer(f, restart, stop, newDeal)
+    local function fit(b, w)
+        local text = b.label
+        local width = text.GetUnboundedStringWidth and text:GetUnboundedStringWidth() or text:GetStringWidth()
+        b:SetWidth(math.max(w, math.ceil(width) + 12))
+    end
+    local function arrange()
+        fit(f.undo, 62)
+        fit(f.redo, 62)
+        fit(restart, 85)
+        fit(stop, 72)
+        fit(f.hint, 58)
+        fit(newDeal, 96)
+    end
+    arrange()
+    f:HookScript("OnShow", function() C_Timer.After(0, arrange) end)
+end
+
+local UI = "Interface\\AddOns\\FojjiCore\\textures\\UI\\"
+
+function Cards.Inlay(t, y, ink)
+    local shade = t:CreateTexture(nil, "BACKGROUND", nil, 2)
+    shade:SetPoint("TOPLEFT", 7, -7)
+    shade:SetPoint("TOPRIGHT", -7, -7)
+    shade:SetHeight(y - 10)
+    shade:SetColorTexture(.008, .026, .042, .34)
+    local rule = t:CreateTexture(nil, "BACKGROUND", nil, 3)
+    rule:SetPoint("TOPLEFT", 8, -y + 2)
+    rule:SetPoint("TOPRIGHT", -8, -y + 2)
+    rule:SetHeight(1)
+    rule:SetColorTexture(ink[1], ink[2], ink[3], .31)
+end
+
+function Cards.SpareSlot(e)
+    local ring = e:CreateTexture(nil, "ARTWORK")
+    ring:SetTexture(UI .. "ui-ring", nil, nil, "TRILINEAR")
+    ring:SetPoint("CENTER")
+    ring:SetSize(33, 33)
+    ring:SetVertexColor(.46, .89, 1, .32)
+    local star = e:CreateTexture(nil, "ARTWORK")
+    star:SetTexture(UI .. "ui-star-32", nil, nil, "TRILINEAR")
+    star:SetPoint("CENTER")
+    star:SetSize(18, 18)
+    star:SetVertexColor(.58, .91, 1, .52)
+end
+
+local ruby, ivory = { 1, .41, .39 }, { .84, .89, 1 }
+
+function Cards.Ranks(t, x, y, k, ink, e)
+    local emblem = e:CreateTexture(nil, "ARTWORK")
+    emblem:SetTexture(MEDIA .. "sol-suits", nil, nil, "TRILINEAR")
+    emblem:SetTexCoord((k - 1) / 4, k / 4, 0, 1)
+    emblem:SetSize(38, 38)
+    emblem:SetPoint("CENTER")
+    local color = k <= 2 and ruby or ivory
+    emblem:SetVertexColor(color[1], color[2], color[3], .61)
+    t.ranks = t.ranks or {}
+    local bar = { ink = ink, emblem = emblem }
+    t.ranks[k] = bar
+    for i = 1, 13 do
+        local tick = t:CreateTexture(nil, "ARTWORK")
+        tick:SetSize(4, 4)
+        tick:SetPoint("TOPLEFT", x + (i - 1) * 5 + 1, -y)
+        bar[i] = tick
+    end
+end
+
+function Cards.ShowRanks(t, piles, instant)
+    for k, p in ipairs(piles) do
+        local bar, n = t.ranks[k], #p
+        local suit = p[1] and p[1].s
+        local used = false
+        if not suit then
+            for _, other in ipairs(piles) do
+                if other[1] and other[1].s == k then used = true break end
+            end
+        end
+        if used ~= bar.used then
+            bar.used = used
+            bar.emblem:SetShown(not used)
+        end
+        if n ~= bar.n or suit ~= bar.suit then
+            bar.suit = suit
+            local color = n == 13 and bar.ink or (suit or k) <= 2 and ruby or ivory
+            for i, tick in ipairs(bar) do
+                if i <= n then tick:SetColorTexture(color[1], color[2], color[3], 1)
+                else tick:SetColorTexture(.74, .83, .91, .27) end
+            end
+            if not instant and bar.n and n > bar.n then Games.Pop(bar[n], 2, .28) end
+            bar.n = n
+        end
+    end
+end
+
+function Cards.Settle(t, particles)
+    for _, q in ipairs(particles) do q.on = nil q.t:Hide() end
+    for _, tex in ipairs(t.pulse) do tex.age = nil tex:Hide() end
+end
+
+function Cards.Flight(c, e)
+    local dx = c.tx - c.fromX
+    local x = c.fromX + dx * e
+    local y = c.fromY + (c.ty - c.fromY) * e
+    local lift = math.min(25, math.abs(dx) * .075, y - 5)
+    return x, y - math.max(0, lift) * 4 * e * (1 - e)
 end

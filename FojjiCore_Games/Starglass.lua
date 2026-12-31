@@ -79,8 +79,12 @@ local function blade(t,angle)
     t:SetTexCoord(u-c-s,v+s-c, u-c+s,v+s+c, u+c-s,v-s-c, u+c+s,v-s+c)
 end
 local function clearForecast()
-    for i=1,#ui.preview do ui.preview[i]:Hide() end
-    ui.aim=nil
+    for _,mark in ipairs(ui.preview) do
+        if mark.wink:IsPlaying() then mark.wink:Stop() end
+        mark:Hide()
+    end
+    ui.destination:Hide()
+    ui.aim,ui.reach=nil,nil
 end
 local function clear(keepAim)
     if not keepAim then clearForecast() end
@@ -160,11 +164,15 @@ local function path(s)
     local last = ui.rayCount
     ui.rayCount,ui.length=0,0
     wipe(ui.litMirrors)
+    wipe(ui.rayOrder)
     wipe(ui.travel)
     wipe(ui.flashes)
     for _,i in ipairs(t.path) do
         if b.mirrors[i] then
-            ui.litMirrors[i]=true
+            if not ui.litMirrors[i] then
+                ui.rayOrder[#ui.rayOrder+1]=i
+                ui.litMirrors[i]=#ui.rayOrder
+            end
             local u,v=pos(b,i)
             beam(x,y,u,v)
             x,y=u,v
@@ -182,8 +190,19 @@ local function path(s)
     ui.spark:SetShown(not t.gate)
     point(ui.spark,ui.field,ex,ey)
 end
--- A quarter turn sends the first reflected ray the other way. Sketch
--- just the initial heading, leaving the rest of the route to the player.
+local function previewMark(i)
+    local mark=ui.preview[i]
+    if mark then return mark end
+    mark=stamp(ui.field,11,0,0,11,2,"OVERLAY")
+    mark:SetVertexColor(.37,1,1)
+    mark.wink=mark:CreateAnimationGroup()
+    mark.fade=mark.wink:CreateAnimation("Alpha")
+    mark.fade:SetFromAlpha(.12)
+    mark.fade:SetToAlpha(1)
+    mark.fade:SetDuration(.14)
+    ui.preview[i]=mark
+    return mark
+end
 local function forecast(button)
     clearForecast()
     if not session or session.trace.solved or (ui.guild and ui.guild:IsShown()) then return end
@@ -198,11 +217,39 @@ local function forecast(button)
                 a,b=(u-x)/stride,(v-y)/stride
             end
             ui.aim=i
-            -- Stop short of the next piece, including at a board edge.
-            for n,mark in ipairs(ui.preview) do
-                local dist=stride*(.30+.085*n)
+            a,b=floor(a+.5),floor(b+.5)
+            local target=i
+            local reach=.62
+            for n=1,board.size do
+                local nextCell=target-a-b*board.size
+                if nextCell<1 or nextCell>board.size^2 or (a~=0 and floor((target-1)/board.size)~=floor((nextCell-1)/board.size)) then break end
+                target=nextCell
+                if board.mirrors[target] or board.cells:sub(target,target)=="*" then
+                    reach=n-.38
+                    break
+                end
+                reach=n+.52
+            end
+            ui.reach=target
+            if target~=i and (board.mirrors[target] or board.cells:sub(target,target)=="*") then
+                local size=stride*(board.mirrors[target] and 1.04 or .85)
+                ui.destination:SetSize(size,size)
+                point(ui.destination,ui.field,pos(board,target))
+                ui.destination:Show()
+            end
+            local distance=(reach-.37)*stride
+            local count=min(32,max(3,math.ceil(distance/11)))
+            for n=1,count do
+                local mark=previewMark(n)
+                local dist=.37*stride+distance*n/count
                 point(mark,ui.field,x-a*dist,y-b*dist)
+                local size=n==count and 21 or 14
+                mark:SetSize(size,size)
                 mark:Show()
+                if Games.Motion() then
+                    mark.fade:SetStartDelay(.19*(n-1)/count)
+                    mark.wink:Play()
+                end
             end
             return
         end
@@ -248,6 +295,16 @@ local function keyPress(key)
             button.halo:Hide()
         end
     end
+    if key=="TAB" then
+        local path=ui.rayOrder
+        local dir=IsShiftKeyDown and IsShiftKeyDown() and -1 or 1
+        local at=ui.litMirrors[start] or (dir==1 and 0 or 1)
+        local cell=path[(at+dir-1)%#path+1]
+        ui.selected=ui.mirrors[board.mirrors[cell]]
+        ui.selected.halo:Show()
+        forecast(ui.selected)
+        return
+    end
     if start and vertical then start=transpose(start,n) end
     local i=start or (step==1 and 0 or 1)
     for k=1,n*n do
@@ -264,6 +321,9 @@ local function keyPress(key)
 end
 local function wantsKey(key)
     if not session or session.trace.solved or not ui.field:IsMouseOver() or (ui.guild and ui.guild:IsShown()) then return false end
+    if key=="TAB" then
+        return #ui.rayOrder>0 and not (IsAltKeyDown and IsAltKeyDown()) and not (IsControlKeyDown and IsControlKeyDown())
+    end
     return key=="LEFT" or key=="RIGHT" or key=="UP" or key=="DOWN"
         or (key=="SPACE" and ui.selected~=nil) or (key=="BACKSPACE" and #session.history>0)
 end
@@ -315,7 +375,7 @@ local function populate(s,shifted,old)
                 b.base:SetAlpha(1)
             else
                 b.lens:SetVertexColor(.82,.93,1)
-                b.base:SetAlpha(.78)
+                b.base:SetAlpha(.69)
             end
             b:EnableMouse(not s.trace.solved)
             b.halo:SetShown(not s.trace.solved and (ui.selected==b or (not ui.selected and b:IsMouseOver())) or false)
@@ -341,7 +401,7 @@ local function populate(s,shifted,old)
                 ui.flashes[#ui.flashes+1]=t
             end
             glyph(t,star and (s.trace.lit[i] and 3 or 2) or 9)
-            local size = star and step*.87 or 17
+            local size = star and step*.98 or 14
             t:SetSize(size,size)
             point(t,ui.field,x,y)
             t:Show()
@@ -374,7 +434,7 @@ local function panel(s)
     local p=ui.side
     local t=s.trace
     local done=s.completed==3
-    p.mode:SetText((s.practice and "PRACTICE  " or "DAILY  ").."#"..s.number)
+    p.mode:SetText(s.practice and Addon.Tr("PRACTICE").."  #"..s.number or Addon.Tr("Daily #%d"):format(s.number))
     p.title:SetText(done and (s.practice and "Practice complete" or "Daily complete") or names[s.stage])
     for i,b in ipairs(p.steps) do
         local complete=i<=s.completed
@@ -390,7 +450,23 @@ local function panel(s)
     elseif t.count==t.total then status="Now reach the moon"
     else status="Light every star and reach the moon" end
     p.status:SetText(status)
-    p.status:SetTone((t.solved or s.hint) and gold or milk)
+    p.status:SetTone((t.solved or s.hint) and gold or t.count==t.total and ice or milk)
+    for i=1,max(#p.targets,t.total+1) do
+        local token=p.targets[i]
+        if done or i>t.total+1 then
+            if token then token:Hide() end
+        else
+            local moon=i>t.total
+            if not token then
+                token=stamp(p,2,0,0,29,1)
+                p.targets[i]=token
+            end
+            glyph(token,moon and (t.gate and 6 or 5) or (i<=t.count and 3 or 2))
+            token:SetAlpha((moon and t.gate or i<=t.count) and 1 or .74)
+            point(token,p,141+(i-(t.total+2)/2)*33,296)
+            token:Show()
+        end
+    end
     p.note:SetText(done and (s.practice and "Practice" or ("Best streak   "..s.best)) or t.solved and (s.hints==0 and "No hints used" or s.hints==1 and "1 hint used" or s.hints.." hints used") or #s.history>0 and "Right-click a mirror to undo" or "Click a mirror to turn it")
     p.stats[1]:SetText(done and s.perfect.."/3" or t.count.."/"..t.total)
     p.stats[2]:SetText(done and s.totals.moves or s.moves)
@@ -471,7 +547,7 @@ local function buildPanel()
     art:SetAllPoints()
     p.mode=text(p,11,gold,141,20,252)
     p.title=text(p,22,milk,141,44,260)
-    p.steps={}
+    p.steps,p.targets={},{}
     rule(p,77,203,128,1)
     for i=1,3 do
         local x=141+(i-2)*64
@@ -479,16 +555,20 @@ local function buildPanel()
         t.pip=stamp(p,11,x,204,22,2)
         p.steps[i]=t
     end
-    p.status=text(p,14,milk,141,244,270)
-    p.note=text(p,13,quiet,141,267,258)
-    rule(p,21,294,240,1)
+    p.status=text(p,14,milk,141,237,270)
+    p.note=text(p,13,quiet,141,262,266)
+    local tray=p:CreateTexture(nil,"BACKGROUND",nil,1)
+    tray:SetColorTexture(.23,.38,.64,.18)
+    tray:SetPoint("TOPLEFT",20,-312)
+    tray:SetSize(242,54)
+    rule(p,20,312,242,1)
     p.stats={}
     for i,label in ipairs({"Stars","Moves","Par"}) do
         local x=141+(i-2)*82
-        local num=text(p,20,i==1 and gold or milk,x,322,81)
-        num.label=text(p,12,quiet,x,345,81,label)
+        local num=text(p,20,i==1 and gold or milk,x,330,81)
+        num.label=text(p,12,quiet,x,351,81,label)
         p.stats[i]=num
-        if i<3 then rule(p,x+41,312,1,36) end
+        if i<3 then rule(p,x+41,321,1,36) end
     end
     p.undo=button(p,20,375,76,"Undo",function()act(S.Undo)end)
     p.reset=button(p,103,375,76,"Reset",function()act(S.Reset)end)
@@ -520,6 +600,7 @@ local function build()
         "Light every star with one beam from the sun to the moon.",
         "Click a mirror to turn it. Right-click a mirror to undo.",
         "Over the board, use arrows to select, Space to turn and Backspace to undo.",
+        "Tab follows the beam from mirror to mirror and Shift-Tab goes back.",
         "Hover over a lit mirror to see which way the next turn will send the light.",
         "Par is the fewest turns. Undo and Reset count each mirror turned.",
         "Finish at par without hints for a perfect stage.",
@@ -532,18 +613,17 @@ local function build()
     art:SetAllPoints()
     ui.sun=stamp(f,4,0,0,51,3)
     ui.moon=stamp(f,5,0,0,51,3)
+    ui.destination=image(f,"ARTWORK",4,Games.Media.."arc-pulse")
+    ui.destination:SetVertexColor(.22,.95,1,.91)
+    ui.destination:SetBlendMode("ADD")
+    ui.destination:Hide()
     ui.ring=stamp(f,8,0,0,56,2,"OVERLAY")
     ui.burst=stamp(f,15,0,0,54,3,"OVERLAY")
     ui.spark=stamp(f,11,0,0,24,3)
     ui.flare=stamp(f,11,0,0,36,4,"OVERLAY")
     ui.nodes,ui.mirrors,ui.rays,ui.rayCount={},{},{},0
     ui.travel,ui.flashes,ui.preview,ui.litMirrors={},{},{},{}
-    for i=1,4 do
-        local mark=stamp(f,11,0,0,8+i,2,"OVERLAY")
-        mark:SetVertexColor(.57,1,1)
-        mark:Hide()
-        ui.preview[i]=mark
-    end
+    ui.rayOrder={}
     buildPanel()
     loop=Games.Loop(ui,tick)
     Games.Keys(ui,keyPress,nil,wantsKey)

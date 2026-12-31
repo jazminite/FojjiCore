@@ -100,7 +100,8 @@ local function itemName(itemID)
 end
 
 local function shortFrom(itemID)
-    local tierLabel = Plan.TierSource(itemID)
+    local tierLabel, _, _, tokenBoss = Plan.TierSource(itemID)
+    if tokenBoss then return tokenBoss, tierLabel end
     if tierLabel then return tierLabel end
     if itemID == 266152 or itemID == 266153 then return "Taldramir quest chain" end
     local boss, odds = Plan.Source(itemID)
@@ -464,10 +465,10 @@ local function buildPlanner(host, top, pad)
         local cls, spec = Plan.ClassOf(v), Plan.SpecOf(v)
         local key = tostring(cls) .. ":" .. tostring(spec)
         local preRaid, presetKey = Plan.PreRaidPicksFor(cls, spec)
-        local function apply(list, name, enchants, guide, raid)
+        local function apply(list, name, enchants, guide, raid, variant)
             if mine() and FDJ.char then FDJ.char.planTarget = (GetMaxPlayerLevel and GetMaxPlayerLevel()) or 60 end
             name = Plan.UnusedName(name, v)
-            Plan.NewList(name, false, v, raid)
+            Plan.NewList(name, false, v, raid, variant)
             local phase = Plan.PhaseOf(v) or 1
             for _, g in ipairs(Plan.GROUPS) do
                 for i, id in ipairs(list[g.key] or {}) do
@@ -502,10 +503,18 @@ local function buildPlanner(host, top, pad)
                     apply(guide, guideName, nil, true, raid)
                 end }
             end
-            if sim then
-                items[#items + 1] = { text = "WoWSims", onClick = function()
-                    apply(Plan.ResolvePicks(sim.items, presetKey), simName, sim.enchants, false, raid)
+            local variants = Plan.SimsVariants[key]
+            local function preset(set, tag, variant)
+                if not set then return end
+                local label = tag and Addon.TrText(tag)
+                items[#items + 1] = { text = "WoWSims", tag = label, onClick = function()
+                    local name = label and (Addon.Tr(simName) .. " · " .. label) or simName
+                    apply(Plan.ResolvePicks(set.items, presetKey), name, set.enchants, false, raid, variant)
                 end }
+            end
+            preset(sim, variants and variants.tag)
+            for _, variant in ipairs(variants or {}) do
+                preset(variant[raid and "raid" or "pre"], variant.tag, variant.key)
             end
         end
         section(L.BIS_PRE_RAID, preRaid, Plan.SimsSets and Plan.SimsSets[key], L.BIS_BROWSE_CLASSIC, L.BIS_PRESET_SIMS_NAME, false)
@@ -532,7 +541,7 @@ local function buildPlanner(host, top, pad)
             local ok = Plan.FromText(text, v)
             if ok then state.view = v refresh() end
             return ok
-        end, "Paste one plan or several (an \"all plans\" export). Each becomes a new plan for the class you're on.")
+        end, L.PLAN_IMPORT_HINT)
     end)
 
     local viewing = CreateFrame("Frame", nil, board)
@@ -2744,7 +2753,7 @@ buildSettings = function(parent, showBoard)
     -- items with a bonus against one kind of enemy ("damage done to Undead", "attack power when
     -- fighting Demons") only count if you pick that kind here
     g:Choice("Count bonuses against", {
-        { "none", "Nothing (leave them out)" }, { "UNDEAD", "Undead" }, { "DEMON", "Demons" }, { "HUMANOID", "Humanoids" },
+        { "none", "None" }, { "UNDEAD", "Undead" }, { "DEMON", "Demons" }, { "HUMANOID", "Humanoids" },
         { "BEAST", "Beasts" }, { "DRAGONKIN", "Dragonkin" }, { "ELEMENTAL", "Elementals" }, { "GIANT", "Giants" },
     }, function() return Plan.Options().vsType or "none" end, function(v)
         Plan.SetOption("vsType", v ~= "none" and v or nil)
@@ -2755,7 +2764,7 @@ buildSettings = function(parent, showBoard)
         FDJ:Emit("FDJ_GEAR_WEIGHTS")
     end, L.PLAN_HITFIRST_TIP)
     g:Column()
-    local keyRow = g:Button("Key to open it", "", function()
+    local keyRow = g:Button("BiS Manager keybind", "", function()
         if FojjiCore and FojjiCore.ToggleOptions then FojjiCore:ToggleOptions("keybinds") end
     end, 120, "Click to change it on the Keybindings page.", "icon-key")
     g.refresh[#g.refresh + 1] = function()

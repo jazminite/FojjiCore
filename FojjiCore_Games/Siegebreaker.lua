@@ -414,6 +414,7 @@ end
 
 -- ---------------------------------------------------------------- level setup
 local function attachBall(g)
+    g.returns = 0
     g.laserCD, g.queuedShot = 0, nil
     g.balls = { { x = g.px, y = PADDLE_Y - PADDLE_H / 2 - BALL_R - 1, vx = 0, vy = 0, stuck = true, off = 0 } }
 end
@@ -422,7 +423,7 @@ local function loadLevel(g, lv)
     freeCaps(g)
     g.level = lv
     g.def = LEVELS[lv]
-    g.bricks, g.grid, g.left = {}, {}, 0
+    g.bricks, g.grid, g.gold, g.left = {}, {}, {}, 0
     for r, line in ipairs(g.def.map) do
         g.grid[r] = {}
         for c = 1, COLS do
@@ -433,7 +434,7 @@ local function loadLevel(g, lv)
                 local b = { c = c, r = r, x = x, y = y, kind = ch, hp = hp, maxHp = hp }
                 g.bricks[#g.bricks + 1] = b
                 g.grid[r][c] = b
-                if ch ~= "G" then g.left = g.left + 1 end
+                if ch == "G" then g.gold[#g.gold + 1] = b else g.left = g.left + 1 end
                 brickArt(b)
                 paintBrick(b)
                 b.art.tex:SetAlpha(0)
@@ -468,6 +469,11 @@ local function newRun(startLevel)
     game = { lives = LIVES, score = 0, shown = -1, px = W / 2, practice = startLevel and startLevel > 1, start = startLevel or 1 }
     win.livesShown = nil
     win.lifeFx.on = false
+    win.shake, win.blastAge, win.hurtAge = nil,nil,nil
+    world:ClearAllPoints()
+    world:SetPoint("TOPLEFT",win.field,"TOPLEFT")
+    win.blast:Hide()
+    win.hurt:Hide()
     loadLevel(game, startLevel or 1)
     snd("sb-launch")
 end
@@ -488,6 +494,7 @@ local function destroy(g, b, why)
     shatter(b.x, b.y, col, b.kind == "S" and 10 or 7)
     spark(b.x, b.y, col, 4, 120)
     freeArt(b)
+    g.returns = 0
     g.left = g.left - 1
     g.combo = g.combo + 1
     local base = b.kind == "S" and 200 or (b.kind == "H" and 100 or (b.kind == "X" and 75 or 50))
@@ -528,6 +535,7 @@ function hitBrick(g, b, fire)
         spark(b.x, b.y, GOLD_SPARK, 3, 80)
         return
     end
+    g.returns = 0
     b.hp = b.hp - (fire and 3 or 1)
     if b.hp <= 0 then
         destroy(g, b)
@@ -615,6 +623,7 @@ local function applyPower(g, kind)
                 local sp = sqrt(b.vx * b.vx + b.vy * b.vy)
                 local a = math.atan2 and math.atan2(b.vy, b.vx) or math.atan(b.vy, b.vx)
                 for _, d in ipairs(SPLIT) do
+                    if #g.balls >= 9 then break end
                     g.balls[#g.balls + 1] = { x = b.x, y = b.y, vx = cos(a + d) * sp, vy = sin(a + d) * sp }
                 end
             end
@@ -651,7 +660,8 @@ function serve()
         if b.stuck then
             b.stuck = nil
             local off = max(-0.8, min(0.8, (b.off or 0) / (paddleW(g) / 2)))
-            local a = off * 1.05
+            local a = b.aim or off * 1.05
+            b.aim = nil
             b.vx, b.vy = sin(a) * g.speed, -cos(a) * g.speed
             if abs(b.vx) < 30 then b.vx = (math.random() < 0.5 and -1 or 1) * 60 end
             any = true
@@ -707,15 +717,83 @@ local function returnAngle(g, x)
     return max(-1, min(1, (x - g.px) / (paddleW(g) / 2))) * 1.05
 end
 
-local function stepBall(g, b, dt)
+-- Project the ball centre past each gold row, allowing room for the
+-- full brick height and ball radius. Only run when a bonus is earned.
+local function openLane(g, b, x, y, wall)
+    local slope = (x - b.x) / (y - b.y)
+    local margin = BW / 2 + BALL_R + abs(slope) * (BH / 2 + BALL_R)
+    for _, brick in ipairs(g.gold) do
+        if brick.y + BH / 2 + BALL_R >= y then
+            local at = b.x + slope * (brick.y - b.y)
+            if abs(at - brick.x) <= margin or wall and abs(at - (2 * wall - brick.x)) <= margin then
+                return false
+            end
+        end
+    end
+    return true
+end
+
+-- Aim the extra ball alone. A bank uses the reflected brick centre and
+-- tests both sides of the bounce. If gold blocks every path, keep the old shot.
+local function rallyAim(g, b)
+    local closest, fallback, best, tx, ty
+    local inset = BW / 2 - BALL_R
+    for route = 1, 3 do
+        local wall = route == 2 and BALL_R or route == 3 and W - BALL_R
+        for _, target in ipairs(g.bricks) do
+            if not target.dead and target.kind ~= "G" and not target.fuse then
+                local x = wall and 2 * wall - target.x or target.x
+                local dx, dy = x - b.x, target.y - b.y
+                local d = dx * dx + dy * dy
+                if route == 1 and (not closest or d < closest) then closest, fallback = d, target end
+                if not best or d < best then
+                    -- A gap can expose only the edge of a last brick.
+                    for offset = 0, (g.left <= 4 and 2 or 0) do
+                        local edge = x + (offset == 0 and 0 or offset == 1 and -inset or inset)
+                        if openLane(g, b, edge, target.y, wall) then
+                            best, tx, ty = d, edge, target.y
+                            break
+                        end
+                    end
+                end
+            end
+        end
+        if route == 1 and tx then return tx, ty end
+    end
+    if tx then return tx, ty end
+    if fallback then return fallback.x, fallback.y end
+end
+
+-- Earn a split shot for keeping a rally alive without a hit.
+-- The main bounce and its preview stay exact. Gold still blocks the extra ball.
+local function rally(g, b)
+    if g.left == 0 or #g.balls >= 3 then return end
+    g.returns = g.returns + 1
+    if g.returns < 3 then return end
+    local x, y = rallyAim(g, b)
+    if not x then return end
+    g.returns = 0
+    local shot = { x=b.x, y=b.y, vx=x - b.x, vy=y - b.y }
+    keepAngle(g, shot)
+    g.balls[#g.balls + 1] = shot
+    local p = POWERS.multi
+    popup(g.px, PADDLE_Y - 36, p.say, p.col, true)
+    spark(b.x, b.y, p.col, 8, 118)
+    snd("sb-power")
+end
+
+local function stepBall(g, b, dt, preview)
     b.x = b.x + b.vx * dt
     b.y = b.y + b.vy * dt
     if b.x < BALL_R then b.x = BALL_R b.vx = abs(b.vx) b.wallHit = true
     elseif b.x > W - BALL_R then b.x = W - BALL_R b.vx = -abs(b.vx) b.wallHit = true end
     if b.y < BALL_R then b.y = BALL_R b.vy = abs(b.vy) b.wallHit = true end
+    if preview and b.y >= preview then return end
+    if not preview then b.flight = (b.flight or 0) + dt end
     -- paddle
     local pw = paddleW(g)
     if b.vy > 0 and b.y + BALL_R >= PADDLE_Y - PADDLE_H / 2 and b.y - BALL_R <= PADDLE_Y + PADDLE_H / 2 and abs(b.x - g.px) <= pw / 2 + BALL_R then
+        b.flight = 0
         local a = returnAngle(g, b.x)
         g.speed = min(SPEEDMAX, g.speed + 4)
         for _, o in ipairs(g.balls) do if o ~= b and not o.stuck then keepAngle(g, o) end end
@@ -728,6 +806,7 @@ local function stepBall(g, b, dt)
         else
             snd("sb-paddle")
             spark(b.x, PADDLE_Y - PADDLE_H / 2, GLOW.none, 2, 70)
+            if not preview then rally(g, b) end
         end
         return
     end
@@ -746,7 +825,8 @@ local function stepBall(g, b, dt)
                 if br and not br.dead then
                     local nx, ny, pen = circleBox(b.x, b.y, BALL_R, br.x, br.y, BW / 2, BH / 2)
                     if nx then
-                        if g.fire > 0 and br.kind ~= "G" then
+                        if not preview and g.fire > 0 and br.kind ~= "G" then
+                            b.flight = 0
                             hitBrick(g, br, true)
                         elseif not best or pen > bpen then
                             best, bnx, bny, bpen = br, nx, ny, pen
@@ -756,11 +836,25 @@ local function stepBall(g, b, dt)
             end
         end
     end
+    if preview then return best end
     if best then
         b.x, b.y = b.x + bnx * bpen, b.y + bny * bpen
         local vn = b.vx * bnx + b.vy * bny
         if vn < 0 then
             b.vx, b.vy = b.vx - 2 * vn * bnx, b.vy - 2 * vn * bny
+            -- Gold can trap a ball in an exact periodic orbit above the wall.
+            -- After four empty seconds glance off at a different angle, still
+            -- out of the brick and at normal speed. Never skew an aim probe.
+            if best.kind ~= "G" then
+                b.flight = 0
+            elseif b.flight >= 4 then
+                local tx, ty = -bny, bnx
+                local tangent = b.vx * tx + b.vy * ty
+                local turn = (tangent < 0 and -1 or 1) * g.speed * .34
+                if abs(tangent) > g.speed * .65 then turn = -turn end
+                b.vx, b.vy = b.vx + tx * turn, b.vy + ty * turn
+                b.flight = 0
+            end
             hitBrick(g, best, false)
             keepAngle(g, b)
         end
@@ -936,9 +1030,9 @@ end
 
 -- ---------------------------------------------------------------- frame loop
 local function cursorX()
-    local scale = world:GetEffectiveScale()
+    local scale = win.field:GetEffectiveScale()
     local cx = GetCursorPosition()
-    local left = world:GetLeft()
+    local left = win.field:GetLeft()
     if not (left and cx and scale and scale > 0) then return nil end
     return cx / scale - left
 end
@@ -967,35 +1061,46 @@ local function ballArt(i)
     return art
 end
 
-local function bankGuide(g, at)
+local function bankGuide(g, at, aim)
     local guide = win.bankGuide
-    if at and (g.left > 5 or g.grab > 0 or #g.balls > 1 or abs(at - g.px) > paddleW(g) / 2 + BALL_R) then at = nil end
+    if at and not aim and (g.left > 5 or g.grab > 0 or #g.balls > 1 or abs(at - g.px) > paddleW(g) / 2 + BALL_R) then at = nil end
     if not at and not guide.at then return end
-    if at and guide.at and abs(at - guide.at) < .1 and guide.px == g.px and guide.size == g.size and guide.left == g.left then return end
+    if at and guide.at and abs(at - guide.at) < .1 and guide.px == g.px and guide.size == g.size and guide.left == g.left and guide.aim == aim and guide.speed == g.speed and guide.grid == g.grid then return end
     guide.at, guide.px, guide.size, guide.left = at, g.px, g.size, g.left
+    guide.aim, guide.grid, guide.speed = aim, g.grid, g.speed
+    local hit
     local used = 0
     if at then
-        local angle = returnAngle(g, at)
-        local vx, vy = sin(angle), cos(angle)
-        local w, top = W - 2 * BALL_R, PADDLE_Y - PADDLE_H / 2 - BALL_R
-        for i = 1, 180 do
-            local y = top - i * 5 * vy
-            if y < TOPROW - BALL_R then break end
-            local rx = (at + i * 5 * vx - BALL_R) % (2 * w)
-            local x = BALL_R + min(rx, 2 * w - rx)
-            local line = g.grid[floor((y - TOPROW) / (BH + GAP)) + 1]
-            local brick = line and line[floor(x / (BW + GAP)) + 1]
-            if brick and not brick.dead then break end
-            if i % 4 == 0 then
+        local angle = aim or returnAngle(g, at)
+        local b, dist = guide.probe, 0
+        local speed = aim and g.speed or min(SPEEDMAX, g.speed+4)
+        b.x, b.y = at, PADDLE_Y - PADDLE_H / 2 - BALL_R - (aim and 1 or 0)
+        b.vx, b.vy = sin(angle)*speed, -cos(angle)*speed
+        local clear = TOPROW + #g.def.map * (BH + GAP) + BALL_R
+        for i = 1, 800 do
+            hit = stepBall(g,b,STEP,clear)
+            if hit or b.y < TOPROW - BALL_R then break end
+            dist = dist + speed*STEP
+            if dist >= 20 and used < 45 then
+                dist = dist-20
                 used = used + 1
                 local t = guide[used]
-                place(t, x, y)
+                place(t, b.x, b.y)
                 if used > guide.count then t:Show() end
             end
         end
     end
     for i = used + 1, guide.count do guide[i]:Hide() end
     guide.count = used
+    if guide.hit ~= hit then
+        guide.hit = hit
+        guide.ring:SetShown(hit ~= nil)
+        for i = 1, 4 do guide.edges[i]:SetShown(hit ~= nil) end
+        if hit then
+            place(guide.ring,hit.x,hit.y)
+            Games.Pop(guide.ring,1.08,.14)
+        end
+    end
 end
 
 -- moves everything drawn on the field; returns true while something is still animating
@@ -1016,7 +1121,12 @@ local function returnMark(g)
             end
         end
     end
-    bankGuide(g, at)
+    local b = g.balls[1]
+    if b and b.stuck and b.aim and #g.balls == 1 and (g.state == "serve" or g.state == "play") then
+        bankGuide(g,b.x,b.aim)
+    else
+        bankGuide(g, at)
+    end
     if at then
         local covered = abs(at-g.px) <= paddleW(g)/2 + BALL_R
         if t.covered ~= covered then
@@ -1182,7 +1292,9 @@ local function animate(g, dt)
     place(win.paddleGlow, g.px, py)
     local now = GetTime()
     local glowCol = fire and GLOW.fire or (g.laser > 0 and GLOW.laser or (g.grab > 0 and GLOW.grab or GLOW.none))
-    win.paddleGlow:SetVertexColor(glowCol[1], glowCol[2], glowCol[3], 0.35 + 0.15 * sin(now * 5))
+    local ready = g.returns == 2 and #g.balls < 3 and g.grab <= 0
+    if ready then glowCol = POWERS.multi.col end
+    win.paddleGlow:SetVertexColor(glowCol[1], glowCol[2], glowCol[3], ready and .94 or .35 + .15 * sin(now * 5))
     local guns = g.laser > 0
     if guns ~= win.gunsOn then win.gunsOn = guns for _, gun in ipairs(win.guns) do gun:SetShown(guns) end end
     if guns then
@@ -1464,7 +1576,7 @@ function paintHud()
     local lv = (g.level or 1) + (g.practice and 100 or 0)
     if win.levelShown ~= lv then
         win.levelShown = lv
-        win.hud.blocks.level.label:SetText(Addon.Tr("LEVEL %d OF %d"):format(g.level or 1, #LEVELS) .. (g.practice and "  ·  PRACTICE" or ""))
+        win.hud.blocks.level.label:SetText(Addon.Tr("LEVEL %d OF %d"):format(g.level or 1, #LEVELS) .. (g.practice and ("  ·  " .. Addon.Tr("PRACTICE")) or ""))
         win.hud:Set("level", g.def and g.def.name or "")
     end
     local s = store()
@@ -1504,6 +1616,13 @@ function showBanner(top, name, stars, hold)
     local bn = win.banner
     bn.top:SetText(top)
     bn.name:SetText(name)
+    for i = 1, #LEVELS do
+        local brick = bn.route[i]
+        brick:SetShown(not stars)
+        if i == game.level then brick:SetVertexColor(1,.78,.23,1)
+        elseif i < game.level and i >= game.start then brick:SetVertexColor(.97,.42,.12,.88)
+        else brick:SetVertexColor(.57,.49,.43,.45) end
+    end
     for i = 1, 3 do
         local s = bn.stars[i]
         s:SetShown(stars ~= nil)
@@ -1511,7 +1630,7 @@ function showBanner(top, name, stars, hold)
             if i <= stars then s:SetVertexColor(Games.Gold[1], Games.Gold[2], Games.Gold[3], 1) else s:SetVertexColor(0.32, 0.33, 0.36, 1) end
         end
     end
-    bn:SetHeight(stars and 96 or 66)
+    bn:SetHeight(stars and 96 or 80)
     bn.age, bn.hold, bn.slide = 0, hold or 2, nil
     bn:SetAlpha(0)
     bn:Show()
@@ -1722,7 +1841,9 @@ SB.OpenLevels, SB.CloseLevels = openLevels, closeLevels
 local HELP = {
     "Break every brick to clear the level.",
     "Move the mouse to steer. Click to launch.",
+    "Use the mouse wheel to fine-tune your aim.",
     "Catch the falling capsules for power-ups.",
+    "Three returns without damaging a brick earn an extra ball, up to three in play.",
     "The diamond below the paddle marks the next return. Mint means you are lined up.",
     "Right-click or press P to pause.",
 }
@@ -1814,12 +1935,27 @@ local function build()
     f.returnMark:SetTexture(MEDIA.."sb-catch",nil,nil,"TRILINEAR")
     f.returnMark:SetSize(29,14.5)
     f.returnMark:Hide()
-    f.bankGuide = { count = 0 }
+    local ring = world:CreateTexture(nil, "OVERLAY", nil, 2)
+    ring:SetTexture(MEDIA .. "sb-brick", nil, nil, "TRILINEAR")
+    ring:SetVertexColor(1,.82,.35,.25)
+    ring:SetBlendMode("ADD")
+    ring:SetSize(BW,BH)
+    ring:Hide()
+    f.bankGuide = { count = 0, ring = ring, probe = {}, edges = {} }
+    for i, side in ipairs({ "TOP", "BOTTOM", "LEFT", "RIGHT" }) do
+        local t = world:CreateTexture(nil, "OVERLAY", nil, 3)
+        t:SetPoint(side, ring, side)
+        t:SetSize(i <= 2 and BW or 2, i <= 2 and 2 or BH)
+        t:SetColorTexture(1,.95,.58,1)
+        t:Hide()
+        f.bankGuide.edges[i] = t
+    end
     for i = 1, 45 do
         local t = world:CreateTexture(nil, "OVERLAY", nil, 1)
         t:SetTexture(MEDIA .. "sb-ball")
-        t:SetSize(5, 5)
-        t:SetVertexColor(.55, 1, .84, .83)
+        local size = i % 4 == 1 and 7 or 5
+        t:SetSize(size, size)
+        t:SetVertexColor(.60, 1, .89, .95)
         t:Hide()
         f.bankGuide[i] = t
     end
@@ -1893,6 +2029,26 @@ local function build()
     bn.top:SetPoint("TOP", 0, -11)
     bn.name = Kit.Text(bn, "huge", C.white, "CENTER")
     bn.name:SetPoint("TOP", 0, -28)
+    bn.route = {}
+    for i = 1, #LEVELS do
+        local brick = bn:CreateTexture(nil, "ARTWORK")
+        brick:SetTexture(MEDIA .. "sb-brick", nil, nil, "TRILINEAR")
+        brick:SetPoint("BOTTOM", (i - (#LEVELS + 1) / 2) * 17, 11)
+        brick:SetSize(15,7)
+        bn.route[i] = brick
+    end
+    for _, side in ipairs({-1,1}) do
+        local flame = bn:CreateTexture(nil, "BORDER")
+        flame:SetTexture(MEDIA .. "sb-glow")
+        flame:SetPoint("CENTER", side * 171, 0)
+        flame:SetSize(128,92)
+        flame:SetVertexColor(1,.31,.04,.48)
+        flame:SetBlendMode("ADD")
+        local crest = bn:CreateTexture(nil, "ARTWORK")
+        crest:SetTexture(MEDIA .. "sb-brick-keg", nil, nil, "TRILINEAR")
+        crest:SetSize(BW,BH)
+        crest:SetPoint("CENTER", flame)
+    end
     bn.stars = {}
     for i = 1, 3 do
         local s = bn:CreateTexture(nil, "ARTWORK")
@@ -1920,6 +2076,8 @@ local function build()
     plate.sub = Kit.Text(plate, 11, SOFT, "LEFT")
     plate.sub:SetPoint("TOPLEFT", 48, -27)
     plate.sub:SetText("Steer with the mouse")
+    local copyWidth = max(plate.text:GetStringWidth(), plate.sub:GetStringWidth())
+    plate:SetWidth(68 + copyWidth)
     plate.pulse = plate.mouse:CreateAnimationGroup()
     plate.pulse:SetLooping("BOUNCE")
     local pfade = plate.pulse:CreateAnimation("Alpha")
@@ -1928,6 +2086,26 @@ local function build()
     f.plate = plate
 
     field:EnableMouse(true)
+    field:EnableMouseWheel(true)
+    field:SetScript("OnMouseWheel", function(_, delta)
+        local g = game
+        if not g or g.over or f.paused or menuOpen() or delta == 0 then return end
+        local b = g.balls[1]
+        if not b or not b.stuck or #g.balls ~= 1 then return end
+        follow(g, cursorX())
+        local a = b.aim or max(-.84,min(.84,returnAngle(g,b.x)))
+        a = min(.84,max(-.84,a + delta*.055))
+        if abs(a) < .11 then a = delta < 0 and -.11 or .11 end
+        b.aim = a
+        f.banner.age = nil
+        f.banner:Hide()
+        if f.plateOn then
+            f.plateOn = false
+            f.plate.pulse:Stop()
+            f.plate:Hide()
+        end
+        wake()
+    end)
     field:SetScript("OnMouseDown", function(_, button)
         if button == "LeftButton" then
             if game and not f.paused and not menuOpen() then follow(game, cursorX()) end

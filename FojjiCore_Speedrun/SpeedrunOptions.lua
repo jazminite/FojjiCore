@@ -93,7 +93,7 @@ local function buildTimer(page, UI, strip)
     g:Column()
     g:Toggle("Reset when I leave the group", get("resetOnLeave"), set("resetOnLeave"))
     g:Toggle("Reset when I enter a different instance", get("resetOnZone"), set("resetOnZone"))
-    g:Toggle("Follow the leader's start and reset", get("follow"), set("follow"), "The leader's and assistants'. Dying and running back never resets the timer.")
+    g:Toggle("Follow the leader's start and reset", get("follow"), set("follow"), "The raid leader and assistants can start or reset your timer. Running back after a death keeps it going.")
 
     g:Section("Layout")
     g:Segment("View", { "Full route", "Combat focus" },
@@ -519,9 +519,9 @@ local function buildComparison(page, UI, strip)
     buildBenchmarks(g)
     g:Section("Comparison")
     local comparison = g:Choice("Default comparison", {
-        { "best", "My personal best" },
-        { "pinned", "A run I picked from history" },
-        { "import", "An imported run" },
+        { "best", "Personal Best" },
+        { "pinned", "Pinned run" },
+        { "import", "Imported run" },
         { "none", "Nothing" },
     }, get("compare"), function(v) db.compare = v SR:Notify() g:Refresh() end)
     local colours = g:Choice("Ahead / behind colours", {
@@ -531,7 +531,7 @@ local function buildComparison(page, UI, strip)
     }, get("colors"), set("colors"))
     local fieldWidth = math.max(220, comparison.snug, colours.snug)
     g:Column()
-    g:Toggle("Show time against the comparison run", get("deltas"), set("deltas"))
+    g:Toggle("Show time gained or lost", get("deltas"), set("deltas"))
     g:Toggle("Show a comparison footer", get("footer"), set("footer"))
     g:Section("Run history")
     local selected
@@ -725,10 +725,10 @@ end
 
 function Addon.CreateSpeedrunPage(page, UI)
     local K = Addon.UIKit
-    local tabs = K.SubTabs(page, { { "timer", "Timer" }, { "comparison", "Comparison" } })
+    local tabs = K.SubTabs(page, { { "comparison", "Comparison" }, { "timer", "Timer" } })
     page.speedrunTabs = tabs
     K.Later(tabs.views.timer, function() buildTimer(tabs.views.timer, UI, tabs.strip) end)
     K.Later(tabs.views.comparison, function() buildComparison(tabs.views.comparison, UI, tabs.strip) end)
     page:HookScript("OnShow", function() tabs:Select(tabs.current) end)
-    tabs:Select("timer")
+    tabs:Select(tabs.current)
 end

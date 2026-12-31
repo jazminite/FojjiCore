@@ -95,6 +95,7 @@ do
             self[kind] = m
             m:SetAllPoints(self.body)
             m:EnableMouse(false)
+            if m.SetDoBlend then pcall(m.SetDoBlend, m, true) end
             m:Hide()
             pcall(function() m:SetKeepModelOnHide(true) end)
             pcall(m.SetScript, m, "OnModelLoaded", function() self:Pose(m) end)
@@ -105,7 +106,7 @@ do
     function Fighter:Pose(m)
         if self.live ~= m then return end
         pcall(function() m:SetPortraitZoom(0) end)
-        pcall(function() m:SetFacing(self.dir * TURN) end)
+        pcall(m.SetFacing, m, self.dir * (self.angle or TURN))
         if self.dress and self.bare then
             self.bare = nil
             self.dress(m)
@@ -255,6 +256,7 @@ do
             return
         end
         if not who and not self.who and self.rank then return end
+        self:Centre()
         self.who, self.rank, self.bad, self.acting = who, -1, nil, nil
         self.token = self.token + 1
         self:Look()
@@ -282,9 +284,9 @@ do
             end
             return
         end
-        self.token = self.token + 1
-        local token, m = self.token, self.live
+        local m = self.live
         if not m then
+            self.hood.hop:Stop()
             if kind == "die" then self.hood.fall:Play() else self.hood.hop:Play() end
             return
         end
@@ -292,12 +294,61 @@ do
             local ok, has = pcall(m.HasAnimation, m, e[1])
             if ok and has == false then return end
         end
+        self.token = self.token + 1
+        local token = self.token
         self.acting, self.since = kind, GetTime()
-        pcall(function() m:SetAnimation(e[1]) end)
+        pcall(m.SetAnimation, m, e[1])
         secs = secs or e[2]
-        if secs then C_Timer.After(secs, function() if self.token == token and self.live == m then self:Rest() end end) end
+        if secs then C_Timer.After(secs, function() if self.token == token then self:Rest() end end) end
+    end
+
+    local THROW = { .11, -.14, .29, .30, .49, .21, .87, 0 }
+    local WATCH = { .12, 0, .43, .15, .69, .11, .96, 0 }
+    local WIN = { .50, -.48, 1.34, -.48, 2.24, 0 }
+    function Fighter:Face(angle)
+        if self.angle == angle then return end
+        self.angle = angle
+        local m = self.live
+        if m then pcall(m.SetFacing, m, self.dir * angle) end
+    end
+    function Fighter:Centre()
+        if not self.turn then return end
+        self.turn = nil
+        self:Face(TURN)
+    end
+    function Fighter:Turn(path)
+        if not self.live or not Games.Motion() or not root:IsVisible() then return end
+        self.turn, self.age, self.from = path, 0, (self.angle or TURN) - TURN
+        root.loop:Start()
+    end
+    function Fighter:Step(dt)
+        local path = self.turn
+        local age = self.age + dt
+        if age >= path[#path - 1] or not Games.Motion() then self:Centre() return end
+        self.age = age
+        local a, v = 0, self.from
+        for i = 1, #path, 2 do
+            local b, w = path[i], path[i + 1]
+            if age < b then
+                self:Face(TURN + v + (w - v) * smooth((age - a) / (b - a)))
+                return true
+            end
+            a, v = b, w
+        end
+    end
+    function Fighter:Roll()
+        self:Act("point", 1.05)
+        self:Turn(THROW)
+        local other = self == sides[1] and sides[2] or sides[1]
+        other:Turn(WATCH)
+    end
+    function Fighter:Celebrate()
+        self:Act("cheer")
+        self:Turn(WIN)
     end
     function Fighter:Stand()
+        self:Centre()
+        self.hood.hop:Stop()
         self.token = self.token + 1
         self.acting = nil
         self.hood.fall:Stop()
@@ -631,7 +682,7 @@ do
         for _, d in ipairs(root.dice) do
             if d.go then local face = d.go.face d.go = nil restDie(d, face) end
         end
-        for _, f in ipairs(sides) do f.glow = f.lit and 1 or 0 f:Glow() end
+        for _, f in ipairs(sides) do f:Centre() f.glow = f.lit and 1 or 0 f:Glow() end
         root.loop:Stop()
     end
     Stage.Clear = function() if root then clearMotion() end end
@@ -641,6 +692,7 @@ do
         busy = stepSparks(dt) or busy
         busy = stepCall(dt) or busy
         for _, f in ipairs(sides) do
+            if f.turn and f:Step(dt) then busy = true end
             local goal = f.lit and 1 or 0
             if f.glow ~= goal then
                 local d = dt * 4
@@ -1753,7 +1805,9 @@ local function paintBars(s)
         local sd = side(s, who)
         local list = s.rolls[sd] or {}
         local last = list[#list]
-        local value = s.phase == "rolloff" and s.off[sd] or last
+        local value = last
+        if s.phase == "rolloff" then value = s.off[sd] or not next(s.off) and s.tie
+        elseif s.opening and #s.log == 0 then value = s.opening[sd] end
         if view.mask and same(who, view.mask) then value = nil end
         hud:Side(i, short(who), tint(s, who), value and commas(value) or "", last and math.log(last) / start or 1, betsOn(s, i))
         hud.bars[i].value:SetTone(last and not (s.phase == "rolloff") and heat(last) or C.white)
@@ -1784,11 +1838,15 @@ local function paintVersus(s)
     local text, gold = stakeText(s)
     Stage.Fit(vs.stake, text, gold and 40 or 22, 330, 13)
     vs.stake:SetTone(s.wager and GOLD or PALE)
-    vs.start:SetText(FojjiCoreNS.Tr("Starts at %s"):format(commas(s.start or s.max)) .. (DR.Bets.Shown(s) and "  ·  Waiting for the first roll" or ""))
     local board = DR.Bets.Shown(s)
+    vs.start:SetText(FojjiCoreNS.Tr("Starts at %s"):format(commas(s.start or s.max)) .. (board and "  ·  Waiting for the first roll" or ""))
     for i, who in ipairs({ s.a, s.b }) do
-        Stage.Fit(vs.names[i], ink(s, who), 26, board and 150 or 236)
-        Stage.Fit(vs.bets[i], betsOn(s, i), 13, 200)
+        local x = board and 105 or 189
+        if i == 2 then x = 898 - x end
+        vs.names[i]:SetPoint("CENTER", vs, "TOPLEFT", x, -510)
+        vs.bets[i]:SetPoint("CENTER", vs, "TOPLEFT", x, -531)
+        Stage.Fit(vs.names[i], ink(s, who), 26, board and 184 or 236, 9)
+        Stage.Fit(vs.bets[i], betsOn(s, i), 13, board and 184 or 200)
     end
     if view.vsFor ~= s.id then
         view.vsFor = s.id
@@ -1910,7 +1968,7 @@ function paintView()
         local opening = s.phase == "rolloff"
         local nextUp = not opening and s.turn or s.off.a and s.b or s.off.b and s.a
         local mine = not watching and (not nextUp or same(nextUp, me()))
-        hud:Line(opening and (s.tie and FojjiCoreNS.Tr("Tied at %d. Roll again"):format(s.tie) or "Highest starts") or mine and "Your turn" or FojjiCoreNS.Tr("%s's turn"):format(short(s.turn)), mine and GOLD or C.white)
+        hud:Line(opening and (s.tie and not next(s.off) and FojjiCoreNS.Tr("Tied at %d. Roll again"):format(s.tie) or "Highest starts") or mine and "Your turn" or FojjiCoreNS.Tr("%s's turn"):format(short(s.turn)), mine and GOLD or C.white)
         hud:Number(not opening and commas(s.max) or nil, not opening and heat(s.max) or nil)
         hud:Note(not opening and "Chance of a 1   |cff" .. (s.max <= 5 and "ff6a50" or s.max <= 20 and "ffa040" or "ffcf64") .. DR.RiskText(s.max) .. "|r" or "")
     else
@@ -1988,7 +2046,14 @@ local function land(s, who, roll, hi, opening)
     local bar, hud = view.hud.bars[i], view.hud
     if opening then
         paintView()
-        Games.Pop(bar.value, 1.5, .24)
+        if s.opening then
+            local best = same(s.first, s.a) and 1 or 2
+            Games.Glint(hud.bars[best].value, "gold", 72)
+            Games.Pop(hud.bars[best].value, 1.5, .24)
+        elseif s.tie and not next(s.off) then
+            Games.Glint(hud.line, "ivory", 96)
+            Games.Pop(hud.line, 1.16, .2)
+        else Games.Pop(bar.value, 1.5, .24) end
         return
     end
     if roll == 1 and s.done then
@@ -2005,7 +2070,7 @@ local function land(s, who, roll, hi, opening)
         Stage.Burst(449, 196, 34, 1, .28, .10, 260)
         Stage.Burst(449, 196, 12, 1, .95, .8, 300)
         fighterOf(s, s.loser):Act("die")
-        fighterOf(s, other(s, s.loser)):Act("cheer")
+        fighterOf(s, other(s, s.loser)):Celebrate()
         DR.Settled(s, who)
         C_Timer.After(1.25, function() over(s) end)
         return
@@ -2041,7 +2106,7 @@ function DR.OnRoll(s, who, roll, hi, opening)
     view.throw = true
     view.go:Hide()
     local f = fighterOf(s, who)
-    f:Act("point")
+    f:Roll()
     DR.Dice("roll", view)
     view.hud:Line(FojjiCoreNS.Tr("%s rolls"):format(ink(s, who)))
     view.hud:Note("")
@@ -2168,14 +2233,21 @@ local function watchGroup(s)
     if IsInRaid() then return false end
     if s.channel == "GUILD" then return inGuild() end
     if FDJ.GroupChannel() ~= s.channel then return false end
-    for _, name in ipairs(s.players) do
+    local required = s.rounds and s.audience and { s.host } or s.players
+    for _, name in ipairs(required) do
         local u = unitOf(name)
         if not u or (UnitIsConnected and not UnitIsConnected(u)) then return false end
     end
     return true
 end
 
-local crowds, feeds = {}, {}
+local crowds, feeds, crowdExpiry = {}, {}, {}
+local function touchFeed(host, id)
+    local f = feeds[Games.Key(host) or ""]
+    if not f or f.id ~= id then return end
+    f.at = GetTime()
+    if crowds[id] then crowdExpiry[id] = f.at + 1800 end
+end
 function DR.Crowd(id) return id and crowds[id] end
 function DR.FeedOf(host)
     local f = feeds[Games.Key(host) or ""]
@@ -2193,7 +2265,12 @@ local function sit(id, name, on)
         if not on then return end
         set = {}
         crowds[id] = set
-        C_Timer.After(1800, function() crowds[id] = nil end)
+        local function expire()
+            local left = (crowdExpiry[id] or 0) - GetTime()
+            if left > 0 then C_Timer.After(left, expire)
+            else crowds[id], crowdExpiry[id] = nil, nil end
+        end
+        C_Timer.After(1800, expire)
     end
     local n = 0
     for _ in pairs(set) do n = n + 1 end
@@ -2228,12 +2305,15 @@ local function announce(s, players, payload)
     if s.toGuild or s.watchChannel then broadcast(s, payload) end
 end
 
-local function relay(s, seat, roll, hi)
+local function relay(s, seat, roll, hi, final)
     if not (s.toGuild or (s.tableGame and s.watchChannel)) then return end
     s.serial = (s.serial or 0) + 1
     local packet = ("V~%s~%d~%d~%d~%d"):format(s.id, s.serial, seat, roll, hi or 0)
-    if s.tableGame then broadcast(s, packet)
-    elseif inGuild() then FDJ.Comm.Send("DR", packet, "GUILD", nil, true) end
+    local copies = final and crowds[s.id] and next(crowds[s.id]) and FDJ.Comm.Room(#packet) >= 2 and 2 or 1
+    for _ = 1, copies do
+        if s.tableGame then broadcast(s, packet)
+        elseif inGuild() then FDJ.Comm.Send("DR", packet, "GUILD", nil, true) end
+    end
 end
 
 local tableFeed
@@ -2274,21 +2354,50 @@ local function crowdPacket(op, rest, who, channel)
     if #body > 230 or body:find("[|%c]") or host and not same(host, who) then return end
     for n in body:gmatch("[^,]+") do if #n <= 64 then sit(id, n, true) end end
 end
-function DR.TableStart(players, mode, limit, stake)
+function DR.TableStart(players, mode, limit, stake, rounds)
     if tableFeed then DR.TableEnd() end
     local s = { tableGame = true, id = tostring(math.random(100000, 999999)) }
     local names = {}
     for i, n in ipairs(players) do names[i] = Games.Wire(n) end
+    local code = mode == "group" and "G" or "H"
+    if rounds and rounds ~= 1 then
+        s.rounds, s.width, s.serial = rounds, #names, 0
+        code = code .. rounds
+    end
     tableFeed = s
     feeds[Games.Key(me()) or ""] = { id = s.id, at = GetTime() }
-    local packet = ("T~%s~%s~%d~%s~%s"):format(s.id, mode == "group" and "G" or "H", limit, stake > 0 and stake .. "g" or "", table.concat(names, ","))
+    local packet = ("T~%s~%s~%d~%s~%s"):format(s.id, code, limit, stake > 0 and stake .. "g" or "", table.concat(names, ","))
     announce(s, names, packet)
 end
-function DR.TableRoll(seat, roll)
-    if tableFeed then relay(tableFeed, seat, roll) end
+local function sessionCast(s, packet, final)
+    local reach = (s.watchChannel and 1 or 0) + (s.toGuild and 1 or 0)
+    local retry = final and crowds[s.id] and next(crowds[s.id]) and FDJ.Comm.Room(#packet) >= reach * 2
+    broadcast(s, packet)
+    if retry then broadcast(s, packet) end
+end
+function DR.TableRoll(seat, roll, final)
+    local s = tableFeed
+    if not s or not (s.toGuild or s.watchChannel) then return end
+    if not s.rounds then return relay(s, seat, roll, nil, final) end
+    touchFeed(me(), s.id)
+    s.serial = s.serial + 1
+    local step = seat .. "~" .. roll
+    local packet = ("V~%s~%d~%s~0"):format(s.id, s.serial, step)
+    if s.previous then packet = packet .. "." .. s.previous end
+    s.previous = step
+    sessionCast(s, packet, final)
+end
+function DR.TableNext(mask)
+    local s = tableFeed
+    if s and s.rounds and type(mask) == "string" and #mask == s.width and mask:match("^1[01]*1[01]*$") then
+        DR.TableRoll(0, mask)
+    end
 end
 function DR.TableEnd()
-    if tableFeed then broadcast(tableFeed, "Z~" .. tableFeed.id) tableFeed = nil end
+    if tableFeed then
+        sessionCast(tableFeed, "Z~" .. tableFeed.id, tableFeed.rounds)
+        tableFeed = nil
+    end
 end
 
 local function stop()
@@ -2407,9 +2516,13 @@ local function offerWatch(op, rest, who, channel)
         if not s.id or not watchName(who, s.a) or (s.turn ~= "*" and s.turn ~= s.a and s.turn ~= s.b) then return end
         s.players = { s.a, s.b }
     else
-        local mode, roster
-        s.id, mode, limit, wager, roster = rest:match("^(%d+)~([GH])~(%d+)~([^~]*)~([^~]+)$")
+        local mode, rounds, roster
+        s.id, mode, rounds, limit, wager, roster = rest:match("^(%d+)~([GH])(%d*)~(%d+)~([^~]*)~([^~]+)$")
         if not s.id or not DR.NewAudience or roster:find(",,", 1, true) or roster:match("^,") or roster:match(",$") then return end
+        if rounds ~= "" then
+            if #rounds > 3 or rounds == "1" or rounds:match("^0%d") or not DR.NextAudience then return end
+            s.rounds = tonumber(rounds)
+        end
         s.mode, s.players = mode == "G" and "group" or "hilo", {}
         for name in roster:gmatch("[^,]+") do s.players[#s.players+1] = name end
         if #s.players < 2 or #s.players > 10 then return end
@@ -2426,7 +2539,7 @@ local function offerWatch(op, rest, who, channel)
         if names[k] then return end
         names[k] = true
     end
-    if not host or not watchGroup(s) then return end
+    if not host or s.rounds and host ~= s.players[1] or not watchGroup(s) then return end
     if channel == "GUILD" and not Games.Fighting() and GetNumGuildMembers and (GetNumGuildMembers() or 0) > 0 and not guildTable(s.players) then return end
     s.host = host
     local now, k = GetTime(), key(host)
@@ -2438,7 +2551,7 @@ local function offerWatch(op, rest, who, channel)
     s.start, s.max, s.t, s.serial = limit, limit, now, 0
     s.wager = wager ~= "" and wager or nil
     if s.mode then
-        s.audience = DR.NewAudience(s.players, s.mode, limit, s.wager and moneyOf(s.wager) or 0)
+        s.audience = DR.NewAudience(s.players, s.mode, limit, s.wager and moneyOf(s.wager) or 0, s.rounds or 1)
         if not s.audience then return end
     else newRolls(s) end
     local ttl = Games.Fighting() and 90 or WATCH_TIME
@@ -2512,6 +2625,7 @@ local function onRoll(s, who, roll, lo, hi)
     if s.phase == "rolloff" then
         if lo ~= 1 or hi ~= 100 or not (same(who, s.a) or same(who, s.b)) or s.off[side(s, who) or "?"] ~= nil then return end
         relay(s, same(who, s.a) and 1 or 2, roll, hi)
+        s.startMsg = nil
         s.off[side(s, who) or "?"] = roll
         if s ~= watch and DR.OnRoll then DR.OnRoll(s, who, roll, 100, true) end
         s.t = GetTime()
@@ -2536,7 +2650,8 @@ local function onRoll(s, who, roll, lo, hi)
     local sd = side(s, who) or "?"
     local list = s.rolls[sd]
     if not list then return end
-    relay(s, sd == "a" and 1 or 2, roll, hi)
+    relay(s, sd == "a" and 1 or 2, roll, hi, roll == 1)
+    s.startMsg = nil
     list[#list + 1] = roll
     s.log[#s.log + 1] = { sd, roll, hi }
     s.his[sd] = hi
@@ -2551,15 +2666,31 @@ local function onRoll(s, who, roll, lo, hi)
 end
 
 local function receiveRoll(s, rest)
+    if s.rounds and #rest <= 61 then
+        local head, seq, step, previous = rest:match("^(%d+)~(%d+)~(%d+~%d+~0)%.(%d+~%d+)$")
+        if head == s.id then
+            rest = head .. "~" .. seq .. "~" .. step
+            local n = tonumber(seq)
+            if n > s.serial + 1 and n <= s.serial + 8 then
+                receiveRoll(s, ("%s~%d~%s~0"):format(head, n - 1, previous))
+                if s.done then return end
+            end
+        end
+    end
     if not s.stream or #rest > 46 then return end
     local id, seq, seat, roll, hi = rest:match("^(%d+)~(%d+)~(%d+)~(%d+)~(%d+)$")
     if id ~= s.id then return end
+    local mask = s.rounds and seat == "0" and roll
     seq, seat, roll, hi = tonumber(seq), tonumber(seat), tonumber(roll), tonumber(hi)
-    if not seq or seq <= s.serial or seq > s.serial + 8 or seat < 1 or seat > #s.players then return end
-    if roll > 1000000 or hi > 1000000 or (roll < 1 and not s.audience) then return end
-    if s.audience then
-        if hi ~= 0 or roll > s.start then return end
-    elseif hi < 2 or roll > hi then return end
+    if not seq or seq <= s.serial or seq > s.serial + 8 then return end
+    if mask then
+        if #mask ~= #s.players or hi ~= 0 or not mask:match("^1[01]*1[01]*$") then return end
+    else
+        if seat < 1 or seat > #s.players then return end
+        if s.audience then
+            if hi ~= 0 or roll > s.start then return end
+        elseif hi < 2 or hi > 1000000 or roll < 1 or roll > hi then return end
+    end
     if seq > s.serial + 1 then
         s.buffer = s.buffer or {}
         s.buffer[seq] = rest
@@ -2567,8 +2698,14 @@ local function receiveRoll(s, rest)
     end
     if s.audience then
         local match = s.audience
-        if not DR.AudienceRoll(match, seat, roll) then return end
+        if mask then
+            if not match.done or match.cancelled then return end
+            match = DR.NextAudience(match, mask)
+            if not match then return end
+            match.id, s.audience = s.id, match
+        elseif not DR.AudienceRoll(match, seat, roll) then return end
         s.t, s.done = GetTime(), match.done
+        if s.rounds then s.done = match.cancelled or match.done and s.rounds > 0 and match.round >= s.rounds end
         if game == s then
             DR.ShowAudience(match)
             if s.done then stop() end
@@ -2593,6 +2730,9 @@ local function spectatorPacket(op, rest, who, channel)
     if op == "T" then
         local id = rest:match("^(%d%d%d%d%d%d)~")
         if id then feeds[Games.Key(who) or ""] = { id = id, at = GetTime() } end
+    elseif op == "V" and #rest <= 61 then
+        local id = rest:match("^(%d%d%d%d%d%d)~%d+~%d+~%d+~0%.%d+~%d+$")
+        if id then touchFeed(who, id) end
     end
     if op == "W" or op == "T" then
         offerWatch(op, rest, who, channel)
@@ -2601,7 +2741,14 @@ local function spectatorPacket(op, rest, who, channel)
     local s = game or watch
     if not s or not s.spectating or s.channel ~= channel or not watchName(who, s.host) then return end
     if op == "V" then receiveRoll(s, rest)
-    elseif op == "Z" and rest == s.id then watchEnd(s, "The players ended the match.") end
+    elseif op == "Z" and rest == s.id and not s.closing then
+        if s.audience and game == s then
+            s.closing = true
+            C_Timer.After(1.5, function()
+                if game == s and not s.done then watchEnd(s, "The players ended the match.") end
+            end)
+        else watchEnd(s, "The players ended the match.") end
+    end
 end
 
 listener:SetScript("OnEvent", function(_, event, text)
@@ -2754,6 +2901,7 @@ function DR.Start()
         line(("Deathroll: %s vs %s%s, starting at %d. %s rolls first!"):format(short(s.a), short(s.b), wagerText(s), s.max, short(s.turn)))
     end
     local msg = startLine(s, s.turn)
+    s.startedAt, s.foe, s.startMsg = GetTime(), s.b, msg
     send("S", msg, "WHISPER", s.b)
     begin(s)
     if not s.told then announce(s, { s.a, s.b }, "W~" .. msg) end
@@ -2770,7 +2918,7 @@ local function askAccept(from, id, max, wager, received)
     if was and was.toast then was.toast.Dismiss() end
     wager = cleanWager(wager)
     local text = FojjiCoreNS.Tr("%s challenges you to a deathroll from %d%s."):format(paint(from), max, wager and FojjiCoreNS.Tr(" for %s"):format(FDJ.Paint("quest", wager)) or "")
-    FDJ.Print(text, true)
+    Games.PrintChallenge(text)
     local entry = { id = id, from = from, text = text, t = received or GetTime(), max = max, wager = wager }
     asking[k] = entry
     C_Timer.After(CHALLENGE_TIME - (GetTime() - entry.t), function() if asking[k] == entry then asking[k] = nil end end)
@@ -2779,10 +2927,11 @@ local function askAccept(from, id, max, wager, received)
     if not FDJ.Quiet() then DR.ShowAsk(k, entry) end
 end
 
-function DR.ShowAsk(k, entry)
-    if entry.toast or asking[k] ~= entry then return end
+function DR.ShowAsk(k, entry, manual)
+    if asking[k] ~= entry then return end
     local left = CHALLENGE_TIME - (GetTime() - entry.t)
-    if left < 1 then return end
+    if left <= 0 then return end
+    if entry.toast and (not manual or entry.toast:IsShown()) then return true end
     local id, from = entry.id, entry.from
     entry.toast = Kit.Toast(entry.text, {
         { "Decline", function() if asking[k] == entry then asking[k] = nil end send("D", id, "WHISPER", from) end },
@@ -2801,16 +2950,24 @@ function DR.ShowAsk(k, entry)
                 accepted[id] = nil
                 if not s.ended then DR.Unanswered(s, FojjiCoreNS.Tr("%s didn't start"):format(short(from))) end
             end)
+            Games.Duel.AwaitStart(accepted, id, held, function()
+                if not s.ended and not Games.Fighting() then send("A", id, "WHISPER", from) end
+            end)
             send("A", id, "WHISPER", from)
             sendLook(id, from)
             open(s)
             Games.Notify("deathroll")
         end },
     }, left)
+    return true
 end
 function DR.ShowAsks(manual)
     if Games.Fighting() or (not manual and (FDJ.Quiet() or not DR.PopupsOn())) then return end
-    for k, entry in pairs(asking) do DR.ShowAsk(k, entry) end
+    local shown = false
+    for k, entry in pairs(asking) do
+        if DR.ShowAsk(k, entry, manual) then shown = true end
+    end
+    return shown
 end
 
 FDJ:On("FDJ_COMM", function(kind, payload, who, channel, bulk, received)
@@ -2871,6 +3028,8 @@ FDJ:On("FDJ_COMM", function(kind, payload, who, channel, bulk, received)
         if not view:IsVisible() or view.throw or view.taunted and GetTime() - view.taunted < 1.2 then return end
         view.taunted = GetTime()
         fighterOf(s, who):Act(kind)
+    elseif op == "A" and game and game.startMsg and Games.Duel.RepeatStart(game, rest, who) then
+        send("S", game.startMsg, "WHISPER", game.foe)
     elseif (op == "A" or op == "D") and invite and invite.phase == "ask" and rest == invite.id and same(who, invite.b) then
         local s = invite
         if op == "D" then
@@ -2971,6 +3130,8 @@ do
     DR.Bets = Bets
     local books = {}
     local ALL, EACH, EVEN, TOP = 20, 5, 100, 1000000
+    local NAME_BYTES = 64
+    local BOOK_BYTES = 24 + ALL * (2 * NAME_BYTES + 17)
 
     local function ready(s)
         if not s or s.done or s.ended or s.phase == "ask" then return false end
@@ -3017,11 +3178,18 @@ do
         end)
     end
 
+    local function matchingOffer(b, name, side, gold)
+        for _, e in ipairs(b.list) do
+            if not e.taker and e.side ~= side and e.gold == gold and not watchName(e.maker, name) then return e end
+        end
+    end
+    function Bets.CanPlace(b, side, gold)
+        return gold and not b.pending and count(b, me()) < EACH and (#b.list < ALL or matchingOffer(b, me(), side, gold) ~= nil)
+    end
     local function place(b, name, side, gold)
         if side ~= 1 and side ~= 2 or not gold or gold < 1 or gold > TOP or count(b, name) >= EACH then return end
-        for _, e in ipairs(b.list) do
-            if not e.taker and e.side ~= side and e.gold == gold and not watchName(e.maker, name) then e.taker = name return end
-        end
+        local offer = matchingOffer(b, name, side, gold)
+        if offer then offer.taker = name return end
         if #b.list >= ALL then return end
         b.n = b.n + 1
         b.list[#b.list + 1] = { n = b.n, side = side, gold = gold, maker = name }
@@ -3111,7 +3279,7 @@ do
     end
     function Bets.Learn(rest, who, channel)
         if channel ~= "PARTY" and channel ~= "INSTANCE_CHAT" and channel ~= "GUILD" then return end
-        if #rest > 2400 or rest:find("[|%c]") then return end
+        if #rest > BOOK_BYTES or rest:find("[|%c]") then return end
         local id, rev, state, body = rest:match("^(%d%d%d%d%d%d)~(%d+)~([ocx12])~(.*)$")
         if not id then return end
         local s, b = known(id), books[id]
@@ -3124,7 +3292,7 @@ do
         for part in body:gmatch("[^,]+") do
             local n, side, gold, maker, taker = part:match("^(%d+):([12]):(%d+):([^:]+):([^:]*)$")
             n, gold = tonumber(n), tonumber(gold)
-            if not n or seen[n] or #list >= ALL or gold < 1 or gold > TOP or #maker > 64 or #taker > 64 then return end
+            if not n or seen[n] or #list >= ALL or gold < 1 or gold > TOP or #maker > NAME_BYTES or #taker > NAME_BYTES then return end
             seen[n] = true
             list[#list + 1] = { n = n, side = tonumber(side), gold = gold, maker = maker, taker = taker ~= "" and taker or nil }
         end
@@ -3200,13 +3368,16 @@ do
         return net, net == 0 and "Your side bets came out even" or FojjiCoreNS.Tr(net > 0 and "Up %sg on side bets" or "Down %sg on side bets"):format(commas(math.abs(net)))
     end
     Bets.Each, Bets.Top, Bets.Outcome, Bets.MineIn, Bets.Name = EACH, TOP, outcome, mineIn, hexed
+    Bets.All = ALL
     Bets.Count = function(b) return count(b, me()) end
 end
 
 do
     local Bets = DR.Bets
     local box
-    local W, HEAD, ROW, FOOT, MOST = 364, 30, 25, 44, 3
+    local W, HEAD, ROW, FOOT, MOST = 484, 30, 25, 44, 3
+    local NAME_W = (W - 16 - 78) / 2 - 16
+    local BET_W = (W - 16 - 104) / 2
     local QUIET = { .62, .60, .58 }
 
     local function rgb(hex) return tonumber(hex:sub(1, 2), 16) / 255, tonumber(hex:sub(3, 4), 16) / 255, tonumber(hex:sub(5, 6), 16) / 255 end
@@ -3266,7 +3437,7 @@ do
         box = CreateFrame("Frame", nil, view.hud.frame)
         box:SetFrameLevel(view.hud.frame:GetFrameLevel() + 8)
         box:SetWidth(W)
-        box:SetPoint("BOTTOM", view.hud.frame, "TOPLEFT", 449, -500)
+        box:SetPoint("BOTTOM", view.hud.frame, "TOPLEFT", 449, -531)
         box:EnableMouse(true)
         local bg = box:CreateTexture(nil, "BACKGROUND")
         bg:SetAllPoints()
@@ -3296,7 +3467,7 @@ do
         box.foot:SetHeight(30)
         box.bet = {}
         for k = 1, 2 do
-            local b = Kit.Button(box.foot, "", 122, 30, function() press(k) end)
+            local b = Kit.Button(box.foot, "", BET_W, 30, function() press(k) end)
             b:RegisterForClicks("LeftButtonUp")
             b:SetPoint(k == 1 and "LEFT" or "RIGHT")
             b.mark = b:CreateTexture(nil, "OVERLAY")
@@ -3343,8 +3514,8 @@ do
             wash(r.half[k], hexes[k], k == 1, won == k)
             r.half[k]:SetAlpha(won and won ~= k and .35 or 1)
             local you = n and mine == k
-            Stage.Fit(r.name[k], n and (you and "|cffffd36aYou|r" or Bets.Name(n)) or "", 14, 118, 9)
-            r.name[k]:SetAlpha(won and won ~= k and .5 or 1)
+            Stage.Fit(r.name[k], n and (you and "|cffffd36aYou|r" or Bets.Name(n)) or "", 14, NAME_W, 9)
+            r.name[k]:SetAlpha(won and won ~= k and .8 or 1)
             local show = open and not n or r.owed and k == mine
             act:SetShown(show and true or false)
             if show then
@@ -3370,20 +3541,22 @@ do
             return
         end
         if not box then build() end
-        if box.session ~= s then box.at = 0 end
+        if box.session ~= s then box.at, box.result = 0, nil end
         box.session = s
         b.a, b.b = s.a, s.b
         if b.pending and GetTime() - b.pending >= 3 then b.pending = nil end
         local won = Bets.Outcome(b, s)
+        if won and not box.result then box.at, box.result = 0, won end
         local hexes = { tint(s, s.a), tint(s, s.b) }
         local list = order(b, open)
         local most = open and MOST or 4
         local tall = open and MOST or math.min(most, #list)
         box:SetHeight(HEAD + tall * ROW + (open and FOOT or 6))
-        box.title:SetText(open and "Side bets" or won and "Side bets" or "Bets closed")
+        local title = Addon.Tr((open or won) and "Side bets" or "Bets closed")
+        Stage.Fit(box.title, open and title .. "  " .. #list .. "/" .. Bets.All or title, 15, 112, 10)
         for k, who in ipairs({ s.a, s.b }) do
-            Stage.Fit(box.side[k], "|cff" .. hexes[k] .. short(who) .. "|r", 14, 118, 9)
-            box.side[k]:SetAlpha(won and won ~= k and .5 or 1)
+            Stage.Fit(box.side[k], "|cff" .. hexes[k] .. short(who) .. "|r", 14, W / 2 - 78, 9)
+            box.side[k]:SetAlpha(won and won ~= k and .8 or 1)
         end
         local least = math.max(0, #list - most)
         box.at = math.max(0, math.min(least, box.at))
@@ -3406,19 +3579,18 @@ do
         end
         box.foot:SetShown(open and true or false)
         if open then
-            local can = amount() and not b.pending and Bets.Count(b) < Bets.Each
-            local full = { short(s.a), short(s.b) }
-            local first = { full[1]:match("^%S+"), full[2]:match("^%S+") }
+            local gold = amount()
+            local fmt = Addon.Tr("Bet on %s")
+            local first, second = short(s.a), short(s.b)
+            local compact = Addon.UIKit.TextWidth(fmt:format(first), 11) > BET_W - 10 or Addon.UIKit.TextWidth(fmt:format(second), 11) > BET_W - 10
             for k, btn in ipairs(box.bet) do
-                local text = FojjiCoreNS.Tr("Bet on %s"):format(full[k])
-                if Addon.UIKit.TextWidth(text, 11) > 110 then
-                    text = first[1] ~= first[2] and "Bet on " .. (first[k] or full[k]) or "Bet"
-                end
+                local name = k == 1 and first or second
+                local text = compact and name or fmt:format(name)
                 btn:SetLabel(text)
-                btn:SetWidth(122)
-                Stage.Fit(btn.label, text, 14, 110, 9)
+                btn:SetWidth(BET_W)
+                Stage.Fit(btn.label, text, 14, BET_W - 10, 9)
                 btn.mark:SetColorTexture(rgb(hexes[k]))
-                btn:SetEnabled(can and true or false)
+                btn:SetEnabled(Bets.CanPlace(b, k, gold) and true or false)
             end
         end
         box:Show()
@@ -3702,8 +3874,8 @@ local function toggleName(e, n)
     e:SetCursorPosition(0)
 end
 local function playersField(f)
-    caption(f, 84, "Players")
-    local e = field(f, 112, FIELD_W, "Names", 0)
+    caption(f, 79, "Players")
+    local e = field(f, 105, FIELD_W, "Names", 0)
     picker(e, function(n) toggleName(e, n) end, function(n) return hasName(namesIn(e:GetText()), n) ~= nil end)
     function e:Invited()
         local group = FDJ.GroupChannel()
@@ -3714,30 +3886,47 @@ local function playersField(f)
     return e
 end
 
+local function roundsField(win, f)
+    caption(f, 256, "Rounds")
+    local e = field(f, 282, SMALL_W, FojjiCoreNS.TrAs("Unlimited", "rounds"), 7)
+    e:SetNumeric(true)
+    local picks = chips(f, 282, e, { 1, 3, 5, 10 }, false, function() win.sync() end)
+    function e:Rounds()
+        local text = self:GetText()
+        local n = text == "" and 0 or (text:match("^%d+$") and tonumber(text))
+        picks:Mark(n)
+        if n and n <= 999 then return n end
+        return nil, "Rounds must be 1–999 or blank."
+    end
+    return e
+end
+
 local function buildGroup(win, f)
     rule(f, "Take turns rolling lower.\nRoll a 1 and you pay the player before you.")
     win.groupNames = playersField(f)
-    caption(f, 150, "Playing for")
-    win.groupStake = field(f, 178, SMALL_W, "For fun", 6)
+    caption(f, 138, "Stake per round")
+    win.groupStake = field(f, 164, SMALL_W, "For fun", 6)
     win.groupStake:SetNumeric(true)
     coinOn(win.groupStake)
-    local gold = chips(f, 178, win.groupStake, { 10, 50, 100, 500 }, true, function() win.sync() end)
-    caption(f, 216, "Starts at")
-    win.groupNum = field(f, 244, SMALL_W, "1000", 7)
+    local gold = chips(f, 164, win.groupStake, { 10, 50, 100, 500 }, true, function() win.sync() end)
+    caption(f, 197, "Starts at")
+    win.groupNum = field(f, 223, SMALL_W, "1000", 7)
     win.groupNum:SetNumeric(true)
     win.groupNum:SetText("1000")
-    local starts = chips(f, 244, win.groupNum, { 100, 500, 1000, 5000 }, false, function() win.sync() end)
+    local starts = chips(f, 223, win.groupNum, { 100, 500, 1000, 5000 }, false, function() win.sync() end)
+    win.groupRounds = roundsField(win, f)
     return function()
         local stake = tonumber(win.groupStake:GetText()) or 0
         local n = tonumber(win.groupNum:GetText()) or 0
-        local ok = n >= 2 and n <= 1000000
+        local rounds, err = win.groupRounds:Rounds()
+        if n < 2 or n > 1000000 then err = "Start from 2 to 1,000,000." end
         local someone, list = win.groupNames:Invited()
         win.groupStake.coin:SetShown(stake > 0)
         gold:Mark(stake)
         starts:Mark(n)
         Stage.Pot(stake > 0 and stake or nil)
-        return ok and someone, "Invite", not ok and "Start from 2 to 1,000,000." or nil, function()
-            if DR.OpenTable and DR.OpenTable({ mode = "group", limit = n, stake = stake }, list) then
+        return not err and someone, "Invite", err, function()
+            if DR.OpenTable and DR.OpenTable({ mode = "group", limit = n, stake = stake, rounds = rounds }, list) then
                 win.groupNames:SetText("")
                 return true
             end
@@ -3748,22 +3937,25 @@ end
 local function buildHighLow(win, f)
     rule(f, "Everyone rolls once.\nLowest pays highest the difference.")
     win.names = playersField(f)
-    caption(f, 150, "Playing for")
-    win.amount = field(f, 178, SMALL_W, "For fun", 6)
+    caption(f, 138, "Stake per round")
+    win.amount = field(f, 164, SMALL_W, "For fun", 6)
     win.amount:SetNumeric(true)
     coinOn(win.amount)
-    local picks = chips(f, 178, win.amount, { 50, 100, 500, 1000 }, true, function() win.sync() end)
+    local picks = chips(f, 164, win.amount, { 50, 100, 500, 1000 }, true, function() win.sync() end)
     local rows = {}
-    for i, name in ipairs({ "Rolls", "Most you can lose" }) do
-        local y = 220 + (i - 1) * 28
+    for i, name in ipairs({ "Rolls", "Max loss per round" }) do
+        local y = 200 + (i - 1) * 27
         rows[i] = Kit.Text(f, 16, i == 2 and GOLD or C.white, "RIGHT")
         rows[i]:SetPoint("RIGHT", f, "TOPLEFT", PANEL_W - IN, -y)
         rows[i].label = caption(f, y, name)
         rows[i].label:SetTone(PALE)
     end
+    win.hiloRounds = roundsField(win, f)
     return function()
         local n = tonumber(win.amount:GetText()) or 0
         local limit = n > 0 and n or 100
+        local rounds, err = win.hiloRounds:Rounds()
+        if n == 1 then err = "Play for at least 2g." end
         local someone, list = win.names:Invited()
         win.amount.coin:SetShown(n > 0)
         picks:Mark(n)
@@ -3771,8 +3963,8 @@ local function buildHighLow(win, f)
         rows[2]:SetText(n > 1 and commas(n - 1) .. "g" or "")
         rows[2].label:SetShown(n > 1)
         Stage.Pot(n > 1 and n or nil)
-        return n ~= 1 and someone, "Invite", n == 1 and "Play for at least 2g." or nil, function()
-            if DR.OpenTable and DR.OpenTable({ mode = "hilo", limit = limit, stake = n }, list) then
+        return not err and someone, "Invite", err, function()
+            if DR.OpenTable and DR.OpenTable({ mode = "hilo", limit = limit, stake = n, rounds = rounds }, list) then
                 win.names:SetText("")
                 return true
             end
@@ -3802,6 +3994,13 @@ local function buildSetup()
     strip:SetPoint("TOPRIGHT")
     strip:SetHeight(34)
     strip:SetColorTexture(.020, .017, .026, .90)
+    win.lastSession = Kit.Button(ui, "Last session", nil, 26, function()
+        if DR.ShowScores then DR.ShowScores(win.tabs.current) end
+    end)
+    win.lastSession:SetPoint("TOPRIGHT", -12, -4)
+    local function showLastSession(k)
+        win.lastSession:SetShown((k == "group" or k == "hilo") and DR.HasScores and DR.HasScores(k) or false)
+    end
     local card = CreateFrame("Frame", nil, ui)
     card:SetPoint("TOPLEFT", PANEL_X, -PANEL_Y)
     card:SetSize(PANEL_W, PANEL_H)
@@ -3809,6 +4008,24 @@ local function buildSetup()
     back:SetAllPoints()
     back:SetColorTexture(.030, .025, .036, .95)
     Kit.Edge(card, GOLD, .42)
+    local header = Kit.Gradient(card, "VERTICAL", GOLD, 0, .12, "BACKGROUND", 1)
+    header:SetPoint("TOPLEFT", 1, -1)
+    header:SetPoint("TOPRIGHT", -1, -1)
+    header:SetHeight(67)
+    local seal = CreateFrame("Frame", nil, card)
+    seal:SetPoint("CENTER", card, "TOP", 0, -290)
+    seal:SetSize(FIELD_W, 34)
+    win.seal = seal
+    for i, dir in ipairs({ -1, 1 }) do
+        local edge = Kit.Gradient(seal, "HORIZONTAL", GOLD, i == 1 and 0 or .57, i == 1 and .57 or 0)
+        edge:SetPoint(i == 1 and "RIGHT" or "LEFT", seal, "CENTER", dir * 43, 0)
+        edge:SetSize(148, 1)
+        local die = seal:CreateTexture(nil, "ARTWORK")
+        die:SetTexture(Games.Media .. "st-dice", nil, nil, "TRILINEAR")
+        die:SetPoint("CENTER", dir * 16, 0)
+        die:SetSize(31, 31)
+        if i == 1 then die:SetTexCoord(0, 1/8, 3/8, 4/8) else die:SetTexCoord(4/8, 5/8, 7/8, 1) end
+    end
     local pages, syncs = {}, {}
     for _, k in ipairs({ "duel", "group", "hilo" }) do
         local f = CreateFrame("Frame", nil, card)
@@ -3827,7 +4044,6 @@ local function buildSetup()
     syncs.duel, syncs.group, syncs.hilo = buildDuel(win, pages.duel), buildGroup(win, pages.group), buildHighLow(win, pages.hilo)
     buildBoard(pages.board)
     win.problem = Kit.Text(card, 14, LOSS, "CENTER")
-    win.problem:SetPoint("CENTER", card, "TOP", 0, -290)
     win.go = Kit.Button(card, "Challenge", FIELD_W, 52, function()
         local ready, _, _, run = syncs[win.tabs.current]()
         if ready and run() then win:Hide() end
@@ -3838,7 +4054,7 @@ local function buildSetup()
     win.names2 = Stage.Text(ui, 779, 516, 22, C.white, "CENTER", 3)
     win.grid = Stage.Tiles(ui, 16, 8, 48, 6)
     win.grid:SetPoint("TOP", ui, "TOPLEFT", 449, -466)
-    local boxes = { win.target, win.stake, win.num, win.names, win.amount, win.groupNames, win.groupStake, win.groupNum }
+    local boxes = { win.target, win.stake, win.num, win.names, win.amount, win.hiloRounds, win.groupNames, win.groupStake, win.groupNum, win.groupRounds }
     local function chosen()
         local k = win.tabs.current
         if k == "duel" then return { (win.target:GetText():match("^%s*(.-)%s*$")) } end
@@ -3872,7 +4088,19 @@ local function buildSetup()
         Stage.right:Light(foe ~= nil)
         Stage.Fit(win.names1, "|cff" .. hexOf(me()) .. short(me()) .. "|r", 22, 224)
         Stage.Fit(win.names2, foe and "|cff" .. hexOf(foe) .. short(foe) .. "|r" or "", 22, 224)
-        win.grid:Fill(win.people or {}, function(n) return hasName(list, n) ~= nil end)
+        local people = win.people or {}
+        win.grid:Fill(people, function(n) return hasName(list, n) ~= nil end, true)
+        local count = math.min(#people, 16)
+        if win.grid.count ~= count then
+            win.grid.count = count
+            for i = 1, count do
+                local row = math.floor((i - 1) / 8)
+                local cols = math.min(8, count - row * 8)
+                local tile = win.grid.tiles[i]
+                tile:ClearAllPoints()
+                tile:SetPoint("TOP", win.grid, "TOP", ((i - 1) % 8 - (cols - 1) / 2) * 54, count > 8 and -54 * row or -27)
+            end
+        end
     end
     function win.known(n)
         if Stage.UnitFor(n) then return true end
@@ -3893,6 +4121,7 @@ local function buildSetup()
         win.go:SetWidth(FIELD_W)
         win.go:SetEnabled(ready and true or false)
         win.problem:SetText(err or "")
+        seal:SetShown(win.tabs.current == "duel" and not err)
         win.cast()
     end
     for _, box in ipairs(boxes) do box:HookScript("OnTextChanged", function() win.sync() end) end
@@ -3901,6 +4130,8 @@ local function buildSetup()
         for _, box in ipairs(boxes) do box:ClearFocus() end
         win.title:SetText(k == "hilo" and "High Low" or k == "group" and "Group Deathroll" or k == "board" and "Leaderboard" or "Deathroll")
         local on = k ~= "board"
+        showLastSession(k)
+        win.problem:SetPoint("CENTER", card, "TOP", 0, k == "duel" and -290 or -309)
         card:SetShown(on)
         win.grid:SetShown(on)
         win.names1:SetShown(on)
@@ -3922,6 +4153,7 @@ local function buildSetup()
     end)
     win:HookScript("OnShow", function(self)
         listen(self)
+        showLastSession(self.tabs.current)
         local on = self.tabs.current ~= "board"
         Stage.Cast(on)
         Stage.Mount(self, 330, on and 0 or .5)

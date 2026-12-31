@@ -1362,8 +1362,10 @@ Codex.Index = buildIndex
 local CRAFTED = {
     ["Green Dragon Mail"] = "Leatherworking", ["Blue Dragon Mail"] = "Leatherworking", ["Black Dragon Mail"] = "Leatherworking",
     ["Devilsaur Armor"] = "Leatherworking", ["Ironfeather Armor"] = "Leatherworking", ["Stormshroud Armor"] = "Leatherworking",
-    ["Bloodsoul Embrace"] = "Leatherworking", ["Blood Tiger Harness"] = "Leatherworking", ["Primal Batskin"] = "Leatherworking",
-    ["Bloodvine Garb"] = "Tailoring", ["The Darksoul"] = "Blacksmithing",
+    ["Volcanic Armor"] = "Leatherworking", ["Blood Tiger Harness"] = "Leatherworking", ["Primal Batskin"] = "Leatherworking",
+    ["Bloodvine Garb"] = "Tailoring", ["Stormcloth Regalia"] = "Tailoring",
+    ["Bloodsoul Embrace"] = "Blacksmithing", ["The Darksoul"] = "Blacksmithing",
+    ["Blessed Plate"] = "Blacksmithing", ["Imperial Plate"] = "Blacksmithing",
 }
 local craftedItem
 local sourceIndex
@@ -1371,6 +1373,14 @@ local sourceIndex
 local function buildSources()
     if sourceIndex then return sourceIndex end
     craftedItem = {}
+    local profession = {
+        MAGE = "Tailoring", PRIEST = "Tailoring", WARLOCK = "Tailoring",
+        PALADIN = "Blacksmithing", WARRIOR = "Blacksmithing",
+        DRUID = "Leatherworking", HUNTER = "Leatherworking", ROGUE = "Leatherworking", SHAMAN = "Leatherworking",
+    }
+    for _, tier in ipairs(FDJ.RaidTier or {}) do
+        for _, id in ipairs(tier.crafted or {}) do craftedItem[id] = profession[tier.class] end
+    end
     for _, cat in ipairs(Codex.Data or {}) do
         if cat.key == "sets" then
             for _, list in ipairs(cat.lists) do
@@ -1413,6 +1423,12 @@ local function buildSources()
     -- dungeon quests that give it
     for qid, q in pairs(FDJ.QuestBook or {}) do
         for _, id in ipairs(q.gives or {}) do add(id, { what = "Quest: " .. (q.t or "?"), where = q.at, rank = 4, kind = "Quest rewards" }) end
+    end
+    for _, id in ipairs({ 10328, 10329, 10331, 10332, 10333 }) do
+        if not sourceIndex[id] then add(id, { what = "Trash", where = "Scarlet Monastery", rank = 2, kind = "Dungeon sets" }) end
+    end
+    for id, mob in pairs({ [284100] = "Baron Bloodbane", [284101] = "Duke Ragereaver", [284102] = "Death Knight Soulbearer" }) do
+        if not sourceIndex[id] then add(id, { what = mob, where = "Eastern Plaguelands", rank = 6, kind = "World drops" }) end
     end
     return sourceIndex
 end
@@ -2016,7 +2032,7 @@ local function paintBanner(list)
         local n = #sectionsOf(list)
         local _, me = UnitClass("player")
         local cls = me and LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[me] or "your class"
-        sub = allClasses and Addon.Tr("%d sets for every class"):format(n) or (n == 1 and Addon.Tr("1 set for %s"):format(cls) or Addon.Tr("%d sets for %s"):format(n, cls))
+        sub = allClasses and Addon.Tr("%d sets across all classes"):format(n) or (n == 1 and Addon.Tr("1 set for %s"):format(cls) or Addon.Tr("%d sets for %s"):format(n, cls))
     elseif list.encounter then
         sub = Loot.RaidSummary(list.encounter)
     elseif list.world then
@@ -2584,7 +2600,7 @@ local function paintAll()
             local msg = ago or (priced and (ui.cat == "pvp" and "Gold prices from Wowhead" or "Prices from Wowhead"))
             if msg then table.insert(bits, 1, msg) end
         elseif list.template then
-            table.insert(bits, 1, "Bosses only, the loot isn't known yet")
+            table.insert(bits, 1, Addon.Tr("Bosses only · Loot unconfirmed"))
         elseif list.sections and not finding and bits.dropSource then
             table.insert(bits, 1, bits.dropSource)
         end

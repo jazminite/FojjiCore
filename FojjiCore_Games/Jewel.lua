@@ -717,6 +717,14 @@ local function paintHud()
     hud:Set("moves", g.moves, low and AMBER or C.white)
     playIf(win.movesPulse, low and g.moves > 0)
     if low and win.movesWas ~= g.moves and not g.fresh then hud:Pop("moves") end
+    if win.movesWas ~= g.moves or win.warning ~= low then
+        win.warning = low
+        for i = 1, 5 do
+            local gem = win.lastMoves[i]
+            gem:SetShown(low)
+            if low then gem:SetAlpha(i <= g.moves and 1 or .20) end
+        end
+    end
     win.movesWas = g.moves
     local s = store()
     win.sub:SetWidth(g.daily and BOARD - 22 or BOARD - 114)
@@ -727,7 +735,24 @@ local function paintHud()
         sub = (g.daily and ("Daily #" .. Games.Number(s.day)) or "Free play") .. "  ·  " .. goal
         if (g.longest or 0) >= 2 then sub = sub .. "  ·  Best x" .. g.longest end
     end
-    if win.subText ~= sub then win.subText = sub win.sub:SetText(sub) end
+    if g.practice then
+        sub = Addon.Tr("Practice") .. "   ·   " .. Addon.Tr("Your best: %d"):format(g.practice)
+        if not g.beaten and g.score > g.practice then
+            g.beaten = true
+            Games.Glint(win.barFill, "gold", 35, true)
+        end
+    end
+    local mark = win.pace
+    local points = g.reference and g.reference[MOVES-g.moves]
+    mark:SetShown(points ~= nil)
+    if points then
+        mark:SetPoint("LEFT", win.barFill, "LEFT", min(win.barW-2, points*win.barW/STARS[3]),0)
+        if g.score >= points then mark:SetVertexColor(.32,1,.62) else mark:SetVertexColor(1,.65,.25) end
+    end
+    if win.subText ~= sub then
+        win.subText = sub
+        Games.Stage.Fit(win.sub, Addon.TrText(sub), 11, win.sub:GetWidth() - 4, 10)
+    end
     local frac = min(1, g.score / STARS[3])
     win.barFill:SetWidth(max(1, win.barW * frac))
     for i, st in ipairs(win.stars) do
@@ -747,11 +772,35 @@ local function paintHud()
 end
 
 -- ---------------------------------------------------------------- picking and hints
+local function choices(c, r)
+    for i = 1, 4 do
+        local t = win.choices[i]
+        local x = c and c + (i == 1 and -1 or i == 2 and 1 or 0)
+        local y = r and r + (i == 3 and -1 or i == 4 and 1 or 0)
+        local worth = x and swapWorks(c, r, x, y)
+        t:SetShown(worth and true or false)
+        t.socket:SetShown(worth and true or false)
+        t.shade:SetShown(worth and true or false)
+        if worth then
+            local big = worth >= 4
+            t.socket:SetVertexColor(big and 1 or .18, big and .75 or .83, big and .22 or 1,.83)
+            place(t.socket, cellXY(x,y))
+            local size = big and 23 or 20
+            t:SetSize(size,size)
+            if t.SetRotation then t:SetRotation(i == 1 and math.pi*.5 or i == 2 and -math.pi*.5 or i == 3 and 0 or math.pi) end
+            if big then t:SetVertexColor(1,.79,.22) else t:SetVertexColor(.32,.98,1) end
+            local a, b = cellXY(c, r)
+            place(t, a + (x-c) * 29, b + (y-r) * 29)
+            if Games.Motion() then Games.Pop(t, 1.6, .24) end
+        end
+    end
+end
 local function deselect()
     local g = game
     if g and g.sel then
         local gem = at(g.sel[1], g.sel[2])
         if gem and gem.frame then sizeGem(gem.frame, 1) end
+        choices()
         g.sel = nil
     end
     if win then win.sel:Hide() end
@@ -766,6 +815,7 @@ local function select(c, r)
     win.sel:ClearAllPoints()
     win.sel:SetPoint("CENTER", win.board, "TOPLEFT", x, -y)
     win.sel:Show()
+    choices(c,r)
 end
 
 local hintTok = 0
@@ -835,11 +885,17 @@ local function calm()
     deselect()
     if game then game.press, game.unpick = nil, nil end
 end
-local function newGame(daily)
+local function newGame(daily, previous)
     if game then calm() end
     letGo(game)
-    local seed = daily and (today() * 7919 + 101) or random(1, 2000000000)
+    local seed = previous and previous.seed or daily and (today() * 7919 + 101) or random(1, 2000000000)
     game = { daily = daily, day = today(), R = rng(seed), grid = {}, score = 0, moves = MOVES, state = "idle", dying = {}, chain = 0, fx = {}, fresh = true }
+    game.seed = seed
+    game.pace = {}
+    if previous then
+        game.practice = max(previous.practice or 0, previous.score)
+        game.reference = previous.score >= game.practice and previous.pace or previous.reference
+    end
     games[daily and "daily" or "free"] = game
     win.shown, win.target = 0, 0
     win.hud:Set("score", "0")
@@ -859,11 +915,28 @@ local function newGame(daily)
 end
 
 local function showCard(g)
-    if g.card then win.result:Open(g.card) end
+    if not g.card then return end
+    win.result:Open(g.card)
+    if #g.card.buttons == 3 then
+        local buttons = win.result.box.buttons
+        local x = 138
+        for i = 1, 3 do
+            local w = i == 1 and 104 or i == 2 and 90 or 66
+            buttons[i]:SetWidth(w)
+            buttons[i]:ClearAllPoints()
+            buttons[i]:SetPoint("BOTTOMRIGHT", win.result.box, "BOTTOM", x, 14)
+            x = x - w - 8
+        end
+    end
 end
 local function toFree() win.tabs:Select("free") end
 local function toBoard() win.tabs:Select("board") end
 local function again() newGame(false) end
+local function repeatBoard()
+    if not game or not game.over then return end
+    if game.daily and game.day ~= today() then newGame(true)
+    else newGame(game.daily, game) end
+end
 
 local function lockedDaily()
     local st = store()
@@ -882,7 +955,7 @@ local function lockedDaily()
     game.fresh = true
     game.lit = 3
     game.card = { title = "Today's puzzle is done", tone = (st.stars or 0) > 0 and "win" or nil, big = commas(st.best or 0), stars = st.stars or 0,
-        lines = { "Next puzzle in " .. nextIn() }, buttons = { { "Leaderboard", toBoard }, { "Free play", toFree } } }
+        lines = { "Next puzzle in " .. nextIn() }, buttons = { { "Guild", toBoard }, { "Practice", repeatBoard }, { "Free play", toFree } } }
     paintHud()
     showCard(game)
 end
@@ -925,7 +998,11 @@ local function endGame()
     local stars = starsFor(g.score)
     local card = { title = stars == 3 and "Flawless!" or stars == 2 and "Well cut!" or stars == 1 and "Not bad!" or "Out of moves",
         tone = stars > 0 and "win" or nil, big = commas(g.score), stars = stars }
-    if not g.daily then
+    if g.practice then
+        card.title = "Practice"
+        card.lines = { Addon.Tr("Your best: %d"):format(max(g.score, g.practice)) }
+        card.buttons = { { g.daily and "Free play" or "New game", g.daily and toFree or again }, { "Practice", repeatBoard } }
+    elseif not g.daily then
         local s = store()
         if g.score > (s.bestFree or 0) then
             s.bestFree = g.score
@@ -934,7 +1011,7 @@ local function endGame()
         else
             card.lines = { "Your best: " .. commas(s.bestFree) }
         end
-        card.buttons = { { "Play again", again } }
+        card.buttons = { { "Practice", repeatBoard }, { "Play again", again } }
     elseif g.day ~= today() then
         card.lines = { "That puzzle has ended. Today's is ready." }
         card.buttons = { { "Free play", toFree } }
@@ -946,7 +1023,7 @@ local function endGame()
         s.best, s.stars, s.dailyState, s.dailyScore = g.score, stars, "done", g.score
         share(true)
         card.lines = { "Next puzzle in " .. nextIn() }
-        card.buttons = { { "Leaderboard", toBoard }, { "Free play", toFree } }
+        card.buttons = { { "Guild", toBoard }, { "Practice", repeatBoard }, { "Free play", toFree } }
     end
     if (g.longest or 0) >= 2 then
         card.lines[#card.lines+1] = "Best chain x" .. g.longest
@@ -973,7 +1050,7 @@ local function resolve(swapped, metaKind, forced)
     g.score = g.score + total
     g.turnScore = (g.turnScore or 0) + total
     g.bestTurn = max(g.bestTurn or 0, g.turnScore)
-    if g.daily and g.day == today() then store().dailyScore = g.score end
+    if g.daily and not g.practice and g.day == today() then store().dailyScore = g.score end
     local sx, sy, n = 0, 0, 0
     for _, e in ipairs(gone) do
         local x, y = cellXY(e[2], e[3])
@@ -1047,7 +1124,7 @@ local function afterSwap()
     end
     if works then
         g.moves = g.moves - 1
-        if g.daily and g.day == today() then
+        if g.daily and not g.practice and g.day == today() then
             local st = store()
             local first = not st.dailyState
             st.dailyState = st.dailyState or "started"
@@ -1177,6 +1254,7 @@ local function step(dt)
     elseif g.state == "falling" then
         if not resolve() then
             g.state = "idle"
+            g.pace[MOVES-g.moves] = g.score
             if g.moves <= 0 and not g.over then endGame() return end
             if not g.over and not findMove() then
                 reshuffle()
@@ -1239,6 +1317,11 @@ local function onDown()
     local c, r, x, y = cellAtCursor()
     if not c then return end
     clearHint()
+    for i = 1, #popups do
+        local p = popups[i]
+        if p.on then p.on = nil p:Hide() end
+    end
+    if win.wordAge then win.wordAge = nil win.wordBox:Hide() end
     if g.sel and abs(g.sel[1] - c) + abs(g.sel[2] - r) == 1 then
         local sc, sr = g.sel[1], g.sel[2]
         deselect()
@@ -1414,7 +1497,7 @@ local function legendIcon(parent, i)
     local glow = b:CreateTexture(nil, "BACKGROUND")
     glow:SetTexture(TEX .. "ui-disc")
     glow:SetPoint("CENTER")
-    glow:SetSize(34, 34)
+    glow:SetSize(30, 30)
     glow:SetBlendMode("ADD")
     glow:SetVertexColor(col[1], col[2], col[3], 0.4)
     local gem = b:CreateTexture(nil, "ARTWORK")
@@ -1469,6 +1552,15 @@ local function build()
     hud:SetPoint("TOPRIGHT", -24, -4)
     f.hud = hud
     f.movesPulse = loopAlpha(hud.blocks.moves.value, 1, 0.4, 0.45)
+    f.lastMoves = {}
+    for i = 1, 5 do
+        local gem = hud:CreateTexture(nil, "ARTWORK")
+        gem:SetTexture(CORNER_ICON,nil,nil,"TRILINEAR")
+        gem:SetPoint("BOTTOMRIGHT", -34 - 10*(5-i), 8)
+        gem:SetSize(11,11)
+        gem:Hide()
+        f.lastMoves[i] = gem
+    end
     f.barW = 150
     local track = hud:CreateTexture(nil, "ARTWORK")
     track:SetSize(f.barW, 6)
@@ -1476,6 +1568,10 @@ local function build()
     track:SetColorTexture(1, 1, 1, 0.12)
     f.barFill = hud:CreateTexture(nil, "ARTWORK", nil, 1)
     f.barFill:SetHeight(6)
+    f.pace = hud:CreateTexture(nil, "OVERLAY")
+    f.pace:SetColorTexture(1,1,1,1)
+    f.pace:SetSize(3,10)
+    f.pace:Hide()
     f.barFill:SetPoint("LEFT", track, "LEFT")
     f.barFill:SetColorTexture(1, 1, 1, 1)
     if f.barFill.SetGradient and CreateColor then
@@ -1503,7 +1599,7 @@ local function build()
         t:SetSize(CELL, CELL)
         t:SetPoint("TOPLEFT", (c - 1) * CELL, -(r - 1) * CELL)
         t:SetTexture(ART .. "socket",nil,nil,"TRILINEAR")
-        if (c + r) % 2 == 0 then t:SetVertexColor(.53, .49, .67, 1) else t:SetVertexColor(.38, .35, .51, 1) end
+        if (c + r) % 2 == 0 then t:SetVertexColor(.42, .36, .62, 1) else t:SetVertexColor(.30, .27, .46, 1) end
     end end
     -- a soft glow around the board and a gem on each corner
     local halo = play:CreateTexture(nil, "BACKGROUND", nil, 4)
@@ -1557,6 +1653,23 @@ local function build()
         return tex
     end
     f.haloA, f.haloB = hintRing(), hintRing()
+    f.choices = {}
+    for i = 1, 4 do
+        local t = f.fx:CreateTexture(nil, "OVERLAY", nil, 1)
+        t:SetTexture(Games.Media .. "gd-chevron",nil,nil,"TRILINEAR")
+        t:Hide()
+        t.socket = bd:CreateTexture(nil, "BORDER", nil, 1)
+        t.socket:SetTexture(ART .. "socket",nil,nil,"TRILINEAR")
+        t.socket:SetSize(CELL,CELL)
+        t.socket:Hide()
+        t.shade = f.fx:CreateTexture(nil, "ARTWORK")
+        t.shade:SetTexture(TEX .. "glow-soft")
+        t.shade:SetVertexColor(.015,.02,.10,.95)
+        t.shade:SetSize(31,31)
+        t.shade:SetPoint("CENTER",t)
+        t.shade:Hide()
+        f.choices[i] = t
+    end
     -- the picked gem: a glowing gold socket that breathes
     f.sel = CreateFrame("Frame", nil, bd)
     f.sel:SetSize(CELL, CELL)
@@ -1598,8 +1711,9 @@ local function build()
     local third = BW / 3
     for i, def in ipairs(LEGEND) do
         local cellF = CreateFrame("Frame", nil, foot)
-        cellF:SetSize(third - 4, 34)
-        cellF:SetPoint("TOPLEFT", (i - 1) * third + 2, -4)
+        cellF:SetSize(third + (i == 2 and 12 or -12), 34)
+        local offset = i == 1 and 0 or i == 2 and -8 or 8
+        cellF:SetPoint("TOPLEFT", (i - 1) * third + 2 + offset, -4)
         local icon = legendIcon(cellF, i)
         icon:SetPoint("LEFT", 6, 0)
         local name = Kit.Text(cellF, 11, C.white, "LEFT")
@@ -1720,7 +1834,7 @@ Games.Register({
 })
 Games.Register({
     key = "jewel-daily", name = "Jewelcrafter Daily", category = "daily", order = 50, players = "1",
-    desc = "One board a day, the same for everyone. 25 moves.",
+    desc = "You have 25 moves on today’s shared board.",
     slash = { "jeweldaily", "dailyjewel", "dailygems" }, cover = "cover-jewel", theme = "jewel",
     draw = function(t) tile(t, 3) end,
     open = function()

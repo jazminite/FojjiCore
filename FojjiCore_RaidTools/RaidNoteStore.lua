@@ -560,6 +560,37 @@ function RN.KeepReceived(note)
 end
 
 local function letters(s) return (tostring(s or ""):lower():gsub("[^%w]", "")) end
+local pictured = {
+    [2981] = {
+        bandalar = 3337, ancientofdecay = 3344, timelostbattalion = 3339, sylvestrisdusksong = 3340,
+        oldgloomlurker = 3338, gharalistheabyssal = 3345, kathristhehaunted = 3346,
+        anarachillwind = 3341, elderminderel = 3342, trackerstillwind = 3343,
+        councilofthorns = 3347, nythusthedreambound = 3348, thewildking = 3349,
+    },
+    [3052] = {
+        chillhowl = 3491, eldertangleclaw = 3486, khaliththedreadspinner = 3489, wellofsorrow = 3483,
+        amethrax = 3484, dellynarsongwood = 3487, ravusanddarlissa = 3485, sonyadarkhallow = 3490, umbrinoth = 3488,
+    },
+    [249] = { onyxia = 1084 },
+}
+local function encounterID(raid, boss)
+    local data = Addon.SRData and Addon.SRData.raids
+    local key = letters(raid.name)
+    local map = key == "hyjalsummit" and 2981 or key == "mounthyjal" and 2981
+        or key == "barrowdeeps" and 3052 or key == "onyxiaslair" and 249
+    local source = data and data[map]
+    local name = letters(boss.name)
+    if not source then return pictured[map] and pictured[map][name] end
+    for _, b in ipairs(source.bosses) do
+        local encounter = b.encounter or b.id
+        if encounter and encounter > 0 then
+            if letters(b.name) == name then return encounter end
+            for _, alias in ipairs(b.alias or {}) do
+                if letters(alias) == name then return encounter end
+            end
+        end
+    end
+end
 local raids
 function RN.Raids(refresh)
     if raids and not refresh then return raids end
@@ -575,7 +606,10 @@ function RN.Raids(refresh)
                 seen[key] = true
                 local out = { name = full.name, bosses = {} }
                 for i, b in ipairs(full.bosses) do
-                    out.bosses[i] = { name = b.name, id = tonumber(b.encounterID) and b.encounterID > 0 and b.encounterID or nil, raid = full.name, source = full, boss = b }
+                    local id = tonumber(b.encounterID)
+                    if id and id <= 0 then id = nil end
+                    out.bosses[i] = { name = b.name, id = id, encounter = id or encounterID(full, b),
+                        raid = full.name, source = full, boss = b }
                 end
                 raids[#raids + 1] = out
             end
@@ -586,7 +620,7 @@ end
 function RN.FindBoss(id, name)
     for ri, r in ipairs(RN.Raids()) do
         for bi, b in ipairs(r.bosses) do
-            if (id and b.id == id) or (not id and name and letters(b.name) == letters(name)) then return b, ri * 100 + bi end
+            if (id and b.encounter == id) or (not id and name and letters(b.name) == letters(name)) then return b, ri * 100 + bi end
         end
     end
 end

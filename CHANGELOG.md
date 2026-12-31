@@ -1,5 +1,85 @@
 # Changelog
 ## Versions
+## 4.1.43
+**Gear score & BiS Manager**
+- Hovering over a player could show a much lower gear score until you opened Inspect. The tooltip now waits for their equipment to load
+- Added 20 WoWSims templates across eight specs
+- Updated the Phase 1 Arms Warrior shoulders, wrists and boots
+
+**Ready checks**
+- See who’s still deciding, who declined, who missed the check and who’s offline
+- See each player’s group and how many players could be checked for buffs
+
+**Raid Note & routes**
+- Insert cooldowns for the selected boss without adding the rest of the raid plan
+- Use Insert > Routes to add stops and markers from a saved raid route
+- The waypoint arrow follows route edits, undo and reverse. Personal waypoints at the same spot stay put
+
+**Games**
+- Drag the spectator invite to move it. It remembers its position
+- Hovering over Sudoku’s keypad no longer highlights possible squares. Right-click a filled square to pin a number
+
+## 4.1.42
+**Group Deathroll & High Low**
+- Play 1–999 rounds with the same group, or leave Rounds blank to keep playing
+- The next round starts after 12 seconds. Hosts can pause, start early or end the session
+- Group Deathroll rotates who rolls first
+- The leaderboard shows wins, losses, net gold and who owes whom. Trade the difference manually
+- Last session keeps the latest scores for each game until you reload or log out
+- Choose 1 round for older addon versions. Chat guests can type 1 to join and -1 between rounds to leave
+
+**Deathroll**
+- The previous table layout is back with the new throw and win animations
+- Removed the guessing panel, roll history and replay
+
+## 4.1.41
+**Texas Hold'em**
+- Type /fc poker to play with 2–6 players or practise for free against five bots
+- Choose from four venues, including Goldshire Inn and Gurubashi Arena
+- Play for free or agree on a gold buy-in before the deal. Each loser pays the winner through the trade window
+- Choose a host you trust. Their client deals the cards and has access to every hand
+
+**Guild invitations**
+- With game sharing on, use Ask guild outside raids in Poker, Skill Check, Krillion Party Dive and Draw Aggro
+- Guildmates get a chat message with a /fc join code that lasts two minutes. No pop-up
+
+**Games**
+- Search by game name or description in your language
+- Deathroll has new throw and win animations, clearer turns and a side-bet count
+- The compact Games bar marks the selected tab with a coloured underline
+
+**Ready checks**
+- See food, flask and elixir icons beside each player. Hover over their row for the names
+
+Restart WoW after updating to load the new files.
+
+## 4.1.40
+**Ready checks**
+- See who’s waiting, who declined and how much time is left
+- Check food, flasks, buffs and durability separately from each player’s reply
+- Tell the raid only reports problems. Show all opens the full roster
+
+**Games**
+- Type /fc challenges and choose Accept to answer a challenge or rematch, even if you closed the popup
+- During combat, the command opens pending challenges when combat ends. Use /fc join for group games
+- Icebound has three shorter stages, one brake per stage and free Undo. Your streak carries over. Unfinished boards restart with separate rankings for the new puzzles
+- Replay Class Brawl practice fights, try the Ember Pool practice course or play Survival in Skill Check
+
+**Raid tools**
+- Compatible raid packs support Simple timers and countdowns above warnings. Hover over the timer settings for details
+- Speedrun Timer opens on Comparison
+
+**Dungeon Journal and maps**
+- The standalone Journal is smaller. Quest rows show the current step and where to go
+- Search dungeon maps by name, zone or abbreviation. Use the Raids tab for raid maps
+- The Onyxia’s Lair pin and waypoint now point to the Wyrmbog entrance
+
+**Gear, guides and professions**
+- BiS Manager names the bosses that drop tier tokens. Gear score lookups leave manual inspections alone
+- Updated pre-raid gear, enchants, loot sources and boss abilities
+- Added six steps for Quel’Shalla and updated Dawn Waker and Alcaz
+- Updated levelling recipes, guild reagent counts and the Boots Speed formula
+
 ## 4.1.39
 **Speedrun Timer**
 - Barrow Deeps now runs through Sonya Darkhallow and finishes when Umbrinoth dies

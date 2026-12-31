@@ -223,7 +223,7 @@ function RouteList:MakeRow()
         if button == "RightButton" then
             RouteList.Menu(row, row.route, self.onOpen)
         elseif self.onOpen then
-            self.onOpen(row.route, false)
+            self.onOpen(row.route, false, true)
         end
     end)
     return row
@@ -659,8 +659,12 @@ function Addon.CreateWorldRoutesPage(page)
         end
     end)
 
-    local function select(route, edit)
-        if route and route == chart.route and not edit then route = nil end
+    local function select(route, edit, toggle)
+        if route and route.scope == "chart" then
+            FDJ.Journal.ShowRoute(route, edit)
+            return
+        end
+        if toggle and route and route == chart.route then route = nil end
         if palette then palette:Hide() end
         chart:PressCancel()
         chart.tool = edit and route and "draw" or "view"

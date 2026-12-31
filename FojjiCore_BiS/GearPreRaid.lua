@@ -101,7 +101,7 @@ Gear.PreRaid = {
         feet = { 13967, 226881, 14616, 13402, 16711, 11627 },
         rings = { 19325, 272408, 18500, 272406, 17713, 260217, 13098, 12017, 11980 },
         trinkets = { 13965, 22321, 260205, 280071, 280065, 18537, 18473 },
-        mainhand = { 250619, 279910, 18725, 20556, 22314, 2163, 280021, 286613, 12783, 12527 },
+        mainhand = { 250619, 279910, 18725, 22314, 2163, 280021, 286613, 12783, 12527 },
         ranged = { 19107, 280020, 13023, 2099, 15296, 18680 },
     },
     hunter_sv = {
@@ -832,13 +832,13 @@ Gear.ItemSource = {
     [10273] = { "world", "World drop (BoE)", "" },
     [10274] = { "world", "World drop (BoE)", "" },
     [10418] = { "quest", "Did You Lose This?", "Blacksmithing" },
-    [11874] = { "drop", "Ancient Spirit", "" },
+    [11874] = { "quest", "Ancient Spirit", "Felwood" },
     [11980] = { "world", "World drop (BoE)", "" },
     [12017] = { "world", "World drop (BoE)", "" },
-    [12048] = { "drop", "Baron Rivendare", "Stratholme" },
+    [12048] = { "world", "World drop (BoE)", "" },
     [12527] = { "drop", "Trash mobs", "Blackrock Depths" },
     [12552] = { "drop", "Trash mobs", "Blackrock Depths" },
-    [12895] = { "craft", "Blacksmithing", "" },
+    [12895] = { "quest", "Breastplate of the Chromatic Flight", "Western Plaguelands" },
     [12903] = { "quest", "Legplates of the Chromatic Defier", "Western Plaguelands" },
     [15296] = { "world", "World drop (BoE)", "" },
     [15421] = { "quest", "In Dreams", "Western Plaguelands" },
@@ -860,7 +860,7 @@ Gear.ItemSource = {
     [18676] = { "drop", "The Windreaver", "Silithus" },
     [18742] = { "drop", "Trash mobs", "Stratholme" },
     [19106] = { "quest", "Hero of the Stormpike / Hero of the Frostwolf", "Alterac Valley" },
-    [19107] = { "pvp", "Alterac Valley quest", "" },
+    [19107] = { "quest", "Hero of the Stormpike / Hero of the Frostwolf", "Alterac Valley" },
     [19108] = { "quest", "Hero of the Stormpike / Hero of the Frostwolf", "Alterac Valley" },
     [19121] = { "quest", "WANTED: Vile Priestess Hexx and Her Minions", "" },
     [19288] = { "event", "Darkmoon Beast Deck", "Darkmoon Faire" },
@@ -1168,6 +1168,7 @@ Gear.PreRaidBiS = {
         rings = { 19325, 272409 },
         trinkets = { 14557, 272437 },
         mainhand = { 22383 },
+        offhand = { 19321 },
         ranged = { 23203 },
     },
     priest_disc = {
@@ -1426,6 +1427,8 @@ Gear.PreRaidBiS = {
 
 -- items only one side can get, and the same piece for the other side
 Gear.ItemSide = {
+    [11874] = "Alliance", [12548] = "Alliance", [19104] = "Alliance", [20512] = "Alliance",
+    [12544] = "Horde", [19103] = "Horde", [20556] = "Horde",
     [22753] = "Alliance", [260205] = "Alliance",
     [19121] = "Horde", [20134] = "Horde",
     [271719] = "Horde", [275043] = "Horde", [275044] = "Horde", [275045] = "Horde", [279932] = "Horde", [281586] = "Horde", [281587] = "Horde", [281588] = "Horde",
@@ -1445,17 +1448,38 @@ local function pair(alliance, horde)
     Gear.FactionTwin[alliance], Gear.FactionTwin[horde] = horde, alliance
 end
 pair(12543, 12545)
+pair(19094, 19090)
+pair(19100, 19099)
+pair(19102, 19101)
+pair(19514, 19510)
+pair(19530, 19526)
 pair(19531, 19527)
+pair(19554, 19550)
+pair(20041, 20204)
+pair(20042, 20177)
 pair(20043, 20150)
+pair(20045, 20190)
+pair(20046, 20171)
+pair(20047, 20163)
+pair(20049, 20181)
+pair(20052, 20186)
+pair(20058, 20184)
+pair(20059, 20194)
 pair(20069, 20220)
+pair(20070, 20214)
 pair(20071, 20072)
+pair(20073, 20068)
+pair(20428, 20427)
 pair(22672, 22651)
+pair(22749, 22740)
+pair(22750, 22741)
 pair(22752, 22747)
 pair(270275, 19120)
 pair(270276, 270225)
 pair(271928, 272083)
 pair(271940, 272095)
 pair(271948, 272099)
+pair(271953, 272103)
 pair(271955, 272105)
 pair(271956, 272106)
 pair(272698, 272578)
@@ -2942,7 +2966,7 @@ Gear.RaidBiS = {
     mage_frost = { head = { 280455 }, neck = { 278546 }, shoulder = { 280454 }, back = { 280205 }, chest = { 14152 }, wrist = { 280208 }, hands = { 280451 }, waist = { 18405 }, legs = { 280453 }, feet = { 280452 }, rings = { 275982, 278981 }, trinkets = { 272438, 278304 }, mainhand = { 228166 }, ranged = { 278226 } },
     mage_arcane = { head = { 280455 }, neck = { 278495 }, shoulder = { 280454 }, back = { 278270 }, chest = { 280450 }, wrist = { 280208 }, hands = { 280451 }, waist = { 18405 }, legs = { 278520 }, feet = { 280452 }, rings = { 278981, 278395 }, trinkets = { 272438, 278304 }, mainhand = { 278229 }, ranged = { 278226 } },
     mage_fire = { head = { 280455 }, neck = { 278495 }, shoulder = { 278946 }, back = { 278270 }, chest = { 14152 }, wrist = { 279047 }, hands = { 278971 }, waist = { 18405 }, legs = { 278389 }, feet = { 280452 }, rings = { 278981, 278395 }, trinkets = { 272438, 278304 }, mainhand = { 278229 }, ranged = { 278226 } },
-    warrior_arms = { head = { 278488 }, neck = { 279498 }, shoulder = { 280903 }, back = { 18204 }, chest = { 278452 }, wrist = { 278977 }, hands = { 278537 }, waist = { 278308 }, legs = { 278486 }, feet = { 280900 }, rings = { 280212, 278311 }, trinkets = { 11815, 22321 }, mainhand = { 272851 }, ranged = { 278666 } },
+    warrior_arms = { head = { 278488 }, neck = { 279498 }, shoulder = { 278915 }, back = { 18204 }, chest = { 278452 }, wrist = { 278948 }, hands = { 278537 }, waist = { 278308 }, legs = { 278486 }, feet = { 278459 }, rings = { 280212, 278311 }, trinkets = { 11815, 22321 }, mainhand = { 272851 }, ranged = { 278666 } },
     druid_cat = { head = { 278488 }, neck = { 19491 }, shoulder = { 271955 }, back = { 278412 }, chest = { 252484 }, wrist = { 278435 }, hands = { 271948 }, waist = { 272396 }, legs = { 15065 }, feet = { 278930 }, rings = { 19325, 278426 }, trinkets = { 13965, 280065 }, mainhand = { 278477 }, ranged = { 220606 } },
     druid_heal = { head = { 280977 }, neck = { 278913 }, shoulder = { 280976 }, back = { 278317 }, chest = { 280974 }, wrist = { 278505 }, hands = { 280965 }, waist = { 278272 }, legs = { 280971 }, feet = { 278522 }, rings = { 278498, 275983 }, trinkets = { 272439, 19288 }, mainhand = { 266153 }, ranged = { 279250 } },
     druid_balance = { head = { 278457 }, neck = { 278495 }, shoulder = { 278946 }, back = { 278270 }, chest = { 278307 }, wrist = { 280208 }, hands = { 278941 }, waist = { 18405 }, legs = { 278414 }, feet = { 278274 }, rings = { 278395, 278981 }, trinkets = { 272438, 278304 }, mainhand = { 278229 }, ranged = { 272430 } },

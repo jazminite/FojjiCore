@@ -1205,7 +1205,7 @@ end
 -- what the call-out says: the next step, or why there isn't one to show
 local function nextUp(ctx)
     if ctx.preview then
-        return { eyebrow = "Preview", title = "Looking at another class or side", sub = "Nothing is checked against this character." }
+        return { eyebrow = "Preview", title = "Different class or faction", sub = "Your progress is hidden in this preview." }
     end
     if (UnitLevel("player") or 0) < D.level then
         return { eyebrow = Addon.Tr("Level %d"):format(D.level), title = Addon.Tr("The chain starts at level %d"):format(D.level), sub = "Bring the Dungeon Set 1 bracers." }

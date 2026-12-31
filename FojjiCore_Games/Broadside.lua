@@ -346,14 +346,14 @@ local weight, cands = {}, {}
 -- How many ways the ships still afloat could lie across each open square, given everything seen
 -- so far. Ways that run through a hit that hasn't sunk anything yet count for far more.
 -- Returns true if there is such a hit on the chart.
-local function density(side, blocked)
+local function density(side, blocked, only)
     local wounded = false
     for cell = 1, N * N do
         weight[cell] = 0
         if side.shots[cell] == "h" then wounded = true end
     end
     for i = 1, #SHIPS do
-        if not side.sunk[i] then
+        if (not only or only == i) and not side.sunk[i] then
             local len = SHIPS[i].len
             for o = 0, 1 do
                 local v = o == 1
@@ -692,11 +692,15 @@ local function clickCell(cell)
     if not g or g.phase ~= "play" or g.turn ~= "me" or g.foe.shots[cell] then return false end
     if not g.salvo then return fire(g, { cell }) end
     if g.picks[cell] then
+        local slot = g.picks[cell]
         g.picks[cell] = nil
         g.npicks = g.npicks - 1
+        for other, order in pairs(g.picks) do
+            if order > slot then g.picks[other] = order - 1 end
+        end
     elseif g.npicks < shotsAllowed(g, "me") then
-        g.picks[cell] = true
         g.npicks = g.npicks + 1
+        g.picks[cell] = g.npicks
         sfx("arc-stone")
     else
         sfx("jewel-bad")
@@ -709,9 +713,7 @@ local function fireSalvo()
     local g = view
     if not g or not g.salvo or g.npicks < 1 then return false end
     local cells = {}
-    for cell = 1, N * N do
-        if g.picks[cell] then cells[#cells + 1] = cell end
-    end
+    for cell, order in pairs(g.picks) do cells[order] = cell end
     return fire(g, cells)
 end
 
@@ -1085,6 +1087,7 @@ local BOARD_Y = -134
 local BOARD_X = { me = 20, foe = 358 }
 local STRIP_Y = BOARD_Y - BOARD - 4
 local DOCK_Y, DOCK_STEP = -72, 32
+local SQUAD = { me = { .31, .85, .98 }, foe = { 1, .64, .31 } }
 
 local function cellXY(key, cell)
     return BOARD_X[key] + GUT + (colOf(cell) - 0.5) * CELL, BOARD_Y - GUT - (rowOf(cell) - 0.5) * CELL
@@ -1382,6 +1385,15 @@ function paintShips()
             local s = fleet[i]
             if s.c then
                 layoutShip(b, i, s.c, s.r, s.v)
+                if arranging then
+                    local label = win.setup.berths[i].coord
+                    if label.c ~= s.c or label.r ~= s.r or label.v ~= s.v then
+                        label.c, label.r, label.v = s.c, s.r, s.v
+                        local span = SHIPS[i].len - 1
+                        local x, y = s.c + (s.v and 0 or span), s.r + (s.v and span or 0)
+                        setText(label, ("%s%d  –  %s%d"):format(string.char(64 + s.c), s.r, string.char(64 + x), y))
+                    end
+                end
                 local lost = g.me and g.me.sunkSeen[i]
                 if lost then b.tex:SetVertexColor(0.42, 0.34, 0.34) else b.tex:SetVertexColor(1, 1, 1) end
                 b:SetAlpha(1)
@@ -1435,7 +1447,7 @@ function paintMark(key, cell)
     elseif m == "s" then
         art, size = "bs-wreck", 28
     elseif key == "foe" and g and ((g.picks and g.picks[cell]) or (g.pend and g.pend[cell])) then
-        art, size, gold = "bs-aim", 26, true
+        art, size, gold = g.picks[cell] and "board-reticle" or "bs-aim", 24, true
     elseif key == "foe" and g and g.phase == "play" and g.pins[cell] then
         art, size = "bs-pin", 23
     end
@@ -1575,7 +1587,7 @@ local function fleetCaption(plate, side)
     local result = side.lastResult
     local action = Addon.TrAs(result == "m" and "Miss" or result == "s" and "Sunk" or "Hit", "ship")
     local text = ("%s %s   ·   %s"):format(coord, action, fleet)
-    if plate.cap:GetStringWidth() + Addon.UIKit.TextWidth(text, 12) > BOARD - 32 then
+    if plate.cap:GetStringWidth() + Addon.UIKit.TextWidth(text, 12) > BOARD - 50 then
         text = ("%s %s  ·  %d/%d"):format(coord, action, n, #SHIPS)
     end
     setText(plate.count, text)
@@ -1606,6 +1618,12 @@ function paintInfo()
     local theirTurn = g.phase == "play" and g.turn == "foe"
     for key, plate in pairs(win.plates) do
         local on = (key == "me" and myTurn) or (key == "foe" and theirTurn)
+        if plate.countKey ~= plate.count.shownText or plate.capKey ~= plate.cap.shownText then
+            plate.countKey, plate.capKey = plate.count.shownText, plate.cap.shownText
+            local room = max(1, BOARD - 24 - plate.cap:GetStringWidth())
+            local width = plate.count.GetUnboundedStringWidth and plate.count:GetUnboundedStringWidth() or plate.count:GetStringWidth()
+            plate.count:SetWidth(min(room, (width or 0) + 18))
+        end
         if plate.nameKey ~= plate.name.shownText then
             plate.nameKey = plate.name.shownText
             local size = 15
@@ -1632,11 +1650,12 @@ function paintInfo()
     local target = win.boards.foe
     if target.lit ~= myTurn then
         target.lit = myTurn
-        if myTurn then target.edge:Color(GOLD[1], GOLD[2], GOLD[3], 1) else target.edge:Color(win.accent[1], win.accent[2], win.accent[3], 0.8) end
+        if myTurn then target.edge:Color(GOLD[1], GOLD[2], GOLD[3], 1) else target.edge:Color(SQUAD.foe[1], SQUAD.foe[2], SQUAD.foe[3], .72) end
     end
     target.panel:SetShown(playing)
     win.setup:SetShown(not playing)
-    if not myTurn then win.clearSight() end
+    if not myTurn then win.clearSight() win.scan:Clear() end
+    win.scan:Orders(g)
     -- fleet strips
     for key, strip in pairs(win.strips) do
         local side = g[key]
@@ -1645,6 +1664,15 @@ function paintInfo()
             local gone = side and side.sunkSeen[i]
             if gone then t:SetVertexColor(0.36, 0.30, 0.30) else t:SetVertexColor(1, 1, 1) end
             strip.cuts[i]:SetShown(gone and true or false)
+            local section = win.plates[key].hulls[i]
+            local afloat = side and not gone or not side and (key == "me" and g.fleet[i].c or key == "foe" and g.foeCommit)
+            local state = gone and 2 or afloat and 1 or 0
+            if section.state ~= state then
+                section.state = state
+                if state == 2 then section:SetColorTexture(.9, .22, .16, .45)
+                elseif state == 1 then section:SetColorTexture(unpack(SQUAD[key]))
+                else section:SetColorTexture(.55, .65, .74, .21) end
+            end
         end
     end
     -- the setup panel
@@ -1657,7 +1685,16 @@ function paintInfo()
             or "Drag ships onto your waters. Right-click to turn one.")
         for i, label in ipairs(u.labels) do
             label:SetShown(arranging)
+            local berth = u.berths[i]
+            berth:SetShown(arranging)
+            berth.coord:SetShown(arranging and g.fleet[i].c ~= nil)
             if arranging then
+                local ship = g.fleet[i]
+                if ship.c then
+                    berth:SetColorTexture(.12, .38, .32, .26)
+                else
+                    berth:SetColorTexture(.19, .42, .64, .20)
+                end
                 local name = shipName(g, "me", i)
                 setText(label, g.fleet[i].c and ("|cff8fd694" .. Addon.Tr("%s placed"):format(Addon.Tr(name)) .. "|r") or Addon.Tr("%s, %d long"):format(Addon.Tr(name), SHIPS[i].len))
             end
@@ -1898,22 +1935,31 @@ local function buildBoard(f, key)
     local water = grid:CreateTexture(nil, "BACKGROUND")
     water:SetAllPoints()
     water:SetTexture(MEDIA .. "bs-water")
-    if key == "foe" then water:SetVertexColor(0.82, 0.91, 0.98) end
+    if key == "foe" then water:SetVertexColor(.86, .85, 1) end
+    local tint = SQUAD[key]
+    local north = panel:CreateTexture(nil, "BACKGROUND", nil, 2)
+    north:SetPoint("TOPLEFT", GUT, -1)
+    north:SetSize(GRID, GUT - 1)
+    north:SetColorTexture(tint[1], tint[2], tint[3], .14)
+    local west = panel:CreateTexture(nil, "BACKGROUND", nil, 2)
+    west:SetPoint("TOPLEFT", 1, -GUT)
+    west:SetSize(GUT - 1, GRID)
+    west:SetColorTexture(tint[1], tint[2], tint[3], .14)
     local shade = grid:CreateTexture(nil, "BACKGROUND", nil, 1)
     shade:SetAllPoints()
     shade:SetColorTexture(0, 0, 0, key == "foe" and 0.18 or 0.12)
     for i = 1, N - 1 do
         local v = grid:CreateTexture(nil, "BORDER")
-        v:SetColorTexture(1, 1, 1, 0.16)
+        v:SetColorTexture(.86, .92, 1, i == 5 and .41 or .21)
         v:SetPoint("TOPLEFT", i * CELL, 0)
         v:SetSize(1, GRID)
         local h = grid:CreateTexture(nil, "BORDER")
-        h:SetColorTexture(1, 1, 1, 0.16)
+        h:SetColorTexture(.86, .92, 1, i == 5 and .41 or .21)
         h:SetPoint("TOPLEFT", 0, -i * CELL)
         h:SetSize(GRID, 1)
     end
     b.edge = outline(grid, "BORDER")
-    b.edge:Color(f.accent[1], f.accent[2], f.accent[3], 0.8)
+    b.edge:Color(tint[1], tint[2], tint[3], .72)
     for i = 1, N do
         local col = Kit.Text(panel, 11, SOFT, "CENTER")
         col:SetPoint("CENTER", grid, "TOPLEFT", (i - 0.5) * CELL, 10)
@@ -1947,10 +1993,105 @@ local function buildCells(f)
     local down = b.grid:CreateTexture(nil, "BACKGROUND", nil, 3)
     across:SetSize(GRID, CELL)
     down:SetSize(CELL, GRID)
-    across:SetColorTexture(.52, .93, 1, .115)
-    down:SetColorTexture(.52, .93, 1, .115)
+    across:SetColorTexture(.52, .93, 1, .15)
+    down:SetColorTexture(.52, .93, 1, .15)
     across:Hide()
     down:Hide()
+    local scan = CreateFrame("Frame", nil, b.grid)
+    scan:SetAllPoints()
+    scan:SetFrameLevel(b.grid:GetFrameLevel() + 1)
+    f.scan = scan
+    scan.dots, scan.labels, scan.ships = {}, {}, {}
+    local pulse = scan:CreateAnimationGroup()
+    local fade = pulse:CreateAnimation("Alpha")
+    fade:SetFromAlpha(.62)
+    fade:SetToAlpha(1)
+    fade:SetDuration(.8)
+    if fade.SetSmoothing then fade:SetSmoothing("IN_OUT") end
+    pulse:SetLooping("BOUNCE")
+    function scan:Clear(preview)
+        if not preview then self.locked = nil end
+        if self.at then
+            self.ships[self.at].edge:Hide()
+            self.at = nil
+        end
+        pulse:Stop()
+        self:Hide()
+    end
+    local chart = { shots = {} }
+    function scan:Plot(idx)
+        self:Clear(true)
+        local g = view
+        if not idx or not g or g.mode ~= "solo" or g.phase ~= "play" or g.turn ~= "me" then return end
+        local side = g.foe
+        if side.sunkSeen[idx] or pendingImpacts(g) then return end
+        chart.sunk = side.sunkSeen
+        for i = 1, N * N do chart.shots[i] = side.seen[i] and side.shots[i] or nil end
+        density(chart, nil, idx)
+        local peak = 1
+        for i = 1, N * N do peak = max(peak, weight[i]) end
+        for i = 1, N * N do
+            local dot = self.dots[i]
+            local score = weight[i]
+            if score > 0 then
+                if not dot then
+                    dot = self:CreateTexture(nil, "ARTWORK")
+                    dot:SetPoint("CENTER", b.cells[i])
+                    dot:SetTexture("Interface\\AddOns\\FojjiCore\\textures\\UI\\ui-disc", nil, nil, "TRILINEAR")
+                    self.dots[i] = dot
+                end
+                local hot = score >= 60
+                local strength = (score / peak) ^ .5
+                local size = hot and 7 + strength * 7 or 2 + strength * strength * 8
+                dot:SetSize(size, size)
+                if hot then dot:SetVertexColor(1, .72, .24, .93)
+                else dot:SetVertexColor(.32, .91, 1, .40 + .4 * strength) end
+                dot:Show()
+            elseif dot then dot:Hide() end
+        end
+        self.at = idx
+        self.ships[idx].edge:Show()
+        self:Show()
+        if Games.Motion() then pulse:Play() end
+    end
+    function scan:Orders(g)
+        for k = g.npicks + 1, #self.labels do self.labels[k]:Hide() end
+        if g.npicks < 1 then return end
+        for cell, order in pairs(g.picks) do
+            local label = self.labels[order]
+            if not label then
+                label = Kit.Text(b.marksFrame, 13, GOLD, "CENTER")
+                label:SetShadowOffset(1, -1)
+                label:SetShadowColor(0, 0, 0, 1)
+                label:SetText(num(order))
+                self.labels[order] = label
+            end
+            label:ClearAllPoints()
+            label:SetPoint("CENTER", b.cells[cell])
+            label:Show()
+        end
+    end
+    for i, t in ipairs(f.strips.foe.ships) do
+        local btn = CreateFrame("Button", nil, f.strips.foe)
+        btn:SetPoint("TOPLEFT", t, -4, 5)
+        btn:SetPoint("BOTTOMRIGHT", t, 4, -5)
+        btn.edge = btn:CreateTexture(nil, "OVERLAY")
+        btn.edge:SetColorTexture(.38, .92, 1, 1)
+        btn.edge:SetPoint("BOTTOMLEFT")
+        btn.edge:SetPoint("BOTTOMRIGHT")
+        btn.edge:SetHeight(2)
+        btn.edge:Hide()
+        btn:SetScript("OnEnter", function() scan:Plot(i) end)
+        btn:SetScript("OnLeave", function()
+            if scan.locked ~= scan.at then scan:Plot(scan.locked) end
+        end)
+        btn:SetScript("OnClick", function()
+            if scan.locked == i then scan:Clear()
+            elseif scan.at == i then scan.locked = i end
+        end)
+        scan.ships[i] = btn
+    end
+    scan:Hide()
     local lastCol, lastRow
     local lanes = {}
     b.lanes = lanes
@@ -2059,6 +2200,16 @@ local function buildPlate(f, key)
     local plate = Games.Chip(f, BOARD, PLATE_H)
     plate:SetPoint("TOPLEFT", f, "TOPLEFT", BOARD_X[key], PLATE_Y)
     plate.text:Hide()
+    local light = Kit.Gradient(plate, "HORIZONTAL", SQUAD[key], .19, .015, "BACKGROUND", 1)
+    light:SetPoint("TOPLEFT", 1, -1)
+    light:SetPoint("BOTTOMRIGHT", -1, 1)
+    plate.hulls = {}
+    for i = 1, #SHIPS do
+        local bar = plate:CreateTexture(nil, "ARTWORK")
+        bar:SetSize(62, 3)
+        bar:SetPoint("BOTTOMLEFT", 2 + (i - 1) * 65, 1)
+        plate.hulls[i] = bar
+    end
     plate.glow = plate:CreateTexture(nil, "BACKGROUND", nil, 1)
     plate.glow:SetTexture(UI .. "glow-soft")
     plate.glow:SetBlendMode("ADD")
@@ -2077,8 +2228,9 @@ local function buildPlate(f, key)
     plate.name:SetPoint("TOPLEFT", 12, -8)
     plate.cap = Kit.Text(plate, 11, SOFT, "LEFT")
     plate.cap:SetPoint("BOTTOMLEFT", 12, 8)
-    plate.count = Kit.Text(plate, 12, C.white, "RIGHT")
-    plate.count:SetPoint("BOTTOMRIGHT", -12, 8)
+    plate.count = Kit.Text(plate, 12, C.white, "CENTER")
+    plate.count:SetWordWrap(false)
+    plate.count:SetPoint("BOTTOMRIGHT", -4, 8)
     plate.tag = Games.Chip(plate, key == "me" and 88 or 96, 18)
     plate.tag:SetPoint("TOPRIGHT", -10, -6)
     plate.tag:SetEdge(GOLD[1], GOLD[2], GOLD[3], 1)
@@ -2122,17 +2274,33 @@ local function buildSetup(f)
     u:SetSize(BOARD, BOARD)
     u:SetPoint("TOPLEFT", f, "TOPLEFT", BOARD_X.foe, BOARD_Y)
     Games.Panel(u, "dark")
-    u.title = Kit.Text(u, 15, C.white, "LEFT")
+    local flag = u:CreateTexture(nil, "BACKGROUND", nil, 1)
+    flag:SetTexture(MEDIA .. "cover-broadside", nil, nil, "TRILINEAR")
+    flag:SetPoint("TOPRIGHT", -1, -1)
+    flag:SetSize(134, 67)
+    flag:SetAlpha(.50)
+    local shadow = Kit.Gradient(u, "HORIZONTAL", { .025, .038, .061 }, 1, 0, "BACKGROUND", 2)
+    shadow:SetAllPoints(flag)
+    u.title = Kit.Text(u, 17, SQUAD.me, "LEFT")
     u.title:SetPoint("TOPLEFT", 12, -10)
     u.hint = Kit.Text(u, 11, SOFT, "LEFT")
     u.hint:SetPoint("TOPLEFT", 12, -32)
-    u.hint:SetWidth(BOARD - 24)
+    u.hint:SetWidth(BOARD - 64)
     u.hint:SetWordWrap(true)
     if u.hint.SetJustifyV then u.hint:SetJustifyV("TOP") end
-    u.labels = {}
+    u.labels, u.berths = {}, {}
     for i = 1, #SHIPS do
-        local label = Kit.Text(u, 11, SOFT, "LEFT")
-        label:SetPoint("LEFT", u, "TOPLEFT", 172, DOCK_Y - (i - 1) * DOCK_STEP - CELL / 2)
+        local row = u:CreateTexture(nil, "BACKGROUND", nil, 1)
+        row:SetPoint("TOPLEFT", 7, DOCK_Y - (i - 1) * DOCK_STEP)
+        row:SetSize(BOARD - 14, CELL)
+        row.coord = Kit.Text(u, 13, SQUAD.me, "CENTER")
+        row.coord:SetPoint("CENTER", row, "LEFT", 77, 0)
+        u.berths[i] = row
+        local label = Kit.Text(u, 11, C.white, "LEFT")
+        label:SetPoint("LEFT", u, "TOPLEFT", 166, DOCK_Y - (i - 1) * DOCK_STEP - CELL / 2)
+        label:SetWidth(BOARD - 177)
+        label:SetSpacing(2)
+        label:SetWordWrap(true)
         u.labels[i] = label
     end
     u.scatter = Kit.Button(u, "Scatter for me", 116, 24, function()
@@ -2278,6 +2446,7 @@ local function build()
     f.tabs = Kit.Tabs(f, { { "solo", "Against the computer" }, { "friend", "Against a friend" } }, function(k)
         if not f.ready or tab == k then return end
         endDrag(true)
+        f.scan:Clear()
         f.clearSight()
         flush()
         tab = k
@@ -2338,6 +2507,8 @@ local function build()
     end)
     f:HookScript("OnHide", function()
         endDrag(true)
+        f.scan:Clear()
+        f.clearSight()
         flush()
         f.loop:Stop()
     end)

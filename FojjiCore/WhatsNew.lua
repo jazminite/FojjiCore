@@ -2,6 +2,32 @@ local _, Addon = ...
 
 -- shown once, a short while after logging in on a new version
 Addon.WhatsNew = {
+    ["4.1.43"] = {
+        "Gear scores now wait for equipment to load when you hover over a player.",
+        "BiS Manager has 20 new WoWSims templates across eight specs.",
+        "Ready checks show who declined, who is offline and who hasn’t answered.",
+        "In Raid Note, use Insert to add stops and markers from a saved raid route.",
+    },
+    ["4.1.42"] = {
+        "Play several rounds of Group Deathroll or High Low without inviting everyone again.",
+        "Set a round limit or leave Rounds blank to keep playing.",
+        "Open the leaderboard to see who owes whom and how much.",
+        "Deathroll keeps the new animations and brings back the original table.",
+    },
+    ["4.1.41"] = {
+        "Type /fc poker to play Texas Hold'em with up to five friends or practise against bots",
+        "Gold buy-ins are optional. If everyone agrees, each loser trades the winner their buy-in.",
+        "Ask guild sends a chat invitation with a command to join. No pop-up.",
+        "Hover over a player in a ready check to see their food, flasks and elixirs",
+    },
+    ["4.1.40"] = {
+        "Ready checks show who hasn’t replied and who needs food, buffs or repairs",
+        "Type /fc challenges to answer game challenges, even if you closed the popup",
+        "Icebound has three shorter stages and one brake per stage. Your streak carries over.",
+        "Search dungeon maps by name, zone or abbreviation",
+        "BiS Manager shows which bosses drop your tier tokens",
+        "Compatible raid packs can now show shorter timer names and countdowns above warnings",
+    },
     ["4.1.39"] = {
         "The Barrow Deeps timer now stops when you defeat Umbrinoth",
     },

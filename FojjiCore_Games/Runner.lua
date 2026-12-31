@@ -459,6 +459,11 @@ end
 local function applyStage(i)
     local Z = Art.Stages[i] or Art.Stages[1]
     V.stage, STAGE = i, Z
+    for k, tile in ipairs(V.itinerary) do
+        tile:SetAlpha(k == i and 1 or .30)
+        tile.stripe:SetAlpha(k == i and 1 or .34)
+    end
+    V.itinerary.spark:SetPoint("CENTER", V.itinerary[i].stripe)
     V.stageGen = V.stageGen + 1
     V.sky:SetTexture(Z.sky, "CLAMP", "CLAMP")
     V.skyFill:SetColorTexture(Z.skyTop[1], Z.skyTop[2], Z.skyTop[3], 1)
@@ -1138,6 +1143,41 @@ local function drawActors(g, dist, base)
 end
 
 -- the runner, the shadow under them, and whoever is on their heels
+local function capture(g)
+    local path = g.track
+    local i = floor((g.dist-g.start)*.5)+1
+    if i == path.last or i > R.STAGE_LEN/2+1 then return end
+    path.last, path.x[i], path.y[i] = i, g.x, g.y
+    path.mode[i] = g.fly > 0 and "fly" or (g.roll > 0 or g.slam) and "roll" or g.air and "air" or "run"
+    path.rise[i] = (g.fly > 0 or g.vy > 0) and 1 or -1
+end
+
+local function drawEcho(g, clock, base)
+    local h, path = V.echo, g.echo
+    if g.state ~= "play" or not path then
+        if h.frame:IsShown() then h.frame:Hide() end
+        return
+    end
+    local lead = 12
+    local step = (g.dist-g.start+lead)*.5
+    local i = floor(step)+1
+    local a = step - floor(step)
+    if i >= path.last then
+        if h.frame:IsShown() then h.frame:Hide() end
+        return
+    end
+    local x = path.x[i] + (path.x[i+1]-path.x[i])*a
+    local y = path.y[i] + (path.y[i+1]-path.y[i])*a
+    local s = V.F / (V.F+lead)
+    level(h.frame,base+depth(lead))
+    place(h.frame,s,CX+(x*LANE_W-V.camX)*s,HY+(y-V.camH)*s)
+    h.mode,h.rise,h.phase = path.mode[i],path.rise[i],V.stride
+    h.spin,h.flap = Games.Motion() and -clock*17 or 0,clock*11
+    Hero.Pose(h)
+    h.frame:SetAlpha(min(.50, .22+abs(x-g.x)*.5+abs(g.y-y)*.005, (path.last-i)*.1))
+    if not h.frame:IsShown() then h.frame:Show() end
+end
+
 local function drawHero(g, x, y, dt, clock, base)
     local camH, camX = V.camH, V.camX
     local h = V.hero
@@ -1236,6 +1276,23 @@ local function drawHero(g, x, y, dt, clock, base)
     V.shadow:SetPoint("CENTER", world, "BOTTOMLEFT", sx, ground + g.floor + 2)
     V.shadow:SetSize(max(30, 84 - lift * 0.24), max(12, 40 - lift * 0.12))
     V.shadow:SetAlpha(max(0.2, 0.85 - lift * 0.0034))
+    local mark = V.footing
+    local focus
+    if play then
+        if g.shield then focus = 2
+        elseif g.chase > 0 then focus = 1
+        elseif lift > 4 or abs(x - g.lane) > .04 then focus = 3 end
+    end
+    if focus ~= mark.focus then
+        mark.focus = focus
+        mark:SetShown(focus ~= nil)
+        if focus == 1 then mark:SetVertexColor(1,.31,.12)
+        elseif focus == 2 then mark:SetVertexColor(.22,.86,1)
+        elseif focus then mark:SetVertexColor(1,.89,.48) end
+    end
+    if focus then
+        mark:SetPoint("CENTER", world, "BOTTOMLEFT", sx, max(14, ground + g.floor + 2))
+    end
     local springy = play and g.boots > 0
     if V.bootsOn ~= springy then
         V.bootsOn = springy
@@ -1316,7 +1373,7 @@ local function drawRoute(g, play)
     if not play then return end
     if route.at ~= V.stage or route.practice ~= g.practice then
         route.at, route.practice = V.stage, g.practice
-        route.text:SetText((g.practice and "Practice" or V.stage .. "/" .. R.NSTAGE) .. "   " .. STAGE.name)
+        route.text:SetText((g.practice and Addon.Tr("Practice") or V.stage .. "/" .. R.NSTAGE) .. "   " .. STAGE.name)
         local col = STAGE.banner
         route.line:SetColorTexture(col[1], col[2], col[3], 1)
     end
@@ -1372,6 +1429,20 @@ local function drawBuffs(g)
     if n >= 5 and V.streakShown ~= n then
         V.streakShown = n
         V.streak.text:SetText(n)
+    end
+    if n >= 5 then
+        local remaining = max(0, 1-(g.time-g.coinT)/R.STREAK_T)
+        local width = max(1, floor(54*remaining))
+        if V.streak.width ~= width then
+            V.streak.width = width
+            V.streak.clock:SetWidth(width)
+            V.streak.clock:SetVertexColor(1,remaining < .25 and .31 or .81,.18)
+        end
+        local nextCoin = n % R.STREAK_N == R.STREAK_N - 1
+        if nextCoin ~= V.streak.ready then
+            V.streak.ready = nextCoin
+            if nextCoin then Games.Glint(V.streak.text, "gold", 32) end
+        end
     end
     shown(V.streak, n >= 5)
 end
@@ -1568,6 +1639,7 @@ render = function(dt)
     drawItems(g, dist, x, y, clock, base)
     drawActors(g, dist, base)
     drawHero(g, x, y, dt, clock, base)
+    drawEcho(g, clock, base)
     drawBuffs(g)
     drawSign(g, dist)
     drawStreaks(g, clock)
@@ -1599,7 +1671,18 @@ local function tick(dt)
             local n = 0
             while acc >= SLICE - 1e-9 and n < 8 do
                 g.pdist, g.px, g.py = g.dist, g.x, g.y
+                if g.waitSide then
+                    local d = g.waitSide
+                    if g.state ~= "play" or g.time > g.sideUntil or
+                        not (keys:Held(d < 0 and "LEFT" or "RIGHT") or keys:Held(d < 0 and "A" or "D")) then
+                        g.waitSide = nil
+                    elseif not Sim.Shut(g,g.lane+d) then
+                        g.waitSide = nil
+                        Sim.Steer(g,d)
+                    end
+                end
                 Sim.Step(g, SLICE)
+                if g.track and g.state == "play" then capture(g) end
                 acc, n = acc - SLICE, n + 1
                 if Sim.Done(g) then
                     finish()
@@ -1633,6 +1716,9 @@ RN.Journey = journey
 
 local function retryRun(g)
     reset(g.practice and g.seed or nil, g.practice, g.practice and max(g.target or 0, g.metres) or nil)
+    if g.practice then
+        game.echo = g.echo and g.echo.last > g.track.last and g.echo or g.track
+    end
     begin()
 end
 
@@ -1718,6 +1804,10 @@ end
 reset = function(seed, practice, target)
     seed = tonumber(seed) or (time() % 100000) * 7 + floor(frand() * 1000)
     game = Sim.New(seed, practice and { practice = practice } or Meta.Options(store()))
+    if practice then
+        game.track = {last=0,x={},y={},mode={},rise={}}
+        capture(game)
+    end
     acc = 0
     if not win then return game end
     if win.paused then win:Resume(true) end
@@ -1776,8 +1866,15 @@ local function act(what)
     if not g or (win and (win.paused or tab ~= "play")) then return false end
     if g.state == "ready" then return begin() end
     if g.state ~= "play" then return false end
-    if what == "left" then return Sim.Steer(g, -1) end
-    if what == "right" then return Sim.Steer(g, 1) end
+    if what == "left" or what == "right" then
+        local d = what == "left" and -1 or 1
+        g.waitSide = nil
+        if Sim.Steer(g,d) then return true end
+        if keys and abs(g.lane+d) <= 1 then
+            g.waitSide, g.sideUntil = d, g.time+.115
+        end
+        return false
+    end
     if what == "jump" then return Sim.Jump(g) end
     if what == "roll" then return Sim.Roll(g) end
     return false
@@ -1970,6 +2067,9 @@ local function buildScenery(L)
     V.items = items
     V.shadow = loose(items:CreateTexture(nil, "BACKGROUND", nil, 1))
     Art.ItemCell(V.shadow, 6, 1)
+    V.footing = loose(glow(items, "BACKGROUND", 2, MEDIA .. "arc-pulse", 1,1,1,1))
+    V.footing:SetSize(106,36)
+    V.footing:Hide()
     V.bootGlow = glow(items, "BACKGROUND", 2, Art.GLOW, GREEN[1], GREEN[2], GREEN[3], 1, true)
     V.bootGlow:SetSize(70, 34)
     V.bootGlow:Hide()
@@ -2032,6 +2132,8 @@ local function buildHero(L)
         t:Hide()
         V.ghosts[i] = { t = t, life = 0, x = 0, y = 0 }
     end
+    V.echo = Hero.New(world,.34,.92,1)
+    V.echo.frame:Hide()
     local chaser = Hero.NewChaser(world)
     chaser.frame:SetFrameLevel(world:GetFrameLevel() + depth(-8) + 1)
     chaser.frame:Hide()
@@ -2167,18 +2269,21 @@ local function buildOverlay(field, level)
     streak.text:SetText("")
     streak:Hide()
     streak.on = false
+    streak.clock = solid(streak,"OVERLAY",1,1,1,1,1)
+    streak.clock:SetPoint("BOTTOMLEFT",2,1)
+    streak.clock:SetSize(54,2)
     V.streak = streak
 end
 
 -- The start screen: the runner waiting in the street on the left, and on the right what you
 -- have banked, what it buys, and the three missions that are up.
 local function buildMenu(f, field, level, th)
-    local SOFT, DIMC = { 0.82, 0.84, 0.88 }, { 0.62, 0.64, 0.68 }
+    local SOFT, DIMC = { 0.82, 0.84, 0.88 }, BLUE
     local title = CreateFrame("Frame", nil, field)
     title:SetSize(288, 151)
     title:SetPoint("TOPLEFT", 16, -14)
     title:SetFrameLevel(level)
-    local plate = solid(title, "BACKGROUND", 0, .034, .054, .092, .87)
+    local plate = solid(title, "BACKGROUND", 0, .034, .054, .092, .94)
     plate:SetAllPoints()
     title.name = Kit.Text(title, 24, C.white, "LEFT")
     title.name:SetPoint("TOPLEFT", 13, -10)
@@ -2244,6 +2349,9 @@ local function buildMenu(f, field, level, th)
     m:SetFrameLevel(level)
     m:EnableMouse(true)
     Games.Panel(m, "dark")
+    local inset = solid(m, "BORDER", -2, .025, .047, .09, .46)
+    inset:SetPoint("TOPLEFT", 2, -2)
+    inset:SetPoint("BOTTOMRIGHT", -2, 2)
     local bankLabel = Kit.Text(m, 15, C.white, "LEFT")
     bankLabel:SetPoint("TOPLEFT", 14, -12)
     bankLabel:SetText("Coin bank")
@@ -2271,19 +2379,18 @@ local function buildMenu(f, field, level, th)
         local row = { key = u.key, pips = {} }
         row.name = Kit.Text(m, "small", C.white, "LEFT")
         row.icon = m:CreateTexture(nil, "ARTWORK")
-        row.icon:SetSize(19, 19)
+        row.icon:SetSize(18, 18)
         row.icon:SetPoint("TOPLEFT", 13, y - 1)
         Art.ItemCell(row.icon, min(3, i - 1), 1)
         if i == 5 then row.icon:SetVertexColor(1, .73, .33, 1) end
         row.name:SetPoint("TOPLEFT", 36, y - 4)
         row.name:SetText(u.name)
-        row.what = Kit.Text(m, "small", SOFT, "LEFT")
-        row.what:SetPoint("TOPLEFT", 121, y - 4)
-        row.what:SetWidth(44)
+        row.what = Kit.Text(m, 11, SOFT, "RIGHT")
+        row.what:SetPoint("TOPRIGHT", -119, y - 4)
         for k = 1, #u.cost do
             local pip = m:CreateTexture(nil, "ARTWORK")
-            pip:SetSize(10, 6)
-            pip:SetPoint("TOPLEFT", 158 + (k - 1) * 13, y - 8)
+            pip:SetSize(9, 3)
+            pip:SetPoint("TOPLEFT", 13 + (k - 1) * 10, y - 21)
             row.pips[k] = pip
         end
         row.buy = Kit.Button(m, "", 96, 22, function()
@@ -2387,6 +2494,22 @@ local function build()
     hud:SetPoint("TOPLEFT", 24, -2) hud:SetPoint("TOPRIGHT", -24, -2)
     f.hud = hud
 
+    V.itinerary = {}
+    for i, zone in ipairs(Art.Stages) do
+        local tile = hud:CreateTexture(nil, "ARTWORK")
+        tile:SetTexture(zone.sky, nil, nil, "TRILINEAR")
+        tile:SetTexCoord(.30,.62,.12,.95)
+        tile:SetSize(24,18)
+        tile:SetPoint("CENTER", hud, "CENTER", (i-4)*27, 2)
+        local stripe = solid(hud, "ARTWORK", 1, unpack(zone.banner))
+        stripe:SetPoint("TOPLEFT", tile, "BOTTOMLEFT")
+        stripe:SetSize(24,2)
+        tile.stripe = stripe
+        V.itinerary[i] = tile
+    end
+    V.itinerary.spark = glow(hud, "ARTWORK", 2, MEDIA .. "arc-spark", 1,.88,.54,1,true)
+    V.itinerary.spark:SetSize(17,17)
+
     local field = CreateFrame("Frame", nil, play)
     field:SetSize(W, H)
     field:SetPoint("TOPLEFT", 24, -50)
@@ -2451,6 +2574,7 @@ local function build()
     local resume = f.Resume
     f.Resume = function(self, now)
         if tab ~= "play" then return false end
+        if game then game.waitSide = nil end
         return resume(self, now)
     end
     keys = Games.Keys(f, function(key)

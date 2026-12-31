@@ -312,7 +312,7 @@ local function crateRows(inStock)
                     tt:AddDoubleLine(Addon.TrText(stock(b[1]) .. " / " .. b[2] .. "   " .. itemName(b[1])), Addon.TrText(v and money(v * b[2]) or "no price"), 0.85, 0.87, 0.9, 1, 1, 1)
                 end
                 tt:AddLine(" ")
-                if r.short then tt:AddLine(Addon.TrText("* Fewer are up than the bundle needs, so the rest may cost more."), 0.6, 0.62, 0.66, true) end
+                if r.short then tt:AddLine(Addon.TrText("* Too few listed for a full bundle. The rest may cost more."), 0.6, 0.62, 0.66, true) end
                 tt:AddDoubleLine(Addon.TrText("If you buy the crate instead"), Addon.TrText(r.crate and money(r.crate) or "none up"), 0.85, 0.87, 0.9, 1, 1, 1)
             end,
         }

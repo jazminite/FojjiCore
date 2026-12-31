@@ -2198,14 +2198,14 @@ local function createOptions()
         professions = "Any profession: recipes, trainers, levelling cost and profit",
         guild = "Your guild's professions, and who can make what",
         worldroutes = "Routes, map pins and /way waypoints",
-        guide_keys = "What opens each raid and dungeon, step by step",
+        guide_keys = "Dungeon keys and raid attunements",
         guide_secrets = "Hidden chains for weapons, bags, toys and pets",
         tooltips = "Everything FojjiCore adds to tooltips",
         keybinds = "Keys that open FojjiCore's windows and tools",
-        recipes = "What your recipes cost to make and sell for",
-        guide_books = "Every book, where it is and what the library gives you",
+        recipes = "Crafting costs and sale prices",
+        guide_books = "Book locations and library rewards",
         spellranks = "Spell ranks, training, action bar and talent reminders",
-        bis = "Your best gear for every slot, and where it drops",
+        bis = "Best gear by slot and how to get it",
         tts = "Voice and sound channel",
         font = "One font for all your Fojji packs",
         general = "Theme, font, window and minimap",
@@ -2761,7 +2761,11 @@ local function createOptions()
         end)
         sub:Select(items[1][1])
         pageSubs[name] = sub
-        for _, it in ipairs(items) do SUBPAGE[it[3] or it[1]] = { name, it[1] } end
+        for _, it in ipairs(items) do
+            local key = it[3] or it[1]
+            SUBPAGE[key] = { name, it[1] }
+            sub.views[it[1]].subText = SUBTITLES[key]
+        end
         return page, sub
     end
 
@@ -3595,7 +3599,7 @@ local function createOptions()
             controls.testButton:SetEnabled(not DB.disableTTS)
             controls.testButton:SetAlpha(DB.disableTTS and 0.4 or 1)
             info.t:SetColorName(warning and "warning" or "dim")
-            info.t:SetText(warning or (temporary and off and "Dialogue turns on briefly for voice alerts.")
+            info.t:SetText(warning or (temporary and off and "Voice alerts briefly enable dialogue.")
                 or (output and Addon.Tr("Plays through %s."):format(Addon.Tr(getSoundChannelName(output))) or "Uses the system voice."))
             stack:Layout()
         end
@@ -3880,7 +3884,7 @@ local function createOptions()
                     DB.anchorScaleSync = v and true or false
                     if v then FojjiCore:SyncAnchorSizes() end
                 end)
-                K.Tip(controls.anchorScaleSync, "Match anchor scale", "Scaling the anchors pack scales the class UI and raid packs on it too.")
+                K.Tip(controls.anchorScaleSync, "Match anchor scale", "Resizing anchors also resizes the attached class and raid auras.")
                 anchorCard:Add(controls.anchorScaleSync, 28, 8)
                 local syncRow = CreateFrame("Frame")
                 local syncNow = K.Button(syncRow, "Sync aura sizes", 170, 28)
@@ -4124,7 +4128,9 @@ local function createOptions()
             group("Games")
             cmd("/fc games", "The games bar")
             cmd("/fc games all", "All games")
-            cmd("/fc resume", "Back to a game that closed")
+            cmd("/fc challenges", "Answer a game challenge")
+            cmd("/fc join", "Join the latest group game")
+            cmd("/fc resume", "Resume an interrupted game")
             if G.Each then
                 for _, e in ipairs(G.Each()) do
                     local word = e.slash and e.slash[1]
@@ -4145,7 +4151,7 @@ local function createOptions()
             if Addon.RaidLead then
                 cmd("/fc raidversions", "Check who has FojjiCore and which version")
                 if Addon.RaidLead.CheckOnyxia then cmd("/fc onyxia", "Check the raid for Drakefire Amulets") end
-                cmd("/fc roles", "Give out your saved raid roles")
+                cmd("/fc roles", "Assign saved raid roles")
                 cmd("/fc invite", "Invite your imported roster (/fc invite guild for the guild)")
             end
             if Addon.RaidNote then cmd("/fc note", "Raid note") end
@@ -4153,13 +4159,13 @@ local function createOptions()
             if Addon.RaidLoot then cmd("/fc loot", "Post the open loot in raid chat") end
         end
         group("Handy")
-        if Addon.DJ and Addon.DJ.QuestItems then cmd("/fc questitems", "Show quest items you hid again") end
+        if Addon.DJ and Addon.DJ.QuestItems then cmd("/fc questitems", "Show hidden quest items") end
         cmd("/fc profile [name]", "List your profiles, or switch to one")
         cmd("/fc versions", "Guild version check")
         cmd("/fc news", "What's new in this version")
         cmd("/fc export", "Copy your profile to share it")
         cmd("/fc import", "Add someone's settings as a new profile")
-        cmd("/fc position reset", "Move every FojjiCore window back to the middle of the screen")
+        cmd("/fc position reset", "Centre all FojjiCore windows")
         cmd("/fc look", "Choose between the Classic and Modern look, and pick a colour")
         if Addon.CheckWorldBuffs then cmd("/fc worldbuffs", "Preview world buff timers and check recent yells") end
         cmd("/fc ids", "Check why a spell or aura ID isn't showing")
@@ -4948,8 +4954,8 @@ local function showLookPicker()
     end)
 
     local TEXT = {
-        { "Welcome to FojjiCore", "Pick a look for every FojjiCore window. You can change it any time under Appearance, or with /fc look." },
-        { "Pick a colour", "Click a theme to try it - every FojjiCore window updates as you go." },
+        { "Welcome to FojjiCore", "Choose a theme. Change it later in Appearance or with /fc look." },
+        { "Pick a colour", "Theme changes apply immediately." },
         { "Classic look", "" },
     }
     function f:Step(n)

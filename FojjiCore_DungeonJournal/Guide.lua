@@ -295,10 +295,12 @@ function Guide.Route(g)
         FDJ.db.guideRoutes[g.key] = route.id
     end
     route.points = {}
-    local done = Guide.Done(g)
+    local done, stops = Guide.Done(g), {}
     for n, entry in ipairs(Guide.Steps(g)) do
         local m, x, y = spotOf(entry.step)
-        if m and not done[entry.index] then
+        local stop = entry.step.stop
+        if m and not done[entry.index] and not stops[stop] then
+            if stop then stops[stop] = true end
             route.points[#route.points + 1] = { m = m, x = x, y = y, label = n .. ". " .. Guide.Title(entry.step) }
         end
     end

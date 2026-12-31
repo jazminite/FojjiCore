@@ -988,7 +988,7 @@ local function goSection(si) return function() In.chooseSection(si) end end
 
 local function standingNote(sec, st)
     if not (sec and sec.level and st) then return nil end
-    if st.level >= sec.level then return FDJ.Paint(C.good, Tr("You can buy these")) end
+    if st.level >= sec.level then return FDJ.Paint(C.good, Tr("Reputation requirement met")) end
     if st.level == sec.level - 1 and st.max and st.max > 0 then
         return FDJ.Paint(C.warn, Tr("%s to go"):format(In.num(math.max(0, st.max - (st.value or 0)))))
     end
@@ -999,7 +999,7 @@ local function rankNote(sec)
     local mine = Codex.MyRank()
     local names = Codex.RankNames[In.mySide()] or Codex.RankNames.Alliance
     if mine and mine < sec.rank[1] then return FDJ.Paint(C.warn, Tr("You need %s"):format(names[sec.rank[1]])) end
-    if mine and mine >= sec.rank[2] then return FDJ.Paint(C.good, Tr("You can buy these")) end
+    if mine and mine >= sec.rank[2] then return FDJ.Paint(C.good, Tr("Rank requirement met")) end
     return sec.span
 end
 View.StandingNote = standingNote

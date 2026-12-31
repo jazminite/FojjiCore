@@ -836,6 +836,7 @@ function W.Build(host)
     mustHost:SetAllPoints()
     pickHost:SetAllPoints()
     local must, goals, routes = {}, {}, {}
+    view.steps = {}
     for k = 1, 12 do
         must[k] = Tables.NewMark(mustHost, "ring", SIZE + 14, true)
         must[k]:SetVertexColor(GILT[1], GILT[2], GILT[3])
@@ -848,13 +849,17 @@ function W.Build(host)
     end
     local ring = Tables.NewMark(pickHost, "ring", SIZE + 16, true, "ARTWORK", 2)
     ring:SetVertexColor(1, .95, .70)
-    local prey = Tables.NewMark(over, "frame", SIZE)
-    prey:SetVertexColor(1, .36, .2)
+    view.guides = Tables.Guides(over, SIZE)
+    view.promotion = Tables.NewMark(view.guides, "crown", 34, false, "OVERLAY", 3)
     local halo, crown = Tables.NewMark(over, "ring", SIZE, true, "OVERLAY"), Tables.NewMark(over, "crown", 34, false, "OVERLAY", 2)
     halo:SetVertexColor(1, .85, .35)
     local mustBeat, pickBeat = Tables.Pulse(mustHost, .35, .6), Tables.Pulse(pickHost, .6, .5)
     local sparks = Tables.Sparks(over, 24)
     local queue, head, waiting, fx = {}, 1, 0, nil
+    local function clearSteps()
+        view.promotion:Hide()
+        for _, step in ipairs(view.steps) do step:Hide() end
+    end
 
     local function put(t, x, y)
         t:SetPoint("CENTER", f, "BOTTOMLEFT", x, y)
@@ -968,6 +973,8 @@ function W.Build(host)
         return busy or waiting > 0, waiting > 0
     end
     function view:Settle(away)
+        clearSteps()
+        self.guides:Clear()
         for k = head, head + waiting - 1 do arrive(queue[k], true) end
         head, waiting, fx = 1, 0, nil
         halo:Hide()
@@ -1055,7 +1062,8 @@ function W.Build(host)
         end
         if lit then put(light, xy(hover)) else light:Hide() end
         n = 0
-        prey:Hide()
+        clearSteps()
+        self.guides:Clear()
         if lit and still and not sel.from then
             local seen = {}
             for _, move in ipairs(legal(g.pos)) do
@@ -1068,8 +1076,43 @@ function W.Build(host)
             end
         elseif lit and still then
             local k = sel.path and #sel.path or 1
+            local route, common
             for _, move in ipairs(nextMoves) do
-                if move.path[k + 1] == hover and move.caps[k] then put(prey, xy(move.caps[k])) break end
+                if move.path[k + 1] == hover then
+                    if not route then route, common = move, #move.caps
+                    else
+                        for j = k + 1, common do
+                            if route.caps[j] ~= move.caps[j] then common = j - 1 break end
+                        end
+                    end
+                end
+            end
+            if route then
+                for j = k, common do
+                    local cap = route.caps[j]
+                    self.guides:Add(cap, true, xy(cap))
+                    if j > k then
+                        local landing = route.path[j + 1]
+                        self.guides:Add(landing, false, xy(landing))
+                    end
+                end
+                if common > k then
+                    for j = k, common do
+                        local index = j - k + 1
+                        local step = self.steps[index]
+                        if not step then
+                            step = Tables.Badge(over, 29, 17)
+                            self.steps[index] = step
+                            step.value:SetText(tostring(index))
+                        end
+                        put(step, xy(route.path[j + 1]))
+                    end
+                end
+                if route.crown and #route.caps == common then
+                    if common <= k then self.guides:Add(hover, false, xy(hover)) end
+                    local x, y = xy(route.path[#route.path])
+                    put(self.promotion, x, y + 21)
+                end
             end
         end
         for k = n + 1, #routes do routes[k]:Hide() end

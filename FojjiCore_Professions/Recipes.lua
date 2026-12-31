@@ -141,6 +141,15 @@ local listeners = {}
 function R.OnChange(fn) listeners[#listeners + 1] = fn end
 local function changed(prof) for _, fn in ipairs(listeners) do pcall(fn, prof) end end
 
+local function incomplete(reagents)
+    if #reagents == 0 then return true end
+    for i = 2, #reagents do
+        for j = 1, i - 1 do
+            if reagents[i][1] == reagents[j][1] then return true end
+        end
+    end
+end
+
 local function readModern()
     local T = C_TradeSkillUI
     if not (T and T.GetAllRecipeIDs and T.GetRecipeSchematic) then return nil end
@@ -157,15 +166,20 @@ local function readModern()
         elseif ri.learned and not ri.isDummyRecipe then
             local sch = T.GetRecipeSchematic(recipeID, false)
             if sch then
-                local reagents = {}
+                local reagents, unresolved = {}, false
+                local basic = Enum and Enum.CraftingReagentType and Enum.CraftingReagentType.Basic
                 for _, slot in ipairs(sch.reagentSlotSchematics or {}) do
-                    local basic = Enum and Enum.CraftingReagentType and Enum.CraftingReagentType.Basic
-                    if (not basic or slot.reagentType == basic) and slot.reagents and slot.reagents[1] and slot.reagents[1].itemID then
-                        reagents[#reagents + 1] = { slot.reagents[1].itemID, slot.quantityRequired or 1 }
+                    if not basic or slot.reagentType == basic then
+                        local id = slot.reagents and slot.reagents[1] and slot.reagents[1].itemID
+                        local count = slot.quantityRequired
+                        if type(id) == "number" and id > 0 and type(count) == "number" and count > 0 then
+                            reagents[#reagents + 1] = { id, count }
+                        else unresolved = true end
                     end
                 end
-                list[#list + 1] = { name = ri.name, item = sch.outputItemID, spell = recipeID, made = ((sch.quantityMin or 1) + (sch.quantityMax or 1)) / 2,
-                    reagents = reagents, icon = ri.icon, color = ri.relativeDifficulty }
+                local lo, hi = sch.quantityMin, sch.quantityMax
+                list[#list + 1] = { name = ri.name, item = sch.outputItemID, spell = recipeID, made = ((lo or hi or 1) + (hi or lo or 1)) / 2,
+                    reagents = reagents, icon = ri.icon, color = ri.relativeDifficulty, unresolved = unresolved or incomplete(reagents) }
             else
                 -- a learned recipe the game hasn't sent yet: keep what was saved for it
                 complete = false
@@ -214,11 +228,11 @@ local function readTradeSkill()
             for r = 1, GetTradeSkillNumReagents(i) or 0 do
                 local _, _, count = GetTradeSkillReagentInfo(i, r)
                 local id = idOf(GetTradeSkillReagentItemLink(i, r))
-                if id then reagents[#reagents + 1] = { id, count or 1 } else unresolved = true end
+                if id and type(count) == "number" and count > 0 then reagents[#reagents + 1] = { id, count } else unresolved = true end
             end
             local lo, hi = GetTradeSkillNumMade(i)
-            list[#list + 1] = { name = name, item = idOf(GetTradeSkillItemLink(i)), spell = spellOf(GetTradeSkillRecipeLink and GetTradeSkillRecipeLink(i)), made = ((lo or 1) + (hi or lo or 1)) / 2,
-                reagents = reagents, icon = GetTradeSkillIcon and GetTradeSkillIcon(i), color = DIFF[kind], unresolved = unresolved or nil }
+            list[#list + 1] = { name = name, item = idOf(GetTradeSkillItemLink(i)), spell = spellOf(GetTradeSkillRecipeLink and GetTradeSkillRecipeLink(i)), made = ((lo or hi or 1) + (hi or lo or 1)) / 2,
+                reagents = reagents, icon = GetTradeSkillIcon and GetTradeSkillIcon(i), color = DIFF[kind], unresolved = unresolved or incomplete(reagents) }
         end
     end
     return prof, list, rank, max, complete
@@ -240,11 +254,11 @@ local function readCraft()
             for r = 1, (GetCraftNumReagents and GetCraftNumReagents(i)) or 0 do
                 local _, _, count = GetCraftReagentInfo(i, r)
                 local id = idOf(GetCraftReagentItemLink and GetCraftReagentItemLink(i, r))
-                if id then reagents[#reagents + 1] = { id, count or 1 } else unresolved = true end
+                if id and type(count) == "number" and count > 0 then reagents[#reagents + 1] = { id, count } else unresolved = true end
             end
             local link = GetCraftItemLink and GetCraftItemLink(i)
             list[#list + 1] = { name = name, item = idOf(link), spell = spellOf(link) or spellOf(GetCraftRecipeLink and GetCraftRecipeLink(i)), made = 1,
-                reagents = reagents, icon = GetCraftIcon and GetCraftIcon(i), color = DIFF[kind], unresolved = unresolved or nil }
+                reagents = reagents, icon = GetCraftIcon and GetCraftIcon(i), color = DIFF[kind], unresolved = unresolved or incomplete(reagents) }
         end
     end
     return prof, list, rank, max, complete
@@ -288,10 +302,11 @@ local function save(prof, list, rank, max, complete)
                 if not before then
                     before = {}
                     for _, prev in ipairs(old.list) do
-                        if prev.name and not prev.unresolved then before[prev.name] = prev end
+                        if prev.name and not prev.unresolved then before[prev.spell or prev.name] = prev end
                     end
                 end
-                if before[e.name] then list[i] = before[e.name] end
+                local prev = before[e.spell or e.name]
+                if prev then list[i] = prev end
             end
         end
     end
@@ -480,7 +495,7 @@ function R.Cost(recipe)
         if v then total = total + v * r[2] else missing = missing + 1 end
     end
     -- some materials aren't known yet, so the cost (and any profit) isn't either
-    if recipe.unresolved then missing = missing + 1 end
+    if recipe.unresolved or not recipe.reagents or #recipe.reagents == 0 then missing = missing + 1 end
     return total, missing
 end
 

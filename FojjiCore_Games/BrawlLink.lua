@@ -487,10 +487,69 @@ function Solo.New(o)
     if o.practice then self:Reset(1) end
     return self
 end
+local SPAN, BLOCKS = TPS, 4
+local function remember(self, h, k, other, move)
+    local film, g = self.film, self.g
+    local offset = g.tick - film.first
+    local block = floor(offset / SPAN) % BLOCKS + 1
+    local at = offset % SPAN + 1
+    local clip = film[block]
+    if not clip then
+        clip = { start = Sim.Blank(), {}, {}, {}, {} }
+        film[block] = clip
+    end
+    if at == 1 then Sim.Copy(g, clip.start) end
+    clip[1][at], clip[2][at], clip[3][at], clip[4][at] = h, k, other, move
+end
+function Solo:EndReplay()
+    if not self.review then return end
+    self.view, self.clock, self.review = self.g, self.g.tick, nil
+    self.start = self.now() - self.clock * TICK
+    self.want, self.qn = 0, 0
+    trail(self, self.g)
+end
+function Solo:Replay()
+    if self.review then self:EndReplay() return true end
+    if not self.practice or self.pausedAt or self.stopped then return end
+    local film, now = self.film, self.g.tick
+    if now - film.first < 8 then return end
+    local first = max(0, floor((now - film.first - 1) / SPAN) - BLOCKS + 1)
+    local clip = film[first % BLOCKS + 1]
+    film.copy = Sim.Copy(clip.start, film.copy or Sim.Blank())
+    self.view, self.clock, self.review = film.copy, film.copy.tick, film.copy.tick
+    self.want, self.qn, self.subtick = 0, 0, 0
+    self.k1, self.k2, self.k3, self.k4, self.keyAt = nil, nil, nil, nil, nil
+    self.start = self.now()
+    trail(self, self.view)
+    return true
+end
+local function replay(self)
+    local film, g = self.film, self.view
+    if g.tick >= self.g.tick then self:EndReplay() return end
+    local time = self.review + (self.now() - self.start) * TPS * .5
+    local target = min(self.g.tick, floor(time), g.tick + 8)
+    while g.tick < target do
+        local offset = g.tick - film.first
+        local clip = film[floor(offset / SPAN) % BLOCKS + 1]
+        local at = offset % SPAN + 1
+        if g.phase == FIGHT then g.till = g.tick + Sim.ROUND end
+        self.want = clip[1][at]
+        local press = clip[2][at]
+        if press ~= 0 then
+            self.k1, self.k2, self.k3, self.k4, self.keyAt = self.k2, self.k3, self.k4, press, g.tick + 1
+        end
+        Sim.Step(g, self.want, press, clip[3][at], clip[4][at], self.event)
+        mark(self, g)
+    end
+    self.clock, self.subtick = g.tick, max(0, min(1, time - g.tick))
+end
 function Solo:Reset(mode)
+    self:EndReplay()
     local old = self.g
     local g = Sim.New(old[1].cls, old[2].cls, 0)
     self.practice, self.g, self.view, self.qn = mode, g, g, 0
+    self.film = self.film or {}
+    self.film.first = old.tick
     g.tick, g.phase, g.till = old.tick, Sim.FIGHT, old.tick + Sim.ROUND
     if mode ~= 3 then
         g[1].x, g[2].x = Sim.MID - 610, Sim.MID + 610
@@ -500,9 +559,9 @@ function Solo:Reset(mode)
     trail(self, g)
     if old.tick > 0 then self.event(g.tick, E.NEXT, 0, 1, 0, 0) end
 end
-function Solo:Hold(h) self.want = h end
+function Solo:Hold(h) if not self.review then self.want = h end end
 function Solo:Press(k)
-    if self.qn >= 3 then return end
+    if self.review or self.qn >= 3 then return end
     self.qn = self.qn + 1
     self.queue[self.qn] = k
     local at = self.g.tick + self.qn
@@ -515,6 +574,7 @@ function Solo:Pause(on)
 end
 function Solo:Update()
     if self.stopped or self.pausedAt then return end
+    if self.review then replay(self) return end
     local g = self.g
     local goal = max(0, floor((self.now() - self.start) * TPS))
     if goal - g.tick > 8 then
@@ -539,6 +599,7 @@ function Solo:Update()
             for i = 2, self.qn do self.queue[i - 1] = self.queue[i] end
             self.qn = self.qn - 1
         end
+        if self.practice then remember(self, self.want, press, h, k) end
         Sim.Step(g, self.want, press, h, k, self.event)
         mark(self, g)
     end

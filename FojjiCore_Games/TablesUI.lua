@@ -65,6 +65,58 @@ function Tables.Pulse(region, low, secs)
     end
     return g
 end
+function Tables.Badge(host, size, font)
+    local f = CreateFrame("Frame", nil, host)
+    f:SetSize(size, size)
+    local t = f:CreateTexture(nil, "ARTWORK")
+    t:SetTexture("Interface\\AddOns\\FojjiCore\\textures\\UI\\ui-disc", nil, nil, "TRILINEAR")
+    t:SetVertexColor(.055, .04, .065, .96)
+    t:SetAllPoints()
+    f.value = Kit.Text(f, font, INK, "CENTER")
+    f.value:SetPoint("CENTER")
+    f.value:SetShadowColor(0, 0, 0, .9)
+    f.value:SetShadowOffset(1, -1)
+    f:Hide()
+    return f
+end
+function Tables.Guides(host, size)
+    local f = CreateFrame("Frame", nil, host)
+    f:SetAllPoints()
+    f.pulse = Tables.Pulse(f, .75, .60)
+    f.pool, f.count = {}, 0
+    function f:Clear()
+        for i = 1, self.count do
+            local t = self.pool[i]
+            if t.ghost then t.ghost:Hide() end
+            t:Hide()
+        end
+        self.count = 0
+        self.pulse:Set(false)
+    end
+    function f:Add(cell, danger, x, y, piece)
+        local k = self.count + 1
+        local t = self.pool[k]
+        if not t then
+            t = Tables.NewMark(self, "frame", size, false, "OVERLAY")
+            self.pool[k] = t
+        end
+        self.count, t.cell = k, cell
+        if piece then
+            if not t.ghost then
+                t.ghost = Tables.NewPiece(self, size - 7, piece)
+                t.ghost:SetPoint("CENTER", t)
+                t.ghost:SetAlpha(.80)
+            end
+            Tables.Piece(t.ghost, piece)
+            t.ghost:Show()
+        end
+        if danger then t:SetVertexColor(1, .30, .18) else t:SetVertexColor(1, .85, .32) end
+        t:SetPoint("CENTER", host, "BOTTOMLEFT", x, y)
+        t:Show()
+        if k == 1 then self.pulse:Set(true) end
+    end
+    return f
+end
 function Tables.Sparks(host, most, size)
     local S, all = { live = 0 }, {}
     if host.SetClipsChildren then host:SetClipsChildren(true) end
@@ -264,6 +316,12 @@ function Tables.Heard(T, kind)
     if KNOWN[kind] and T == at and win:IsVisible() and Stage.Mounted(win) then Stage.right:Act(kind) end
 end
 
+local function seatShade(parent, x, y, height)
+    local t = Kit.Gradient(parent, "VERTICAL", { .035, .026, .045 }, .94, 0, "BACKGROUND", 2)
+    t:SetPoint("BOTTOM", parent, "TOPLEFT", x, -y)
+    t:SetSize(LEFT - 1, height)
+end
+
 local function makeSeat(i)
     local s, x = {}, SEAT[i]
     s.dark = page:CreateTexture(nil, "BACKGROUND", nil, 1)
@@ -273,6 +331,7 @@ local function makeSeat(i)
     s.dark:SetVertexColor(.01, .01, .02, .56)
     s.dark:SetAlpha(0)
     s.shade = 0
+    seatShade(page, x, 543, 82)
     s.name = words(page, x, FACE_Y, 20, C.white, "CENTER", 2)
     s.turn = words(page, x, FACE_Y + 23, 15, GOLD, "CENTER", 1)
     s.row = CreateFrame("Frame", nil, page)
@@ -291,8 +350,8 @@ local function makeSeat(i)
     s.track:SetSize(4, BOARD)
     s.light = CreateFrame("Frame", nil, page)
     s.light:SetPoint("BOTTOM" .. inner, hold, "BOTTOM" .. outer)
-    s.light:SetSize(56, BOARD)
-    local glow = Kit.Gradient(s.light, "HORIZONTAL", GOLD, i == 1 and 0 or .5, i == 1 and .5 or 0, "ARTWORK", 1)
+    s.light:SetSize(38, BOARD)
+    local glow = Kit.Gradient(s.light, "HORIZONTAL", GOLD, i == 1 and 0 or .36, i == 1 and .36 or 0, "ARTWORK", 1)
     glow:SetBlendMode("ADD")
     glow:SetAllPoints()
     s.bar = flat(s.light:CreateTexture(nil, "ARTWORK", nil, 2), GOLD[1], GOLD[2], GOLD[3])
@@ -308,15 +367,15 @@ local function paintSeat(s, T, g, mine)
     local who = mine and "|cff" .. P.hexOf(me()) .. short(me()) .. "|r" or g.mode == "duel" and Tables.Paint(g.foe) or "|cff" .. hexOf(T.FoeTint(g)) .. T.FoeName(g) .. "|r"
     fit(s.name, who, 20, 200, 11)
     local live = not g.over
-    local on = live and T.OwnTurn() == mine
+    local on = live and T.OwnTurn() == mine or g.review and (T.Side(g.review.pos) == g.me) == mine
     local lit = g.review or on or g.over and (g.result == "draw" or (g.result == "win") == mine)
     local secs, hot, share
     if T.Clock then secs, hot, share = T.Clock(g) end
-    local note = on and (mine and "Your turn" or g.mode == "bot" and "Thinking" or "Their turn") or ""
+    local note = on and g.review and "Replay" or on and (mine and "Your turn" or g.mode == "bot" and "Thinking" or "Their turn") or ""
     if on and secs then note = say(note) .. "   " .. secs end
     P.put(s.turn, note)
     s.turn:SetTone(hot and on and LOSS or GOLD)
-    s.name:SetAlpha(lit and 1 or .62)
+    s.name:SetAlpha(lit and 1 or .91)
     s.goal = lit and 0 or 1
     s.light:SetShown(on)
     s.light:SetHeight(math.max(1, BOARD * (share or 1)))
@@ -377,13 +436,19 @@ local function openBand(T, g)
     band.title:SetTone(won and GOLD or lost and LOSS or PALE)
     fit(band.why, reason(T, g), 17, 440)
     fit(band.record, r.d > 0 and say("Against %s: won %d, lost %d, drawn %d", T.FoeText(g), r.w, r.l, r.d) or say("Against %s: won %d, lost %d", T.FoeText(g), r.w, r.l), 14, 440)
+    if g.practice then fit(band.record, "Practice", 14, 440) end
+    band.crest:SetPoint("CENTER", band, "TOP", 0, T.above == 0 and -11 or 0)
+    local size = T.above == 0 and 30 or 38
+    band.crest:SetSize(size, size)
+    if won or lost then Tables.Piece(band.crest, T.Info(g, won).piece) end
+    band.crest:SetShown(won or lost)
     band:Show()
 end
 
 local function paintFoot(T, g)
     local duel, over = g.mode == "duel", g.over and g.shown or false
     local asked = not over and g.offer == "theirs"
-    page.quit:SetLabel(over and "Back to menu" or duel and "Give up" or "End game")
+    page.quit:SetLabel(g.practice and "Back" or over and "Back to menu" or duel and "Give up" or "End game")
     page.draw:SetShown(not asked and T.CanOffer ~= nil and T.CanOffer(g))
     page.yes:SetShown(asked)
     page.no:SetShown(asked)
@@ -391,8 +456,9 @@ local function paintFoot(T, g)
     page.claim:SetShown(claim)
     local again = over and T.CanAgain()
     page.again:SetShown(again)
+    page.practice:SetShown(over and not duel and not g.practice and g.pos.n >= 2)
     if again then
-        page.again:SetLabel(duel and "Rematch" or "Play again")
+        page.again:SetLabel(duel and "Rematch" or g.practice and "Retry" or "Play again")
     end
     local n = (g.review or g).pos.n
     page.review:SetShown(over and g.pos.n > 0)
@@ -411,6 +477,7 @@ local function paintFoot(T, g)
     elseif g.offer then line = "Draw offered"
     elseif g.note then line = g.note
     elseif T.Hint then line, tone = T.Hint(g) end
+    if g.practice and not over and not line then line, tone = "Practice", GOLD end
     fit(page.line, (over and again) and "" or line or "", 16, 300, 11)
     page.line:SetTone(tone or C.white)
 end
@@ -466,7 +533,7 @@ local function paintMenu(T)
         fit(b.name, T.RankName(i), 14, 84, 10)
         local r = T.BotRecord(i)
         P.put(b.record, r.w + r.l + r.d > 0 and ("%d – %d"):format(r.w, r.l) or "")
-        b.name:SetPoint("LEFT", b, "LEFT", 52, r.w + r.l + r.d > 0 and 8 or 0)
+        b.name:SetPoint("LEFT", b, "LEFT", 52, r.w + r.l + r.d > 0 and 12 or 5)
         b:Paint()
     end
     local mine = name and Games.Same(name, me())
@@ -481,7 +548,10 @@ local function paintMenu(T)
     fit(menu.names[2], name and Tables.Paint(name) or level and "|cff" .. hexOf(T.FoeTint()) .. say(T.RankName(level)) .. "|r" or "", 22, 204, 12)
     local r = name and T.Against(name) or level and T.BotRecord(level)
     fit(menu.scores[2], r and recordText({ w = r.l, l = r.w, d = r.d }) or "", 13, 204, 10)
-    menu.grid:Fill(menu.people or {}, function(n) return name ~= nil and Games.Same(n, name) end)
+    local people = menu.people or {}
+    menu.grid:Fill(people, function(n) return name ~= nil and Games.Same(n, name) end, true)
+    local columns = math.max(1, math.min(#people, 8))
+    menu.grid:SetWidth(columns * 56 - 6)
 end
 
 function paint(full)
@@ -579,11 +649,20 @@ local function foeButton(parent, i)
     b.face:SetPoint("LEFT", 6, 0)
     b.name = Kit.Text(b, 14, C.white, "LEFT")
     b.record = Kit.Text(b, 13, SOFT, "LEFT")
-    b.record:SetPoint("LEFT", b, "LEFT", 52, -10)
+    b.record:SetPoint("LEFT", b, "LEFT", 52, -4)
+    b.steps = {}
+    for k = 1, 3 do
+        local mark = b:CreateTexture(nil, "ARTWORK")
+        mark:SetSize(14, 3)
+        mark:SetPoint("BOTTOMLEFT", 52 + (k - 1) * 17, 7)
+        if k <= i then Kit.Paint(mark, GOLD, .96) else Kit.Paint(mark, SOFT, .25) end
+        b.steps[k] = mark
+    end
     function b:Paint()
         Kit.EdgeColor(self, self.on and GOLD or self.hot and C.accent or C.borderDim, 1)
         self.back:SetColorTexture(self.on and .17 or self.hot and .12 or .085, self.on and .125 or self.hot and .105 or .076, self.on and .075 or self.hot and .12 or .092, .95)
         self.name:SetTone(self.on and GOLD or C.white)
+        for k = 1, 3 do self.steps[k]:SetAlpha(self.on and 1 or .72) end
     end
     b:SetScript("OnEnter", function(self) self.hot = true self:Paint() end)
     b:SetScript("OnLeave", function(self) self.hot = nil self:Paint() end)
@@ -639,8 +718,9 @@ local function buildMenu(ui)
     menu.go = Kit.Button(card, "Start", BOARD - 40, 46, go, "primary")
     letters(menu.go, 21)
     menu.go:SetPoint("BOTTOM", 0, 18)
-    menu.names = { words(menu, SEAT[1], 512, 22, C.white, "CENTER", 3), words(menu, SEAT[2], 512, 22, C.white, "CENTER", 3) }
-    menu.scores = { words(menu, SEAT[1], 534, 13, PALE, "CENTER", 1), words(menu, SEAT[2], 534, 13, PALE, "CENTER", 1) }
+    for _, x in ipairs(SEAT) do seatShade(menu, x, 598, 158) end
+    menu.names = { words(menu, SEAT[1], 522, 22, C.white, "CENTER", 3), words(menu, SEAT[2], 522, 22, C.white, "CENTER", 3) }
+    menu.scores = { words(menu, SEAT[1], 546, 13, PALE, "CENTER", 1), words(menu, SEAT[2], 546, 13, PALE, "CENTER", 1) }
     menu.grid = Stage.Tiles(menu, 16, 8, 50, 6)
     menu.grid:SetPoint("TOP", menu, "TOPLEFT", LEFT + BOARD / 2, -472)
     function menu.grid.onPick(e, anchor)
@@ -705,7 +785,8 @@ local function buildPage(ui)
     page.quit = small("End game", 140, function()
         local g = at.game
         if not g then return end
-        if g.over then at.Menu()
+        if g.practice then at.Back()
+        elseif g.over then at.Menu()
         elseif g.mode == "duel" then Kit.Confirm(say("Give up this game against %s?", at.FoeName(g)), at.GiveUp)
         else Games.EndGame(win) end
     end)
@@ -721,6 +802,8 @@ local function buildPage(ui)
     page.again = Kit.Button(page, "Play again", 230, 40, function() at.Again() end, "primary")
     letters(page.again, 18)
     page.again:SetPoint("CENTER", page, "TOPLEFT", 449, -FOOT_Y)
+    page.practice = small("Practice", 126, function() at.Practice() end)
+    page.practice:SetPoint("RIGHT", page.again, "LEFT", -12, 0)
 
     local nav = CreateFrame("Frame", nil, page)
     page.review = nav
@@ -739,6 +822,8 @@ local function buildPage(ui)
     band = CreateFrame("Button", nil, hold)
     band:SetFrameLevel(hold:GetFrameLevel() + 40)
     band:SetHeight(150)
+    band.crest = Tables.NewPiece(band, 38, 1, 4)
+    band.crest:Hide()
     flat(band:CreateTexture(nil, "BACKGROUND"), .022, .018, .028, .93):SetAllPoints()
     Kit.Line(band, "TOP", GOLD, .8)
     Kit.Line(band, "BOTTOM", GOLD, .8)
@@ -763,7 +848,7 @@ local function build()
     end })
     win.endGame = {
         active = function() return at ~= nil and at.game ~= nil and not at.game.over end,
-        finish = function() at.Menu() end,
+        finish = function() if at.game and at.game.practice then at.Back() else at.Menu() end end,
         ask = function()
             local g = at.game
             if g.mode == "duel" then return say("Leave your game with %s? You'll forfeit.", at.FoeName(g)) end

@@ -690,6 +690,10 @@ function Advisor.Pool(group, c, level)
                 include(Gear.RaidBiS[key])
                 include(Gear.SimsSets[sim] and Gear.SimsSets[sim].items)
                 include(Gear.SimsRaidSets[sim] and Gear.SimsRaidSets[sim].items)
+                for _, variant in ipairs(Gear.SimsVariants[sim] or {}) do
+                    if variant.pre then include(variant.pre.items) end
+                    if variant.raid then include(variant.raid.items) end
+                end
             end
         end
         for id in pairs(Gear.AdditionalDrops) do consider(id) end

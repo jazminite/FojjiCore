@@ -150,7 +150,7 @@ local function ghost(e)
         select(self)
         local items = {
             { text = e.label, header = true },
-            { text = "Reset to where it started", onClick = function()
+            { text = "Reset position", onClick = function()
                 e.set(nil) apply(e) place(self) showCoords()
             end },
         }

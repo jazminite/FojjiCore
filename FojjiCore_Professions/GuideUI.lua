@@ -976,7 +976,7 @@ local function buildBrowse(view, kit)
             GameTooltip:AddDoubleLine(bookName or (quest and Addon.Tr("Quest: %s"):format(quest[2])) or Addon.Tr("%s trainers"):format(Addon.Tr(PG.BRACKET_NAME[b])), Addon.TrText("skill " .. rangeText(b)), 1, 1, 1, 0.75, 0.78, 0.82)
             if self.due then GameTooltip:AddLine(Addon.TrText("Your next rank"), K.C("accent")) end
             if #list == 0 then
-                GameTooltip:AddLine(Addon.TrText("No trainers for your side"), 0.75, 0.78, 0.82)
+                GameTooltip:AddLine(Addon.TrText("No trainers listed for your faction"), 0.75, 0.78, 0.82)
             else
                 local noun = bookName and "seller" or "trainer"
                 GameTooltip:AddLine(Addon.TrText((#list == 1 and ("1 " .. noun) or (#list .. " " .. noun .. "s")) .. (t and (isNearest and ", nearest:" or ", your pick:") or "")), 0.75, 0.78, 0.82)
@@ -1471,7 +1471,7 @@ local function buildBrowse(view, kit)
     head.btns[3]:HookScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:AddLine(Addon.TrText("Profit"), 1, 1, 1)
-        GameTooltip:AddLine(Addon.TrText("What it sells for, less the cost of its materials. Auction prices have the auction house's 5% cut taken off already. Where a vendor pays more, the vendor price is used."), 0.85, 0.87, 0.9, true)
+        GameTooltip:AddLine(Addon.TrText("Profit uses the higher of the vendor price and the auction price after the 5% cut, minus material costs."), 0.85, 0.87, 0.9, true)
         GameTooltip:Show()
     end)
     head.btns[3]:HookScript("OnLeave", function() GameTooltip:Hide() end)
