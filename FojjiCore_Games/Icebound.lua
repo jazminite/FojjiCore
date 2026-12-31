@@ -3,8 +3,8 @@ local Games = FojjiCoreNS and FojjiCoreNS.Games
 if not (Games and Games.IceLevel and Games.DailyRanks) then return end
 local Kit, media = Games.Base.Kit, Games.Media .. "ice-"
 local I = {}
--- Isolate test saves and scores from the new objectives, even on the same realm day.
-local BANK = "tide1"
+-- Shorter boards have their own rankings. Keep previous scores separate.
+local BANK = "drift4"
 Games.Icebound = I
 local sound = Games.Sound("icebound")
 local floor, min, max, abs = math.floor, math.min, math.max, math.abs
@@ -25,54 +25,116 @@ local submit, refresh, ranks, post, share = Games.DailyRanks("ICE","icebound",fu
 local function fresh(day,practice)
     return {day=day,bank=BANK,practice=practice,stage=1,completed=0,perfect=0,totals={moves=0,hints=0,par=0}}
 end
--- X starts closed, O starts open. Gates only occupy through lanes,
--- so the end of a slide always leaves both kinds clear to switch.
-local function slide(pos, mask, dir, tide)
-    tide = tide or s.tide
-    local step = b.step[dir]
-    if not step then return pos,mask end
-    -- Stage 2 only counts a landing. In stage 3, visit cells in travel
-    -- order so a second key can unlock the chest later in the same slide.
+local function has(mask,bit) return floor(mask/bit)%2==1 end
+local function caught(mask)
+    return mask%2+floor(mask/2)%2+floor(mask/4)%2
+end
+local function direction(i,from)
+    from=from or s.pos
+    if not i or i==from then return end
+    if (i-from)%b.n==0 then return i>from and "D" or "U" end
+    if floor((i-1)/b.n)==floor((from-1)/b.n) then return i>from and "R" or "L" end
+end
+local function unlocked(mask)
+    if b.lamps then return caught(mask)%2==1 end
+    return mask>=3
+end
+-- Walk the ray once, including changes within the glide. The last square is
+-- free. Every earlier stop costs the one brake, for mouse and keyboard alike.
+local function trace(dir)
+    local line=b.rays[dir]
+    local pos,mask,step=s.pos,s.mask,b.step[dir]
+    local n=0
     while true do
         if dir=="L" and pos%b.n==1 or dir=="R" and pos%b.n==0 then break end
-        local j=pos+step
-        if j<1 or j>b.n*b.n or b.map:sub(j,j)=="#" or b.gates[j]==tide then break end
-        pos=j
-        if not b.lamps then
-            local bit=b.targets[j]
-            if bit and (j~=b.chest or mask==3) and floor(mask/bit)%2==0 then mask=mask+bit end
-        end
-    end
-    if b.lamps then
+        pos=pos+step
+        if pos<1 or pos>b.n*b.n or b.water[pos] or b.map:sub(pos,pos)=="#"
+            or pos==b.home and mask~=7 or pos==b.gate and not unlocked(mask)
+            or pos==b.chest and mask~=3 then break end
         local bit=b.targets[pos]
-        if bit and floor(mask/bit)%2==0 then mask=mask+bit end
+        if bit then mask=mask+bit end
+        n=n+1
+        line[n],line.masks[pos]=pos,mask
+        if pos==b.home or b.lamps and bit then break end
     end
-    return pos,mask
+    for i=#line,n+1,-1 do line[i]=nil end
+    return line
 end
--- At most 2 * 8 * 64 states. Search only when a hint is requested.
--- Keep gate timing separate from the move count, which includes undos.
-local function route()
-    local q, first, seen = {s.pos*16+s.tide*8+s.mask},{},{}
-    seen[q[1]]=true
-    local i=1
-    while i<=#q do
-        local node=q[i]
-        local pos,tide=floor(node/16),floor(node/8)%2
-        local nextTide=b.tidal and 1-tide or 0
-        for j=1,4 do
-            local p,m=slide(pos,node%8,dirs[j],tide)
-            local k=p*16+nextTide*8+m
-            if p~=pos and not seen[k] then
-                local d=first[i] or dirs[j]
-                if p==b.home and m==7 then return d end
-                seen[k]=true
-                q[#q+1]=k
-                first[#q]=d
-            end
+-- Every winning route is stored, including longer routes and early stops.
+-- Check only committed landings. Preview must never give away a safe turn.
+local function continuation()
+    local best=-1
+    local aim
+    for _,path in ipairs(b.wins) do
+        local n=0
+        while n<s.moves and s.history[n+1]==path[n+1] do n=n+1 end
+        if n>best then best,aim=n,path[n+1] end
+        if best==s.moves then break end
+    end
+    return best,aim
+end
+local function choices()
+    b.trapped=continuation()<s.moves
+    b.short=false
+    for _,dir in ipairs(dirs) do
+        local line=trace(dir)
+        if #line>1 then b.short=true end
+    end
+    s.tide=b.gate and unlocked(s.mask) and 1 or 0
+end
+local function slide(dir,aim)
+    local line=b.rays[dir]
+    local last=line[#line]
+    if not last then return end
+    if aim and aim~=last then
+        if not s.brake then return end
+        for i=1,#line-1 do
+            if line[i]==aim then return aim,line.masks[aim],true end
         end
-        i=i+1
+        return
+    end
+    return last,line.masks[last],false
+end
+local function commit(dir,p,mask,brake)
+    local step=b.step[dir]
+    for i=s.pos,p-step,step do b.water[i]=true end
+    if brake then s.brake=false end
+    s.pos,s.mask=p,mask
+    s.moves=s.moves+1
+    s.history[s.moves]=p
+    if dir=="L" or dir=="R" then b.left=dir=="L" end
+    choices()
+end
+-- The landings are the only history. Recover the whole trail, gate and
+-- brake even after a reload or an undo during flight. At most 63 landings.
+local function restore(keep)
+    wipe(b.water)
+    s.pos,s.mask,s.brake,s.moves=b.start,0,true,0
+    b.armed,b.left,b.combo,b.rewound=nil,nil,nil,nil
+    choices()
+    local h=s.history
+    for i=1,keep do
+        local k=h[i]
+        if type(k)~="number" or s.pos==b.home then break end
+        local dir=direction(k)
+        if not dir then break end
+        local p,m,brake=slide(dir,k)
+        if not p then break end
+        commit(dir,p,m,brake)
+    end
+    for i=#h,s.moves+1,-1 do h[i]=nil end
+end
+-- Only an explicit hint rewinds the trail and points to a landing.
+local function route()
+    local best,aim=continuation()
+    if aim then
+        local back=s.moves-best
+        if back>0 then restore(best) b.rewound=back end
+        s.tip,s.aim=direction(aim),aim
+        s.hints=min(1000000,s.hints+1)
     end
 end
+
 local sin, cos, pi = math.sin, math.cos, math.pi
 local function xy(p)
     return 255+(((p-1)%b.n)-(b.n-1)/2)*b.stepSize,255+(floor((p-1)/b.n)-(b.n-1)/2)*b.stepSize
@@ -104,15 +166,6 @@ local function art(t,asset)
         t.iceArt=asset
     end
 end
-local function direction(i)
-    if not i or i==s.pos then return end
-    if (i-s.pos)%b.n==0 then return i>s.pos and "D" or "U" end
-    if floor((i-1)/b.n)==floor((s.pos-1)/b.n) then return i>s.pos and "R" or "L" end
-end
-local function caught(mask)
-    return mask%2+floor(mask/2)%2+floor(mask/4)%2
-end
-local function has(mask,bit) return floor(mask/bit)%2==1 end
 local function solved() return s.completed==s.stage end
 local function viewing() return ui.guild and ui.guild:IsShown() end
 local function flash(t,x,y,sz,r,g,b1,a)
@@ -163,6 +216,7 @@ local function beacon(lit)
 end
 local function message(str,col)
     local t=ui.side.message
+    if b.trapped then str,col="Dead end. Undo has no penalty.",gold end
     t:SetTone(col or (b.combo and not solved() and gold or soft))
     t:SetText(str or ui.side.instructions or "")
 end
@@ -170,13 +224,35 @@ end
 local function exits(visible)
     local f=ui.field
     local x,y=xy(s.pos)
+    local early=0
     for i,dir in ipairs(dirs) do
-        local arrow=f.exits[i]
-        if visible and not solved() and not viewing() and slide(s.pos,s.mask,dir)~=s.pos then
+        local arrow,ring=f.exits[i],f.stops[i]
+        local dest=slide(dir)
+        if visible and not solved() and not viewing() and dest then
             local u,v=xy(s.pos+b.step[dir])
             draw(arrow,(x+u)*.5,(y+v)*.5,b.stepSize*.31,nil,.93)
-        else arrow:Hide() end
+            local tx,ty=xy(dest)
+            local occupied=b.targets[dest] or dest==b.home or dest==b.gate
+            art(ring,occupied and "brackets" or "stop")
+            draw(ring,tx,ty-1,b.stepSize*(occupied and .95 or .46),nil,.88)
+            if b.armed and s.brake then
+                local lane=b.rays[dir]
+                for k=1,#lane-1 do
+                    early=early+1
+                    local marker=f.early[early]
+                    if not marker then
+                        marker=sprite(f,"ARTWORK",2,"goal")
+                        f.early[early]=marker
+                    end
+                    local cell=lane[k]
+                    local ax,ay=xy(cell)
+                    local offset=(b.targets[cell] or cell==b.gate) and b.stepSize*.27 or 0
+                    draw(marker,ax+offset,ay+offset,b.stepSize*(offset>0 and .34 or .49),nil,.96)
+                end
+            end
+        else arrow:Hide() ring:Hide() end
     end
+    for i=early+1,#f.early do f.early[i]:Hide() end
 end
 local function clearGuide()
     local f=ui.field
@@ -187,6 +263,11 @@ local function clearGuide()
             setFish(j,false)
             ui.side.rings[j]:Hide()
         end
+    end
+    if f.guide.unlock then
+        local gate=f.cells[f.guide.unlock].object
+        art(gate,"shut")
+        gate:SetVertexColor(1,1,1)
     end
     f.count=0
     f.guide=nil
@@ -218,31 +299,32 @@ local function guideStep(g,t)
         draw(f.spark,g.tx+z*.32,g.ty-z*.34,8+q*21,nil,q)
     else f.spark:Hide() end
 end
-local function preview(dir)
+local function preview(dir,aim)
+    if dir==s.tip and not aim then aim=s.aim end
     local f=ui.field
-    if f.guide and f.guide.dir==dir then return end
+    if f.guide and f.guide.dir==dir and f.guide.aim==aim then return end
     clearGuide()
     if motion or solved() or viewing() or not ui:IsVisible() then return end
     if not dir then exits(true) message() return end
     message()
-    local dest,mask=slide(s.pos,s.mask,dir)
-    if dest==s.pos then
-        exits(true)
-        if b.gates[s.pos+b.step[dir]]==s.tide then
-            message("Closed gate. Slide another way to open it.",gold)
-        end
-        return
-    end
+    local dest,mask,brake=slide(dir,aim)
+    if not dest then exits(true) return end
     local x,y=xy(s.pos)
     local tx,ty=xy(dest)
     local n=abs((dest-s.pos)/b.step[dir])
     local dist=n*b.stepSize
-    local warm=s.tip==dir or (mask==7 and dest==b.home)
-    local occupied=dest==b.home or (b.targets[dest] and not has(s.mask,b.targets[dest]))
-    local g={dir=dir,x=x,y=y,tx=tx,ty=ty,dx=(tx-x)/dist,dy=(ty-y)/dist,
+    local warm=brake or s.tip==dir and aim==s.aim or dest==b.home
+    local occupied=dest==b.home or dest==b.gate or b.targets[dest]
+    local g={dir=dir,aim=aim,brake=brake,x=x,y=y,tx=tx,ty=ty,dx=(tx-x)/dist,dy=(ty-y)/dist,
         width=b.stepSize*(occupied and .98 or .59),age=0}
     exits(false)
     f.guide=g
+    if b.chest and s.mask<3 and mask>=3 and not b.water[b.gate] then
+        g.unlock=b.gate
+        local gate=f.cells[b.gate].object
+        art(gate,"open")
+        gate:SetVertexColor(.55,.95,1)
+    end
     -- Project only objectives earned by this move. The glow and chime wait for the pickup.
     if mask~=s.mask then
         g.first,g.last=caught(s.mask)+1,caught(mask)
@@ -265,7 +347,7 @@ local function preview(dir)
     f.count=0
     for i=1,max(1,n-1) do
         local pos=s.pos+i*b.step[dir]
-        if n==1 or (pos~=b.home and (not b.targets[pos] or (not b.lamps and has(s.mask,b.targets[pos])))) then
+        if n==1 or (pos~=b.home and pos~=b.gate and not b.targets[pos]) then
             f.count=f.count+1
             local a=f.arrows[f.count] or sprite(f,"ARTWORK",2)
             f.arrows[f.count]=a
@@ -276,27 +358,20 @@ local function preview(dir)
     end
     art(f.mark,occupied and "brackets" or warm and "goal" or "stop")
     flash(f.pool,tx,ty,b.stepSize*1.4,warm and 1 or .1,warm and .72 or .98,warm and .16 or 1,.95)
-    local crosses=(b.home-s.pos)/b.step[dir]
-    if dest==b.home then
-        if mask==7 then message("Land here to finish.",gold)
-        else message(b.lamps and "Light all three lanterns first." or b.chest and "Open the chest first." or "Catch all three fish first.",gold) end
+    if s.tip==dir and aim==s.aim then
+        local tip=FojjiCoreNS.Tr(brake and "Brake here" or "Glide to the edge")
+        if b.rewound then tip=tip.."  ·  "..FojjiCoreNS.Tr("Undo").." ×"..b.rewound end
+        message(tip.."\n"..FojjiCoreNS.Tr("Press Space to follow the hint."),gold)
+    elseif brake then message("Brake here",gold)
+    elseif dest==b.home then message("Land here to finish.",gold)
     elseif g.first then
-        local n=g.last-g.first+1
+        local count=g.last-g.first+1
         if b.lamps then message("Light this lantern",gold)
         elseif b.chest then
-            if mask==7 then message(n==3 and "Both keys and the treasure" or n==2 and "Key and treasure in one slide" or "Open the chest",gold)
-            else message(n>1 and "Both keys in one slide" or "Pick up a key",ice) end
-        else message(n.." fish on this slide",ice) end
-    elseif crosses>0 and crosses<n and crosses==floor(crosses) then
-        message("You'll slide past the lighthouse.",gold)
-    elseif b.lamps then
-        for i=1,n-1 do
-            local bit=b.targets[s.pos+i*b.step[dir]]
-            if bit and not has(s.mask,bit) then message("You'll slide past this lantern.",gold) break end
-        end
-    elseif b.chest and s.mask<3 then
-        local d=(b.chest-s.pos)/b.step[dir]
-        if d>0 and d<=n and d==floor(d) then message("The chest needs both keys.",gold) end
+            if mask==7 then message("Open the chest",gold)
+            else message(count>1 and "Both keys in one slide" or "Pick up a key",ice) end
+        else message(count>1 and count.." fish on this slide" or "Glide to the edge",ice) end
+    elseif b.armed then message("Glide to the edge",ice)
     end
     if Games.Motion() then
         guideStep(g,0)
@@ -359,7 +434,6 @@ local function launch(i,j)
     else
         f.cells[i].object:Hide()
     end
-    sound.Play(b.lamps and "ice-light" or b.chest and (j==3 and "ice-loot" or "ice-unlock") or "ice-catch"..j)
     burst(x,y-5,true,9,115)
     if j==3 and not solved() then beacon(true) end
 end
@@ -395,11 +469,42 @@ local function flights(dt)
     end
     return live
 end
+local function splash(i)
+    local f=ui.field
+    f.splashID=f.splashID%10+1
+    local a=f.splashes[f.splashID]
+    if not a then
+        a={ring=sprite(f,"BACKGROUND",2,"wave")}
+        f.splashes[f.splashID]=a
+    end
+    a.x,a.y=xy(i)
+    a.age=0
+    burst(a.x,a.y,false,5,98)
+end
+local function ripples(dt)
+    local live=false
+    for _,a in ipairs(ui.field.splashes) do
+        if a.age then
+            a.age=a.age+dt
+            local t=a.age/.38
+            if t>=1 then
+                a.ring:Hide()
+                a.age=nil
+            else
+                local size=b.stepSize*(.25+.73*t)
+                draw(a.ring,a.x,a.y+3,size,size*.46,.87*(1-t)*(1-t))
+                live=true
+            end
+        end
+    end
+    return live
+end
 local function clearEffects()
     local f=ui.field
     clearGuide()
     for _,v in ipairs(f.bits) do v.age=v.life v.t:Hide() end
     for _,v in ipairs(f.flights) do v.age=nil v.fish:Hide() v.light:Hide() end
+    for _,v in ipairs(f.splashes) do v.age=nil v.ring:Hide() end
     f.wake:Hide() f.wave:Hide() f.rays:Hide() f.twinkle:Hide()
     f.landing=nil
     f.blink=nil
@@ -431,29 +536,33 @@ local function wake()
     end
 end
 
+local gateArt,sink
 local function setup()
     stop()
-    local n,map,par=Games.IceLevel(s.day,s.stage,s.set)
-    b={n=n,map=map,par=par,step={U=-n,D=n,L=-1,R=1},targets={},gates={},tidal=s.stage>1,stepSize=floor(470/n),lamps=s.stage==2}
+    local n,map,par,_,wins=Games.IceLevel(s.day,s.stage,s.set)
+    b={n=n,map=map,par=par,wins=wins,step={U=-n,D=n,L=-1,R=1},targets={},water={},rays={},
+        stepSize=floor(470/n),lamps=s.stage==2}
+    for _,dir in ipairs(dirs) do b.rays[dir]={masks={}} end
     local weight=1
     for i=1,n*n do
         local k=map:sub(i,i)
         if k=="F" then b.targets[i]=weight weight=weight*2
         elseif k=="C" then b.chest=i b.targets[i]=4
-        elseif k=="X" then b.gates[i]=0
-        elseif k=="O" then b.gates[i]=1
+        elseif k=="X" then b.gate=i
         elseif k=="P" then b.start=i
         elseif k=="H" then b.home=i end
     end
-    if not s.pos then
-        s.pos,s.mask,s.tide,s.moves,s.hints,s.history,s.tip=b.start,0,0,0,0,{},nil
+    if not s.pos then s.hints,s.history,s.tip,s.aim=0,{},nil,nil end
+    restore(#s.history)
+    if s.tip and (not b.rays[s.tip] or type(s.aim)~="number" or not slide(s.tip,s.aim)) then
+        s.tip,s.aim=nil,nil
     end
     ranks(false)
     paint()
     wake()
 end
 local function current()
-    if s.practice or s.day==Games.Today() then return true end
+    if (s.practice and not s.replay) or s.day==Games.Today() then return true end
     load(false)
     return false
 end
@@ -481,12 +590,13 @@ local function settle(a)
     if win then
         sound.Play(s.completed==3 and "ice-clear" or "ice-home")
         Games.Notify("icebound")
-    elseif not Games.Motion() and s.lastCatch then
+    elseif s.lastCatch then
         sound.Play(b.lamps and "ice-light" or b.chest and (s.mask==7 and "ice-loot" or "ice-unlock") or "ice-catch"..caught(s.mask))
     elseif not s.lastCatch then sound.Play("ice-land") end
     if Games.Motion() and a then
         land(a.dir,win,s.lastCatch)
-        if a.queue and not win then I.Move(a.queue) end
+        f.landing.switch=b.gate and not b.water[b.gate] and unlocked(a.before)~=unlocked(s.mask)
+        if a.queue and not win and not b.trapped then I.Move(a.queue,false,a.aim) end
     end
 end
 local function landing(v,dt)
@@ -494,13 +604,10 @@ local function landing(v,dt)
     v.age=v.age+dt
     local t=v.age
     local x,y=xy(s.pos)
-    if b.tidal and t-dt<.18 then
+    if v.switch and t-dt<.18 then
         local pulse=sin(pi*min(1,t/.18))
         local size=b.stepSize*.95
-        for i,phase in pairs(b.gates) do
-            local height=size*(1+(phase==s.tide and .075 or -.09)*pulse)
-            f.cells[i].object:SetSize(size,height)
-        end
+        f.cells[b.gate].object:SetSize(size,size*(1+(s.tide==0 and .075 or -.09)*pulse))
     end
     if t<.28 then
         local r=t/.28
@@ -531,14 +638,9 @@ local function travel(a,dt)
     local f=ui.field
     a.age=a.age+dt
     local r=min(1,a.age/a.duration)
-    if r<.13 then
-        local k=sin(r/.13*pi)
-        hero(a.x-a.dx*3*k,a.y-a.dy*3*k,"blink",b.left,1-k*.085,.09*a.dx*k,0)
-        return
-    end
-    -- A short push-off, a constant-speed glide, and a cushioned stop.
-    local t=(r-.13)/.87
-    local u=t-sin(2*pi*t)*.088
+    -- Immediate push-off. Keep most of the slide fast and ease into the brake.
+    local t=r
+    local u=t*(1.34-.34*t)
     local x,y=a.x+u*(a.tx-a.x),a.y+u*(a.ty-a.y)
     local lift=sin(t*pi)
     local z=b.stepSize
@@ -552,12 +654,23 @@ local function travel(a,dt)
         burst(x-a.dx*z*.27,y-a.dy*z*.27+8,false,3,76)
         a.spray=u*a.distance+z*.48
     end
+    -- Collapse each floe in the wake rather than erasing the entire path at take-off.
+    while a.broken<a.steps and u*a.steps>=a.broken+.52 do
+        local i=a.origin+a.broken*b.step[a.dir]
+        sink(i)
+        splash(i)
+        a.broken=a.broken+1
+    end
     while a.next<=a.steps and u*a.steps+.15>=a.next do
         local p=a.origin+a.next*b.step[a.dir]
         local bit=b.targets[p]
         if bit and has(s.mask,bit) and not has(a.before,bit) then
             a.total=a.total+1
             launch(p,a.total)
+            if b.gate and (b.lamps or a.total==2) and ui.field.cells[b.gate].tile:IsShown() then
+                gateArt(s.mask,true)
+            end
+            if a.total==3 then f.cells[b.home].object:SetDesaturated(false) end
         end
         a.next=a.next+1
     end
@@ -605,17 +718,19 @@ local function tick(dt)
     if anim then g.age=g.age+dt guideStep(g,g.age) end
     local pending=flights(dt)
     local sparks=particles(dt)
+    sparks=ripples(dt) or sparks
     if not (pending or anim or sparks or motion or f.landing or f.bump or f.blink) then clock:Stop() end
 end
-function I.Move(dir,keyboard)
-    if not dir or not b.step[dir] or not ui:IsVisible() or not current() or solved() or viewing() then return end
+function I.Move(dir,keyboard,aim)
+    if not b or not dir or not b.step[dir] or not ui:IsVisible() or not current() or solved() or viewing() then return end
     if motion then
-        if keyboard and motion.duration-motion.age<.11 then motion.queue=dir end
+        if slide(dir,aim) then motion.queue,motion.aim=dir,aim end
         return
     end
-    local p,m=slide(s.pos,s.mask,dir)
+    if dir==s.tip and not aim then aim=s.aim end
+    local p,m,brake=slide(dir,aim)
     local f=ui.field
-    if p==s.pos then
+    if not p then
         if keyboard and not s.tip then preview(dir) end
         if Games.Motion() and not f.landing and not f.bump then
             f.twinkle:Hide()
@@ -628,29 +743,23 @@ function I.Move(dir,keyboard)
     clearGuide()
     exits(false)
     f.hover=nil
-    if f.landing and b.tidal then
-        local size=b.stepSize*.95
-        for i in pairs(b.gates) do f.cells[i].object:SetSize(size,size) end
-    end
+    if b.gate then gateArt(s.mask) end
     f.landing=nil f.bump=nil f.blink=nil
     f.wave:Hide() f.twinkle:Hide()
     local x,y=xy(s.pos)
     local tx,ty=xy(p)
     local dist=abs(x-tx)+abs(y-ty)
-    local h=s.history
     local origin,before=s.pos,s.mask
-    if #h>=48 then table.remove(h,1) end
-    h[#h+1]=origin*16+s.tide*8+before
-    if b.tidal then s.tide=1-s.tide end
     local gained=caught(m)-caught(before)
-    b.combo=nil
+    b.combo,b.rewound,b.armed=nil,nil,nil
     if gained>=2 then
         if not b.chest then b.combo=gained==3 and "All three fish in one slide!" or "Double catch!"
         elseif m==7 then b.combo=gained==3 and "Both keys and the treasure!" or "Key and treasure in one slide!"
         else b.combo="Both keys in one slide!" end
     end
     s.lastCatch=m~=before
-    s.pos,s.mask,s.moves,s.tip=p,m,min(1000000,s.moves+1),nil
+    s.tip,s.aim=nil,nil
+    commit(dir,p,m,brake)
     if m==7 and p==b.home then
         s.completed=s.stage
         s.splits=s.splits or {}
@@ -668,12 +777,11 @@ function I.Move(dir,keyboard)
             submit(s)
         end
     end
-    if dir=="L" or dir=="R" then b.left=dir=="L" end
     if not Games.Motion() then stop() settle() return end
     ui.side.undo:SetEnabled(not solved())
     motion={age=0,x=x,y=y,tx=tx,ty=ty,dx=(tx-x)/dist,dy=(ty-y)/dist,
-        duration=.175+dist*.00054,distance=dist,steps=dist/b.stepSize,
-        dir=dir,origin=origin,before=before,total=caught(before),next=1,spray=1}
+        duration=.10+dist*.00058,distance=dist,steps=dist/b.stepSize,
+        dir=dir,origin=origin,before=before,total=caught(before),next=1,spray=1,broken=0}
     f.wake:SetRotation(angle[dir])
     sound.Play("ice-slide")
     clock:Start()
@@ -681,14 +789,18 @@ end
 
 local function action(cmd)
     if (motion and cmd~="undo") or not current() then return end
-    if ui.guild and ui.guild:IsShown() and (cmd~="next" or s.completed~=3) then
+    if viewing() and (cmd~="next" or s.completed~=3) then
         ranks(false)
+        paint()
+        wake()
         return
     end
     if cmd=="next" then
-        if s.completed~=s.stage then return end
+        if not solved() then return end
         if s.completed==3 then
-            if s.practice then practice=nil load(true) else post() end
+            if s.replay then load("replay")
+            elseif s.practice then practice=nil load(true)
+            else post() end
         else
             s.stage=s.stage+1
             s.pos=nil
@@ -696,23 +808,68 @@ local function action(cmd)
         end
         return
     end
-    if s.completed==s.stage then return end
-    if cmd=="undo" and #s.history==0 then return end
-    stop()
-    b.combo=nil
-    if cmd=="undo" then
-        local k=table.remove(s.history)
-        s.pos,s.mask,s.tide,s.tip=floor(k/16),k%8,floor(k/8)%2,nil
-        sound.Play("ice-undo")
-    elseif cmd=="reset" then
-        s.pos,s.mask,s.tide,s.tip,s.history=b.start,0,0,nil,{}
-        sound.Play("ice-undo")
-    elseif cmd=="hint" and not s.tip then
-        s.tip=route()
-        if s.tip then s.hints=min(1000000,s.hints+1) end
+    if cmd=="brake" then
+        if solved() then
+            if s.stage==3 then
+                if not s.practice then load("replay") end
+                return
+            end
+            local t=s.totals
+            t.moves,t.hints,t.par=t.moves-s.moves,t.hints-s.hints,t.par-b.par
+            if s.moves==b.par and s.hints==0 then s.perfect=s.perfect-1 end
+            s.completed,s.splits[s.stage]=s.stage-1,nil
+            cmd="reset"
+        elseif s.brake and b.short then
+            b.armed=not b.armed
+            b.rewound=nil
+            paint()
+            return
+        else return end
     end
+    if solved() or cmd=="undo" and s.moves==0 then return end
+    stop()
+    b.combo,b.armed,b.rewound=nil,nil,nil
+    if cmd=="undo" or cmd=="reset" then
+        s.tip,s.aim=nil,nil
+        restore(cmd=="undo" and s.moves-1 or 0)
+        sound.Play("ice-undo")
+    elseif cmd=="hint" and not s.tip then route() end
     paint()
+    wake()
 end
+local function choose(i)
+    local dir=direction(i)
+    if not dir then return end
+    local line=b.rays[dir]
+    for j=1,#line do
+        if line[j]==i then
+            if s.tip==dir and i==s.aim then return dir,s.aim end
+            if s.brake and (b.armed or IsShiftKeyDown and IsShiftKeyDown()) then return dir,i end
+            return dir,line[#line]
+        end
+    end
+end
+local function hover(i)
+    if not i then preview(s.tip) return end
+    local dir,aim=choose(i)
+    if dir then preview(dir,aim) return end
+    preview(s.tip)
+    if not s.tip and not solved() and not viewing() and not b.trapped then
+        if i==b.gate and not b.water[i] then
+            message(s.tide==1 and "Gate open" or "Gate closed",gold)
+        elseif i==b.home and s.mask~=7 then
+            message("The lighthouse blocks your path until you have all three. Glide into it to finish.",gold)
+        elseif i==b.chest and s.mask<3 then message("The chest needs both keys.",gold) end
+    end
+end
+local function skate(i)
+    if not current() or solved() or viewing() then return end
+    local g=ui.field.guide
+    if g and g.picked and g.aim==i then I.Move(g.dir,false,i) return end
+    local dir,aim=choose(i)
+    if dir then I.Move(dir,false,aim) end
+end
+
 local function cell(i)
     local f=ui.field
     local t=CreateFrame("Button",nil,f)
@@ -722,11 +879,11 @@ local function cell(i)
     t:SetScript("OnClick",function(_,button)
         if button=="RightButton" then
             if not viewing() then action("undo") end
-        else I.Move(direction(i)) end
+        else skate(i) end
     end)
     t:SetScript("OnEnter",function()
         f.hover=i
-        if not motion then preview(direction(i) or s.tip) end
+        if not motion then hover(i) end
     end)
     t:SetScript("OnLeave",function()
         if f.hover==i then
@@ -738,11 +895,11 @@ local function cell(i)
     return t
 end
 local stages={"Seal Bay","Lantern Sound","Treasure Strait"}
-local tasks={"Catch all three fish","Stop on each lantern","Collect both keys"}
+local tasks={"Catch all three fish","Light all three lanterns","Collect both keys"}
 local advice={
-    "Click in a straight line or use arrow keys.\nRocks and edges stop your slide.",
-    "Land on a lantern to light it.\nGates switch after each slide.",
-    "Pick up both keys, then cross the chest.\nGates switch after each slide."
+    "Ice breaks behind you.\nClick a lane to glide to the edge.",
+    "Each lantern stops you and switches the gate.",
+    "Both keys open the gate and the chest."
 }
 local tints={{1,1,1},{.81,.73,1},{.63,1,.90}}
 local skies={{1,1,1},{.83,.72,1},{.69,1,.89}}
@@ -762,6 +919,7 @@ local function terrain()
     end
     for i=1,max(#f.cells,b.n*b.n) do
         local t=f.cells[i] or cell(i)
+        if t.ripple then t.ripple:Hide() end
         if i>b.n*b.n then
             t:Hide() t.tile:Hide() t.object:Hide()
         else
@@ -785,22 +943,64 @@ local function terrain()
     end
     b.ready=true
 end
+gateArt=function(mask,travelling)
+    if not b.gate then return end
+    local i=b.gate
+    local t=ui.field.cells[i].object
+    if not travelling and b.water[i] then t:Hide() return end
+    local x,y=xy(i)
+    local open=unlocked(mask)
+    art(t,open and "open" or "shut")
+    local small=not travelling and i==s.pos
+    draw(t,x+(small and -b.stepSize*.3 or 0),y-1,b.stepSize*(small and .38 or .95))
+end
+sink=function(i)
+    local t=ui.field.cells[i]
+    t.tile:Hide()
+    t.object:Hide()
+    -- Keep only scattered pools of foam after the splash fades.
+    local v=(i*17+floor((i-1)/b.n)*11+s.stage*19)%23
+    if v>=8 then
+        if t.ripple then t.ripple:Hide() end
+        return
+    end
+    local x,y=xy(i)
+    if not t.ripple then
+        t.ripple=sprite(ui.field,"BACKGROUND",1,"wave")
+        t.ripple:SetVertexColor(.35,.76,.98)
+    end
+    draw(t.ripple,x+v*2-7,y+v*5%17-8,b.stepSize*(.28+v*.046),b.stepSize*(.09+v*.012),.21+v*.02)
+end
 paint=function()
     local f,p=ui.field,ui.side
     clearGuide()
     if not b.ready then terrain() end
-    for i,phase in pairs(b.gates) do
-        local t=f.cells[i].object
-        local x,y=xy(i)
-        art(t,phase==s.tide and "shut" or "open")
-        draw(t,x,y-1,b.stepSize*.95)
-    end
     local done,won=s.completed==3,solved()
+    local visible=not viewing()
+    local tint=tints[s.stage]
+    for i=1,b.n*b.n do
+        local t=f.cells[i]
+        if b.water[i] then sink(i)
+        else
+            if t.ripple then t.ripple:Hide() end
+            t.tile:Show()
+            local dir=direction(i)
+            local ray=dir and b.rays[dir]
+            local last=ray and ray[#ray]
+            local shade=(i==s.pos or won or i==last) and 1 or .73
+            if ray and last and abs(i-s.pos)<abs(last-s.pos) then
+                shade=b.armed and 1 or .89
+            end
+            t.tile:SetVertexColor(tint[1]*shade,tint[2]*shade,tint[3]*shade)
+        end
+    end
+    gateArt(s.mask)
     local best=s.moves==b.par and s.hints==0
     for i,bit in pairs(b.targets) do
         local t=f.cells[i].object
         local on=has(s.mask,bit)
-        if b.lamps or (i==b.chest and not on) then
+        if b.water[i] then t:Hide()
+        elseif b.lamps or (i==b.chest and not on) then
             local x,y=xy(i)
             local step=b.stepSize
             if b.lamps then art(t,on and "lit" or "lamp") end
@@ -810,23 +1010,26 @@ paint=function()
             t:SetShown(not on)
         end
     end
-    if b.chest then
-        local ready=s.mask==3
+    if b.chest and s.mask==3 then
         local tx,ty=xy(b.chest)
-        if ready then draw(f.treasure,tx,ty,b.stepSize*1.5) else f.treasure:Hide() end
+        draw(f.treasure,tx,ty,b.stepSize*1.5)
     else f.treasure:Hide() end
     local x,y=xy(b.home)
     local port=f.cells[b.home].object
-    if s.pos==b.home then
-        if won then port:Hide()
-        else draw(port,x-b.stepSize*.35,y-b.stepSize*.31,b.stepSize*.48) end
-    else draw(port,x,y-3,b.stepSize-1) end
+    if won then port:Hide()
+    else
+        port:SetDesaturated(s.mask~=7)
+        draw(port,x,y-3,b.stepSize-1)
+    end
     beacon(s.mask==7)
     rest()
-    p.mode:SetText(s.practice and "PRACTICE" or "DAILY   #"..Games.IceNumber(s.day))
-    p.title:SetText(done and (s.practice and "Practice complete" or "Daily complete") or stages[s.stage])
+    p.mode:SetText(s.replay and "REPLAY" or s.practice and "PRACTICE" or "DAILY   #"..Games.IceNumber(s.day))
+    p.title:SetText(done and (s.replay and "Replay complete" or s.practice and "Practice complete" or "Daily complete") or stages[s.stage])
     for j=1,3 do
         local a=p.steps[j]
+        a.icon:SetDesaturated(j>s.stage)
+        a.icon:SetAlpha(j>s.stage and .53 or 1)
+        a.icon:SetSize(j==s.stage and 34 or 26,j==s.stage and 34 or 26)
         if j<=s.completed then a:SetColorTexture(unpack(gold))
         elseif j==s.stage then a:SetColorTexture(unpack(ice))
         else a:SetColorTexture(.18,.31,.41) end
@@ -840,49 +1043,76 @@ paint=function()
     p.values[3]:SetText(done and s.totals.hints or s.hints)
     p.prize:SetShown(won)
     p.prizeLight:SetShown(won)
-    p.note:SetTone((won or s.tip or s.mask==7) and gold or white)
+    p.note:SetTone((won or s.tip or s.mask==7 or b.trapped) and gold or white)
     p.note:SetText(done and (s.perfect==3 and "Perfect run" or "All harbours reached")
         or won and (best and "Perfect crossing" or "Safe in the harbour")
-        or s.tip and FojjiCoreNS.Tr("Slide "..names[s.tip]) or s.mask==7 and "Stop at the lighthouse" or b.chest and s.mask==3 and "Slide over the chest" or tasks[s.stage])
+        or s.tip and FojjiCoreNS.Tr("Slide "..names[s.tip]) or s.mask==7 and "Stop at the lighthouse"
+        or b.chest and s.mask==3 and "Glide over the chest." or tasks[s.stage])
     p.instructions=done and ("Moves / Perfect by stage\n"..table.concat(s.splits,"      "))
         or won and ("Next stop  ·  "..(stages[s.stage+1] or ""))
+        or b.armed and "Choose a tile to stop early."
         or b.combo
-        or s.mask==7 and (b.tidal and "Gates switch after each slide." or "Sliding past the lighthouse won't count.")
+        or s.mask==7 and (s.brake and b.short and "You can still use your brake." or "Ice breaks behind you.")
         or b.chest and s.mask==3 and "Both keys collected. The chest is unlocked."
         or advice[s.stage]
     message()
-    local visible=not viewing()
-    p.undo:SetEnabled(visible and #s.history>0)
-    p.reset:SetEnabled(visible and #s.history>0)
+    p.alert:SetShown(not won and b.trapped)
+    p.undo:SetKind(b.trapped and "primary" or nil)
+    p.brake:SetActive(b.armed and not won)
+    p.undo:SetEnabled(visible and s.moves>0)
+    p.reset:SetEnabled(visible and s.moves>0)
     p.hint:SetEnabled(visible and not s.tip)
     p.undo:SetShown(not won) p.hint:SetShown(not won) p.reset:SetShown(not won)
     p.next:SetShown(won)
     p.next:SetEnabled((visible or done) and (not done or s.practice or (IsInGuild and IsInGuild())) or false)
-    p.next:SetLabel(done and (s.practice and "New practice set" or "Share to guild") or "Next stage")
+    p.next:SetLabel(done and (s.replay and "Replay today" or s.practice and "New practice set" or "Share to guild") or "Next stage")
+    p.brake:SetLabel(done and "Replay today" or won and "Retry this stage" or not s.brake and "Brake used" or b.armed and "Cancel brake" or "Brake  ·  1 left")
+    p.brake.tip=done and "Replay today" or won and "Retry this stage" or "Brake"
+    p.brake.tipBody=done and "Replay today keeps your original score." or won and "Restart this stage. Hints still count."
+        or not s.brake and "Undo restores your brake and the ice." or (FojjiCoreNS.Tr("Every stage can be solved without braking.").."\n"..FojjiCoreNS.Tr("Brake once per stage. Choose Brake, then click where to stop."))
+    p.brake:SetShown(not (done and s.practice))
+    p.brake:SetEnabled(visible and (won or s.brake and b.short) or false)
     share.sync()
     p.switch:SetLabel(s.practice and "Back to daily" or "Practice")
     local d=store()
     p.streak:SetText("Streak   "..((d.last or -2)>=Games.Today()-1 and d.streak or 0))
-    if won or not visible then exits(false) else preview(s.tip or direction(f.hover)) end
+    if won or not visible then exits(false)
+    elseif s.tip then preview(s.tip)
+    else hover(f.hover) end
 end
 
-load=function(isPractice)
+load=function(mode)
     local d,day=store(),Games.Today()
-    if not d.daily or d.daily.day~=day or d.daily.bank~=BANK then d.daily=fresh(day,false) end
-    if isPractice and not practice then
-        d.round=(d.round or 0)%Games.IcePracticeCount+1
-        practice=fresh(day,true)
-        practice.set=d.round
+    local old=type(d.daily)=="table" and d.daily
+    if not old or old.day~=day or old.bank~=BANK or
+        (old.stage~=1 and old.stage~=2 and old.stage~=3) or type(old.totals)~="table"
+        or old.pos and type(old.history)~="table" then
+        d.daily=fresh(day,false)
+        if old and old.day==day then
+            if old.bank=="tide1" or old.bank=="skate2" or old.bank=="floe3" then d[old.bank]=old end
+            d.daily.posted=old.posted
+        end
     end
-    s=isPractice and practice or d.daily
+    if mode=="replay" then
+        s=fresh(day,true)
+        s.replay=true
+    elseif mode then
+        if not practice then
+            d.round=(d.round or 0)%Games.IcePracticeCount+1
+            practice=fresh(day,true)
+            practice.set=d.round
+        end
+        s=practice
+    else s=d.daily end
     setup()
     submit(s)
 end
+
 schedule=function()
     if timer then timer:Cancel() end
     local _,left=Games.NextIn()
     timer=C_Timer.NewTimer(max(1,left+.3),function()
-        if ui:IsVisible() then load(s.practice) schedule() end
+        if ui:IsVisible() then load(s.practice and not s.replay) schedule() end
     end)
 end
 local function build()
@@ -890,15 +1120,17 @@ local function build()
     Games.Window(ui,"icebound")
     sound.frame=ui
     Games.HeaderTools(ui,{sound=sound,share=share,help={
-        "Use the arrow keys or click a square in the same row or column.",
+        "Ice breaks behind you. Click a lane to glide to its end.",
+        "Every stage can be solved without braking.",
+        "Brake once per stage. Choose Brake, then click where to stop.",
+        "Shift-click to brake, or use Shift + Arrow to aim and Space to skate.",
         "Catch three fish, then stop at the lighthouse.",
-        "In Lantern Sound, stop on each lantern to light it.",
-        "Closed gates stop you. Open gates let you through. They swap after each slide.",
-        "In Treasure Strait, collect two keys before crossing the chest.",
-        "Finish each stage at the lighthouse. Blue rings preview pickups.",
-        "Right-click the ice or press Backspace to undo. Undo and Reset keep your move count.",
-        "Hints show the shortest route from here.",
-        "Perfect is the fewest moves possible. Match it without hints to earn a perfect stage.",
+        "Each lantern stops you and switches the gate.",
+        "Both keys open the gate and the chest.",
+        "The lighthouse blocks your path until you have all three. Glide into it to finish.",
+        "Undo refunds the slide. Reset restarts the stage. Hints still count.",
+        "Stuck? Hint takes you back to a move you can still win from.",
+        "Earn Perfect by using the fewest moves and no hints.",
         "Finish all three for a streak. New stages at realm midnight."
     }})
     local bg=texture(ui,"ARTWORK")
@@ -910,11 +1142,19 @@ local function build()
     if f.SetClipsChildren then f:SetClipsChildren(true) end
     f.cells,f.arrows,f.flights,f.bits={},{},{},{}
     f.count,f.cursor=0,0
-    f.exits={}
+    f.splashes,f.splashID={},0
+    local sea=texture(f,"BACKGROUND",-1)
+    sea:SetPoint("CENTER")
+    sea:SetSize(468,468)
+    sea:SetTexture(media.."world",nil,nil,"TRILINEAR")
+    sea:SetTexCoord(.02,.60,.28,.99)
+    sea:SetVertexColor(.62,.85,.96,.96)
+    f.exits,f.stops,f.early={},{},{}
     for i,dir in ipairs(dirs) do
         local arrow=sprite(f,"ARTWORK",3,"chevron")
         arrow:SetRotation(angle[dir])
         f.exits[i]=arrow
+        f.stops[i]=sprite(f,"ARTWORK",1)
     end
     f.ribbon=sprite(f,"BORDER",0)
     f.runner=sprite(f,"ARTWORK",4,"shine")
@@ -938,7 +1178,7 @@ local function build()
     p:SetPoint("TOPLEFT",511,-39) p:SetSize(320,510)
     local shade=texture(p,"BACKGROUND")
     shade:SetPoint("TOPLEFT",4,-13) shade:SetSize(303,109)
-    shade:SetColorTexture(.011,.042,.09,.46)
+    shade:SetColorTexture(.011,.042,.09,.56)
     local bg2=texture(p,"BACKGROUND")
     bg2:SetPoint("TOPLEFT",4,-122) bg2:SetPoint("BOTTOMRIGHT",-13,14)
     bg2:SetColorTexture(.025,.076,.135,.91)
@@ -951,9 +1191,9 @@ local function build()
         bt:SetPoint("TOPLEFT",x,-y)
         return bt
     end
-    p.mode=label(12,gold,155,32)
-    p.title=label(25,white,155,59)
-    p.stage=label(13,white,155,94)
+    p.mode=label(12,gold,155,27)
+    p.title=label(25,white,155,49)
+    p.stage=label(13,white,155,73)
     p.steps,p.values,p.fish,p.glows,p.sockets={},{},{},{},{}
     local function ornament(file,level,x,y,size)
         local t=texture(p,"ARTWORK",level,file)
@@ -968,11 +1208,12 @@ local function build()
     local tray=texture(p,"BACKGROUND",2)
     tray:SetSize(260,56)
     tray:SetPoint("CENTER",p,"TOPLEFT",155,-248)
-    tray:SetColorTexture(.23,.49,.65,.125)
+    tray:SetColorTexture(.23,.49,.65,.19)
     for j,word in ipairs({"Moves","Perfect","Hints"}) do
         local x=155+(j-2)*88
         local bar=texture(p,"BORDER")
         bar:SetSize(83,3) bar:SetPoint("CENTER",p,"TOPLEFT",x,-123) p.steps[j]=bar
+        bar.icon=ornament(j==1 and "fish" or j==2 and "lit" or "chest",0,x,102,26)
         local slot=155+(j-2)*58
         p.sockets[j]=ornament("socket",0,slot,160,54)
         p.glows[j]=ornament("halo",1,slot,160,62)
@@ -996,7 +1237,12 @@ local function build()
         end
     end
     p.note=label(16,white,155,201)
-    p.message=label(12,soft,155,306)
+    p.alert=texture(p,"BACKGROUND",2)
+    p.alert:SetPoint("CENTER",p,"TOPLEFT",155,-295)
+    p.alert:SetSize(260,32)
+    p.alert:SetColorTexture(.95,.48,.09,.18)
+    p.alert:Hide()
+    p.message=label(12,soft,155,295)
     p.message:SetHeight(42)
     p.message:SetWordWrap(true)
     local air=CreateFrame("Frame",nil,ui)
@@ -1008,15 +1254,17 @@ local function build()
         f.flights[i]={fish=fish,light=sprite(air,"ARTWORK",0,"halo")}
     end
 
-    p.undo=button(25,340,82,"Undo",function() action("undo") end)
-    p.reset=button(114,340,82,"Reset",function() action("reset") end)
-    p.hint=button(203,340,82,"Hint",function() action("hint") end)
-    p.reset.tip,p.reset.tipBody="Start over","Your move and hint counts stay the same."
-    p.undo.tip,p.undo.tipBody="Go back one slide","Right-click the ice or press Backspace. Your move count stays the same."
-    p.hint.tip,p.hint.tipBody="Show the next move","A hint rules out a perfect score for this stage."
-    p.next=button(25,340,260,"Next stage",function() action("next") end,"primary")
+    p.brake=button(25,317,260,"Brake",function() action("brake") end)
+    p.undo=button(25,355,82,"Undo",function() action("undo") end)
+    p.reset=button(114,355,82,"Reset",function() action("reset") end)
+    p.hint=button(203,355,82,"Hint",function() action("hint") end)
+    p.reset.tip,p.reset.tipBody="Start over","Restart this stage. Hints still count."
+    p.undo.tip,p.undo.tipBody="Go back one slide","Right-click or press Backspace to take back a slide."
+    p.hint.tip,p.hint.tipBody="Show the next move",FojjiCoreNS.Tr("A hint rules out a perfect score for this stage.").."\n"
+        ..FojjiCoreNS.Tr("Stuck? Hint takes you back to a move you can still win from.")
+    p.next=button(25,355,260,"Next stage",function() action("next") end,"primary")
     p.next:RegisterForClicks("LeftButtonUp")
-    p.ranks=button(25,381,260,"Guild leaderboard",function()
+    p.ranks=button(25,393,260,"Guild leaderboard",function()
         if not motion and current() then
             local on=not (ui.guild and ui.guild:IsShown())
             stop()
@@ -1036,16 +1284,36 @@ local function build()
     f._start=wake
     Games.WatchMotion(f)
     Games.Keys(ui,function(key)
-        if key=="BACKSPACE" then action("undo") else I.Move(keys[key],true) end
+        local g,dir=f.guide,keys[key]
+        if key=="BACKSPACE" then action("undo")
+        elseif key=="SPACE" then
+            if g and g.picked then I.Move(g.dir,true,g.aim)
+            elseif s.tip then I.Move(s.tip,true,s.aim) end
+        elseif dir and (b.armed or IsShiftKeyDown and IsShiftKeyDown()) then
+            if motion or not current() then return end
+            local line=b.rays[dir]
+            if #line==0 then preview(dir) return end
+            local index=g and g.dir==dir and g.picked or 0
+            index=s.brake and index%#line+1 or #line
+            preview(dir,line[index])
+            if f.guide then f.guide.picked=index end
+        else I.Move(dir,true,g and g.dir==dir and g.aim or nil) end
     end,nil,function(key)
-        return s and s.completed~=s.stage and not viewing()
-            and (keys[key] or (key=="BACKSPACE" and #s.history>0))
+        return s and not solved() and not viewing()
+            and (keys[key] or (key=="BACKSPACE" and s.moves>0)
+                or (key=="SPACE" and (s.tip or f.guide and f.guide.picked)))
     end)
-    ui:HookScript("OnShow",function() load(false) schedule() end)
+    ui:HookScript("OnShow",function()
+        if s and s.replay and s.day==Games.Today() then setup() else load(s and s.practice and not s.replay) end
+        schedule()
+    end)
     ui:HookScript("OnHide",function() snooze() stop() if timer then timer:Cancel() timer=nil end end)
+    ui:RegisterEvent("MODIFIER_STATE_CHANGED")
     ui:RegisterEvent("PLAYER_GUILD_UPDATE")
-    ui:HookScript("OnEvent",function(_,event)
-        if event=="PLAYER_GUILD_UPDATE" and ui:IsVisible() and current() and not motion then paint() refresh() end
+    ui:HookScript("OnEvent",function(_,event,key)
+        if event=="MODIFIER_STATE_CHANGED" and ui:IsVisible() and not motion and (key=="LSHIFT" or key=="RSHIFT")
+            and f.hover and not (f.guide and f.guide.picked) then hover(f.hover) end
+        if event=="PLAYER_GUILD_UPDATE" and ui:IsVisible() and current() and not motion then share.sync() refresh() end
     end)
 end
 function I.Open(arg)
@@ -1056,7 +1324,7 @@ function I.Open(arg)
     if ui.Raise then ui:Raise() end
 end
 Games.Register({key="icebound",name="Icebound",category="daily",order=16,players="1",
-    slash={"icebound"},desc="Catch fish, light lanterns and unlock the treasure chest.",
+    slash={"icebound"},desc="Break the ice, light the lanterns and escape with the treasure.",
     open=I.Open,isOpen=function() return ui and ui:IsVisible() end,icon=media.."penguin",
     status=function()
         local d=FojjiCoreDB and FojjiCoreDB.icebound

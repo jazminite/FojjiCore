@@ -12,7 +12,7 @@ Gear.Enchants = Ench
 L.ENCH_TAB_ITEMS = "Items"
 L.ENCH_TAB_ENCHANTS = "Enchants"
 L.ENCH_NONE = "No enchant"
-L.ENCH_NO_OPTIONS = "Nothing can be put on this slot"
+L.ENCH_NO_OPTIONS = "No compatible enchants"
 L.ENCH_NEEDS_ITEM = "No item planned for this slot"
 L.ENCH_BEST = "Best"
 L.ENCH_GUIDE = "Guide pick"
@@ -361,6 +361,7 @@ end
 
 -- where a recipe is learned, from the Professions data: "Taught by Enchanting trainers", a vendor...
 local function learned(rec, prof)
+    if rec.m == "a" then return Addon.Tr("Known when you learn the profession"), "" end
     if rec.m == "t" then return L.ENCH_TRAINER:format(prof), "" end
     local src = rec.src and rec.src[1]
     if not src then return nil end
@@ -423,7 +424,8 @@ function Ench.Route(row)
                 if where[i][1] == title then detail = detail .. " / " .. where[i][2] end
             end
         end
-        steps[1] = { L.ENCH_FORMULA, title .. (detail ~= "" and ("  ·  " .. detail) or "") }
+        local heading = rec and (rec.m == "a" or rec.m == "t") and Addon.Tr("How to learn it") or L.ENCH_FORMULA
+        steps[1] = { heading, title .. (detail ~= "" and ("  ·  " .. detail) or "") }
         local skill = rec and rec.k and rec.k[1]
         steps[2] = { skill and L.ENCH_CAST_SKILL:format(skill) or L.ENCH_CAST, L.ENCH_CAST_SUB }
     else
@@ -500,14 +502,19 @@ function Ench.SimPick(group, charKey, item)
     local raid = Gear.SimsRaidSets and Gear.SimsRaidSets[key]
     local ids = raid and group and raid.items[group.key]
     local plan = activeList(charKey)
-    if ids and item and (not plan or plan.raidTemplate ~= false) and (ids[1] == item or Gear.FactionTwin[ids[1]] == item) then set = raid end
+    local variant = plan and Gear.SimVariant(key, plan.raidTemplate, plan.simVariant)
+    if variant then
+        set = variant
+    elseif ids and item and (not plan or plan.raidTemplate ~= false) and (ids[1] == item or Gear.FactionTwin[ids[1]] == item) then
+        set = raid
+    end
     local effect = set and set.enchants and group and set.enchants[group.key]
     local rows = effect and BY_EFFECT[effect]
     for _, row in ipairs(rows or {}) do
-        if row.slots[group.key] and Ench.Known(row) then return row end
+        if row.slots[group.key] and Ench.Known(row) then return row, variant end
     end
     for _, row in ipairs(rows or {}) do
-        if row.slots[group.key] then return row end
+        if row.slots[group.key] then return row, variant end
     end
     return nil
 end
@@ -575,7 +582,7 @@ function Ench.Ranked(group, index, charKey, weights)
     weights = weights or Measure.StatValues(class, Gear.SpecOf(charKey))
     local slot = group.slots[index] or group.slots[1]
     local picks = Ench.GuidePick(group, charKey)
-    local simPick = Ench.SimPick(group, charKey, item)
+    local simPick, variant = Ench.SimPick(group, charKey, item)
     local list = {}
     for i, row in ipairs(Ench.For(group, index, charKey, item)) do
         list[#list + 1] = { row = row, value = Ench.Value(row, weights, item, slot, class), guide = isGuidePick(row, picks),
@@ -591,7 +598,9 @@ function Ench.Ranked(group, index, charKey, weights)
     local best
     local bySpell = {}
     for _, e in ipairs(list) do bySpell[e.row.spell] = e end
+    if variant and simPick then best = bySpell[simPick.spell] end
     for _, spell in ipairs(picks or {}) do
+        if best then break end
         local e = bySpell[spell]
         if e then
             if not Ench.Scored(e.row) then best = e end

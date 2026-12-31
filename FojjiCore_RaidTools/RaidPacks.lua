@@ -87,6 +87,7 @@ end
 RP.LOOKS = { alert = lookSet(), prewarn = lookSet(), cast = lookSet() }
 RP.LOOKS.prewarn[1].anchor = "Fojji Anchors - Special Warnings"
 table.insert(RP.LOOKS.prewarn, 2, { key = "soon", name = "Text, no countdown", anchor = "Fojji Anchors - Special Warnings" })
+table.insert(RP.LOOKS.prewarn, 3, { key = "countdown", name = "Countdown", anchor = "Fojji Anchors - Special Warnings" })
 
 RP.LOOK_FIELDS = {
     style = "alert",
@@ -124,6 +125,7 @@ RP.GLOBAL_FIELDS = {
     emphasizeAll = false,
     emphasizeAllAt = 10,
     timerShowFrom = 0,
+    simpleTimers = false,
     debuffSounds = true,
     soundChannel = "Master",
     barColorMode = 1,
@@ -329,7 +331,15 @@ end
 function RP:OfferedLook(pack, moment, value)
     local p = self.packs[pack]
     local can = p and p.looks and p.looks[moment]
-    if not can or type(value) ~= "string" then return value end
+    if type(value) ~= "string" then return value end
+    if not can then
+        if not p or moment ~= "prewarn" or not value:find("countdown", 1, true) then return value end
+        local keep = {}
+        for part in value:gmatch("[^,%s]+") do
+            if part ~= "countdown" then keep[#keep + 1] = part end
+        end
+        return #keep > 0 and table.concat(keep, ",") or nil
+    end
     local custom = {}
     for _, look in ipairs(self.LOOKS[moment] or {}) do if look.custom then custom[look.key] = true end end
     local out = {}
@@ -867,7 +877,7 @@ end
 function RP:SetVariantField(pack, key, index, field, value)
     local v = self:GetVariants(pack, key)[index]
     if not v then return end
-    if RP.LOOK_FIELDS[field] then value = RP:NormalizeLook(RP.LOOK_FIELDS[field], value) end
+    if value ~= nil and RP.LOOK_FIELDS[field] then value = RP:NormalizeLook(RP.LOOK_FIELDS[field], value) end
     if value == nil or deepEqual(value, self:Get(pack, key, field, true, true)) then
         v.set[field] = nil
     else

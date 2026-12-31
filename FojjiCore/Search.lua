@@ -229,7 +229,7 @@ local function rebuild()
     for frame, gate in pairs(gates) do
         local target, page, path = locate(frame, pageOf)
         if page and gate.label ~= "" then
-            add(entries, { label = gate.label, page = page, kind = "tab", path = path, target = target,
+            add(entries, { label = gate.label, desc = frame.subText, page = page, kind = "tab", path = path, target = target,
                 crumb = tabCrumb(path, #path - 1) })
         end
     end

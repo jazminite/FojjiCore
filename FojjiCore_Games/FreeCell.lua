@@ -13,7 +13,7 @@ Games.FreeCell = FC
 
 local CW, CH, GX = 66, 92, 14
 local X0, Y0 = 16, 12
-local UP_OFF = 27
+local UP_OFF = 33
 local MAX_DEAL = 999999
 local floor, abs, max, min = math.floor, math.abs, math.max, math.min
 local TEX = "Interface\\AddOns\\FojjiCore\\textures\\UI\\"
@@ -123,6 +123,7 @@ end
 
 local function layout(instant)
     if tbl.ClearGuide then tbl.ClearGuide() end
+    Games.Cards.ShowRanks(tbl, game.p.found, instant)
     local level = tbl:GetFrameLevel()
     for _, p in ipairs(game.p.all) do
         local x, y = pileXY(p)
@@ -131,6 +132,11 @@ local function layout(instant)
             c.tx, c.ty = x, y
             if instant or not c.x then c.x, c.y, c.goX, c.goY = x, y, nil, nil end
             c.z = 2 + i
+            local stacked = p.kind == "found" and i > 1
+            if c.stacked ~= stacked then
+                c.stacked = stacked
+                if not c.lifted then c.frame.shadow:SetShown(not stacked) end
+            end
             if not c.flying then c.frame:SetFrameLevel(level + c.z) end
             y = y + off
         end
@@ -159,6 +165,7 @@ local function lift(c, on)
     local sh = c.frame.shadow
     if c.lifted == on then return end
     c.lifted = on
+    if c.stacked then sh:SetShown(on and true or false) end
     if on == "drag" then
         around(sh, c.frame, 7)
         sh:SetPoint("TOPLEFT", c.frame, "TOPLEFT", -34 * CW / 150 - 7 + 9, 24 * CH / 206 + 7 - 15)
@@ -170,7 +177,7 @@ local function lift(c, on)
     else
         around(sh, c.frame)
         sh:SetPoint("TOPLEFT", c.frame, "TOPLEFT", -34 * CW / 150 + 1, 24 * CH / 206 - 2)
-        sh:SetAlpha(0.55)
+        sh:SetAlpha(0.40)
     end
 end
 local function makeCard(c)
@@ -246,6 +253,7 @@ local function sparkle(x, y, ink, n)
     end
 end
 local function sparkStep(dt)
+    if not Games.Motion() then Cards.Settle(tbl, sparks) return false end
     local any = false
     for _, p in ipairs(sparks) do
         if p.on then
@@ -359,8 +367,7 @@ end
 local paintHud, checkEnd
 local bounce = {}
 local function remember()
-    game.hist[#game.hist + 1] = { encode(), game.moves }
-    if #game.hist > 300 then table.remove(game.hist, 1) end
+    Cards.Remember(game, encode())
 end
 local function started()
     if not game.started then
@@ -675,6 +682,7 @@ end
 
 local function onDown(button)
     if drag or (button ~= "LeftButton" and button ~= "RightButton") then return end
+    local guide = tbl.guided
     tbl.ClearGuide()
     if bounce.on then bounce.stop() return end
     if not game or game.won or (win and win.paused) then return end
@@ -689,7 +697,7 @@ local function onDown(button)
         return
     end
     -- a second click in the same spot: send the card you just clicked home, and nothing else
-    if last.card and GetTime() - last.t <= 0.35 and abs(x - last.x) <= 6 and abs(y - last.y) <= 6 then
+    if not guide and last.card and GetTime() - last.t <= 0.35 and abs(x - last.x) <= 6 and abs(y - last.y) <= 6 then
         local lc = last.card
         last.card = nil
         home(lc)
@@ -699,6 +707,7 @@ local function onDown(button)
     if not c or p.kind == "found" then return end
     if p.kind == "tab" and not isRun(p, i) then shake(c) return end
     drag = { p = p, i = i, x0 = x, y0 = y, ox = x - c.x, oy = y - c.y, cards = {} }
+    tbl.PickGuide(drag, guide)
     for k = i, #p do drag.cards[#drag.cards + 1] = p[k] end
 end
 local function trackDrag()
@@ -756,6 +765,10 @@ local function onUp()
     drag = nil
     if not d or not game then return end
     if not d.moving then
+        if d.hinted then
+            moveCards(d.p, d.hinted, d.to)
+            return
+        end
         local c = d.p[d.i]
         if not c then return end
         if smart(c) then
@@ -774,7 +787,7 @@ end
 function onUpdate(dt, loop)
     local busy = trackDrag()
     if bounce.on then
-        bounceStep(dt)
+        if not Games.Motion() then bounce.stop() else bounceStep(dt) end
         busy = true
     elseif game then
         local moving = false
@@ -807,7 +820,7 @@ function onUpdate(dt, loop)
                         c.frame:SetFrameLevel(tbl:GetFrameLevel() + 150 + c.z)
                         lift(c, true)
                     end
-                    c.x, c.y = c.fromX + (c.tx - c.fromX) * e, c.fromY + (c.ty - c.fromY) * e
+                    c.x, c.y = Cards.Flight(c, e)
                     moving = true
                 end
                 place(c)
@@ -857,6 +870,7 @@ function paintHud()
     hud:Set("won", ("%d of %d"):format(s.won or 0, s.played or 0))
     hud:Set("streak", s.streak or 0, (s.streak or 0) >= 2 and STREAK_INK or C.white)
     win.undo:SetEnabled(#game.hist > 0 and not game.won)
+    win.redo:SetEnabled(#game.future > 0 and not game.won)
 end
 
 local function dealNumber(n)
@@ -874,10 +888,11 @@ local function deal(seed, from)
         if d.moving then letGo(d) end
     end
     hideHints()
+    Cards.Settle(tbl, sparks)
     last.card = nil
     if bounce.on then for _, g in ipairs(ghosts) do g.on = nil g:Hide() end end
     bounce.on, bounce.pending = false, nil
-    game = { p = newPiles(), moves = 0, elapsed = 0, hist = {}, seed = dealNumber(seed) or floor(math.random() * MAX_DEAL) + 1 }
+    game = { p = newPiles(), moves = 0, elapsed = 0, hist = {}, future = {}, seed = dealNumber(seed) or floor(math.random() * MAX_DEAL) + 1 }
     win.card:Close()
     local ok = false
     if from and type(from.state) == "string" then
@@ -929,15 +944,19 @@ local function deal(seed, from)
     Games.Notify("freecell")
 end
 
-local function undo()
-    if not game or game.won or #game.hist == 0 or win.paused then return end
+local function undo(forward)
+    if not game or game.won or win.paused then return end
+    if #(forward and game.future or game.hist) == 0 then return end
     cancelDrag()
     last.card = nil
-    game.sweep = nil
-    local h = table.remove(game.hist)
-    decode(h[1])
-    game.p.lastCard, game.p.lastPile = nil, nil
-    game.moves = h[2]
+    Cards.Settle(tbl, sparks)
+    decode(Cards.Restore(game, encode(), forward))
+    for _, c in ipairs(CARDS) do
+        c.wait, c.homeAt, c.shake, c.shakeX = nil, nil, nil, nil
+        c.travel, c.goX, c.goY = nil, nil, nil
+        lift(c, false)
+        place(c)
+    end
     layout()
     animate()
     noteStuck()
@@ -987,9 +1006,18 @@ local function priority(p, i, q)
     if i == 1 then return score + 75 end
     local nextCard = p[i - 1]
     if fitsFound(nextCard, game.p.found[nextCard.s]) and safeHome(nextCard) then return score + 120 end
+    local free = 0
     for _, t in ipairs(game.p.cell) do
         local c = top(t)
-        if c and red(c) ~= red(nextCard) and c.r + 1 == nextCard.r then return score + 45 end
+        if not c then free = free + 1
+        elseif red(c) ~= red(nextCard) and c.r + 1 == nextCard.r then return score + 45 end
+    end
+    if q.kind == "cell" and free <= 2 then
+        local opens
+        for _, t in ipairs(game.p.tab) do
+            if t ~= p and #t > 0 and fitsTab(nextCard, t) then opens = true break end
+        end
+        if not opens then score = score - 65 end
     end
     if isRun(p, i - 1) then return score - 50 end
     return score + math.max(0, 15 - nextCard.r * 3)
@@ -1031,6 +1059,7 @@ local function build()
     inner:SetPoint("BOTTOMRIGHT", -3, 3)
     Kit.Edge(inner, { 0, 0, 0 }, 0.45)
     tbl = t
+    Cards.Inlay(t, TAB_Y - 1, Games.Themes.freecell.accent)
     t.trail = CreateFrame("Frame", nil, t)
     t.trail:SetAllPoints()
     t.trail:SetFrameLevel(t:GetFrameLevel() + 100)
@@ -1043,19 +1072,10 @@ local function build()
         s:SetTexture(TEX .. "card-slot")
         s:SetTexCoord(0, CARD_U, 0, 1)
         s:SetAlpha(suit == 0 and 0.4 or 0.72)
-        if suit and suit > 0 then
-            -- a faint suit mark: this suit is built here
-            local g = e:CreateTexture(nil, "ARTWORK")
-            g:SetTexture(MEDIA .. "sol-suits", nil, nil, "TRILINEAR")
-            g:SetTexCoord((suit - 1) / 4, suit / 4, 0, 1)
-            g:SetSize(36, 36)
-            g:SetPoint("CENTER")
-            if SUITS[suit][2] == 1 then g:SetVertexColor(1.00, 0.50, 0.48, 0.42) else g:SetVertexColor(0.86, 0.90, 0.96, 0.36) end
-        end
         return e
     end
     t.pulse = {}
-    for k = 1, 4 do spot(slotXY(k)) end
+    for k = 1, 4 do Cards.SpareSlot(spot(slotXY(k))) end
     for k = 1, 4 do
         local fx, fy = slotXY(k + 4)
         local e = spot(fx, fy, k)
@@ -1066,6 +1086,7 @@ local function build()
         around(pl, e, 2)
         pl:Hide()
         t.pulse[k] = pl
+        Cards.Ranks(t, fx, fy + CH + 5, k, Games.Themes.freecell.accent, e)
     end
     for k = 1, 8 do local x, y = tabXY(k) spot(x, y, 0) end
     fit = Cards.Fit(t, CW)
@@ -1144,11 +1165,8 @@ local function build()
     plate:SetPoint("BOTTOMRIGHT", -1, 1)
     plate:SetHeight(52)
     plate:SetColorTexture(Games.Plate[1], Games.Plate[2], Games.Plate[3], 0.86)
-    f.undo = Kit.Button(f, "Undo", 76, 26, function() undo() end)
-    f.undo:SetPoint("BOTTOMLEFT", 12, 14)
-    f.undo.tip = "Undo"
-    f.undo.tipBody = "Take back your last move."
-    local restart = Kit.Button(f, "Restart", 82, 26, function()
+    Cards.History(f, undo)
+    local restart = Kit.Button(f, "Restart", 85, 26, function()
         if not game or game.won then return end
         local sd, st = game.seed, game.started
         game.started = false
@@ -1156,10 +1174,10 @@ local function build()
         game.started = st
         save()
     end)
-    restart:SetPoint("LEFT", f.undo, "RIGHT", 6, 0)
+    restart:SetPoint("LEFT", f.redo, "RIGHT", 6, 0)
     restart.tip = "Restart"
     restart.tipBody = "Start this deal over."
-    local stop = Kit.Button(f, "Give up", 82, 26, giveUp)
+    local stop = Kit.Button(f, "Give up", 72, 26, giveUp)
     stop:SetPoint("LEFT", restart, "RIGHT", 6, 0)
     stop.tip = "Give up"
     stop.tipBody = "End this deal. It counts as a loss."
@@ -1172,6 +1190,7 @@ local function build()
     end, canDrop, pileXY, priority)
     local newDeal = Kit.Button(f, "New deal", 96, 26, function() askDeal() end, "primary")
     newDeal:SetPoint("BOTTOMRIGHT", -12, 14)
+    Cards.Footer(f, restart, stop, newDeal)
     f.pick = Kit.Input(f, 104, 26, "Deal number", nil, function(self, text)
         if pickDeal(text) then self:SetText("") end
     end)
@@ -1244,7 +1263,7 @@ end
 
 Games.Register({
     key = "freecell", name = "Darkmoon Freecell", category = "classic", order = 25, players = "1",
-    desc = "Every card face up. Four spare spaces. Think ahead.",
+    desc = "Build each suit from Ace to King. Use the four free cells for spare cards.", cardDesc = "Build suits from Ace to King. Use four spare cells.",
     slash = { "freecell", "cells" },
     theme = "freecell",
     icon = MEDIA .. "icon-freecell",

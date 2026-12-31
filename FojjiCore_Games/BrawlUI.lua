@@ -187,7 +187,7 @@ local function linkNow()
 end
 local function steer()
     local l = linkNow()
-    if not l then return end
+    if not l or l.review then return end
     local h = 0
     if down.guard > 0 then h = Sim.GUARD
     elseif down.duck > 0 then h = Sim.DUCK
@@ -199,6 +199,8 @@ local function steer()
     Scene.Stance(l)
 end
 function act.Hold(name, on)
+    local l = linkNow()
+    if l and l.review then return end
     local was = down[name]
     down[name] = max(0, was + (on and 1 or -1))
     if on and (name == "left" or name == "right") then latest = name end
@@ -213,7 +215,7 @@ function act.Drill(change)
 end
 function act.Press(k)
     local l = linkNow()
-    if not l then return end
+    if not l or l.review then return end
     local v = l.view
     local f, t = v[l.me], v.tick + max(1, l.lead)
     local fast = k == 7 or k == 8
@@ -237,6 +239,20 @@ local function letGo()
         if hud then hud:Holding(name, false) end
     end
     steer()
+end
+
+local function playback(l)
+    Scene.Snap(l)
+    Scene.Hush()
+    hud:Fresh()
+    hud:Update(l, 0, 0)
+end
+function act.Replay()
+    local l = linkNow()
+    if l and l.practice and l:Replay() then
+        letGo()
+        playback(l)
+    end
 end
 
 local BOUND = {
@@ -345,6 +361,16 @@ local FIELD = PANEL_W - IN * 2
 
 local function buildFriend(f)
     local p = {}
+    local art = f:CreateTexture(nil, "BACKGROUND")
+    art:SetTexture(MEDIA .. "cover-brawl", nil, nil, "TRILINEAR")
+    art:SetSize(180, 72)
+    art:SetTexCoord(0, 1, .10, .90)
+    art:SetPoint("TOPRIGHT", -1, -1)
+    local veil = Kit.Gradient(f, "HORIZONTAL", { .031, .025, .036 }, 1, .02, "BORDER")
+    veil:SetAllPoints(art)
+    p.banner = f:CreateTexture(nil, "BACKGROUND")
+    p.banner:SetPoint("TOPLEFT", 2, -2)
+    p.banner:SetSize(3, 70)
     p.icon = Hud.Icon(f, 48)
     p.icon:SetPoint("TOPLEFT", IN, -18)
     p.class = Kit.Text(f, 22, C.white, "LEFT")
@@ -601,6 +627,7 @@ end
 
 local function fillFriend(p)
     local class = Net.MyClass()
+    p.banner:SetColorTexture(Hud.ClassRGB(class))
     Hud.ClassIcon(p.icon, class)
     p.class:SetText(classText(class))
     local e = Net.Stats().class[class]
@@ -672,10 +699,23 @@ local function buildMenu()
     menu.practice:HookScript("OnLeave", Addon.UIKit.DropTip)
     menu.practice:HookScript("OnHide", Addon.UIKit.DropTip)
     menu.go:SetPoint("BOTTOMRIGHT", -IN, 22)
-    menu.name1 = Stage.Text(f, 119, 516, 22, C.white, "CENTER", 3)
-    menu.name2 = Stage.Text(f, W - 119, 516, 22, C.white, "CENTER", 3)
-    menu.sub1 = Stage.Text(f, 119, 539, 14, PALE, "CENTER", 1)
-    menu.sub2 = Stage.Text(f, W - 119, 539, 14, PALE, "CENTER", 1)
+    menu.plates = {}
+    for i, x in ipairs({ 119, W - 119 }) do
+        local plate = CreateFrame("Frame", nil, f)
+        plate:SetSize(216, 56)
+        plate:SetPoint("CENTER", f, "TOPLEFT", x, -526)
+        local ink = Kit.Gradient(plate, "VERTICAL", { .025, .016, .028 }, .95, .75, "BACKGROUND")
+        ink:SetAllPoints()
+        plate.rule = plate:CreateTexture(nil, "BORDER")
+        plate.rule:SetHeight(2)
+        plate.rule:SetPoint("TOPLEFT")
+        plate.rule:SetPoint("TOPRIGHT")
+        menu.plates[i] = plate
+    end
+    menu.name1 = Stage.Text(menu.plates[1], 108, 18, 22, C.white, "CENTER", 2)
+    menu.name2 = Stage.Text(menu.plates[2], 108, 18, 22, C.white, "CENTER", 2)
+    menu.sub1 = Stage.Text(menu.plates[1], 108, 41, 14, PALE, "CENTER", 1)
+    menu.sub2 = Stage.Text(menu.plates[2], 108, 41, 14, PALE, "CENTER", 1)
     menu.grid = Stage.Tiles(f, 16, 8, 48, 6)
     menu.grid:SetPoint("TOP", f, "TOPLEFT", W / 2, -466)
     function menu.grid.onPick(e, anchor)
@@ -695,7 +735,8 @@ local function buildMenu()
         wide:SetShown(not small)
         for k, p in pairs(pages) do p:SetShown(k == tab) end
         menu.grid:SetShown(tab == "friend")
-        for _, k in ipairs({ "name1", "name2", "sub1", "sub2" }) do menu[k]:SetShown(small) end
+        menu.plates[1]:SetShown(small)
+        if not small then menu.plates[2]:Hide() end
         Scene.Cast(small)
         Scene.Dim(small and 0 or .55)
         if tab == "moves" then
@@ -718,26 +759,35 @@ local function buildMenu()
         menu.go:SetWidth(tab == "solo" and FIELD - 158 or FIELD)
         menu.go:SetEnabled(ready and true or false)
         local class = tab == "friend" and Net.MyClass() or pick.mine
+        menu.plates[1].rule:SetColorTexture(Hud.ClassRGB(class))
         dressMine(class)
-        fitText(menu.name1, inClass(class, short(me())), 22, 224)
-        fitText(menu.sub1, Brawl.ClassName(class), 14, 224)
+        fitText(menu.name1, inClass(class, short(me())), 22, 206)
+        fitText(menu.sub1, Brawl.ClassName(class), 14, 206)
+        local rival
         if tab == "friend" then
             local typed = menu.friend.box:GetText():match("^%s*(.-)%s*$")
             local on = typed ~= "" and not Games.Same(typed, me())
+            menu.plates[2]:SetShown(on)
             local known = on and peopleKnown(typed)
             local c = on and classOf(typed)
+            rival = c
             Scene.right:Set(known and { kind = "foe", who = typed, class = c } or nil)
             if c then Scene.right:Tint(Hud.ClassRGB(c)) else Scene.right:Tint(.75, .55, .35) end
-            fitText(menu.name2, on and "|cff" .. Games.ClassHex(short(typed), true) .. short(typed) .. "|r" or "", 22, 224)
-            fitText(menu.sub2, c and Brawl.ClassName(c) or "", 14, 224)
+            fitText(menu.name2, on and "|cff" .. Games.ClassHex(short(typed), true) .. short(typed) .. "|r" or "", 22, 206)
+            fitText(menu.sub2, c and Brawl.ClassName(c) or "", 14, 206)
             menu.grid:Fill(menu.people or {}, function(n) return Games.Same(n, typed) end)
         else
             local c = pick.foe ~= ANY and pick.foe or nil
+            rival = c
+            menu.plates[2]:Show()
             Scene.right:Set(c and { kind = "bot", class = c } or nil)
             if c then Scene.right:Tint(Hud.ClassRGB(c)) else Scene.right:Tint(.75, .55, .35) end
-            fitText(menu.name2, c and inClass(c, Brawl.ClassName(c)) or "Any class", 22, 224)
-            fitText(menu.sub2, levelName(pick.level), 14, 224)
+            fitText(menu.name2, c and inClass(c, Brawl.ClassName(c)) or "Any class", 22, 206)
+            fitText(menu.sub2, levelName(pick.level), 14, 206)
         end
+        menu.name2:SetPoint("CENTER", menu.plates[2], "TOPLEFT", 108, tab == "friend" and not rival and -28 or -18)
+        if rival and CLASSES[rival] then menu.plates[2].rule:SetColorTexture(Hud.ClassRGB(rival))
+        else menu.plates[2].rule:SetColorTexture(unpack(GOLD)) end
         Scene.Stand(119, W - 119)
     end
     function menu.Crowd()
@@ -884,6 +934,13 @@ local function buildOver()
     for i, d in ipairs(STATS) do
         local r = {}
         local y = 23 + (i - 1) * 25
+        if i % 2 == 1 then
+            local band = box:CreateTexture(nil, "BACKGROUND", nil, 2)
+            band:SetColorTexture(.72, .57, .35, .10)
+            band:SetPoint("TOPLEFT", 6, -y + 12)
+            band:SetPoint("TOPRIGHT", -6, -y + 12)
+            band:SetHeight(24)
+        end
         r.a = Kit.Text(box, 16, C.white, "LEFT")
         r.a:SetPoint("LEFT", box, "TOPLEFT", 18, -y)
         r.b = Kit.Text(box, 16, C.white, "RIGHT")
@@ -999,11 +1056,14 @@ local function step(dt)
     local l = m and m.link
     if l and (page == "fight" or page == "over") then
         if page == "fight" then
+            local reviewing = l.review
             Net.Tick()
             if Net.Match() ~= m then return end
+            if reviewing and not l.review then playback(l) end
         end
         if page == "fight" then
-            local frac = max(0, min(1, (GetTime() - l.start) * TPS - l.clock))
+            local frac = l.review and l.subtick or max(0, min(1, (GetTime() - l.start) * TPS - l.clock))
+            if l.review then dt = dt * .5 end
             local v = l.view
             if v.phase == Sim.READY then
                 local left = v.till - l.clock - frac

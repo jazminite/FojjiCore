@@ -1181,7 +1181,7 @@ function SR:Demo()
     if not self:IsEnabled() then return false end
     if self.state == "running" then Addon.Print("Stop or reset the current run first."); return end
     if InstanceInfo() then
-        Addon.Print("The demo run is a preview and can't be started while you're inside a raid or dungeon. Leave the instance first, or just start a real run instead.")
+        Addon.Print("Leave the dungeon or raid to preview a run.")
         return
     end
     self:Reset(true, true)

@@ -153,12 +153,13 @@ local function buildViews(body)
 end
 
 function Dock.ShowWorldRoute(route, edit, mapID)
+    local first = route and (route.points[1] or route.strokes[1] or route.marks[1])
+    local target = mapID or (first and first.m)
     if not WorldMapFrame:IsShown() then
-        local first = route and (route.points[1] or route.strokes[1] or route.marks[1])
-        local target = mapID or (first and first.m) or (dungeon and FDJ.ZoneMap(dungeon.zone))
-        Pins.OpenMap(target)
-    elseif mapID then
-        WorldMapFrame:SetMapID(mapID)
+        if not Pins.OpenMap(target or (dungeon and FDJ.ZoneMap(dungeon.zone))) then return end
+    else
+        FDJ.InstanceMap.ShowWorld()
+        if target and WorldMapFrame:GetMapID() ~= target then WorldMapFrame:SetMapID(target) end
     end
     if FDJ.InstanceMap and FDJ.InstanceMap.RouteMode then FDJ.InstanceMap.RouteMode(true) end
     WorldLayer.ShowRoute(route, edit)

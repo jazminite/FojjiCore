@@ -552,6 +552,10 @@ end
 function Canvas:TailOff()
     self.tail:Hide()
     self.tailDot:Hide()
+    if self.guide then
+        for i = 1, self.nGuide do self.guide[i]:Hide() end
+        self.nGuide = 0
+    end
 end
 function Canvas:Signature()
     local out = { "bg" .. self.bg }
@@ -600,11 +604,67 @@ local function commit(pen, x, y)
     pen.ax, pen.ay, pen.n = x, y, 0
     return true
 end
-function Pen:Down(x, y, colour, size)
+-- Outline drafts live entirely on the artist's overlay. Reuse up to 40 lines,
+-- then commit one ordinary stroke with the same delta bounds as the pencil.
+local function outline(p, x, y)
+    local cv, xs, ys = p.cv, p.sx, p.sy
+    local x0, y0 = p.ax, p.ay
+    local w, h = x - x0, y - y0
+    local n = 1
+    xs[0], ys[0], xs[1], ys[1] = x0, y0, x, y
+    if w ~= 0 and h ~= 0 then
+        if p.shape == "box" then
+            n = 4
+            xs[1], ys[1], xs[2], ys[2] = x, y0, x, y
+            xs[3], ys[3], xs[4], ys[4] = x0, y, x0, y0
+        else
+            n = min(40, max(20, 4 * math.ceil(max(abs(w), abs(h)) / 52)))
+            for i = 0, n do
+                local angle = i * (2 * math.pi / n)
+                xs[i] = round(x0 + w * .5 * (1 + math.cos(angle)))
+                ys[i] = round(y0 + h * .5 * (1 + math.sin(angle)))
+            end
+        end
+    end
+    p.n = n
+    local r, g, b = colourOf(cv, p.colour)
+    local used, steps = 0, 0
+    for i = 1, n do
+        local d = max(abs(xs[i] - xs[i - 1]), abs(ys[i] - ys[i - 1]))
+        if d > 0 then
+            steps = steps + math.ceil(d / REACH)
+            used = used + 1
+            local line = cv.guide[used]
+            if not line then
+                line = cv.top:CreateLine(nil, "ARTWORK")
+                line:SetTexture(LINE_TEX)
+                cv.guide[used] = line
+            end
+            line:SetThickness(SIZES[p.size] * LINE_K)
+            line:SetVertexColor(r, g, b, .85)
+            line:SetStartPoint("BOTTOMLEFT", cv.frame, xs[i - 1], ys[i - 1])
+            line:SetEndPoint("BOTTOMLEFT", cv.frame, xs[i], ys[i])
+            line:Show()
+        end
+    end
+    for i = used + 1, cv.nGuide do cv.guide[i]:Hide() end
+    cv.nGuide, p.cost = used, steps
+end
+function Pen:Down(x, y, colour, size, shape)
     local cv = self.cv
     x, y = round(x), round(y)
     x = x < 0 and 0 or x >= CW and CW - 1 or x
     y = y < 0 and 0 or y >= CH and CH - 1 or y
+    self.shape = nil
+    if shape == "box" or shape == "oval" then
+        if not PALETTE[colour] or not SIZES[size] then return false end
+        cv:TailOff()
+        cv.guide, cv.nGuide = cv.guide or {}, 0
+        self.shape, self.size, self.colour = shape, size, colour
+        self.down, self.full, self.ax, self.ay, self.px, self.py = true, false, x, y, x, y
+        outline(self, x, y)
+        return true
+    end
     if not cv:Begin(colour, size, x, y) then
         self.full = true
         return false
@@ -621,6 +681,11 @@ function Pen:Move(x, y)
     x = x < 0 and 0 or x >= CW and CW - 1 or x
     y = y < 0 and 0 or y >= CH and CH - 1 or y
     if x == self.px and y == self.py then return end
+    if self.shape then
+        self.px, self.py = x, y
+        outline(self, x, y)
+        return
+    end
     local cv = self.cv
     -- Only the artist sees the guide. Up commits a normal, bounded stroke.
     if self.straight then
@@ -672,7 +737,24 @@ function Pen:Move(x, y)
 end
 function Pen:Up()
     if not self.down then return end
-    if self.px ~= self.ax or self.py ~= self.ay then commit(self, self.px, self.py) end
+    if self.shape then
+        local cv, n, cost = self.cv, self.n, self.cost
+        self.shape, self.down = nil, false
+        cv:TailOff()
+        local last = cv.layers[cv.nLayers]
+        if cv.usedLines + cost > MAX_LINES or cv.nLayers == LAYERS and
+            (last.colour ~= self.colour or last.nl + cost > CHUNK or last.nd + cost + 1 > CHUNK) then
+            self.full = true
+            return
+        end
+        if self:Down(self.sx[0], self.sy[0], self.colour, self.size) then
+            for i = 1, n do
+                if not commit(self, self.sx[i], self.sy[i]) then break end
+            end
+        end
+    elseif self.px ~= self.ax or self.py ~= self.ay then
+        commit(self, self.px, self.py)
+    end
     self.down = false
     self.cv:TailOff()
 end

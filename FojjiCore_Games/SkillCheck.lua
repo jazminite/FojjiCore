@@ -157,8 +157,16 @@ local function paintHud()
     if not (g and ui) then return end
     ui.hud:Set("round", g.rounds and (max(1, g.i) .. "/" .. g.rounds) or "")
     ui.hud:Set("score", g.phase == "final" and g.mode == "solo" and "" or Games.Commas(g.total))
-    ui.hud:Set("streak", g.streak > 1 and ("x" .. g.streak) or "")
-    ui.hud.flame:SetShown(g.streak > 1)
+    ui.hud:Set("streak", not g.lives and g.streak > 1 and ("x" .. g.streak) or "")
+    ui.hud.flame:SetShown(not g.lives and g.streak > 1)
+    for i, gem in ipairs(ui.shields) do
+        gem:SetShown(g.lives ~= nil)
+        if g.lives then
+            local lit = i <= g.lives
+            gem:SetAlpha(lit and 1 or .24)
+            gem:SetDesaturated(not lit)
+        end
+    end
 end
 -- the top strip, left: which mini-game, and its one line
 local function setHead(name, line)
@@ -181,7 +189,7 @@ local function paintPips()
             p:ClearAllPoints()
             p:SetPoint("CENTER", ui.hud, "RIGHT", -196 - (n - i) * step, 0)
             if a then
-                local c = a.acc >= 80 and GOOD or a.acc >= 40 and Games.Gold or HOT
+                local c = a.broke and HOT or a.acc >= 80 and GOOD or a.acc >= 40 and Games.Gold or HOT
                 p:SetVertexColor(c[1], c[2], c[3], 1)
             elseif now then
                 p:SetVertexColor(1, 1, 1, 1)
@@ -192,7 +200,9 @@ local function paintPips()
             end
         end
     end
-    ui.hud.blocks.name.value:SetWidth(max(120, SW - 220 - n * step))
+    local name = ui.hud.blocks.name
+    name.value:SetWidth(max(120, SW - 220 - n * step))
+    if name.shown then Games.Stage.Fit(name.value, Addon.TrText(name.shown), 15, name.value:GetWidth() - 4, 10) end
 end
 local function showView(r)
     for _, v in pairs(ui.views) do v:Hide() end
@@ -271,6 +281,7 @@ local function strip(note, label, fn, quit)
     ui.next:SetShown(label ~= nil)
     if label then ui.next:SetLabel(label) end
     ui.nextFn = fn
+    ui.risk:Hide()
     ui.quit:SetLabel(game and game.returnTo and "Results" or "Menu")
     ui.quit:SetShown(quit and true or false)
     ui.share:Hide()
@@ -289,6 +300,15 @@ local function card(i)
     c = CreateFrame("Frame", nil, ui.res)
     c.fill = c:CreateTexture(nil, "BACKGROUND")
     c.fill:SetAllPoints()
+    local shadow = Kit.Gradient(c, "VERTICAL", { .015, .02, .058 }, .79, 0, "BACKGROUND", 1)
+    shadow:SetAllPoints()
+    c.track = c:CreateTexture(nil, "BORDER")
+    c.track:SetSize(1, 4)
+    c.track:SetPoint("BOTTOMLEFT", 0, 0)
+    c.track:SetColorTexture(.92, .93, 1, .17)
+    c.level = c:CreateTexture(nil, "BORDER", nil, 1)
+    c.level:SetPoint("LEFT", c.track)
+    c.level:SetSize(1, 4)
     c.band = c:CreateTexture(nil, "BORDER")
     c.band:SetPoint("TOPLEFT")
     c.band:SetPoint("TOPRIGHT")
@@ -480,6 +500,8 @@ local function settle(c)
     c:SetHeight(c.h1)
     if c.pctTo then c.pct:SetText(PCT[c.pctTo]) end
     c.crown:SetShown(c.crownOn)
+    c.track:Show()
+    c.level:SetShown(c.accuracy > 0)
 end
 -- the points leave the card and arrive in the total at the top
 local function fly(c)
@@ -554,7 +576,7 @@ local function animStep(dt)
                 if c.good then FX.Flash(c.glow, 0.85, 0.7) end
                 if c.poor then FX.Shake(c) end
                 if c.me and not A.final then
-                    fly(c)
+                    if Games.Motion() then fly(c) end
                     A.landAt = A.t + FLY
                 end
             else
@@ -636,10 +658,6 @@ local function layCards(list, animate, hold)
             Kit.SetFont(c.cap, narrow and 10 or 11)
             Kit.SetFont(l.name, narrow and 11 or 14)
             Kit.SetFont(l.total, narrow and 12 or 14)
-            c.pct:ClearAllPoints()
-            c.pct:SetPoint("TOP", 0, narrow and -96 or -123)
-            c.pts:ClearAllPoints()
-            c.pts:SetPoint("TOP", 0, narrow and -122 or -162)
         end
         c.kind = drawAnswer(c, list.key, e, w, zone, narrow)
         if e.big then SK.Tone(c.pct, e.big) else c.pct:SetTextColor(1, 1, 1) end
@@ -653,13 +671,31 @@ local function layCards(list, animate, hold)
         if e.bigText then c.pct:SetText(e.bigText) end
         c.pts:SetText(e.sub or "")
         c.h1 = floor(max(CARD_MIN, min(CARD_MAX, e.h)))
+        local extra = floor((c.h1 - CARD_MIN) * .50)
+        c.pct:ClearAllPoints()
+        c.pct:SetPoint("TOP", 0, -(narrow and 110 or 123) - extra)
+        c.pts:ClearAllPoints()
+        c.pts:SetPoint("TOP", 0, -(narrow and 140 or 159) - extra)
+        c.accuracy = min(100, max(0, e.acc or 0))
+        local tone = c.accuracy >= 80 and GOOD or c.accuracy >= 40 and Games.Gold or HOT
+        c.track:SetWidth(w)
+        c.track:Hide()
+        c.level:SetWidth(max(1, floor(w * c.accuracy / 100 + .5)))
+        c.level:SetColorTexture(unpack(tone))
+        c.level:Hide()
         c.w, c.x = w, x
         c.delay, c.crownOn, c.burstOn, c.fin = e.delay or 0, e.crown and true or false, e.burst and true or false, false
         c.crown:Hide()
         l.name:SetWidth(w + gap - 4)
         l.name:SetWordWrap(true)
-        if l.name.SetMaxLines then l.name:SetMaxLines(2) end
+        l.name:SetSpacing(2)
         l.name:SetText(nameOf(e.name))
+        local font = narrow and 11 or 14
+        Kit.SetFont(l.name, font)
+        while font > 8 and l.name:GetStringHeight() > 31 do
+            font = font - 1
+            Kit.SetFont(l.name, font)
+        end
         local tall = narrow or l.name:GetStringHeight() > 19
         l.total:ClearAllPoints()
         l.total:SetPoint("TOP", 0, tall and -34 or -19)
@@ -728,6 +764,12 @@ local function paintIntro()
     intro:Show()
     intro.name:SetText(r.def.name)
     intro.say:SetText(r.def.promptFor and r.def.promptFor(r.p) or r.def.prompt)
+    for _, line in ipairs({ intro.name, intro.say }) do
+        local size, width = line == intro.name and 64 or 22, line == intro.name and 634 or 668
+        Kit.SetFont(line, size)
+        local actual = line:GetStringWidth()
+        if actual > width then Kit.SetFont(line, max(11, floor(size * width / actual) - 1)) end
+    end
     intro.count:SetText("")
     intro.step = nil
     -- the game's own icon does its turn at the top (see each game's intro), the name arrives under it, then 3, 2, 1
@@ -735,7 +777,7 @@ local function paintIntro()
     if r.def.intro then r.def.intro(intro, 0) end
     FX.PopIn(intro.name, 0.05, 1.15)
     FX.PopIn(intro.say, 0.25, 1.08)
-    local title = g.replayRound and Addon.Tr("Replay round %d"):format(g.replayRound) or g.practice and "Practice"
+    local title = g.lives and (g.risk and "Risk +100" or "Survival") or g.replayRound and Addon.Tr("Replay round %d"):format(g.replayRound) or g.practice and "Practice"
     setHead(r.def.name, title or ("Round " .. g.i .. " of " .. g.rounds))
     setChip("")
     strip("")
@@ -781,7 +823,7 @@ end
 local function nextSolo()
     local g = game
     if not g or g.mode ~= "solo" or g.phase ~= "result" then return end
-    if g.practice then practice(g.r.key, g.returnTo, g.practiceLevel) elseif g.i >= g.rounds then finishSolo() else beginRound(g.i + 1) end
+    if g.practice then practice(g.r.key, g.returnTo, g.practiceLevel) elseif g.lives == 0 or g.i >= g.rounds then finishSolo() else beginRound(g.i + 1) end
 end
 
 function paintResult(animate)
@@ -811,7 +853,17 @@ function paintResult(animate)
     elseif g.phase == "result" then
         if g.mode == "solo" then
             local comparison = g.before and Addon.Tr("Before %d%%  ·  Now %d%%"):format(g.before, r.acc)
-            strip(comparison, g.replayRound and "New round" or g.practice and "Try again" or g.i >= g.rounds and "See results" or "Next", nextSolo, g.practice or g.i < g.rounds)
+            local last = g.i >= g.rounds or g.lives == 0
+            if g.lives then
+                local info = last and (g.lives == 0 and Addon.Tr("Game over") or Addon.Tr("Survival"))
+                    or (Addon.Tr("Next") .. "   " .. Addon.Tr(SK.ByKey[g.list[g.i + 1]].name))
+                comparison = (g.verdict or "") .. info
+            end
+            strip(comparison, g.replayRound and "New round" or g.practice and "Try again" or last and "See results" or "Next", nextSolo, g.practice or not last)
+            if g.lives and not last then
+                ui.risk:Show()
+                if animate and g.verdict ~= "" then Games.Pop(ui.sub, 1.08, .20) end
+            end
         elseif g.host then
             -- the host can move things on; otherwise the next round comes by itself
             strip(nil, g.i >= g.rounds and "Final scores" or "Next", hostNext)
@@ -934,9 +986,9 @@ function paintFinal(best, revisiting)
     local list = {}
     for i, e in ipairs(order) do
         -- last place comes up first, the winner last
-        list[i] = { name = e.name, ans = solo and "Accuracy" or (PLACE[e.rank] or (e.rank .. "th")), bigText = solo and (e.acc .. "%") or Games.Commas(e.total),
+        list[i] = { name = e.name, acc = e.acc, ans = solo and "Accuracy" or (PLACE[e.rank] or (e.rank .. "th")), bigText = solo and (e.acc .. "%") or Games.Commas(e.total),
             delay = (#order - i) * beat(#order),
-            sub = solo and (g.rounds .. " rounds") or e.acc .. (narrow and "%" or "% average"), h = CARD_MIN + (CARD_MAX - CARD_MIN) * e.total / top,
+            sub = solo and (g.i .. " rounds") or e.acc .. (narrow and "%" or "% average"), h = CARD_MIN + (CARD_MAX - CARD_MIN) * e.total / top,
             crown = not solo and e.rank == 1 and e.total > 0, burst = (not solo and e.rank == 1 and e.total > 0 and not g.why) or best }
     end
     list.drills = solo and drills(g)
@@ -946,10 +998,14 @@ function paintFinal(best, revisiting)
     paintPips()
     local name, acc = bestOf(g)
     local bestAt = name and Addon.Tr("Best at %s, %d%%"):format(Addon.Tr(name), acc) or ""
-    setHead("Final scores", "")
+    setHead(g.lives and "Survival" or "Final scores", "")
     if solo then
         setChip("Final score  |cff" .. hexOf(Games.Gold) .. Games.Commas(g.total) .. "|r")
-        strip(bestAt, "Play again", function() SK._start() end, true)
+        if g.lives then
+            bestAt = (g.lives == 0 and Addon.Tr("Game over") or Addon.Tr("Survival")) .. "    " .. g.i .. "/" .. g.rounds
+                .. "      " .. Addon.Tr("Best") .. "   |cffffd55c" .. Games.Commas(g.record) .. "|r"
+        end
+        strip(bestAt, "Play again", function() SK._start(nil, g.lives ~= nil) end, true)
     else
         local first = order[1]
         local tied = order[2] and order[2].rank == 1
@@ -957,7 +1013,7 @@ function paintFinal(best, revisiting)
         strip(g.why or (name and Addon.Tr("You were best at %s, %d%%"):format(Addon.Tr(name), acc) or ""), "Menu", function() toSetup() end)
     end
     -- the result as one line for guild chat
-    if not g.why and IsInGuild and IsInGuild() then
+    if not g.why and not g.lives and IsInGuild and IsInGuild() then
         ui.shareText = SK.ShareLine(g, order, best)
         ui.share:SetLabel(g.shared and "Shared" or "Share to guild")
         ui.share:SetEnabled(not g.shared)
@@ -1007,7 +1063,27 @@ function finishSolo()
     if not g or g.over then return end
     g.over, g.phase = true, "final"
     local avg = g.rounds > 0 and g.total / g.rounds or 0
-    local best = board:Submit(floor(avg * 10 + 0.5))
+    local best
+    if g.lives then
+        local saved = store()
+        -- Keep a bounded set of personal scores, compared only with the same mix.
+        local records = saved.survival or {}
+        saved.survival = records
+        local mask, previous = SK.Mask(g.keys), 0
+        for i = #records, 1, -1 do
+            if records[i].mask == mask then
+                previous = records[i].total
+                table.remove(records, i)
+                break
+            end
+        end
+        best = g.total > previous
+        g.record = max(previous, g.total)
+        table.insert(records, 1, {mask=mask, total=g.record})
+        if #records > 12 then table.remove(records) end
+    else
+        best = board:Submit(floor(avg * 10 + 0.5))
+    end
     paintFinal(best)
     Games.Notify("skill")
 end
@@ -1141,6 +1217,29 @@ SK.onDone = function(r)
         r.def.paint(v, r)
     end
     local pts, streak = SK.Points(r.acc, g.streak)
+    -- Solo survival runs never submit a leaderboard score. Risk applies to one round.
+    if g.lives then
+        local broke = r.acc < (g.risk and 80 or 60)
+        r.broke = broke
+        local restore = streak > 0 and streak % 3 == 0 and g.lives < 3
+        g.verdict = ""
+        if broke then
+            g.lives = g.lives - 1
+            g.verdict = "|cffff8370" .. Addon.Tr("Shield broken") .. "|r     "
+        elseif restore then
+            g.lives = g.lives + 1
+            g.verdict = "|cff77ffad" .. Addon.Tr("Shield  +%d"):format(1) .. "|r     "
+        end
+        if g.risk and not broke then
+            pts = pts + 100
+            g.verdict = "|cffffd55c+100|r    " .. g.verdict
+        end
+        if ui then
+            paintHud()
+            if broke or restore then Games.Pop(ui.shields[broke and g.lives + 1 or g.lives], 1.65, .25) end
+        end
+        g.risk = nil
+    end
     g.streak, g.total, g.accSum = streak, g.total + pts, g.accSum + r.acc
     local s = g.per[r.key]
     if not s then
@@ -1149,7 +1248,7 @@ SK.onDone = function(r)
     end
     s.sum, s.n = s.sum + r.acc, s.n + 1
     g.ans[g.i] = g.ans[g.i] or {}
-    g.ans[g.i][g.me] = { acc = r.acc, pts = pts, mine = r.mine, extra = r.extra, seed = r.seed }
+    g.ans[g.i][g.me] = { acc = r.acc, pts = pts, mine = r.mine, extra = r.extra, seed = r.seed, broke = r.broke }
     r.pts = pts
     SK.Play(r.acc == 100 and "sk-perfect" or r.acc >= 80 and "good" or r.acc >= 40 and "ok" or "miss")
     if ui then
@@ -1208,10 +1307,11 @@ local function tick(dt)
         if g.rev >= 1 then g.rev = nil end
     end
     if g.phase == "intro" then
-        setBar(g.t / INTRO)
+        local elapsed = g.lives and g.i > 1 and g.t * 1.5 or g.t
+        setBar(elapsed / INTRO)
         local r = g.r
-        if r.def.intro then r.def.intro(ui.intro, g.t) end
-        local step = g.t < 0.7 and 0 or g.t < 1.3 and 3 or g.t < 1.9 and 2 or 1
+        if r.def.intro then r.def.intro(ui.intro, elapsed) end
+        local step = elapsed < 0.7 and 0 or elapsed < 1.3 and 3 or elapsed < 1.9 and 2 or 1
         if ui.intro.step ~= step then
             ui.intro.step = step
             if step > 0 then
@@ -1221,7 +1321,7 @@ local function tick(dt)
                 SK.Play("count")
             end
         end
-        if g.t >= INTRO then
+        if elapsed >= INTRO then
             local r = g.r
             g.phase, g.t = "play", 0
             ui.barSec = nil
@@ -1313,10 +1413,11 @@ local function tick(dt)
 end
 
 -- ---------------------------------------------------------------- starting and stopping
-local function startSolo(seed)
+local function startSolo(seed, survival)
     if game and game.mode == "party" and not game.over then return end
     local g = newGame("solo")
-    configure(g, seed or math.random(1, 999999999), roundsSet(), enabledKeys())
+    if survival then g.lives = 3 end
+    configure(g, seed or math.random(1, 999999999), survival and MAX_ROUNDS or roundsSet(), enabledKeys())
     beginRound(1)
     return g
 end
@@ -1347,6 +1448,7 @@ local function pStart(L)
     ui.hud:Set("score", "0")
     ui.hud:Set("streak", "")
     ui.hud.flame:Hide()
+    for _, gem in ipairs(ui.shields) do gem:Hide() end
     paintPips()
     loop:Start()
 end
@@ -1363,6 +1465,7 @@ end
 
 plobby = Games.Party.Make("SKP", "Skill Check", {
     hello = SK.V, fastRelay = true,
+    guildBusy = function() return game and not game.over end,
     canStart = function(L) return #L:Players() >= 2 and #enabledKeys(version(L)) > 0 end,
     onLobby = function() if paintSetup and ui and not (game and game.mode == "party") then paintSetup() end end,
     onJoined = function()
@@ -1465,9 +1568,11 @@ local groups = {
 local function paintTile(b)
     local on = not b.off
     local a = b.tint
-    b.fill:SetColorTexture(.13, .15, .20, b.hover and 1 or on and .72 or .28)
+    local k = b.hover and .22 or on and .105 or .018
+    b.fill:SetColorTexture(.065 + a[1] * k, .075 + a[2] * k, .105 + a[3] * k, 1)
+    b.pip:SetAlpha(on and 1 or .18)
     b.dot:SetVertexColor(a[1], a[2], a[3], on and 1 or .4)
-    b.name:SetAlpha(on and 1 or .56)
+    b.name:SetAlpha((on or b.hover) and 1 or .66)
     b.mark:SetVertexColor(a[1], a[2], a[3], on and 1 or .32)
     b.mark:SetTexCoord(on and .5 or 0, on and 1 or .5, 0, 1)
 end
@@ -1496,6 +1601,9 @@ function paintSetup(fresh)
         s.all:SetEnabled(#keys < (ver == 3 and 17 or #SK.List))
         local best = board:Best()
         s.best:SetText(ver == 3 and "Classic mix  ·  Someone has an older version" or best and Addon.Tr("Best   %.1f pts per round"):format(best / 10) or "")
+        local room = max(125, 500 - s.pick:GetStringWidth())
+        s.best:SetWidth(room)
+        s.best:SetWordWrap(true)
         s.rounds:SetText(tostring(roundsSet()))
         s.less:SetEnabled(roundsSet() > MIN_ROUNDS)
         s.more:SetEnabled(roundsSet() < MAX_ROUNDS)
@@ -1503,9 +1611,27 @@ function paintSetup(fresh)
     else
         s.wait:SetText(Addon.Tr("Waiting for %s to start"):format(nameOf(L.host)))
     end
-    s.hostBtn:SetLabel(FDJ.GroupChannel() == "RAID" and "Invite raid" or FDJ.GroupChannel() and "Invite group" or "Play together")
+    local group = FDJ.GroupChannel()
+    s.hostBtn:SetLabel(group == "RAID" and "Invite raid" or group and "Invite group" or "Play together")
     s.start:SetShown(not lobby)
     s.hostBtn:SetShown(not lobby)
+    local guild = not lobby and Games.Party.CanAskGuild(L.kind)
+    s.ask:SetShown(guild)
+    if s.guild ~= guild or s.group ~= group then
+        s.guild, s.group = guild, group
+        s.survival:SetWidth(guild and 115 or 156)
+        s.msg:SetWidth(guild and 115 or 162)
+        s.hostBtn:SetWidth(guild and 144 or 164)
+        s.hostBtn:SetPoint("TOPLEFT", guild and 468 or 392, -445)
+        s.start:SetWidth(guild and 118 or 172)
+        s.start:SetPoint("TOPLEFT", guild and 620 or 566, -445)
+        for _, b in ipairs(s.playButtons) do
+            for size = guild and 14 or 15, 10, -1 do
+                Kit.SetFont(b.label, size)
+                if b.label:GetStringWidth() <= b:GetWidth() - 10 then break end
+            end
+        end
+    end
     s.inviteRow:SetShown(host and count < MAX_PLAYERS or false)
     s.go:SetShown(host and true or false)
     s.go:SetEnabled(host and count >= 2 and #keys > 0 or false)
@@ -1539,6 +1665,14 @@ function paintSetup(fresh)
     s.seen = nextSeen
     if lobby then s.notice = nil end
     s.msg:SetText(s.notice or "")
+    s.survival:SetShown(not lobby and not s.notice)
+    if s.notice and not lobby and not s.noticeTimer then
+        s.noticeTimer = C_Timer.NewTimer(5, function()
+            s.notice, s.noticeTimer = nil, nil
+            s.msg:SetText("")
+            s.survival:SetShown(not plobby:Active())
+        end)
+    end
 end
 
 local function build()
@@ -1560,13 +1694,15 @@ local function build()
     hud:SetPoint("TOPLEFT", 16, -2)
     hud:SetPoint("TOPRIGHT", -16, -2)
     hud:SetHeight(32)
+    local tint = Kit.Gradient(hud, "HORIZONTAL", { .14, .20, .32 }, .8, .19)
+    tint:SetAllPoints()
     hud.blocks = {}
     local function block(key, size, color, side, x)
         local fs = Kit.Text(hud, size, color, side)
         fs:SetPoint(side, hud, side, x, 0)
         hud.blocks[key] = { value = fs }
     end
-    block("name", 15, { 0.86, 0.88, 0.92 }, "LEFT", 4)
+    block("name", 15, { 0.86, 0.88, 0.92 }, "LEFT", 10)
     block("score", 22, Games.Gold, "RIGHT", -4)
     block("streak", 14, { 1.00, 0.66, 0.30 }, "RIGHT", -96)
     block("round", 12, SOFT, "RIGHT", -150)
@@ -1580,11 +1716,23 @@ local function build()
         text = tostring(text == nil and "" or text)
         if b.shown ~= text then
             b.shown = text
-            b.value:SetText(text)
+            if key == "name" then
+                Games.Stage.Fit(b.value, Addon.TrText(text), 15, math.max(120, b.value:GetWidth() - 4), 10)
+            else b.value:SetText(text) end
         end
     end
     function hud:Pop(key) Games.Pop(self.blocks[key].value, 1.3, 0.22) end
     ui.hud = hud
+    ui.shields = {}
+    for i = 1, 3 do
+        local gem = hud:CreateTexture(nil, "ARTWORK")
+        gem:SetTexture("Interface\\AddOns\\FojjiCore\\textures\\DungeonJournal\\mark-shield")
+        gem:SetVertexColor(.49, .85, 1)
+        gem:SetSize(17, 17)
+        gem:SetPoint("RIGHT", hud, "RIGHT", -123 + (i - 1) * 17, 0)
+        gem:Hide()
+        ui.shields[i] = gem
+    end
     ui.pips = {}
     for i = 1, MAX_ROUNDS do
         local t = hud:CreateTexture(nil, "ARTWORK")
@@ -1630,6 +1778,13 @@ local function build()
 
     local intro = CreateFrame("Frame", nil, stage)
     intro:SetAllPoints()
+    local light = intro:CreateTexture(nil, "BACKGROUND")
+    light:SetTexture(MEDIA .. "cover-skill", nil, nil, "TRILINEAR")
+    light:SetSize(SW, SW / 2)
+    light:SetPoint("TOP")
+    light:SetAlpha(.15)
+    local cover = Kit.Gradient(intro, "VERTICAL", { .06, .06, .09 }, 1, 0, "BACKGROUND", 1)
+    cover:SetAllPoints(light)
     intro.ring = intro:CreateTexture(nil, "BORDER")
     intro.ring:SetTexture(MEDIA .. "sk-ring-bold", nil, nil, "TRILINEAR")
     intro.ring:SetVertexColor(th.accent[1], th.accent[2], th.accent[3])
@@ -1697,6 +1852,19 @@ local function build()
     end)
     ui.quit:SetPoint("RIGHT", ui.next, "LEFT", -8, 0)
     ui.quit:Hide()
+    ui.risk = Kit.Button(res, "Risk +100", 140, 32, function()
+        if game and game.phase == "result" and game.lives and game.lives > 0 and game.i < game.rounds then
+            game.risk = true
+            nextSolo()
+        end
+    end)
+    ui.risk:SetPoint("TOPRIGHT", ui.next, "BOTTOMRIGHT", 0, -6)
+    if ui.risk.label then Kit.SetFont(ui.risk.label, 14) end
+    ui.risk:HookScript("OnEnter", function(b)
+        Kit.Tip(b, "Risk +100", "Risk a shield for 100 extra points. Score at least 80%.")
+    end)
+    ui.risk:HookScript("OnLeave", function() GameTooltip:Hide() end)
+    ui.risk:Hide()
     local function canPost()
         return game and game.over and game.phase == "final" and not game.why and not game.shared
             and ui.shareText and ui.share and ui.share:IsVisible() and IsInGuild and IsInGuild() or false
@@ -1778,9 +1946,16 @@ local function build()
     local grid = CreateFrame("Frame", nil, plate)
     grid:SetAllPoints()
     s.grid, s.rows = grid, {}
-    s.pick = label(grid, 18, C.white, 22, 19)
+    local banner = grid:CreateTexture(nil, "BACKGROUND")
+    banner:SetTexture(MEDIA .. "cover-skill", nil, nil, "TRILINEAR")
+    banner:SetPoint("TOPLEFT", 21, -2)
+    banner:SetSize(100, 50)
+    local veil = Kit.Gradient(grid, "HORIZONTAL", { .052, .055, .077 }, 0, 1, "BACKGROUND", 1)
+    veil:SetPoint("TOPRIGHT", banner)
+    veil:SetSize(32, 50)
+    s.pick = label(grid, 18, C.white, 117, 19)
     s.best = Kit.Text(grid, 13, SOFT, "RIGHT")
-    s.best:SetPoint("TOPRIGHT", -129, -23)
+    s.best:SetPoint("RIGHT", grid, "TOPRIGHT", -129, -28)
     s.all = control(grid, 648, 14, 90, 28, "Select all", function()
         for _, b in ipairs(s.rows) do if not b.locked then store().off[b.key] = nil end end
         SK.Play("sk-join")
@@ -1836,7 +2011,7 @@ local function build()
         head:SetPoint("TOPLEFT", x, -55)
         head:SetSize(173, 29)
         head.tint, head.title, head.first = group[2], group[1], group[3]
-        head.name = label(head, 13, head.tint, 3, 9, head.title)
+        head.name = label(head, 14, head.tint, 1, 7, head.title)
         head:SetScript("OnClick", selectColumn)
         head:SetScript("OnEnter", function(self)
             self.name:SetTextColor(1, 1, 1)
@@ -1855,6 +2030,10 @@ local function build()
             b.def, b.key, b.tint = d, d.key, group[2]
             b.fill = b:CreateTexture(nil, "BACKGROUND")
             b.fill:SetAllPoints()
+            b.pip = head:CreateTexture(nil, "ARTWORK")
+            b.pip:SetColorTexture(unpack(head.tint))
+            b.pip:SetSize(6, 4)
+            b.pip:SetPoint("RIGHT", -(#group - j) * 9 - 3, 0)
             b.dot = b:CreateTexture(nil, "ARTWORK")
             b.dot:SetTexture(MEDIA .. "sk-i-" .. d.key, nil, nil, "TRILINEAR")
             b.dot:SetSize(21, 21)
@@ -1862,6 +2041,16 @@ local function build()
             b.name = Kit.Text(b, 14, INK, "LEFT")
             b.name:SetPoint("LEFT", 40, 0)
             b.name:SetText(d.name)
+            local function fitName()
+                for size = 14, 11, -1 do
+                    Kit.SetFont(b.name, size)
+                    if b.name:GetStringWidth() <= 103 then return end
+                end
+                b.name:SetWidth(103)
+                b.name:SetWordWrap(true)
+            end
+            fitName()
+            C_Timer.After(0, fitName)
             b.mark = b:CreateTexture(nil, "ARTWORK")
             b.mark:SetTexture(MEDIA .. "sk-select", nil, nil, "TRILINEAR")
             b.mark:SetSize(16, 16)
@@ -1885,6 +2074,15 @@ local function build()
     local art = preview:CreateTexture(nil, "BACKGROUND")
     art:SetAllPoints()
     art:SetTexture(MEDIA .. "sk-panel", nil, nil, "TRILINEAR")
+    local beam = preview:CreateTexture(nil, "BORDER")
+    beam:SetTexture(GLOW)
+    beam:SetBlendMode("ADD")
+    beam:SetSize(102, 102)
+    beam:SetPoint("LEFT")
+    local rim = preview:CreateTexture(nil, "BORDER")
+    rim:SetPoint("LEFT", 11, 0)
+    rim:SetSize(80, 80)
+    rim:SetTexture(MEDIA .. "sk-ring", nil, nil, "TRILINEAR")
     local symbol = preview:CreateTexture(nil, "ARTWORK")
     symbol:SetSize(48, 48)
     symbol:SetPoint("LEFT", 29, 0)
@@ -1906,6 +2104,9 @@ local function build()
         rehearse = b.key
         symbol:SetTexture(MEDIA .. "sk-i-" .. b.key, nil, nil, "TRILINEAR")
         symbol:SetVertexColor(b.tint[1], b.tint[2], b.tint[3])
+        beam:SetVertexColor(b.tint[1], b.tint[2], b.tint[3], .22)
+        rim:SetVertexColor(b.tint[1], b.tint[2], b.tint[3], .56)
+        title:SetTextColor(unpack(b.tint))
         title:SetText(b.def.name)
         prompt:SetText(b.def.prompt)
         FX.Fade(symbol, .12)
@@ -1958,6 +2159,13 @@ local function build()
     s.more = Kit.IconButton(grid, "fc:icon-plus", 36, nil, function() bump(1) end, "ghost")
     s.more:SetPoint("TOPLEFT", 180, -447)
     s.start = control(grid, 566, 445, 172, 40, "Play solo", function() startSolo() end, "primary")
+    s.survival = control(grid, 226, 445, 156, 40, "Survival", function() startSolo(nil, true) end)
+    s.survival:HookScript("OnEnter", function(b)
+        Kit.Tip(b, "Survival", "Solo, 20 rounds, three shields. Lose one below 60%. Recover one with three scores in a row of at least 80%.")
+    end)
+    s.survival:HookScript("OnLeave", function() GameTooltip:Hide() end)
+    s.ask = control(grid, 349, 445, 111, 40, "Ask guild", function() plobby:AskGuild() end)
+    s.ask:RegisterForClicks("LeftButtonUp")
     s.hostBtn = control(grid, 392, 445, 164, 40, "Play together", function()
         if game and not game.over then return end
         plobby:Host(true)
@@ -1969,7 +2177,8 @@ local function build()
     s.go = control(grid, 550, 445, 188, 40, "Start game", function() plobby:Start() end, "primary")
     s.leave = control(plate, 392, 445, 148, 40, "Leave", function() plobby:Leave() end)
 
-    for _, b in ipairs({ s.start, s.hostBtn, s.go, s.leave }) do if b.label then Kit.SetFont(b.label, 15) end end
+    s.playButtons = { s.start, s.survival, s.ask, s.hostBtn }
+    for _, b in ipairs({ s.start, s.survival, s.hostBtn, s.go, s.leave }) do if b.label then Kit.SetFont(b.label, 15) end end
     if try.label then Kit.SetFont(try.label, 13) end
     loop = Games.Loop(f, tick)
     -- The host has a real deadline. Let a 15 fps client advance by the full frame.
@@ -2097,7 +2306,7 @@ Games.Register({
 -- test hooks
 function SK._state() return game end
 function SK._step(dt) if loop and loop:On() then loop:Tick(dt or 0.016) end end
-function SK._start(seed) return startSolo(seed) end
+function SK._start(seed, survival) return startSolo(seed, survival) end
 function SK._next() nextSolo() end
 function SK._ui() return ui end
 function SK._loop() return loop end

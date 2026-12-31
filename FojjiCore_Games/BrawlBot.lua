@@ -102,6 +102,12 @@ local function score(mem, g, p, f, o, far, t)
     local ghost = t < o.veil
     local warded = t < o.parry or o.act == WIND and CLASSES[o.cls][o.slot].kind == "parry"
     local close = far < 2300
+    local escape = CLASSES[o.cls][4].kind
+    if mem.level > 1 and c[4].kind == "veil" and t < f.veil and (escape == "blink" or escape == "leap") and not ghost then
+        if t < o.safe then return 0 end
+        if far > 1550 and t + 14 < f.veil then return 0 end
+        if far <= 1650 and Sim.Ready(g, f, 2, t + lead) then return 2 end
+    end
     for s = 1, 5 do
         if Sim.Ready(g, f, s, t + lead) then
             local m = c[s]

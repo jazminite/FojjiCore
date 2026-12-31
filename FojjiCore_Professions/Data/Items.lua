@@ -3707,7 +3707,7 @@ local PACKED = {
     [274399] = "3:Formula: Enchant Cloak - Agility",
     [274400] = "3:Formula: Enchant Shield - Critical Strike",
     [274401] = "3:Formula: Enchant Bracer - Greater Spellpower",
-    [289560] = "3:Formula: Enchant Boots - Speed",
+    [289560] = "2:Formula: Enchant Boots - Speed",
     [274398] = "3:Formula: Enchant Gloves - Superior Strength",
     [274415] = "1:Recipe: Sweetpaw Jam",
     [274424] = "2:Formula: Enchant Gloves - Lotus Claw",
@@ -4063,4 +4063,10 @@ end })
 function D.VisitPriceItems(visit)
     for id, text in pairs(PACKED) do visit(id, text:match("^[^:]*:(.*)$")) end
     for id, row in pairs(D.items) do visit(id, row[1]) end
+    for _, c in ipairs(D.crates or {}) do visit(c.id, "Waylaid Crate: " .. c.name) end
+    for _, w in ipairs(D.writs or {}) do
+        local text = PACKED[w.item]
+        local name = text and text:match("^[^:]*:(.*)$") or (D.items[w.item] and D.items[w.item][1])
+        visit(w.writ, name and ("Craftsman's Writ: " .. name))
+    end
 end

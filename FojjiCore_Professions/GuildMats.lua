@@ -111,6 +111,11 @@ local function notify()
     end)
 end
 
+function GM.QuantitiesChanged()
+    wipe(usesKnown)
+    notify()
+end
+
 -- What the game said of each material, kept between sessions (and asked again after a patch or
 -- a new recipe list).
 local function known()

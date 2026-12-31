@@ -854,7 +854,7 @@ local function makeAuto(parent)
         GameTooltip:SetOwner(b, "ANCHOR_BOTTOM")
         GameTooltip:AddLine(Addon.TrText("Auto-spend on level-up"), 1, 1, 1)
         if tpl then GameTooltip:AddLine(Addon.TrText(tpl.name), 1, 0.82, 0, true) end
-        GameTooltip:AddLine(Addon.TrText("Only spends a new talent point when you level up."), 0.8, 0.82, 0.87, true)
+        GameTooltip:AddLine(Addon.TrText("Spends one point on level-up if you have no saved points."), 0.8, 0.82, 0.87, true)
         GameTooltip:Show()
     end
     local function leave() GameTooltip:Hide() end

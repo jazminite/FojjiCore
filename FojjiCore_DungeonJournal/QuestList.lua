@@ -333,7 +333,7 @@ function QuestList:MakeRow()
         if spot and spot.m and spot.x then return spot.m, spot.x, spot.y, Quests.Title(row.qid) end
     end)
     row.way:SetPoint("RIGHT", row.pin, "LEFT", -2, 0)
-    row.way.tipTitle = "Add a Fojji Waypoint to the Map for the Quest Giver"
+    row.way.tipTitle = L.WAYPOINT
     row.way:Hide()
     row.sharePin = Kit.IconButton(head, "fc:icon-gossip", 22, L.SHARE_PIN, function()
         Pins.Share(row.qid, IsShiftKeyDown())
@@ -1164,12 +1164,6 @@ function QuestList:PaintCard(row, qid, q, code, roster, grouped, active)
     if step then
         tags[#tags + 1] = step.opt and FDJ.Paint("muted", L.TAG_OPTIONAL)
             or FDJ.Paint(TAG_CHAIN, (prequest and L.TAG_PREQUEST or L.TAG_PART):format(step.index, prequest and step.count - 1 or step.count))
-    end
-    local ups = Quests.Follow and Quests.Follow[qid]
-    if ups and not prequest then
-        local names = {}
-        for i, f in ipairs(ups) do names[i] = Quests.Title(f) end
-        tags[#tags + 1] = FDJ.Paint(TAG_CHAIN, L.TAG_THEN:format(table.concat(names, ", ")))
     end
     -- a chain whose next step is picked up in the dungeon starts there too
     local inside = Quests.StartsInside(q) or (step and step.qid ~= qid and not step.inLog and Quests.StartsInside(FDJ.QuestBook[step.qid]))

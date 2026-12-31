@@ -927,8 +927,8 @@ local function buildMap()
     pick:SetScript("OnClick", function(_, button)
         if not current then return end
         FDJ.RouteList.OpenPicker(pick, button, current, chart.route, function(route)
-            chart:SetRoute(route)
-            f:Tools()
+            chart:SetRoute(route, true)
+            chart:SetTool("view")
         end, {
             { text = L.NEW_ROUTE_DOTS, color = C.accent, onClick = function() Journal.NewChartRoute() end },
             { text = L.IMPORT_DOTS, color = C.accent, onClick = function()
@@ -1000,10 +1000,7 @@ function Journal.ShowRoute(route, edit)
     Journal.Open(d, "map")
     local map = pages.map
     local chart = map.chart
-    chart:SetRoute(route)
-    local first = route.points[1] or route.strokes[1] or route.marks[1]
-    local floor = first and chart:FloorOfChart(first.m)
-    if floor and floor ~= chart.floor then chart:SetFloor(floor) end
+    chart:SetRoute(route, true)
     chart:SetTool(edit and "draw" or "view")
     map:ShowTools(true)
     map:Tools()
@@ -1125,7 +1122,8 @@ local function makeShell()
     shell.body:SetPoint("BOTTOMRIGHT", 0, 0)
     local pos = FDJ.db.window
     local scale = Addon.WindowScale()
-    shell:SetScale(scale)
+    local factor = 1 / 1.1
+    shell:SetScale(scale * factor)
     if not pos.scaled then
         for _, k in ipairs({ "w", "h", "x", "y" }) do if pos[k] then pos[k] = pos[k] / scale end end
         pos.scaled = true
@@ -1133,15 +1131,16 @@ local function makeShell()
     if pos.w and pos.h then shell:SetSize(math.max(pos.w, 940), math.max(pos.h, 620)) end
     if pos.x and pos.y then
         shell:ClearAllPoints()
-        shell:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", pos.x, pos.y)
+        shell:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", pos.x / factor, pos.y / factor)
     end
-    Addon.UIKit.FollowDisplay(shell, 940, 620)()
+    Addon.UIKit.FollowDisplay(shell, 940, 620, factor)()
     function shell:OnMoved()
-        pos.x, pos.y = self:GetLeft(), self:GetTop()
+        local x, y = self:GetLeft(), self:GetTop()
+        if x and y then pos.x, pos.y = x * factor, y * factor end
     end
     Kit.Resizable(shell, 940, 620, function(self)
         pos.w, pos.h = self:GetWidth(), self:GetHeight()
-        pos.x, pos.y = self:GetLeft(), self:GetTop()
+        self:OnMoved()
     end)
     if shell.grip then shell.grip:SetFrameLevel(shell:GetFrameLevel() + 90) end
     FDJ.EscapeCloses("FojjiCoreDungeonJournalWindow")
@@ -1172,6 +1171,7 @@ function Journal.ShellWishlist(on)
 end
 
 local function attach(target)
+    local changed = window:GetParent() ~= target
     window:SetParent(target)
     window:ClearAllPoints()
     window:SetAllPoints(target)
@@ -1183,6 +1183,7 @@ local function attach(target)
         if not own and home.wish and home.wish:IsShown() then home.showList(homeMode) end
     end
     window:Show()
+    if changed then Addon.UIKit.RefreshScale() end
 end
 
 local CARD_COORDS = { 0, 0.68359375, 0, 0.7421875 }
@@ -1591,7 +1592,7 @@ accountWishlist = function(f)
     end, "dropdown")
     setBtn.minWidth = 130
     setBtn:SetPoint("LEFT", seg, "RIGHT", 8, 0)
-    local tidy = Kit.IconButton(bar, "fc:icon-trash", 28, "Remove what I have", function()
+    local tidy = Kit.IconButton(bar, "fc:icon-trash", 28, "Remove owned items", function()
         Kit.Confirm("Remove the items you own from your wishlist?", function()
             Runs.ClearOwned()
             f:Refresh()
@@ -1604,7 +1605,7 @@ accountWishlist = function(f)
     end, nil, "fc:icon-search")
     search:SetPoint("LEFT", setBtn, "RIGHT", 8, 0)
     search:SetPoint("RIGHT", tidy, "LEFT", -8, 0)
-    tidy.tip, tidy.tipBody = "Remove what I have", "Takes everything you already own (bags, bank or worn) off this character's wishlist."
+    tidy.tip, tidy.tipBody = "Remove owned items", "Takes everything you already own (bags, bank or worn) off this character's wishlist."
 
     local scroll = Kit.Scroller(f)
     scroll:SetPoint("TOPLEFT", bar, "BOTTOMLEFT", 0, -10)
@@ -2065,7 +2066,7 @@ local function buildHome()
         end
         local room = self:GetWidth() - tabs - PAD - where:GetWidth() - seg:GetWidth() - 24
         local hint = Addon.Tr(L.SEARCH_HINT)
-        local wide = math.max(220, math.ceil(Addon.UIKit.TextWidth(hint, 13)) + 46)
+        local wide = math.max(220, math.ceil(Addon.UIKit.TextWidth(hint, 13, box.hint)) + 46)
         box:SetWidth(math.max(90, math.min(wide, room)))
         box.hint:SetText(Addon.UIKit.PickFit(box:GetWidth() - 40, 13, hint, Addon.Tr("Search")))
     end
@@ -2151,7 +2152,7 @@ function Journal.RefreshHome()
             b:SetSize(cw, ch)
             local px = raids and 21 or cw < 200 and 13 or cw < 250 and 15 or 17
             local title = d.family and d.name or FDJ.DungeonTitle(d)
-            while px > 13 and Addon.UIKit.TextWidth(title, px) > cw - 22 do px = px - 1 end
+            while px > 13 and Addon.UIKit.TextWidth(title, px, b.name) > cw - 22 do px = px - 1 end
             if b.namePx ~= px then b.namePx = px Addon.UIKit.Type(b.name, px, Addon.UIKit.Style.artShadow, nil, "OUTLINE") end
             b:SetPoint("TOPLEFT", home.scroll.content, "TOPLEFT", col * (cw + CARD_GAP), -row * (ch + CARD_GAP))
             cardArt(b, d, false)

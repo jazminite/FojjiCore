@@ -25,108 +25,60 @@ local openMap
 local openedAt = 0
 local worldOnce = false
 
--- The dungeon picker: every dungeon at once in two columns, so nothing scrolls.
--- everything here takes the theme's accent colour, read when it's painted
-local function tint() return C.accent[1], C.accent[2], C.accent[3] end
-local SIDE_RGB = { Alliance = { 0.25, 0.55, 1 }, Horde = { 0.9, 0.22, 0.19 } }
-local PICK_ROW, PICK_COL, PICK_PAD, PICK_HEAD = 23, 218, 7, 36
+local PICK_ROW, PICK_COUNT = 26, 8
 local picker
 
-local art = { map = "fc:icon-map", world = "fc:icon-globe", route = "ui-route", down = "fc:icon-chevron-down", up = "fc:icon-chevron-up" }
-local sizes = { map = 18, world = 18, route = 18, down = 14 }
+local art = { map = "ui-gateway", world = "fc:icon-globe", route = "ui-route", down = "fc:icon-chevron-down", up = "fc:icon-chevron-up" }
+local sizes = { map = 20, world = 19, route = 16, down = 14 }
 
 local function mapIcon(parent, key) return Kit.Glyph(parent, art[key], sizes[key], C.text) end
 local function mapArrow(t, open) Kit.SetGlyph(t, open and art.up or art.down) end
 
 InstanceMap.Icon, InstanceMap.Arrow = mapIcon, mapArrow
 
-local function mapHalf(parent, key, text, onClick, tip, detail)
+local function mapButton(parent, key, onClick, tip, detail)
     local b = FDJ.NewFrame("Button", nil, parent)
+    local main = key == "map" or key == "world"
     b.mapGlyph = key
-    b:SetHeight(32)
-    b.wash = b:CreateTexture(nil, "BACKGROUND", nil, 2)
-    b.wash:SetPoint("TOPLEFT", 3, -2)
-    b.wash:SetPoint("BOTTOMRIGHT", -3, 2)
+    b:SetSize(key == "down" and 23 or 30, 30)
+    local face, rim = K.ControlPlate(b)
+    local shade = Kit.Gradient(b, "VERTICAL", C.accent, .32, .06, "BACKGROUND", 1)
+    shade:SetPoint("TOPLEFT", 1, -1)
+    shade:SetPoint("BOTTOMRIGHT", -1, 1)
     b.glyph = mapIcon(b, key)
-    if text then
-        b.glyph:SetPoint("LEFT", 8, 0)
-        b.label = Kit.Text(b, "small", C.text)
-        b.label:SetPoint("LEFT", b.glyph, "RIGHT", 6, 0)
-        b.label:SetText(text)
-    else
-        b.glyph:SetPoint("CENTER")
-        b:SetWidth(key == "down" and 30 or 36)
-    end
-    function b:Measure()
-        if self.label then self:SetWidth(math.ceil(self.label:GetUnboundedStringWidth()) + sizes[key] + 25) end
-    end
+    b.glyph:SetPoint("CENTER")
     function b:Paint()
-        local active = self.over or self.pressed or self.expanded
-        self.wash:SetColorTexture(RGB(C.accent, self.pressed and 0.36 or self.expanded and 0.22 or self.over and 0.13 or 0))
-        if key == "down" then
-            mapArrow(self.glyph, self.expanded)
-            self.glyph:SetVertexColor(RGB(active and C.accent or C.text))
-        else
-            self.glyph:SetVertexColor(RGB(self.pressed and C.white or C.accent))
-        end
-        if self.label then self.label:SetTone(active and C.white or C.text) end
-        if self.groupPlate then self.groupPlate:Tint() end
+        if key == "down" then mapArrow(self.glyph, self.expanded) end
+        local active = self.expanded or self.pressed
+        face:SetVertexColor(.055, .056, .076, .97)
+        shade:SetAlpha(active and 1 or main and .48 or 0)
+        rim:SetVertexColor(RGB(self.expanded and C.accent or C.white, self.expanded and .9 or self.over and .65 or .24))
+        self.glyph:SetVertexColor(RGB(self.over and C.white or (main or active) and C.accent or C.text))
     end
     b:SetScript("OnEnter", function(self)
         self.over = true
         self:Paint()
-        if tip and not self.expanded then Kit.Tip(self, tip, detail, "ANCHOR_BOTTOM") end
+        if not self.expanded then
+            local sub = type(detail) == "function" and detail() or detail
+            Kit.Tip(self, tip, sub, "ANCHOR_BOTTOM")
+        end
     end)
-    b:SetScript("OnLeave", function(self)
+    local function leave(self)
         self.over, self.pressed = false, false
         self:Paint()
         K.DropTip(self)
-    end)
+    end
+    b:SetScript("OnLeave", leave)
+    b:SetScript("OnHide", leave)
     b:SetScript("OnMouseDown", function(self, btn)
         if btn == "LeftButton" then self.pressed = true self:Paint() end
     end)
     b:SetScript("OnMouseUp", function(self) self.pressed = false self:Paint() end)
-    b:SetScript("OnHide", function(self)
-        self.over, self.pressed = false, false
-        K.DropTip(self)
-    end)
-    b:SetScript("OnShow", function(self) self:Measure() self:Paint() end)
+    b:SetScript("OnShow", b.Paint)
     b:SetScript("OnClick", function(self) K.DropTip(self) onClick(self) end)
-    b:Measure()
+    Kit.OnRepaint(function() if b:IsVisible() then b:Paint() end end)
     b:Paint()
     return b
-end
-
--- Both halves own their hit area. The shared outline follows the whole control.
-local function mapPlate(left, right, level)
-    local p = FDJ.NewFrame("Frame", nil, left)
-    p:SetPoint("TOPLEFT", left, "TOPLEFT")
-    p:SetPoint("BOTTOMRIGHT", right or left, "BOTTOMRIGHT")
-    p:SetFrameLevel(level)
-    p.fill, p.rim = K.ControlPlate(p)
-    left.groupPlate = p
-    if right then
-        right.groupPlate = p
-        p.cut = p:CreateTexture(nil, "ARTWORK")
-        K.PixelLine(p.cut, true)
-        p.cut:SetPoint("TOPRIGHT", right, "TOPLEFT", 0, -6)
-        p.cut:SetPoint("BOTTOMRIGHT", right, "BOTTOMLEFT", 0, 6)
-    end
-    function p:Tint()
-        local active = left.over or left.expanded or (right and (right.over or right.expanded))
-        local tone = active and C.accent or C.text
-        self.fill:SetVertexColor(0.095, 0.093, 0.101, 0.98)
-        self.rim:SetVertexColor(RGB(tone, active and 0.86 or 0.40))
-        if self.cut then self.cut:SetColorTexture(RGB(tone, active and 0.57 or 0.24)) end
-    end
-    p:Tint()
-    Kit.OnRepaint(function()
-        if not left:IsVisible() then return end
-        left:Measure()
-        left:Paint()
-        if right then right:Measure() right:Paint() end
-    end)
-    return p
 end
 
 local function pickerState(owner, open)
@@ -141,177 +93,232 @@ local function pickerState(owner, open)
     end
 end
 
-local function pickerRow(i)
-    local row = picker.rows[i]
-    if row then return row end
-    row = FDJ.NewFrame("Button", nil, picker.box)
-    row.marker = row:CreateTexture(nil, "ARTWORK")
-    row.marker:SetPoint("TOPLEFT", 2, -3)
-    row.marker:SetPoint("BOTTOMLEFT", 2, 3)
-    row.marker:SetWidth(2)
-    row.wash = row:CreateTexture(nil, "BACKGROUND", nil, 1)
-    row.wash:SetPoint("TOPLEFT", 2, 0)
-    row.wash:SetPoint("BOTTOMRIGHT", -2, 0)
-    row.wash:SetColorTexture(1, 1, 1, 1)
-    row.dot = row:CreateTexture(nil, "ARTWORK")
-    row.dot:SetTexture(FDJ.media .. "ui-dot")
-    row.dot:SetSize(6, 6)
+local function menuBounds(anchor, menuWidth)
+    local scroll = WorldMapFrame and WorldMapFrame.ScrollContainer
+    local level = UIParent:GetEffectiveScale()
+    local s = anchor:GetEffectiveScale() / level
+    local left, top, width, height = 0, UIParent:GetHeight(), UIParent:GetWidth(), UIParent:GetHeight()
+    if scroll and cover and (anchor == toggle or anchor == cover.titleBtn) and scroll:GetLeft() then
+        local ratio = scroll:GetEffectiveScale() / level
+        left = math.max(0, scroll:GetLeft() * ratio)
+        width = math.min(width, scroll:GetRight() * ratio) - left
+        top = math.min(top, scroll:GetTop() * ratio, anchor:GetBottom() * s)
+        if anchor == cover.titleBtn then
+            local first = frame.float.first
+            if chartMode then
+                top = math.min(top, frame.bar:GetBottom() * frame.bar:GetEffectiveScale() / level)
+            elseif first:GetLeft() and first:GetLeft() * first:GetEffectiveScale() / level < anchor:GetLeft() * s + menuWidth + 4 then
+                top = math.min(top, first:GetBottom() * first:GetEffectiveScale() / level)
+            end
+        end
+        height = top - math.max(0, scroll:GetBottom() * ratio)
+    else
+        top = anchor:GetBottom() * s
+    end
+    local right = anchor == toggle or anchor:GetCenter() * s > left + width / 2
+    local edge = right and (anchor == toggle and chooser or anchor):GetRight() or anchor:GetLeft()
+    return left + 6, top - 4, math.max(1, width - 12), math.max(1, height - 10), edge * s, right
+end
+
+local aliases = {
+    ragefire = "rfc", wailing = "wc", shadowfang = "sfk", blackfathom = "bfd", kraul = "rfk", downs = "rfd",
+    deadmines = "vc dm", zulfarrak = "zf", sunken = "st", scholomance = "scholo", raid_hyjal = "mh",
+}
+local spires = { lbrs = "Lower Blackrock Spire", ubrs = "Upper Blackrock Spire" }
+local function searchText(d, title)
+    return " " .. table.concat({ FDJ.DungeonTitle(d), title, Addon.TrText(title),
+        d.zone or "", Addon.TrText(d.zone or ""), d.key:gsub("_", " "), d.short or aliases[d.key] or "" }, " "):lower()
+end
+
+local function pickerRow(box, d)
+    local row = FDJ.NewFrame("Button", nil, box.scroll.content)
+    row.d = d
+    local title = spires[d.key] or FDJ.DungeonTitle(d)
+    row.terms = searchText(d, title)
+    row:SetHeight(PICK_ROW)
+    row.marker = Kit.Line(row, "LEFT", C.accent, 1, 2, 2)
+    row.wash = Kit.Gradient(row, "HORIZONTAL", C.accent, .20, .04)
+    row.wash:SetAllPoints()
+    row.hot = Kit.Fill(row, C.white, .07, "BACKGROUND", 2)
+    row.hot:Hide()
     row.name = Kit.Text(row, "small", C.text)
-    row.name:SetJustifyH("LEFT")
-    row.name:SetWordWrap(false)
+    row.name:SetPoint("LEFT", 10, 0)
+    local name = Addon.TrText(title)
+    if d.family then name = name:gsub(": ", FDJ.Paint("dim", " · ")) end
+    row.name:SetText(name)
     row.range = Kit.Text(row, "tiny", C.muted, "RIGHT")
-    row.range:SetPoint("RIGHT", -10, 0)
-    row.name:SetPoint("RIGHT", row.range, "LEFT", -6, 0)
-    local function paint(self, over)
-        self.marker:SetShown(self.current and true or false)
-        if self.current then self.marker:SetColorTexture(RGB(C.accent)) end
-        if not self.d then self.wash:SetVertexColor(1, 1, 1, 0) return end
-        if self.current then
-            local r, g, b = tint()
-            self.wash:SetVertexColor(r, g, b, over and 0.24 or 0.14)
-            self.name:SetTextColor(r, g, b)
-        else
-            self.wash:SetVertexColor(1, 1, 1, over and 0.09 or 0)
-            self.name:SetTextColor(RGB(over and C.white or C.text))
+    row.range:SetPoint("RIGHT", -8, 0)
+    row.meta = d.raid and L.RAID_PLAYERS:format(d.size) or d.range[1] .. "-" .. d.range[2]
+    row.range:SetText(row.meta)
+    local side = FDJ.DungeonSide(d)
+    if side then
+        row.side = row:CreateTexture(nil, "ARTWORK")
+        row.side:SetTexture(FDJ.media .. "ui-dot")
+        row.side:SetSize(5, 5)
+        row.side:SetPoint("LEFT", 3, 0)
+        if side == "Alliance" then row.side:SetVertexColor(.25, .55, 1) else row.side:SetVertexColor(.9, .22, .19) end
+        row.side:Hide()
+    end
+    row:SetScript("OnEnter", function(self)
+        self.hot:Show()
+        if self.side then self.side:Show() end
+        self.range:SetTone(self.d.raid and C.text or FDJ.ListRangeColor(self.d, C.text))
+        self.name:SetTone(C.white)
+    end)
+    local function leave(self)
+        self.hot:Hide()
+        if self.side then self.side:Hide() end
+        self.range:SetTone(C.muted)
+        self.name:SetTone(self.current and C.white or C.text)
+    end
+    row:SetScript("OnLeave", leave)
+    row:SetScript("OnHide", leave)
+    row:SetScript("OnClick", function(self)
+        local onPick = picker.onPick
+        picker.blocker:Hide()
+        if onPick then onPick(self.d) end
+    end)
+    box.rows[#box.rows + 1] = row
+end
+
+local function arrange(box)
+    local owner = picker.anchor
+    local raids = box.tabs.current == "raids"
+    local query = not raids and box.search:GetText():lower():match("^%s*(.-)%s*$") or ""
+    if #query == 2 then query = " " .. query end
+    local first, selected, count = nil, nil, 0
+    local wide = math.max(242, box.dungeons:GetWidth() + box.raids:GetWidth() + 26)
+    for _, row in ipairs(box.rows) do
+        local d = row.d
+        local tab = (d.raid and true or false) == raids
+        local labels = row.name:GetUnboundedStringWidth() + row.range:GetUnboundedStringWidth()
+        wide = math.max(wide, math.ceil(labels) + 56)
+        local match = tab and (query == "" or row.terms:find(query, 1, true) ~= nil)
+        row:SetShown(match)
+        if match then
+            first = first or row
+            row.current = d == picker.current
+            if row.current then selected = count end
+            row.marker:SetShown(row.current)
+            row.wash:SetShown(row.current)
+            row.name:SetTone(row.current and C.white or C.text)
+            row:ClearAllPoints()
+            row:SetPoint("TOPLEFT", 0, -count * PICK_ROW)
+            row:SetPoint("TOPRIGHT", 0, -count * PICK_ROW)
+            count = count + 1
         end
     end
-    row.Paint = paint
-    row:SetScript("OnEnter", function(self) paint(self, true) end)
-    row:SetScript("OnLeave", function(self) paint(self, false) end)
-    row:SetScript("OnClick", function(self)
-        local d, onPick = self.d, picker.onPick
-        if not d then return end
-        picker.blocker:Hide()
-        if onPick then onPick(d) end
+    box.first = first
+    box.empty:SetShown(count == 0)
+    box.search:SetShown(not raids)
+    box.clear:SetShown(query ~= "")
+    local left, top, width, height, edge, right = menuBounds(owner, wide)
+    local head = raids and 37 or 70
+    local lines = math.max(1, math.min(PICK_COUNT, count, math.floor((height - head - 6) / PICK_ROW)))
+    local full = head + lines * PICK_ROW + 6
+    local scale = math.min(1, height / full, width / wide)
+    local x = math.max(left, math.min(left + width - wide * scale, right and edge - wide * scale or edge))
+    local ratio = owner:GetEffectiveScale() / UIParent:GetEffectiveScale()
+    box:SetScale(scale)
+    box:SetSize(wide, full)
+    box:ClearAllPoints()
+    box:SetPoint("TOPLEFT", owner, "BOTTOMLEFT", (x - owner:GetLeft() * ratio) / scale, (top - owner:GetBottom() * ratio) / scale)
+    local sc = box.scroll
+    sc:ClearAllPoints()
+    sc:SetPoint("TOPLEFT", 6, -head)
+    sc:SetPoint("BOTTOMRIGHT", -5, 6)
+    sc:SetContentHeight(count * PICK_ROW)
+    sc:To((selected and query == "" and selected - math.floor(lines / 2) or 0) * PICK_ROW)
+    if box.lastScale ~= scale then
+        if box.lastScale or scale ~= 1 then K.RefreshScale() end
+        box.lastScale = scale
+    end
+end
+
+local function menuBox()
+    local blocker = FDJ.NewFrame("Button", nil, UIParent)
+    blocker:SetAllPoints(UIParent)
+    blocker:RegisterForClicks("AnyUp")
+    blocker:Hide()
+    blocker:SetScript("OnClick", function(self) self:Hide() end)
+    local box = FDJ.NewFrame("Frame", nil, blocker)
+    box:SetClampedToScreen(true)
+    box:EnableMouse(true)
+    Kit.Fill(box, C.frame, 1)
+    Kit.Edge(box, C.border)
+    local header = Kit.Gradient(box, "HORIZONTAL", C.accent, .10, 0)
+    header:SetPoint("TOPLEFT", 1, -1)
+    header:SetPoint("TOPRIGHT", -1, -1)
+    header:SetHeight(31)
+    local line = Kit.Line(box, "TOP", C.borderDim)
+    line:ClearAllPoints()
+    line:SetPoint("TOPLEFT", 1, -32)
+    line:SetPoint("TOPRIGHT", -1, -32)
+    box.tabs = Kit.Tabs(box, { {"dungeons", L.BROWSE_DUNGEONS}, {"raids", L.BROWSE_RAIDS} }, function()
+        box.search:ClearFocus()
+        arrange(box)
+    end, true)
+    box.dungeons, box.raids = box.tabs.buttons.dungeons, box.tabs.buttons.raids
+    box.dungeons:SetPoint("TOPLEFT", 5, -2)
+    box.dungeons:SetHeight(30)
+    box.raids:SetHeight(30)
+    box.search = Kit.Input(box, 200, 25, "Search", function()
+        if picker and picker.anchor and not box.resetting then arrange(box) end
+    end, function()
+        if box.first and box.search:GetText():find("%S") then box.first:Click() end
+    end, "fc:icon-search")
+    box.search:SetPoint("TOPLEFT", 8, -39)
+    box.search:SetPoint("TOPRIGHT", -8, -39)
+    box.search:SetTextInsets(27, 24, 0, 0)
+    box.search:SetScript("OnEscapePressed", function() blocker:Hide() end)
+    box.clear = Kit.CloseButton(box.search, function() box.search:SetText("") end)
+    box.clear:SetSize(22, 22)
+    box.clear:SetPoint("RIGHT", -1, 0)
+    box.empty = Kit.Text(box, "small", C.muted)
+    box.empty:SetPoint("TOPLEFT", 16, -77)
+    box.empty:SetText(L.NO_MATCH)
+    box.scroll = Kit.Scroller(box)
+    box.rows = {}
+    local families = {}
+    for _, d in ipairs(FDJ.Dungeons) do
+        if not d.family then
+            pickerRow(box, d)
+        elseif not families[d.family] then
+            families[d.family] = true
+            for _, wing in ipairs(FDJ.Dungeons) do
+                if wing.family == d.family then pickerRow(box, wing) end
+            end
+        end
+    end
+    for _, d in ipairs(FDJ.Raids or {}) do
+        if #d.floors > 0 then pickerRow(box, d) end
+    end
+    blocker:SetScript("OnHide", function()
+        box.search:ClearFocus()
+        pickerState(picker.anchor, false)
+        picker.anchor, picker.current, picker.onPick = nil, nil, nil
     end)
-    picker.rows[i] = row
-    return row
+    return { blocker = blocker, box = box }
 end
 
 local function dungeonMenu(anchor, current, onPick)
     if picker and picker.blocker:IsShown() and picker.anchor == anchor then picker.blocker:Hide() return end
-    if not picker then
-        local blocker = FDJ.NewFrame("Button", nil, UIParent)
-        blocker:SetAllPoints(UIParent)
-        blocker:RegisterForClicks("AnyUp")
-        blocker:Hide()
-        blocker:SetScript("OnClick", function(self) self:Hide() end)
-        local box = FDJ.NewFrame("Frame", nil, blocker)
-        box:SetClampedToScreen(true)
-        box:EnableMouse(true)
-        Kit.Fill(box, C.frame, 1)
-        Kit.Edge(box, C.border)
-        box.icon = mapIcon(box, "map")
-        box.icon:SetPoint("TOPLEFT", PICK_PAD + 5, -5)
-        box.title = Kit.Text(box, "small", C.accent)
-        box.title:SetPoint("LEFT", box.icon, "RIGHT", 7, 0)
-        box.title:SetText(L.CHOOSE_DUNGEON)
-        box.rule = box:CreateTexture(nil, "ARTWORK")
-        Addon.UIKit.PixelLine(box.rule)
-        box.rule:SetPoint("TOPLEFT", PICK_PAD, -PICK_HEAD + 2)
-        box.rule:SetPoint("TOPRIGHT", -PICK_PAD, -PICK_HEAD + 2)
-        box.split = box:CreateTexture(nil, "ARTWORK")
-        Addon.UIKit.PixelLine(box.split, true)
-        picker = { blocker = blocker, box = box, rows = {} }
-        blocker:SetScript("OnHide", function()
-            pickerState(picker.anchor, false)
-            picker.anchor, picker.onPick = nil, nil
-        end)
-    end
+    if not picker then picker = menuBox() end
     if picker.anchor then pickerState(picker.anchor, false) end
-    picker.anchor, picker.onPick = anchor, onPick
+    picker.anchor, picker.current, picker.onPick = anchor, current, onPick
     pickerState(anchor, true)
-    picker.box.icon:SetVertexColor(RGB(C.accent))
-    local here = FDJ.CurrentMapInstance()
-    local ar, ag, ab = tint()
-    picker.box.title:SetTextColor(ar, ag, ab)
-    picker.box.rule:SetColorTexture(ar, ag, ab, 0.3)
-    picker.box.split:SetColorTexture(ar, ag, ab, 0.18)
-    -- Headings and dungeons in one list. A family's wings stay together under
-    -- one heading, where its first wing falls in the level order.
-    local list, seen = {}, {}
-    for _, d in ipairs(FDJ.Dungeons) do
-        if not d.family then
-            list[#list + 1] = { d = d }
-        elseif not seen[d.family] then
-            seen[d.family] = true
-            list[#list + 1] = { head = d.family }
-            for _, w in ipairs(FDJ.Dungeons) do
-                if w.family == d.family then list[#list + 1] = { d = w } end
-            end
-        end
-    end
-    local raidHeader
-    for _, d in ipairs(FDJ.Raids or {}) do
-        if #d.floors > 0 then
-            if not raidHeader then
-                list[#list + 1] = { head = L.BROWSE_RAIDS }
-                raidHeader = true
-            end
-            list[#list + 1] = { d = d }
-        end
-    end
-    -- cut in two without splitting a family
-    local cut = math.ceil(#list / 2)
-    while cut < #list and list[cut + 1].d and list[cut + 1].d.family do cut = cut + 1 end
-    local tall = math.max(cut, #list - cut)
     local box = picker.box
-    local colWidth = PICK_COL
-    local rowHeight = math.min(PICK_ROW, math.max(17, math.floor((UIParent:GetHeight() - PICK_HEAD - PICK_PAD - 16) / math.max(1, tall))))
-    box.split:ClearAllPoints()
-    box.split:SetPoint("TOP", 0, -PICK_HEAD - 2)
-    box.split:SetPoint("BOTTOM", 0, PICK_PAD)
-    for i, item in ipairs(list) do
-        local row = pickerRow(i)
-        row:SetSize(PICK_COL, rowHeight)
-        local d = item.d
-        row.d, row.current = d, d and d == current
-        row.name:ClearAllPoints()
-        row.name:SetPoint("RIGHT", row.range, "LEFT", -6, 0)
-        if d then
-            local side = SIDE_RGB[FDJ.DungeonSide(d) or ""]
-            local inset = d.family and 30 or 22
-            row.name:SetPoint("LEFT", inset, 0)
-            row.dot:ClearAllPoints()
-            row.dot:SetPoint("CENTER", row, "LEFT", inset - 9, 0)
-            row.dot:SetShown(side and true or false)
-            if side then row.dot:SetVertexColor(side[1], side[2], side[3]) end
-            Kit.SetFont(row.name, "small")
-            row.name:SetText(d.name .. (d == here and ("  " .. FDJ.Paint("good", L.MAP_HERE or "here")) or ""))
-            local color = d.raid and C.muted or FDJ.ListRangeColor(d, C.muted)
-            row.range:SetText(d.raid and L.RAID_PLAYERS:format(d.size) or d.range[1] .. "-" .. d.range[2])
-            row.range:SetTextColor(RGB(color))
-        else
-            row.name:SetPoint("LEFT", 12, -2)
-            row.dot:Hide()
-            Kit.SetFont(row.name, "tiny")
-            row.name:SetText(item.head:upper())
-            row.name:SetTextColor(ar * 0.8, ag * 0.8, ab * 0.8)
-            row.range:SetText("")
-        end
-        local inset = d and d.family and 30 or 22
-        colWidth = math.max(colWidth, math.ceil(row.name:GetUnboundedStringWidth() + row.range:GetUnboundedStringWidth() + inset + 24))
-        row:EnableMouse(d and true or false)
-        row:Paint(false)
-        row:Show()
+    anchor.menu = box
+    if anchor == toggle then chooser.menu = box end
+    box.resetting = true
+    box.search:SetText("")
+    box.resetting = false
+    local here = FDJ.CurrentMapInstance()
+    for _, row in ipairs(box.rows) do
+        row.range:SetText(row.d == here and FDJ.Paint("good", L.MAP_HERE) or row.meta)
     end
-    for i = #list + 1, #picker.rows do picker.rows[i]:Hide() end
-    colWidth = math.min(colWidth, math.floor((UIParent:GetWidth() - 2 * PICK_PAD - 10) / 2))
-    box:SetSize(colWidth * 2 + PICK_PAD * 2 + 1, PICK_HEAD + tall * rowHeight + PICK_PAD)
-    for i = 1, #list do
-        local row = picker.rows[i]
-        local col, line = i > cut and 1 or 0, (i > cut and i - cut or i) - 1
-        row:ClearAllPoints()
-        row:SetWidth(colWidth)
-        row:SetPoint("TOPLEFT", PICK_PAD + col * (colWidth + 1), -PICK_HEAD - line * rowHeight)
-    end
-    box:ClearAllPoints()
-    local ax = anchor:GetCenter()
-    if ax and ax * anchor:GetEffectiveScale() > UIParent:GetWidth() * UIParent:GetEffectiveScale() / 2 then
-        box:SetPoint("TOPRIGHT", anchor == toggle and chooser or anchor, "BOTTOMRIGHT", 0, -4)
-    else
-        box:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -4)
-    end
+    box.tabs:Select(current and current.raid and "raids" or "dungeons")
+
     local strata = "FULLSCREEN_DIALOG"
     local w = anchor
     while w and w.GetFrameStrata do
@@ -431,6 +438,13 @@ local function build()
     end
     cover:EnableMouse(true)
     Kit.Fill(cover, C.header, 1)
+    local lead = Kit.Gradient(cover, "HORIZONTAL", C.accent, .13, 0, "BACKGROUND", 1)
+    lead:SetPoint("TOPLEFT")
+    lead:SetPoint("BOTTOMLEFT")
+    lead:SetWidth(260)
+    local line = K.Rule(cover, .72)
+    line:SetPoint("BOTTOMLEFT")
+    line:SetWidth(300)
     local icon = cover:CreateTexture(nil, "ARTWORK")
     icon:SetSize(18, 18)
     icon:SetPoint("LEFT", 10, 0)
@@ -439,7 +453,7 @@ local function build()
     titleBtn:SetPoint("LEFT", icon, "RIGHT", 4, 0)
     titleBtn:SetHeight(26)
     titleBtn.hl = Kit.Fill(titleBtn, C.white, 0, "BACKGROUND")
-    title = Kit.Text(titleBtn, "large", C.white)
+    title = Kit.Text(titleBtn, 14, C.white)
     title:SetPoint("LEFT", 4, 0)
     local caret = mapIcon(titleBtn, "down")
     function titleBtn:SetPickerOpen(open)
@@ -467,12 +481,13 @@ local function build()
     cover.titleBtn = titleBtn
     cover:Hide()
 
-    local hide = Kit.Button(bar, L.GAME_MAP, nil, 26, function()
+    local function toWorld()
         hidden = true
         InstanceMap.Update()
-    end, nil, "fc:icon-chevron-down")
+    end
+    local hide = mapButton(bar, "world", toWorld, L.GAME_MAP)
     hide:SetPoint("RIGHT", -10, 0)
-    hide.tip = L.GAME_MAP_TIP
+    hide:SetFrameLevel(bar:GetFrameLevel() + 2)
     local journal = Kit.IconButton(bar, "ui-book", 28, L.OPEN_JOURNAL, function() FDJ.Journal.Open(dungeon or nil, "map") end)
     journal:SetPoint("RIGHT", hide, "LEFT", -8, 0)
 
@@ -571,10 +586,21 @@ local function build()
                 syncTools()
             end)
         end
-        FDJ.RouteList.OpenPicker(pick, button, dungeon, chart.route, function(route)
-            chart:SetRoute(route)
-            syncTools()
-        end, { { text = L.NEW_ROUTE_DOTS, color = C.accent, onClick = newRoute } })
+        local function selectRoute(route)
+            if route and route.scope == "world" then
+                FDJ.Dock.ShowWorldRoute(route, false)
+                return
+            end
+            if route and route.key ~= dungeon.key then
+                InstanceMap.ShowDungeon(FDJ.ChartDungeon(route.key))
+            end
+            chart:SetRoute(route, true)
+            chart:SetTool("view")
+        end
+        FDJ.RouteList.OpenPicker(pick, button, dungeon, chart.route, selectRoute, {
+            { text = L.NEW_ROUTE_DOTS, color = C.accent, onClick = newRoute },
+            { text = L.IMPORT_DOTS, color = C.accent, onClick = function() FDJ.RouteList.ImportDialog(selectRoute) end },
+        })
     end)
     pick.tip = L.ROUTE_PICK_TIP
 
@@ -591,50 +617,47 @@ local function build()
     holder:SetScript("OnSizeChanged", function(_, w, h) chart:Resize(w, h) end)
 
     local float = FDJ.NewFrame("Frame", nil, frame)
-    float:SetSize(260, 32)
+    float:SetSize(64, 30)
     float:SetFrameLevel(frame:GetFrameLevel() + 30)
-    local function toWorld()
-        hidden = true
-        InstanceMap.Update()
-    end
     chart.onRightClick = toWorld
-    local worldBtn = mapHalf(float, "world", L.GAME_MAP, toWorld, L.GAME_MAP, L.GAME_MAP_TIP)
+    local worldBtn = mapButton(float, "world", toWorld, L.GAME_MAP)
     worldBtn:SetPoint("RIGHT", 0, 0)
-    local editBtn = mapHalf(float, "route", nil, function()
+    local editBtn = mapButton(float, "route", function()
         chartMode = true
         syncTools()
     end, L.ROUTES, L.DUNGEON_ROUTES_TIP)
-    editBtn:SetPoint("RIGHT", worldBtn, "LEFT", 0, 0)
+    editBtn:SetPoint("RIGHT", worldBtn, "LEFT", -4, 0)
     editBtn:SetFrameLevel(float:GetFrameLevel() + 1)
     worldBtn:SetFrameLevel(float:GetFrameLevel() + 1)
-    mapPlate(editBtn, worldBtn, float:GetFrameLevel())
+    float.first = editBtn
     frame.float = float
 
     local function targetDungeon()
         return FDJ.CurrentMapInstance() or chosen or (FDJ.Dock and FDJ.Dock.Dungeon and FDJ.Dock.Dungeon())
     end
-    chooser = mapHalf(WorldMapFrame, "down", nil, function()
+    chooser = mapButton(WorldMapFrame, "down", function()
         dungeonMenu(toggle, targetDungeon(), function(d) InstanceMap.ShowDungeon(d) end)
     end, L.CHOOSE_DUNGEON)
     chooser:SetFrameLevel(9950)
     chooser:Hide()
-    toggle = mapHalf(WorldMapFrame, "map", L.DUNGEON_MAP, function(self)
+    toggle = mapButton(WorldMapFrame, "map", function(self)
         local d = targetDungeon()
         if d then
             InstanceMap.ShowDungeon(d)
         else
             dungeonMenu(self, nil, function(pickd) InstanceMap.ShowDungeon(pickd) end)
         end
-    end, L.DUNGEON_MAP, L.DUNGEON_MAP_TIP)
+    end, L.DUNGEON_MAP, function()
+        local d = targetDungeon()
+        return d and FDJ.DungeonTitle(d) or L.CHOOSE_DUNGEON
+    end)
     toggle:SetFrameLevel(9950)
-    toggle:SetPoint("RIGHT", chooser, "LEFT", 0, 0)
-    mapPlate(toggle, chooser, 9949)
+    toggle:SetPoint("RIGHT", chooser, "LEFT", -2, 0)
     toggle:Hide()
-    routesBtn = mapHalf(WorldMapFrame, "route", L.ROUTES, function()
+    routesBtn = mapButton(WorldMapFrame, "route", function()
         InstanceMap.RouteMode(true)
     end, L.ROUTES, L.ROUTES_WORLD_BTN_TIP)
     routesBtn:SetFrameLevel(9950)
-    mapPlate(routesBtn, nil, 9949)
     routesBtn:Hide()
     InstanceMap.BuildRouteBar(scroll)
 
@@ -687,12 +710,22 @@ local function routePicker(anchor, button)
             Layer.SetTool("draw")
         end)
     end
-    local function importRoute()
-        FDJ.RouteList.ImportDialog(function(route)
-            if route.scope == "world" then Layer.ShowRoute(route, false) end
-        end)
+    local function selectRoute(route)
+        if route and route.scope == "chart" then
+            InstanceMap.ShowDungeon(FDJ.ChartDungeon(route.key))
+            chartMode = true
+            chart:SetRoute(route, true)
+            chart:SetTool("view")
+        elseif route then
+            FDJ.Dock.ShowWorldRoute(route, false)
+        else
+            Layer.ShowRoute(nil, false)
+        end
     end
-    FDJ.RouteList.OpenPicker(anchor, button, nil, Layer.route, Layer.ShowRoute, {
+    local function importRoute()
+        FDJ.RouteList.ImportDialog(selectRoute)
+    end
+    FDJ.RouteList.OpenPicker(anchor, button, nil, Layer.route, selectRoute, {
         { text = L.NEW_ROUTE_DOTS, color = C.accent, onClick = newRoute },
         { text = L.IMPORT_DOTS, color = C.accent, onClick = importRoute },
         { text = L.ROUTES_MANAGE, color = C.accent, onClick = function() FDJ.OpenWorldRoutes() end },
@@ -939,7 +972,10 @@ function InstanceMap.Update()
     title:SetText(FDJ.DungeonTitle(d))
     if cover.titleBtn then cover.titleBtn:SetWidth(title:GetStringWidth() + 30) end
     frame:SetShown(not hidden)
-    if not hidden and routeMode then routeMode = false end
+    if not hidden and routeMode then
+        routeMode = false
+        FDJ.WorldLayer.StopEditing()
+    end
     toggle:SetShown(hidden and not routeMode and FDJ:Option("mapButton") ~= false)
     chooser:SetShown(hidden and not routeMode and FDJ:Option("mapButton") ~= false)
     routesBtn:SetShown(hidden and not routeMode and FDJ:Option("routesButton") ~= false)

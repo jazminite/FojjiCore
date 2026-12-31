@@ -314,7 +314,7 @@ function Gear.UnusedName(name, charKey)
     return final
 end
 
-function Gear.NewList(name, fromCurrent, charKey, raidTemplate)
+function Gear.NewList(name, fromCurrent, charKey, raidTemplate, simVariant)
     local all, active = lists(charKey)
     local phase = phaseOf(charKey)
     local pos
@@ -322,10 +322,16 @@ function Gear.NewList(name, fromCurrent, charKey, raidTemplate)
         pos = {}
         for g, m in pairs(all[active].slotPos) do pos[g] = {} for id, p in pairs(m) do pos[g][id] = p end end
     end
-    if fromCurrent then raidTemplate = all[active].raidTemplate end
+    if fromCurrent then
+        raidTemplate, simVariant = all[active].raidTemplate, all[active].simVariant
+    end
+    if simVariant and not Gear.SimVariant(classOf(charKey) .. ":" .. specOf(charKey), raidTemplate, simVariant) then
+        simVariant = nil
+    end
     local enchants = fromCurrent and Gear.Enchants and Gear.Enchants.Copy(all[active].enchants) or nil
     all[#all + 1] = { name = name, kept = true, spec = specOf(charKey), phase = phase > 1 and phase or nil,
-        picks = fromCurrent and copy(all[active].picks) or {}, slotPos = pos, enchants = enchants, raidTemplate = raidTemplate }
+        picks = fromCurrent and copy(all[active].picks) or {}, slotPos = pos, enchants = enchants,
+        raidTemplate = raidTemplate, simVariant = simVariant }
     Gear.SetActive(#all, charKey)
 end
 
@@ -366,6 +372,7 @@ function Gear.DeleteList(charKey)
         all[active].slotPos = nil
         all[active].enchants = nil
         all[active].raidTemplate = nil
+        all[active].simVariant = nil
     else
         table.remove(all, active)
         o.bisActive = nil
@@ -505,6 +512,7 @@ local function clearAutoPlans()
             l.slotPos = nil
             l.enchants = nil
             l.raidTemplate = nil
+            l.simVariant = nil
             l.auto = nil
         end
     end
@@ -798,6 +806,7 @@ function Gear.ListToText(l)
     if l.spec and l.spec ~= "any" then parts[#parts + 1] = "spec=" .. l.spec end
     if l.phase and l.phase > 1 then parts[#parts + 1] = "phase=" .. l.phase end
     if l.raidTemplate ~= nil then parts[#parts + 1] = l.raidTemplate and "template=raid" or "template=pre" end
+    if l.simVariant then parts[#parts + 1] = "variant=" .. l.simVariant end
     local enchants = Gear.Enchants and Gear.Enchants.ToText(l)
     if enchants then parts[#parts + 1] = enchants end
     return "FCPLAN1:" .. table.concat(parts, ";")
@@ -891,7 +900,8 @@ function Gear.FromOneText(text, charKey)
     local template = (";" .. body .. ";"):match(";template=(%a+);")
     local raidTemplate
     if template == "raid" or template == "pre" then raidTemplate = template == "raid" end
-    Gear.NewList(final, false, charKey, raidTemplate)
+    local variant = (";" .. body .. ";"):match(";variant=(%a+);")
+    Gear.NewList(final, false, charKey, raidTemplate, variant)
     local s = store(charKey)
     for key, list in pairs(incoming) do s[key] = list end
     if Gear.Enchants then

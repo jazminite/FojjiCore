@@ -44,6 +44,7 @@ local HELP = {
     "Light every orange peg to clear the board.",
     "Click to launch a star where you aim.",
     "Use the mouse wheel to fine-tune your aim.",
+    "Right-click to recall the last angle.",
     "Catch it in the bucket to get it back.",
     "Green pegs give a power-up.",
     "Earn an extra star at 25,000, 75,000 and 125,000 points in a single shot.",
@@ -588,6 +589,7 @@ local function newGame(mode, levelIndex)
     win.card:Close()
     win.feverRow:Hide()
     win.bucket:Show() win.bucketGlow:Show()
+    for i = 1, 2 do win.rims[i]:Show() end
     place(win.bucket, W / 2, BUCKET_Y + 4)
     place(win.bucketGlow, W / 2, BUCKET_Y + 10)
     win.levelName = def.name
@@ -659,7 +661,7 @@ end
 -- the dotted aiming line: where the star goes until it first touches a peg
 -- (with Starsight, until its fourth touch). The dots fade as they go, and the spot where
 -- the star first lands is marked brightly.
-local guideBall, gPts, gSeen = {}, {}, {}
+local guideBall, gPts, gSeen, firstPeg = {}, {}, {}
 local gTouches, gWant, gStop, gN, gFirst, gLX, gLY = 0, 1, false, 0, nil, 0, 0
 local function guideHit(p, b)
     if not gSeen[p] then
@@ -668,6 +670,7 @@ local function guideHit(p, b)
         if gTouches == 1 then
             gPts[gN + 1], gPts[gN + 2], gN = b.x, b.y, gN + 2
             gFirst = gN / 2
+            firstPeg = p
             gLX, gLY = b.x, b.y
         end
         if gTouches >= gWant then gStop = true return true end
@@ -678,6 +681,7 @@ local function guidePath(g)
     local b = guideBall
     b.x, b.y, b.vx, b.vy = LAUNCH_X + cos(a) * 30, LAUNCH_Y + sin(a) * 30, cos(a) * LAUNCH, sin(a) * LAUNCH
     gTouches, gWant, gStop, gN, gFirst = 0, g.guideShots > 0 and 4 or 1, false, 0, nil
+    firstPeg = nil
     wipe(gSeen)
     gLX, gLY = b.x, b.y
     for _ = 1, (gWant > 1 and 1580 or 960) do
@@ -694,6 +698,7 @@ local function guidePath(g)
     for i = gN + 1, #gPts do gPts[i] = nil end
     return gPts
 end
+local function stopGuide() return true end
 local NOPTS = {}
 function drawGuide(g, on)
     local pts = on and guidePath(g) or NOPTS
@@ -732,7 +737,31 @@ function drawGuide(g, on)
             d:Hide()
         end
     end
+    local echo = win.rebound
+    local used = 0
+    if first and not sight and #g.movers == 0 then
+        local b = guideBall
+        local x,y = b.x,b.y
+        for _ = 1, 24 do
+            if stepBall(g,b,STEP,false,stopGuide) or b.y >= H-BALL_R then break end
+            if (b.x-x)^2 + (b.y-y)^2 >= 64 then
+                used = used+1
+                x,y = b.x,b.y
+                place(echo[used],x,y)
+                if used == 3 then break end
+            end
+        end
+    end
+    for i = 1, 3 do echo[i]:SetShown(i<=used) end
     local halo = win and win.guideHalo
+    if win and win.focus then
+        if first and firstPeg and #g.movers == 0 then
+            place(win.focus, firstPeg.x, firstPeg.y)
+            win.focus:Show()
+        else
+            win.focus:Hide()
+        end
+    end
     if halo then
         if first then
             place(halo, pts[first * 2 - 1], pts[first * 2])
@@ -778,6 +807,22 @@ local function lightPeg(g, p, b)
     ripple(p.x, p.y, k.lit)
     if p.kind == "orange" then
         g.orangeLeft = g.orangeLeft - 1
+        if b and b.lastOrange and Games.Motion() then
+            local x, y = b.lastOrange[1], b.lastOrange[2]
+            local dx, dy = p.x-x, p.y-y
+            local n = min(22, floor(sqrt(dx*dx+dy*dy)/11))
+            for i = 1, n do
+                local s = takeSpark()
+                if not s then break end
+                local u = i/(n+1)
+                s.x, s.y, s.vx, s.vy, s.g = x+dx*u, y+dy*u, 0, 0, 0
+                s.life, s.age, s.size = .13+.24*u, 0, 5+7*u
+                s.t:SetSize(s.size,s.size)
+                s.t:SetVertexColor(1,.6+.4*u,.24+.42*u,1)
+                place(s.t,s.x,s.y)
+                s.t:Show()
+            end
+        end
         -- a long shot: two orange pegs far apart in one bounce
         if b and b.lastOrange then
             local dx, dy = p.x - b.lastOrange[1], p.y - b.lastOrange[2]
@@ -830,6 +875,7 @@ end
 local function fire()
     local g = game
     if not g or g.state ~= "aim" or g.balls <= 0 or (win and win.paused) then return end
+    g.lastAngle = g.aimA
     g.balls = g.balls - 1
     win.bannerAge = nil
     win.bannerBox:Hide()
@@ -956,6 +1002,7 @@ local function startFever()
     g.feverT = 0
     snd("sf-fever")
     win.bucket:Hide() win.bucketGlow:Hide()
+    for i = 1, 2 do win.rims[i]:Hide() end
     win.feverRow:Show()
     win.feverAge = 0
     win.feverBox:SetAlpha(1)
@@ -1759,6 +1806,12 @@ local function build()
     lglow:SetSize(120, 120)
     lglow:SetVertexColor(0.5, 0.6, 1, 0.45)
     place(lglow, LAUNCH_X, LAUNCH_Y - 4)
+    local compass = world:CreateTexture(nil, "ARTWORK", nil, 0)
+    compass:SetTexture(MEDIA .. "su-rune", nil, nil, "TRILINEAR")
+    compass:SetBlendMode("ADD")
+    compass:SetSize(104,104)
+    compass:SetVertexColor(.55,.68,1,.46)
+    place(compass, LAUNCH_X, LAUNCH_Y - 22)
     f.launcher = world:CreateTexture(nil, "OVERLAY", nil, 3)
     f.launcher:SetTexture(MEDIA .. "sf-launcher")
     f.launcher:SetSize(32, 64)
@@ -1772,17 +1825,42 @@ local function build()
     f.bucket:SetTexture(MEDIA .. "sf-bucket")
     f.bucket:SetSize(BUCKET_W, BUCKET_W / 2)
     f.bucket:SetVertexColor(0.65, 0.85, 1)
+    f.rims = {}
+    for i = 1, 2 do
+        local t = world:CreateTexture(nil, "ARTWORK", nil, 6)
+        t:SetTexture(MEDIA .. "arc-spark", nil, nil, "TRILINEAR")
+        t:SetSize(18,18)
+        t:SetBlendMode("ADD")
+        t:SetVertexColor(.46,.84,1,.89)
+        t:SetPoint("CENTER", f.bucket, "CENTER", (i == 1 and -1 or 1) * (BUCKET_W / 2 - 4), 10)
+        f.rims[i] = t
+    end
     f.ring = world:CreateTexture(nil, "OVERLAY", nil, 6)
     f.ring:SetTexture(MEDIA .. "sf-ring")
     f.ring:SetBlendMode("ADD")
     f.ring:SetVertexColor(1, 0.55, 0.3)
     f.ring:Hide()
+    f.focus = world:CreateTexture(nil, "ARTWORK", nil, 5)
+    f.focus:SetTexture(MEDIA .. "arc-pulse",nil,nil,"TRILINEAR")
+    f.focus:SetSize(29,29)
+    f.focus:SetVertexColor(.66,.95,1,.92)
+    f.focus:Hide()
     f.guideHalo = world:CreateTexture(nil, "OVERLAY", nil, 1)
     f.guideHalo:SetTexture(MEDIA .. "sf-aim",nil,nil,"TRILINEAR")
     f.guideHalo:SetBlendMode("ADD")
     f.guideHalo:SetSize(30, 30)
     f.guideHalo:SetVertexColor(1, 0.9, 0.55, 0.85)
     f.guideHalo:Hide()
+    f.rebound = {}
+    for i = 1, 3 do
+        local t = world:CreateTexture(nil, "OVERLAY", nil, 2)
+        t:SetTexture(TEX .. "ui-disc")
+        t:SetBlendMode("ADD")
+        t:SetSize(7-i, 7-i)
+        t:SetVertexColor(.32,1,.76,1-i*.17)
+        t:Hide()
+        f.rebound[i] = t
+    end
     -- finale buckets along the bottom
     local row = CreateFrame("Frame", nil, field)
     row:SetPoint("BOTTOMLEFT") row:SetPoint("BOTTOMRIGHT")
@@ -1830,9 +1908,24 @@ local function build()
     f.feverBox:Hide()
     f.bannerBox = CreateFrame("Frame", nil, fx)
     f.bannerBox:SetWidth(260)
-    plated(f.bannerBox, 40)
-    f.bannerBox:SetPoint("CENTER", 0, 20)
-    f.banner = Kit.Text(f.bannerBox, 20, { 0.85, 0.9, 1 }, "CENTER")
+    plated(f.bannerBox, 32)
+    f.bannerBox:SetPoint("CENTER", field, "TOP", 0, -(BOTTOM + 34))
+    for _,side in ipairs({"LEFT","RIGHT"}) do
+        local t = f.bannerBox:CreateTexture(nil, "BORDER")
+        t:SetTexture(MEDIA .. "arc-spark",nil,nil,"TRILINEAR")
+        t:SetSize(23,23)
+        t:SetPoint("CENTER", f.bannerBox, side)
+        t:SetVertexColor(.67,.81,1,.91)
+        t:SetBlendMode("ADD")
+    end
+    local light = f.bannerBox:CreateTexture(nil, "BORDER")
+    light:SetTexture(MEDIA .. "arc-sheen",nil,nil,"TRILINEAR")
+    light:SetPoint("BOTTOMLEFT",0,-4)
+    light:SetPoint("BOTTOMRIGHT",0,-4)
+    light:SetHeight(11)
+    light:SetVertexColor(.43,.57,1)
+    light:SetBlendMode("ADD")
+    f.banner = Kit.Text(f.bannerBox, 16, { 0.85, 0.9, 1 }, "CENTER")
     f.banner:SetPoint("CENTER")
     f.bannerBox:Hide()
 
@@ -1850,7 +1943,16 @@ local function build()
         wake()
     end)
     field:SetScript("OnMouseDown", function(_, button)
-        if button == "LeftButton" and not f.paused and game and game.state == "aim" then
+        if not game or f.paused or game.state ~= "aim" then return end
+        if button == "RightButton" and game.lastAngle then
+            hover = true
+            game.trimX, game.trimY = cursorWorld()
+            game.aimA, game.guideDirty = game.lastAngle, true
+            updateAim(game, 0)
+            Games.Pop(f.guideHalo, 1.65, .25)
+            Games.Glint(f.launcher, "sky", 42)
+            wake()
+        elseif button == "LeftButton" then
             hover = true
             updateAim(game, 0, true)
             fire()

@@ -541,17 +541,18 @@ function T.Build(host)
         return l
     end
     local body, over = layer(1), layer(3)
+    view.guides = Tables.Guides(over, CELL - 6)
+    local forecast = {}
     local discs, open, rings, spots, catch = {}, {}, {}, {}, {}
     local turning, count, bursts, live = {}, 0, {}, 0
     local ghost = Tables.NewPiece(over, DISC, 5, 2)
-    ghost:SetVertexColor(.60, .60, .62)
+    ghost:SetVertexColor(.93, .93, .95)
     ghost:Hide()
-    local last = Tables.NewMark(over, "ring", DISC + 12, true, "ARTWORK", 3)
-    last:SetVertexColor(1, .95, .82, .9)
-    local worth = Kit.Text(over, 22, C.white, "CENTER")
-    worth:SetShadowColor(0, 0, 0, 1)
-    worth:SetShadowOffset(2, -2)
+    local last = Tables.NewMark(over, "frame", CELL, false, "ARTWORK", 3)
+    last:SetVertexColor(1, .95, .82, .98)
+    local worth = Tables.Badge(over, 40, 19)
     worth:SetPoint("CENTER", ghost)
+    view.worth = worth
 
     local function put(t, i)
         local x, y = xy(i)
@@ -644,6 +645,8 @@ function T.Build(host)
         return count > 0 or live > 0, count > 0
     end
     function view:Settle(away)
+        worth:Hide()
+        self.guides:Clear()
         for k = 1, count do
             local d = turning[k]
             if d.side then Tables.Piece(d.t, 4 + d.side) end
@@ -691,6 +694,7 @@ function T.Build(host)
     function view:End() end
     function view:Marks(g)
         g = g and (g.review or g)
+        self.guides:Clear()
         local n, turned = 0, 0
         if T.MyTurn() then
             legalMoves(g.pos, spots)
@@ -699,8 +703,8 @@ function T.Build(host)
             for k = 1, n do
                 local o, lit = place(k), spots[k] == hover
                 Tables.Piece(o.disc, 4 + g.me)
-                o.disc:SetAlpha(lit and 0 or .24)
-                o.ring:SetVertexColor(tint[1], tint[2], tint[3], lit and 1 or .50)
+                o.disc:SetAlpha(lit and 0 or .16)
+                o.ring:SetVertexColor(tint[1], tint[2], tint[3], lit and 1 or .60)
                 put(o.disc, spots[k])
                 put(o.ring, spots[k])
             end
@@ -716,14 +720,27 @@ function T.Build(host)
         end
         for k = 1, turned do
             if not rings[k] then
-                rings[k] = Tables.NewMark(over, "ring", DISC + 6, false, "ARTWORK", 4)
-                rings[k]:SetVertexColor(1, .95, .82, .95)
+                rings[k] = Tables.NewMark(over, "ring", DISC + 9, false, "ARTWORK", 4)
+                rings[k]:SetVertexColor(.51, .98, 1)
             end
             put(rings[k], catch[k])
         end
         for k = turned + 1, #rings do rings[k]:Hide() end
-        worth:SetText(turned > 0 and "+" .. turned or "")
-        if g and g.pos.last then put(last, g.pos.last) else last:Hide() end
+        if turned > 0 and g.mode == "bot" and (g.practice or g.level == 1) then
+            for i = 1, 100 do forecast[i] = g.pos.cells[i] end
+            forecast[hover] = g.me
+            for k = 1, turned do forecast[catch[k]] = g.me end
+            for corner in pairs(CORNER) do
+                if corner == hover then self.guides:Add(corner, false, xy(corner))
+                elseif forecast[corner] == 0 and gather(forecast, corner, 3 - g.me, scratch) > 0 then
+                    local x, y = xy(corner)
+                    self.guides:Add(corner, true, x, y, 4 + 3 - g.me)
+                end
+            end
+        end
+        worth:SetShown(turned > 0)
+        if turned > 0 then worth.value:SetText("+" .. turned) end
+        if g and g.pos.last and turned == 0 then put(last, g.pos.last) else last:Hide() end
     end
 
     for k = 1, 64 do

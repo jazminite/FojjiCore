@@ -251,6 +251,15 @@ end
 -- Pauses by itself, when running(): the window is hidden (Esc, close button, combat hide), a fight
 -- starts (if "Pause games when combat starts" is on), the loop sees a gap of 0.4s or more between
 -- frames, or mouseAway runs out. Nothing ever resumes by itself.
+local function tintTop(tex, c, amount)
+    if tex.SetGradient and CreateColor then
+        tex:SetTexture("Interface\\Buttons\\WHITE8X8")
+        tex:SetGradient("VERTICAL", CreateColor(c[1], c[2], c[3], 0), CreateColor(c[1], c[2], c[3], amount))
+    else
+        tex:SetColorTexture(c[1], c[2], c[3], amount * 0.5)
+    end
+end
+
 function Games.Pausable(f, opts)
     opts = opts or {}
     local P = { opts = opts }
@@ -277,16 +286,24 @@ function Games.Pausable(f, opts)
 
     local function paintVeil()
         if not veil then return end
+        local locked = Games.Fighting()
+        veil.mark:SetShown(not P.count)
+        if not P.count then Kit.SetGlyph(veil.mark, locked and "icon-shield" or "gui-pause") end
+        veil.title:SetTone(P.count and veil.accent or C.white)
         if P.count then
             veil.title:SetText(tostring(P.count))
             veil.sub:SetText("Get ready")
-        elseif Games.Fighting() then
+        elseif locked then
             veil.title:SetText("Paused for combat")
             veil.sub:SetText(keyboardOnly() and "Carries on after the fight" or "Click to carry on")
         else
             veil.title:SetText("Paused")
             veil.sub:SetText(f.pauseKey and "Press P or click to carry on" or "Click to carry on")
         end
+        local n = tonumber(opts.countdown) or 0
+        veil.line:SetWidth(P.count and n > 0 and math.floor(300 * P.count / n) or 300)
+        veil.title:ClearAllPoints()
+        veil.title:SetPoint("CENTER", P.count and 0 or 13, 12)
     end
     local function showVeil()
         if not veil then
@@ -309,11 +326,22 @@ function Games.Pausable(f, opts)
                 veil.bg:SetColorTexture(0, 0, 0, 0.6)
             end
             local plate = veil:CreateTexture(nil, "BORDER")
-            plate:SetColorTexture(PLATE[1], PLATE[2], PLATE[3], 0.88)
+            plate:SetColorTexture(PLATE[1], PLATE[2], PLATE[3], 0.94)
             plate:SetPoint("CENTER")
-            plate:SetSize(300, 84)
+            plate:SetSize(300, 82)
+            local th = Games.Themes[opts.theme or f.dressed or ""]
+            local color = th and th.accent or C.accent
+            veil.accent = color
+            local wash = veil:CreateTexture(nil, "ARTWORK")
+            wash:SetAllPoints(plate)
+            tintTop(wash, color, 0.17)
+            veil.line = veil:CreateTexture(nil, "OVERLAY")
+            veil.line:SetPoint("BOTTOM", plate, "BOTTOM")
+            Addon.UIKit.PixelLine(veil.line, false, 2)
+            veil.line:SetColorTexture(color[1], color[2], color[3], 0.9)
             veil.title = Kit.Text(veil, "huge", C.white, "CENTER")
-            veil.title:SetPoint("CENTER", 0, 12)
+            veil.mark = Kit.Glyph(veil, "gui-pause", 18, color, "OVERLAY")
+            veil.mark:SetPoint("RIGHT", veil.title, "LEFT", -8, 0)
             veil.sub = Kit.Text(veil, "small", { 0.78, 0.80, 0.84 }, "CENTER")
             veil.sub:SetPoint("CENTER", 0, -16)
             veil.sub:SetWidth(280)
@@ -520,7 +548,33 @@ function Games.SpectatorNotice(text, actions, lifetime, opts)
         f:Hide()
         f:SetFrameStrata("HIGH")
         f:SetSize(380, 100)
-        f:SetPoint("RIGHT", UIParent, "RIGHT", -24, 0)
+        local function resetPosition()
+            FojjiCoreDB.spectatorNoticePos = nil
+            f:ClearAllPoints()
+            f:SetPoint("RIGHT", UIParent, "RIGHT", -24, 0)
+        end
+        local pos = FojjiCoreDB.spectatorNoticePos
+        if pos then f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", pos.x, pos.y)
+        else resetPosition() end
+        f:SetClampedToScreen(true)
+        f:SetMovable(true)
+        f:EnableMouse(true)
+        f:RegisterForDrag("LeftButton")
+        local dragging
+        f:SetScript("OnDragStart", function(self)
+            dragging = true
+            Kit.BeginDrag(self)
+        end)
+        f.OnMoved = function(self)
+            dragging = nil
+            local _, _, _, x, y = self:GetPoint(1)
+            FojjiCoreDB.spectatorNoticePos = { x = x, y = y }
+        end
+        local function stopDrag()
+            if dragging then Kit.EndDrag() end
+        end
+        f:SetScript("OnDragStop", stopDrag)
+        Addon.FreeWindow(f, "FojjiCoreSpectatorNotice", resetPosition, { keepClamp = true })
         Kit.Fill(f, C.panel, .98)
         Kit.Edge(f, C.border)
         Kit.Line(f, "TOP", C.accent, .85)
@@ -542,6 +596,7 @@ function Games.SpectatorNotice(text, actions, lifetime, opts)
         x:SetPoint("TOPRIGHT", -3, -3)
         f.buttons = {}
         f:SetScript("OnHide", function(self)
+            stopDrag()
             self.actions = nil
         end)
     end
@@ -939,6 +994,15 @@ function Games.ResultCard(parent)
         l[1]:SetPoint("TOPLEFT") l[1]:SetPoint("TOPRIGHT")
         l[2]:SetPoint("BOTTOMLEFT") l[2]:SetPoint("BOTTOMRIGHT")
         Addon.UIKit.Edges(l[1], l[2], l[3], l[4])
+        box.wash = box:CreateTexture(nil, "BACKGROUND", nil, 1)
+        box.wash:SetPoint("TOPLEFT", 1, -1)
+        box.wash:SetPoint("TOPRIGHT", -1, -1)
+        box.wash:SetHeight(84)
+        box.divider = box:CreateTexture(nil, "BORDER")
+        box.divider:SetPoint("BOTTOMLEFT", 12, 49)
+        box.divider:SetPoint("BOTTOMRIGHT", -12, 49)
+        Addon.UIKit.PixelLine(box.divider)
+        box.divider:SetColorTexture(1, 1, 1, 0.09)
         box.title = Kit.Text(box, "huge", C.white, "CENTER")
         box.big = Kit.Text(box, 28, GOLD, "CENTER")
         box.rows = {}
@@ -957,10 +1021,14 @@ function Games.ResultCard(parent)
         box.ribbon:SetEdge(GOLD[1], GOLD[2], GOLD[3], 1)
         box.ribbon.text:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
         box.ribbon:SetPoint("TOP", box, "TOP", 0, 10)
+        box.ribbon.mark = Kit.Glyph(box.ribbon, "da-i-crown", 13, GOLD, "OVERLAY")
+        box.ribbon.mark:SetPoint("LEFT", 7, 0)
+        box.ribbon.text:ClearAllPoints()
+        box.ribbon.text:SetPoint("CENTER", 8, 0)
         box.buttons = {}
         for i = 1, 3 do
             local b
-            b = Kit.Button(box, "", 86, 24, function()
+            b = Kit.Button(box, "", 86, 26, function()
                 local fn = b.onPick
                 card:Close()
                 if fn then fn() end
@@ -985,11 +1053,16 @@ function Games.ResultCard(parent)
         if not scrim then build() end
         local box = scrim.box
         local tone = spec.tone == "win" and GOLD or spec.tone == "lose" and SOFT_RED or C.accent
-        for i = 1, 4 do box.lines[i]:SetVertexColor(tone[1], tone[2], tone[3], 1) end
-        local y = -18
+        local host = parent
+        while host and not host.dressed do host = host:GetParent() end
+        local theme = host and Games.Themes[host.dressed]
+        if not spec.tone and theme then tone = theme.accent or tone end
+        tintTop(box.wash, tone, 0.17)
+        for i = 1, 4 do box.lines[i]:SetVertexColor(tone[1], tone[2], tone[3], i == 1 and 1 or 0.32) end
+        local y = spec.best and -23 or -17
         box.title:ClearAllPoints()
         box.title:SetPoint("TOP", 0, y)
-        box.title:SetText(spec.title or "")
+        Games.Stage.Fit(box.title, Addon.Tr(spec.title or ""), 21, 276, 15)
         y = y - 30
         local stars = tonumber(spec.stars)
         for i = 1, 3 do
@@ -997,47 +1070,60 @@ function Games.ResultCard(parent)
             s:SetShown(stars ~= nil)
             if stars then
                 s:ClearAllPoints()
-                s:SetPoint("TOP", box, "TOP", (i - 2) * 32, y)
+                local size = i == 2 and 29 or 23
+                s:SetSize(size, size)
+                s:SetPoint("TOP", box, "TOP", (i - 2) * 32, y - (i == 2 and 0 or 5))
                 if i <= stars then s:SetVertexColor(GOLD[1], GOLD[2], GOLD[3], 1) else s:SetVertexColor(0.30, 0.31, 0.34, 1) end
             end
         end
-        if stars then y = y - 30 end
+        if stars then y = y - 35 end
         box.big:ClearAllPoints()
         box.big:SetPoint("TOP", 0, y)
-        box.big:SetText(spec.big ~= nil and tostring(spec.big) or "")
+        Games.Stage.Fit(box.big, spec.big ~= nil and tostring(spec.big) or "", 28, 270, 16)
         if spec.big ~= nil then y = y - 36 end
         for i = 1, 3 do
             local row, text = box.rows[i], spec.lines and spec.lines[i]
             row:ClearAllPoints()
             row:SetPoint("TOP", 0, y)
-            row:SetText(text or "")
-            if text then y = y - 17 end
+            Games.Stage.Fit(row, text and Addon.Tr(tostring(text)) or "", 12, 270, 11)
+            row:SetWordWrap(true)
+            if text and text ~= "" then y = y - math.max(17, math.ceil(row:GetStringHeight() + 3)) end
         end
         box.ribbon:SetShown(spec.best and true or false)
-        if spec.best then box.ribbon.text:SetText(type(spec.best) == "string" and spec.best or "New best!") end
+        if spec.best then
+            box.ribbon.text:SetText(type(spec.best) == "string" and spec.best or "New best!")
+            box.ribbon:SetWidth(math.max(94, math.ceil(Addon.UIKit.FullWidth(box.ribbon.text)) + 34))
+        end
         local defs = spec.buttons or {}
         local n = math.min(#defs, 3)
         if n == 0 then defs, n = { { "Close" } }, 1 end
-        local gap, w = 8, n == 1 and 140 or n == 2 and 128 or 86
+        local gap = 8
+        local base = n == 1 and 140 or n == 2 and 128 or 86
+        local total = (n - 1) * gap
         -- the main button is the last one given and sits on the right
         for i = 1, 3 do
             local b = box.buttons[i]
             local d = i <= n and defs[n - i + 1] or nil
             if d then
-                b:SetWidth(w)
                 b:SetLabel(d[1] or "")
-                b:SetWidth(w)
+                b:SetWidth(math.max(base, math.ceil(Addon.UIKit.FullWidth(b.label)) + 20))
+                total = total + b:GetWidth()
                 b.onPick = d[2]
-                b:ClearAllPoints()
-                local total = n * w + (n - 1) * gap
-                b:SetPoint("BOTTOMRIGHT", box, "BOTTOM", total / 2 - (i - 1) * (w + gap), 14)
                 b:Show()
             else
                 b.onPick = nil
                 b:Hide()
             end
         end
-        box:SetHeight(math.max(190, -y + 54))
+        local x = total / 2
+        for i = 1, n do
+            local b = box.buttons[i]
+            b:ClearAllPoints()
+            b:SetPoint("BOTTOMRIGHT", box, "BOTTOM", x, 12)
+            x = x - b:GetWidth() - gap
+        end
+        box:SetWidth(math.max(300, total + 24))
+        box:SetHeight(math.max(126, -y + 60))
         scrim:Show()
         if box.anim:IsPlaying() then box.anim:Stop() end
         if Games.Motion() then
@@ -1050,7 +1136,10 @@ function Games.ResultCard(parent)
     end
     function card:Close()
         self.open = false
-        if scrim then scrim:Hide() end
+        if scrim then
+            if scrim.box.anim:IsPlaying() then scrim.box.anim:Stop() end
+            scrim:Hide()
+        end
     end
     function card:IsOpen() return self.open == true end
     return card

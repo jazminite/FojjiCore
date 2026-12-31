@@ -316,7 +316,7 @@ local ENTRANCES = {
     { { "dm_east", "dm_north", "dm_west" }, "Feralas", 59.2, 43.6 },
     { { "scholomance" }, "Western Plaguelands", 69.8, 73.3 },
     { { "strat_live", "strat_undead" }, "Eastern Plaguelands", 31.3, 15.7 },
-    { { "raid_onyxia" }, "Dustwallow Marsh", 56.0, 71.0 },
+    { { "raid_onyxia" }, "Dustwallow Marsh", 52.0, 77.0 },
     { { "raid_hyjal" }, "Mount Hyjal", 89.0, 32.0 },
     { { "raid_hyjal" }, "Hyjal", 89.0, 32.0 },
     { { "raid_barrow" }, "Mount Hyjal", 70.0, 62.0 },
@@ -366,7 +366,7 @@ function FDJ.Entrances(mapID)
                     if plain(d.name) == name or plain(d.family) == name or plain(FDJ.DungeonTitle(d)) == name then keys[#keys + 1] = d.key end
                 end
                 for _, d in ipairs(FDJ.Raids or {}) do
-                    if plain(d.name) == name or plain(d.aka) == name then keys[#keys + 1] = d.key end
+                    if d.key ~= "raid_onyxia" and (plain(d.name) == name or plain(d.aka) == name) then keys[#keys + 1] = d.key end
                 end
                 local x, y
                 if e.position then x, y = FDJ.XY(e.position) end

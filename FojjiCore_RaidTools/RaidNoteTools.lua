@@ -165,21 +165,72 @@ function RN.MapNote(note)
     return type(text) == "string" and text ~= "" and RN.Clean(text, RN.MAX_SEND) or nil
 end
 
+local function routeLabel(value)
+    return trim(RN.Clean(value, 80):gsub("[|{}\n]", " "))
+end
+
+function RN.RouteEntries(note)
+    local DJ, out = Addon.DJ, {}
+    if not (DJ and DJ.db and DJ.db.routes and DJ.Routes and DJ.Raids and note) then return out end
+    local b = RN.FindBoss(note.boss, note.bossName)
+    if not b then return out end
+    for _, raid in ipairs(DJ.Raids) do
+        if raid.name == b.raid or raid.aka == b.raid then
+            local floors = {}
+            for _, floor in ipairs(raid.floors) do floors[floor[1]] = floor[2] end
+            for _, route in ipairs(DJ.Routes.ForChart(raid)) do
+                local title = routeLabel(route.name)
+                local lines, last = { title ~= "" and title or raid.name }
+                local function point(p, marker)
+                    local floor = floors[p.m]
+                    if not floor then return end
+                    local label = routeLabel(p.label)
+                    if label == "" and not marker then return end
+                    if last ~= floor then
+                        lines[#lines + 1] = floor
+                        last = floor
+                    end
+                    local symbol = marker and ("{" .. RN.MARKS[marker] .. "} ") or ""
+                    lines[#lines + 1] = ("%s%s%.1f, %.1f"):format(symbol, label ~= "" and label .. "  " or "", p.x * 100, p.y * 100)
+                end
+                for _, p in ipairs(route.points) do point(p) end
+                for _, p in ipairs(route.marks) do
+                    local def = DJ.Routes.MarkByKey[p.k]
+                    point(p, def and def.raid)
+                end
+                if #lines > 1 then out[#out + 1] = { name = lines[1], text = table.concat(lines, "\n") } end
+            end
+            break
+        end
+    end
+    return out
+end
+
 local function people(e) return table.concat(e.who or {}, ", ") end
 function RN.PlanLines(note)
     local CD = Addon.CDAssign
     local plan = CD and CD.active
     if not plan or not plan.list or #plan.list == 0 then return nil end
-    local keys = note and note.boss and CD.BossKeys and CD:BossKeys(note.boss) or nil
-    local function ofBoss(e)
-        if not keys then return true end
-        local k = e.k:upper()
-        for _, b in ipairs(keys) do if k:find(b:upper() .. "_", 1, true) == 1 then return true end end
-        return false
+    local pick = plan.list
+    if note and (note.boss or note.bossName) then
+        local b = RN.FindBoss(note.boss, note.bossName)
+        local id = note.boss or b and b.encounter
+        local keys = id and CD:BossKeys(id) or {}
+        if b and b.boss.packBoss then keys[#keys + 1] = b.boss.packBoss end
+        if #keys == 0 then return nil end
+        pick = {}
+        for _, e in ipairs(plan.list) do
+            local k = e.k:upper()
+            for _, key in ipairs(keys) do
+                local prefix = key:upper()
+                if k == prefix or k:find(prefix .. "_", 1, true) == 1 then
+                    pick[#pick + 1] = e
+                    break
+                end
+            end
+        end
+        if #pick == 0 then return nil end
     end
-    local pick = {}
-    for _, e in ipairs(plan.list) do if ofBoss(e) then pick[#pick + 1] = e end end
-    if #pick == 0 then pick = plan.list end
     local timed, rest = {}, {}
     for i, e in ipairs(pick) do
         local tail = e.spell and (" {spell:%d}"):format(e.spell) or ""

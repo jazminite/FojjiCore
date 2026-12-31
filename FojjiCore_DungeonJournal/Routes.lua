@@ -149,10 +149,16 @@ function Routes.ForMap(mapID)
     return sorted(function(r) return r.scope == "world" and touches(r, mapID) end)
 end
 
+local function cleanText(text, limit)
+    if type(text) ~= "string" then return nil end
+    text = text:gsub("[|%c]", ""):gsub("^%s+", ""):gsub("%s+$", "")
+    if text ~= "" then return FDJ.Clip(text, limit) end
+end
+
 function Routes.Create(scope, key, name)
     local route = normalize({
         id = newID(),
-        name = FDJ.Clip(name, 60) or L.NEW_ROUTE,
+        name = cleanText(name, 60) or L.NEW_ROUTE,
         scope = scope,
         key = key,
         color = 1,
@@ -175,11 +181,33 @@ function Routes.Delete(route)
     FDJ:Emit("FDJ_ROUTES")
 end
 
-function Routes.Rename(route, name)
-    name = name and name:gsub("^%s+", ""):gsub("%s+$", "")
-    if not name or name == "" then return end
-    route.name = FDJ.Clip(name:gsub("[|\n\r]", ""), 60)
+local function pointsChanged(route, delta, at)
+    local wp = route.scope == "world" and FDJ.WP and FDJ.WP.Following()
+    if wp and wp.route == route.id then
+        local i = wp.stop or 1
+        if delta == 0 then
+            i = #route.points + 1 - i
+        elseif at and (at < i or (at == i and delta == 1)) then
+            i = i + delta
+        end
+        local p = route.points[i]
+        if not p then
+            Routes.Unfollow()
+        elseif wp.m ~= p.m or wp.x ~= p.x or wp.y ~= p.y then
+            if not Routes.Follow(route, i) then Routes.Unfollow() end
+        else
+            wp.stop, wp.title = i, p.label
+            FDJ:Emit("FDJ_WAYPOINTS")
+        end
+    end
     FDJ:Emit("FDJ_ROUTES")
+end
+
+function Routes.Rename(route, name)
+    name = cleanText(name, 60)
+    if not name then return end
+    route.name = name
+    pointsChanged(route)
 end
 
 function Routes.Color(route, index)
@@ -195,7 +223,7 @@ function Routes.IsEmpty(route)
     return #route.points == 0 and #route.strokes == 0 and #route.marks == 0
 end
 
-local function remember(route)
+local function remember(route, delta, at)
     local stack = history[route.id]
     if not stack then
         stack = {}
@@ -204,7 +232,7 @@ local function remember(route)
     -- a drawn line never changes once made, so a step back shares the lines and copies only their list
     local strokes = {}
     for i, s in ipairs(route.strokes) do strokes[i] = s end
-    stack[#stack + 1] = { points = FDJ.Copy(route.points), strokes = strokes, marks = FDJ.Copy(route.marks) }
+    stack[#stack + 1] = { points = FDJ.Copy(route.points), strokes = strokes, marks = FDJ.Copy(route.marks), delta = delta, at = at }
     if #stack > 60 then table.remove(stack, 1) end
 end
 
@@ -217,7 +245,7 @@ function Routes.Undo(route)
     if not stack or #stack == 0 then return end
     local snap = table.remove(stack)
     route.points, route.strokes, route.marks = snap.points, snap.strokes, snap.marks
-    FDJ:Emit("FDJ_ROUTES")
+    pointsChanged(route, snap.delta and -snap.delta, snap.at)
 end
 
 function Routes.Add(route, m, x, y, after)
@@ -225,10 +253,10 @@ function Routes.Add(route, m, x, y, after)
         FDJ.Print(L.ROUTE_FULL)
         return nil
     end
-    remember(route)
     local index = after and FDJ.Clamp(after + 1, 1, #route.points + 1) or #route.points + 1
+    remember(route, 1, index)
     table.insert(route.points, index, { m = m, x = FDJ.Clamp(x, 0, 1), y = FDJ.Clamp(y, 0, 1) })
-    FDJ:Emit("FDJ_ROUTES")
+    pointsChanged(route, 1, index)
     return index
 end
 
@@ -237,20 +265,18 @@ function Routes.Move(route, index, x, y)
     if not p then return end
     remember(route)
     p.x, p.y = FDJ.Clamp(x, 0, 1), FDJ.Clamp(y, 0, 1)
-    FDJ:Emit("FDJ_ROUTES")
+    pointsChanged(route)
 end
 
 function Routes.Remove(route, index)
     if not route.points[index] then return end
-    remember(route)
+    remember(route, -1, index)
     table.remove(route.points, index)
-    FDJ:Emit("FDJ_ROUTES")
+    pointsChanged(route, -1, index)
 end
 
 local function cleanLabel(text)
-    text = text and text:gsub("[|\n\r]", ""):gsub("^%s+", ""):gsub("%s+$", ""):sub(1, MAX_LABEL)
-    if text == "" then return nil end
-    return text
+    return cleanText(text, MAX_LABEL)
 end
 
 function Routes.Label(route, index, text)
@@ -258,7 +284,7 @@ function Routes.Label(route, index, text)
     if not p then return end
     remember(route)
     p.label = cleanLabel(text)
-    FDJ:Emit("FDJ_ROUTES")
+    pointsChanged(route)
 end
 
 local function perpendicular(px, py, ax, ay, bx, by)
@@ -300,14 +326,26 @@ function Routes.Simplify(flat, epsilon)
     return out
 end
 
+local function sampleStroke(flat, limit)
+    if #flat <= limit * 2 then return flat end
+    local sampled, last = {}, #flat / 2 - 1
+    for i = 0, limit - 1 do
+        local j = math.floor(i * last / (limit - 1) + .5) * 2 + 1
+        sampled[i * 2 + 1], sampled[i * 2 + 2] = flat[j], flat[j + 1]
+    end
+    return sampled
+end
+
 function Routes.AddStroke(route, m, flat, width, colorIndex)
-    if #flat < 4 then return nil end
+    if #flat < 4 or #flat % 2 ~= 0 then return nil end
     if #route.strokes >= MAX_STROKES then
         FDJ.Print(L.ROUTE_FULL)
         return nil
     end
-    flat = Routes.Simplify(flat, 0.0012)
-    while #flat > MAX_STROKE_POINTS * 2 do flat = Routes.Simplify(flat, 0.003) end
+    flat = Routes.Simplify(sampleStroke(flat, MAX_STROKE_POINTS * 2), 0.0012)
+    if #flat > MAX_STROKE_POINTS * 2 then
+        flat = sampleStroke(Routes.Simplify(flat, 0.003), MAX_STROKE_POINTS)
+    end
     remember(route)
     local stroke = { m = m, w = width or 2, p = {} }
     if colorIndex and colorIndex ~= route.color then stroke.c = colorIndex end
@@ -404,11 +442,13 @@ function Routes.Erase(route, m, x, y, radius, aspect)
         end
     end
     if not kind then return false end
+    if kind == "point" then
+        Routes.Remove(route, index)
+        return true
+    end
     remember(route)
     if kind == "mark" then
         table.remove(route.marks, index)
-    elseif kind == "point" then
-        table.remove(route.points, index)
     else
         table.remove(route.strokes, index)
     end
@@ -417,18 +457,18 @@ function Routes.Erase(route, m, x, y, radius, aspect)
 end
 
 function Routes.Reverse(route)
-    remember(route)
+    remember(route, 0)
     local out = {}
     for i = #route.points, 1, -1 do out[#out + 1] = route.points[i] end
     route.points = out
-    FDJ:Emit("FDJ_ROUTES")
+    pointsChanged(route, 0)
 end
 
 function Routes.Clear(route)
     if Routes.IsEmpty(route) then return end
     remember(route)
     route.points, route.strokes, route.marks = {}, {}, {}
-    FDJ:Emit("FDJ_ROUTES")
+    pointsChanged(route)
 end
 
 function Routes.Yards(route)
@@ -508,7 +548,11 @@ function Routes.Encode(route)
 end
 
 local function num(v)
-    return type(v) == "number" and v == v
+    return type(v) == "number" and v > -math.huge and v < math.huge
+end
+
+local function mapNumber(v)
+    return num(v) and v > 0 and v <= 2147483647 and v == math.floor(v)
 end
 
 function Routes.Decode(text)
@@ -523,7 +567,7 @@ function Routes.FromData(data)
     if (data.v ~= 1 and data.v ~= 2) or (data.s ~= "chart" and data.s ~= "world") or type(data.p) ~= "table" then return nil, "format" end
     if #data.p % 3 ~= 0 or #data.p / 3 > MAX_POINTS then return nil, "format" end
     local route = normalize({
-        name = type(data.n) == "string" and FDJ.Clip(data.n:gsub("[|\n\r]", ""), 60) or L.SHARED_ROUTE,
+        name = cleanText(data.n, 60) or L.SHARED_ROUTE,
         scope = data.s,
         key = type(data.k) == "string" and data.k or nil,
         color = (num(data.c) and FDJ.RouteColors[data.c]) and data.c or 1,
@@ -534,7 +578,7 @@ function Routes.FromData(data)
     local labels = type(data.l) == "table" and data.l or {}
     for i = 1, #data.p, 3 do
         local m, x, y = data.p[i], data.p[i + 1], data.p[i + 2]
-        if not (num(m) and num(x) and num(y)) then return nil, "format" end
+        if not (mapNumber(m) and num(x) and num(y)) then return nil, "format" end
         local label = labels[(i + 2) / 3]
         route.points[#route.points + 1] = {
             m = m,
@@ -546,9 +590,10 @@ function Routes.FromData(data)
     if type(data.d) == "table" then
         for i, s in ipairs(data.d) do
             if i > MAX_STROKES then break end
-            if type(s) == "table" and num(s[1]) and type(s[4]) == "table" and #s[4] >= 4 and #s[4] % 2 == 0 and #s[4] <= MAX_STROKE_POINTS * 2 then
+            if type(s) == "table" and mapNumber(s[1]) and type(s[4]) == "table" and #s[4] >= 4 and #s[4] % 2 == 0 and #s[4] <= MAX_STROKE_POINTS * 2 then
                 local pts, ok = {}, true
-                for j, v in ipairs(s[4]) do
+                for j = 1, #s[4] do
+                    local v = s[4][j]
                     if not num(v) then ok = false break end
                     pts[j] = FDJ.Clamp(v / 10000, 0, 1)
                 end
@@ -563,7 +608,7 @@ function Routes.FromData(data)
     if type(data.x) == "table" then
         for i, k in ipairs(data.x) do
             if i > MAX_MARKS then break end
-            if type(k) == "table" and num(k[1]) and num(k[2]) and num(k[3]) and type(k[4]) == "string" then
+            if type(k) == "table" and mapNumber(k[1]) and num(k[2]) and num(k[3]) and type(k[4]) == "string" then
                 local mark = {
                     m = k[1],
                     x = FDJ.Clamp(k[2] / 10000, 0, 1),
@@ -630,10 +675,9 @@ function Routes.Following()
 end
 
 function Routes.Follow(route, index)
-    if not (route and route.points and #route.points > 0 and FDJ.WP) then return false end
+    if not (route and route.scope == "world" and Routes.Get(route.id) == route and #route.points > 0 and FDJ.WP) then return false end
     index = FDJ.Clamp(index or 1, 1, #route.points)
     local p = route.points[index]
-    FDJ.WP.RemoveWhere(function(wp) return wp.route ~= nil end)
     local wp = FDJ.WP.Add(p.m, p.x, p.y, p.label, { route = route.id, stop = index, quiet = true })
     if not wp then
         FDJ.PrintAs("FojjiCore", L.WP_NO_DUNGEON)

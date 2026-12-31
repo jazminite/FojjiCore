@@ -61,6 +61,7 @@ local function strokeOn(st, mapID)
     projCache[st] = { [key] = pieces }
     return pieces
 end
+WorldLayer.StrokeOn = strokeOn
 
 project = function(m, x, y, target)
     if m == target then return x, y end
@@ -264,7 +265,10 @@ local function makeHandle()
                 Routes.Remove(route, self.index)
                 WorldLayer.selected = nil
             elseif IsShiftKeyDown() then
-                Kit.Prompt(L.LABEL_STOP:format(self.index), p and p.label or "", function(text) Routes.Label(route, self.index, text) end)
+                local index = self.index
+                Kit.Prompt(L.LABEL_STOP:format(index), p and p.label or "", function(text)
+                    if route.points[index] == p then Routes.Label(route, index, text) end
+                end)
             else
                 WorldLayer.selected = WorldLayer.selected ~= self.index and self.index or nil
                 WorldLayer.Refresh()
@@ -313,7 +317,7 @@ local function makeMark()
     b:SetScript("OnLeave", Kit.HideTip)
     b:SetScript("OnClick", function(self, button)
         local route = WorldLayer.route
-        if not route or not editing() then return end
+        if not route or not editing() or not self.native then return end
         if WorldLayer.tool == "erase" or button == "RightButton" then
             Routes.RemoveMark(route, self.index)
         elseif IsShiftKeyDown() or WorldLayer.tool == "stops" or WorldLayer.tool == "text" then
@@ -335,7 +339,7 @@ local function makeMark()
         end
     end)
     b:SetScript("OnDragStart", function(self)
-        if not editing() or WorldLayer.tool == "erase" then return end
+        if not editing() or not self.native or WorldLayer.tool == "erase" then return end
         self.dragging = true
         self:SetScript("OnUpdate", function(me)
             local x, y = cursorNormalized()
@@ -357,7 +361,7 @@ local function drawRoute(mapID)
     marks:Reset()
     pen:Begin()
     local route = WorldLayer.route
-    if route and not FDJ.db.routes[route.id] then
+    if route and Routes.Get(route.id) ~= route then
         WorldLayer.route = nil
         WorldLayer.editing = false
         route = nil
@@ -395,7 +399,7 @@ local function drawRoute(mapID)
                 hd.dot:SetVertexColor(RGB(color))
                 hd:SetAlpha(spot.native and 1 or 0.7)
                 place(hd, spot.x, spot.y)
-                hd:EnableMouse(not (editing() and WorldLayer.tool == "draw"))
+                hd:EnableMouse(not editing() or (hd.native and WorldLayer.tool ~= "draw"))
             end
         end
         for i, mk in ipairs(route.marks) do
@@ -403,9 +407,10 @@ local function drawRoute(mapID)
             if x then
                 local b = marks:Get()
                 b.index = i
+                b.native = mk.m == mapID
                 Kit.ShowMark(b, mk, Routes.MarkColor(route, mk))
                 place(b, x, y)
-                b:EnableMouse(not (editing() and WorldLayer.tool == "draw"))
+                b:EnableMouse(not editing() or (b.native and WorldLayer.tool ~= "draw"))
             end
         end
     end
@@ -599,6 +604,14 @@ local function syncCatcher(mapID)
     end
 end
 
+local function cancelPress()
+    if catcher then
+        catcher.press = nil
+        catcher:SetScript("OnUpdate", nil)
+    end
+    WorldLayer.stroke = nil
+end
+
 function WorldLayer.Refresh()
     if FDJ.off then
         if layer then
@@ -609,6 +622,10 @@ function WorldLayer.Refresh()
     end
     if not layer or not WorldMapFrame:IsShown() then return end
     local mapID = WorldLayer.MapID()
+    if seenMap ~= mapID or (WorldLayer.route and Routes.Get(WorldLayer.route.id) ~= WorldLayer.route) then
+        cancelPress()
+        WorldLayer.selected = nil
+    end
     seenMap, seenScale, seenW = mapID, child:GetScale(), child:GetWidth()
     drawBlood(mapID)
     drawSkyborne(mapID)
@@ -621,6 +638,7 @@ function WorldLayer.Refresh()
 end
 
 function WorldLayer.ShowRoute(route, edit)
+    cancelPress()
     WorldLayer.route = route and Routes.Normalize(route) or nil
     WorldLayer.editing = edit and route ~= nil or false
     WorldLayer.selected = nil
@@ -628,6 +646,7 @@ function WorldLayer.ShowRoute(route, edit)
 end
 
 function WorldLayer.SetTool(tool)
+    cancelPress()
     WorldLayer.tool = tool
     WorldLayer.selected = nil
     WorldLayer.Refresh()
@@ -636,13 +655,13 @@ end
 function WorldLayer.StopEditing()
     WorldLayer.editing = false
     WorldLayer.selected = nil
-    WorldLayer.stroke = nil
+    cancelPress()
     WorldLayer.Refresh()
 end
 
 local function onCatcherDown(_, button)
     local x, y = GetCursorPosition()
-    catcher.press = { x, y, button }
+    catcher.press = { x, y, button, WorldLayer.MapID() }
     local route = WorldLayer.route
     if button ~= "LeftButton" or Pins.placing or not editing() then return end
     local mapID = WorldLayer.MapID()
@@ -681,14 +700,14 @@ local function onCatcherUp(_, button)
     catcher.press = nil
     local stroke = WorldLayer.stroke
     WorldLayer.stroke = nil
+    if stroke then drawLive() end
+    if not press or button ~= press[3] or WorldLayer.MapID() ~= press[4] then return end
     if stroke then
-        drawLive()
-        if #stroke.p >= 6 and WorldLayer.route then
+        if #stroke.p >= 4 and editing() then
             Routes.AddStroke(WorldLayer.route, stroke.m, stroke.p, Routes.Widths[WorldLayer.brush] or 4, WorldLayer.brushColor)
             return
         end
     end
-    if not press then return end
     local cx, cy = GetCursorPosition()
     if math.abs(cx - press[1]) > 4 or math.abs(cy - press[2]) > 4 then return end
     local mapID = WorldLayer.MapID()
@@ -759,6 +778,7 @@ function WorldLayer.Init()
         catcher.passive = true
     end
     if catcher.SetPropagateMouseMotion then catcher:SetPropagateMouseMotion(true) end
+    catcher:SetScript("OnHide", cancelPress)
     catcher:SetScript("OnMouseDown", onCatcherDown)
     catcher:SetScript("OnMouseUp", onCatcherUp)
     catcher:Hide()
@@ -798,7 +818,7 @@ function WorldLayer.Init()
     end
     FDJ.WatchFrame(WorldMapFrame, function() WorldLayer.Refresh() end, function()
         if Pins.placing then Pins.StopPlacing() end
-        WorldLayer.stroke = nil
+        cancelPress()
     end)
     FDJ:On("FDJ_OPTION", function(key) if key == "entrances" or key == "skyborne" or key == "bloodHeroes" then WorldLayer.Refresh() end end)
     for _, event in ipairs({ "FDJ_PINS", "FDJ_WAYPOINTS", "FDJ_ROUTES", "FDJ_QUESTS", "FDJ_SPOTS", "FDJ_PLACING", "FDJ_PARTY", "FDJ_DOCK", "FDJ_SKY" }) do

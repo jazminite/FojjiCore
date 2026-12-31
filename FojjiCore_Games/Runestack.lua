@@ -154,8 +154,8 @@ local function fx(name, a, b, c)
     if h then h(a, b, c) end
 end
 
-local function collides(id, rot, x, y)
-    local s, b = SHAPES[id][rot], g.board
+local function collides(id, rot, x, y, board)
+    local s, b = SHAPES[id][rot], board or g.board
     for i = 1, 7, 2 do
         local c, r = x + s[i], y + s[i + 1]
         if c < 1 or c > COLS or r < 1 or r > ROWS then return true end
@@ -228,28 +228,28 @@ local function descend()
 end
 local function queueTap(action)
     local q = g.taps
-    if #q < 5 then q[#q + 1] = action end
+    if #q < 5 then q[#q + 1], g.pdirty = action, true end
+end
+local function turnPosition(p, dir, board)
+    if p.id == O then return end
+    local to = (p.rot + dir) % 4
+    local k = (p.id == I and KICK_I or KICK3)[p.rot * 4 + to]
+    for i = 1, 9, 2 do
+        local x, y = p.x + k[i], p.y + k[i + 1]
+        if not collides(p.id, to, x, y, board) then return to, x, y, (i+1)/2 end
+    end
 end
 local function rotate(dir)
     if g.state == "clear" then queueTap(dir == 1 and "cw" or "ccw") return false end
     if g.state ~= "play" or not g.active then return false end
     local p = g.piece
-    if p.id == O then return false end
-    local from = p.rot
-    local to = (from + dir) % 4
-    local k = (p.id == I and KICK_I or KICK3)[from * 4 + to]
-    for i = 1, 9, 2 do
-        local x, y = p.x + k[i], p.y + k[i + 1]
-        if not collides(p.id, to, x, y) then
-            p.rot, p.x, p.y = to, x, y
-            g.kick = (i + 1) / 2
-            touched()
-            deeper()
-            fx("turn")
-            return true
-        end
-    end
-    return false
+    local to, x, y, kick = turnPosition(p, dir)
+    if not to then return false end
+    p.rot, p.x, p.y, g.kick = to, x, y, kick
+    touched()
+    deeper()
+    fx("turn")
+    return true
 end
 
 -- put a stone at the top; false if there is no room for it
@@ -276,7 +276,7 @@ local function place(id)
     return true
 end
 local function hold()
-    if g.state == "clear" then g.bufHold = true return false end
+    if g.state == "clear" then g.bufHold, g.pdirty = not g.bufHold, true return false end
     if g.state ~= "play" or not g.active or g.holdUsed then return false end
     local cur, was = g.piece.id, g.hold
     g.hold = cur
@@ -643,25 +643,79 @@ local function previewRows()
     end
     hint.n = n
 end
+local function queuedPiece()
+    local p, b, empty = win.prep, win.prep.rows, win.prep.empty
+    local pos, clear = ROWS, g.clearN
+    for i = ROWS, 1, -1 do
+        if clear > 0 and g.clearRows[clear] == i then
+            clear = clear - 1
+        else
+            b[pos], pos = g.board[i], pos - 1
+        end
+    end
+    for i = 1, pos do b[i] = empty end
+    local id = g.bufHold and (g.hold or g.queue[2]) or g.queue[1]
+    if collides(g.queue[1],0,4,HIDDEN,b) or collides(id,0,4,HIDDEN,b) then return end
+    p.id,p.x,p.y,p.rot = id,4,HIDDEN,0
+    local s = SHAPES[id][0]
+    for i = 2,8,2 do
+        if s[i] <= 0 then
+            if not collides(id,0,p.x,p.y+1,b) then p.y = p.y+1 end
+            break
+        end
+    end
+    for i = 1,#g.taps do
+        local a = g.taps[i]
+        if a == "left" or a == "right" then
+            local x = p.x + (a == "left" and -1 or 1)
+            if not collides(id,p.rot,x,p.y,b) then p.x = x end
+        else
+            local rot,x,y = turnPosition(p, a == "cw" and 1 or -1,b)
+            if rot then p.rot,p.x,p.y = rot,x,y end
+        end
+    end
+    local ghost = p.y
+    while not collides(id,p.rot,p.x,ghost+1,b) do ghost = ghost+1 end
+    p.ghost = ghost
+    return p
+end
 local function drawPiece()
     view.updateMeter = true
     previewRows()
-    if not g.active then
+    local p = g.active and g.piece or g.state == "clear" and not g.done and queuedPiece()
+    if not p then
         for i = 1, 4 do pieceTex[i]:Hide() ghostTex[i]:Hide() end
+        for i = 1, 4 do win.lanes[i]:Hide() end
         return
     end
-    local p = g.piece
     local s, id = SHAPES[p.id][p.rot], p.id
-    local far = g.ghost ~= p.y
+    local landing = g.active and g.ghost or p.ghost
+    local far = landing ~= p.y
     for i = 1, 4 do
         local cx, cy = s[i * 2 - 1], s[i * 2]
         local x, v = (p.x + cx - 1) * CELL, p.y + cy - HIDDEN
         local t, gh = pieceTex[i], ghostTex[i]
+        local lane = win.lanes[i]
+        local top, bottom = max(v,1), landing + cy - HIDDEN - 1
+        for j = 1, 4 do
+            if s[j*2-1] == cx then
+                if s[j*2] > cy then bottom = 0 break end
+                bottom = min(bottom, landing + s[j*2] - HIDDEN - 1)
+            end
+        end
+        if far and bottom > top then
+            lane:SetPoint("TOPLEFT", world, "TOPLEFT", x + 1, -top * CELL)
+            lane:SetHeight((bottom - top) * CELL)
+            lane:Show()
+        else
+            lane:Hide()
+        end
         if pieceId[i] ~= id then
             pieceId[i] = id
             setCell(t, id)
             local col = STONE[id]
             gh:SetVertexColor(col[1] * 0.7 + 0.3, col[2] * 0.7 + 0.3, col[3] * 0.7 + 0.3, 0.9)
+            lane:SetVertexColor(col[1], col[2], col[3], .105)
         end
         if v < 1 then
             t:Hide()
@@ -669,7 +723,8 @@ local function drawPiece()
             t:SetPoint("TOPLEFT", world, "TOPLEFT", x, -(v - 1) * CELL)
             t:Show()
         end
-        local gv = g.ghost + cy - HIDDEN
+        t:SetAlpha(g.active and 1 or .59)
+        local gv = landing + cy - HIDDEN
         if far and gv >= 1 then
             gh:SetPoint("TOPLEFT", world, "TOPLEFT", x, -(gv - 1) * CELL)
             gh:Show()
@@ -682,6 +737,11 @@ end
 local function preview(slot, id, dim)
     if slot.id == id and slot.dim == dim then return end
     slot.id, slot.dim = id, dim
+    slot.halo:SetShown(id ~= nil and not dim)
+    if id and not dim then
+        local col = STONE[id]
+        slot.halo:SetVertexColor(col[1],col[2],col[3],slot == win.next[1] and .42 or .20)
+    end
     if not id then
         for i = 1, 4 do slot.tex[i]:Hide() end
         return
@@ -876,6 +936,8 @@ local function setLabels()
     goal.big:SetTextColor(acc[1], acc[2], acc[3])
     goal.fill:SetVertexColor(acc[1], acc[2], acc[3])
     goal.strip:SetVertexColor(acc[1], acc[2], acc[3])
+    goal.seal:SetVertexColor(acc[1],acc[2],acc[3],.39)
+    win.score.value:SetTextColor(acc[1],acc[2],acc[3])
     Kit.EdgeColor(goal, acc, 0.9)
     Kit.EdgeColor(win.wellEdge, acc, 0.8)
     for i = 1, 3 do win.box[i].label:SetText(BOX_LABEL[m.boxes[i]]) end
@@ -1062,6 +1124,7 @@ end
 -- what the rules tell the window
 local function hookView()
     V.new = function()
+        win.crown:Hide()
         win.lineHint.y = nil
         ungrey()
         settleRows()
@@ -1076,6 +1139,7 @@ local function hookView()
         render(0)
     end
     V.begin = function()
+        win.crown:Hide()
         view.cursorX = nil
         hidePreviews(false)
         snd.Play("sf-launch")
@@ -1089,7 +1153,10 @@ local function hookView()
         if g.state == "over" and (view.overT or (GetTime and view.cardAt and GetTime() - view.cardAt < 0.6)) then return end
         startNow()
     end
-    V.turn = function() snd.Play("arc-click") end
+    V.turn = function()
+        snd.Play("arc-click")
+        if g.kick > 1 then Games.Glint(pieceTex[2], "sky", 45) end
+    end
     V.hold = function()
         snd.Play("arc-glide")
         if win then Games.Glint(win.holdSlot, "sky", 44) end
@@ -1163,6 +1230,12 @@ local function hookView()
                 bar:Hide()
             end
         end
+        if g.combo > 0 and Games.Motion() then
+            for i = 1,n do
+                local v = g.clearRows[i]-HIDDEN
+                if v >= 1 then Games.Glint(bars[i], "gold", 65, true) end
+            end
+        end
         if n < 4 then snd.Play(g.combo > 0 and "sf-note" .. min(20, g.combo + 2) or "arc-resolve") end
         Games.Glint(win.score.value, n == 4 and "gold" or "sky", 48, n >= 3)
         if Games.Motion() then Games.Pop(win.score.value, 1.18, 0.2) end
@@ -1222,6 +1295,8 @@ function showStart()
         lines = { m.blurb, best ~= "-" and ("Your best: " .. best) or "Clear four rows for a Runestorm.", "Press Space or click Play." },
         buttons = { { "Play", function() startNow() end } },
     })
+    win.crown:Show()
+    win.crown.light:SetVertexColor(unpack(m.accent))
 end
 function showResult()
     if not (card and g) or g.state ~= "over" then return end
@@ -1302,6 +1377,11 @@ local function slotFrame(parent, w, h)
     local slot = CreateFrame("Frame", nil, parent)
     slot:SetSize(w, h)
     slot.w, slot.h, slot.tex = w, h, {}
+    slot.halo = slot:CreateTexture(nil, "BACKGROUND")
+    slot.halo:SetTexture(GLOW)
+    slot.halo:SetAllPoints()
+    slot.halo:SetBlendMode("ADD")
+    slot.halo:Hide()
     for i = 1, 4 do
         local t = slot:CreateTexture(nil, "ARTWORK")
         t:SetTexture(MEDIA .. "rs-blocks")
@@ -1379,6 +1459,22 @@ local function build()
     field:SetPoint("TOPLEFT", 148, -4)
     if field.SetClipsChildren then field:SetClipsChildren(true) end
     f.field = field
+    f.crown = CreateFrame("Frame", nil, field)
+    f.crown:SetSize(216,50)
+    f.crown:SetPoint("TOP", 0,-68)
+    f.crown.light = f.crown:CreateTexture(nil, "BACKGROUND")
+    f.crown.light:SetTexture(MEDIA .. "arc-sheen",nil,nil,"TRILINEAR")
+    f.crown.light:SetAllPoints()
+    f.crown.light:SetBlendMode("ADD")
+    for i, stone in ipairs({5,7,2,4,1,6,3}) do
+        local rune = f.crown:CreateTexture(nil, "ARTWORK")
+        rune:SetTexture(MEDIA .. "rs-blocks")
+        local d = math.abs(i-4)
+        rune:SetSize(30-d*3,30-d*3)
+        rune:SetPoint("CENTER", (i-4)*30, 8-d*d*2)
+        setCell(rune,stone)
+    end
+    f.crown:Hide()
     local bg = field:CreateTexture(nil, "BACKGROUND", nil, -6)
     bg:SetAllPoints()
     bg:SetTexture(MEDIA .. "rs-well")
@@ -1411,6 +1507,17 @@ local function build()
     live:SetAllPoints()
     live:SetFrameLevel(world:GetFrameLevel() + 3)
     win.lockMeter, win.lineHint = {}, {}
+    win.lanes = {}
+    for i = 1, 4 do
+        local lane = world:CreateTexture(nil, "BACKGROUND")
+        lane:SetColorTexture(1,1,1,1)
+        lane:SetWidth(CELL-2)
+        lane:SetBlendMode("ADD")
+        lane:Hide()
+        win.lanes[i] = lane
+    end
+    win.prep = {rows={}, empty={}}
+    for c = 1,COLS do win.prep.empty[c] = 0 end
     for i = 1, 4 do
         local rune = live:CreateTexture(nil, "OVERLAY", nil, 2)
         rune:SetColorTexture(.56,1,.82,.85)
@@ -1553,6 +1660,11 @@ local function build()
     goal.strip:SetPoint("TOPLEFT", 1, -1)
     goal.strip:SetPoint("TOPRIGHT", -1, -1)
     goal.strip:SetHeight(3)
+    goal.seal = goal:CreateTexture(nil, "ARTWORK")
+    goal.seal:SetTexture(MEDIA .. "su-rune",nil,nil,"TRILINEAR")
+    goal.seal:SetBlendMode("ADD")
+    goal.seal:SetSize(54,54)
+    goal.seal:SetPoint("TOP", 0,-26)
     goal.label = Kit.Text(goal, 11, SOFT_TEXT, "CENTER")
     goal.label:SetPoint("TOP", 0, -13)
     goal.big = Kit.Text(goal, 34, C.white, "CENTER")
@@ -1568,12 +1680,16 @@ local function build()
     goal.fill:SetPoint("TOPLEFT", track, "TOPLEFT")
     goal.fill:Hide()
     goal.subLabel = Kit.Text(goal, 11, SOFT_TEXT, "CENTER")
-    goal.subLabel:SetPoint("TOP", 0, -102)
+    goal.subLabel:SetPoint("TOP", 0, -91)
+    goal.subLabel:SetSize(LW-8,30)
+    goal.subLabel:SetJustifyV("MIDDLE")
+    goal.subLabel:SetWordWrap(true)
+    goal.subLabel:SetSpacing(3)
     goal.sub = Kit.Text(goal, 20, C.white, "CENTER")
-    goal.sub:SetPoint("TOP", 0, -120)
+    goal.sub:SetPoint("TOP", 0, -124)
     goal.note = Kit.Text(goal, 11, SOFT_TEXT, "CENTER")
     goal.note:SetPoint("TOP", 0, -158)
-    goal.note:SetWidth(LW - 12)
+    goal.note:SetWidth(LW - 20)
     goal.note:SetWordWrap(true)
     if goal.note.SetMaxLines then goal.note:SetMaxLines(2) end
     f.goal = goal
@@ -1610,14 +1726,16 @@ local function build()
     local rows = { { "Move", "A D" }, { "Turn", "W or Z" }, { "Faster", "S" }, { Addon.TrAs("Drop", "stone"), "Space" }, { "Hold", "C" } }
     for i, r in ipairs(rows) do
         local a = Kit.Text(keyBox, 11, SOFT_TEXT, "LEFT")
-        a:SetPoint("TOPLEFT", 8, -8 - i * 16)
+        a:SetPoint("TOPLEFT", 8, -7 - i * 15)
         a:SetText(r[1])
         local b = Kit.Text(keyBox, 11, C.white, "RIGHT")
-        b:SetPoint("TOPRIGHT", -8, -8 - i * 16)
+        b:SetPoint("TOPRIGHT", -8, -7 - i * 15)
         b:SetText(r[2])
     end
     local arrows = Kit.Text(keyBox, 11, SOFT_TEXT, "CENTER")
-    arrows:SetPoint("BOTTOM", 0, 8)
+    arrows:SetPoint("BOTTOM", 0, 5)
+    arrows:SetWidth(110)
+    arrows:SetWordWrap(true)
     arrows:SetText("Arrow keys work too")
 
     -- footer

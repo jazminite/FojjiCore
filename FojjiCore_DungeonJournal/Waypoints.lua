@@ -43,10 +43,9 @@ function WP.Add(m, x, y, title, opts)
         return nil
     end
     local list = WP.List()
+    if opts.route then WP.RemoveWhere(function(wp) return wp.route ~= nil end) end
     for _, old in ipairs(list) do
-        if old.m == m and math.abs(old.x - x) < 0.0005 and math.abs(old.y - y) < 0.0005 then
-            if opts.route then old.route = opts.route end
-            if opts.stop then old.stop = opts.stop end
+        if not opts.route and not old.route and old.m == m and math.abs(old.x - x) < 0.0005 and math.abs(old.y - y) < 0.0005 then
             if opts.pickup then old.pickup = opts.pickup end
             if opts.by then old.by = opts.by end
             if title and not old.title then old.title = FDJ.Clip(title, 80) end
@@ -56,7 +55,11 @@ function WP.Add(m, x, y, title, opts)
             return old
         end
     end
-    if #list >= MAX then table.remove(list, 1) end
+    if not opts.route and #list >= MAX and (#list > MAX or not WP.Following()) then
+        local old = table.remove(list, list[1].route and 2 or 1)
+        if WP.focus == old then WP.focus = nil end
+        if WP.target == old then WP.target = nil end
+    end
     local wp = { m = m, x = x, y = y, title = title and FDJ.Clip(title, 80) or nil, route = opts.route, stop = opts.stop, pickup = opts.pickup, by = opts.by }
     list[#list + 1] = wp
     if opts.focus then WP.focus = wp end
@@ -118,6 +121,16 @@ function WP.Clear(quiet)
 end
 
 function WP.Move(wp, m, x, y)
+    if wp.route then
+        local route = FDJ.Routes.Get(wp.route)
+        local layer = FDJ.WorldLayer
+        if route and layer and layer.editing and layer.route == route and route.points[wp.stop] and route.points[wp.stop].m == m then
+            FDJ.Routes.Move(route, wp.stop, x, y)
+        else
+            changed()
+        end
+        return
+    end
     if not WP.CanPlace(m) then return end
     wp.m, wp.x, wp.y = m, x, y
     changed()
@@ -327,6 +340,10 @@ local function makePin()
         end
     end)
     pin:SetScript("OnDragStart", function(self)
+        if self.wp and self.wp.route then
+            local layer = FDJ.WorldLayer
+            if not layer.editing or not layer.route or layer.route.id ~= self.wp.route or self.wp.m ~= layer.MapID() then return end
+        end
         self.dragging = true
         self:SetScript("OnUpdate", function(me)
             local x, y = FDJ.WorldLayer.Cursor()

@@ -4,7 +4,7 @@ local ForeverAurasSaved = Addon.AuraSaved
 local SharedMedia = LibStub("LibSharedMedia-3.0")
 
 FojjiCore = FojjiCore or {}
-FojjiCore_Version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata("FojjiCore", "Version")) or (GetAddOnMetadata and GetAddOnMetadata("FojjiCore", "Version")) or "4.1.39"
+FojjiCore_Version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata("FojjiCore", "Version")) or (GetAddOnMetadata and GetAddOnMetadata("FojjiCore", "Version")) or "4.1.43"
 
 FojjiCore.fontPatchGroups = {
 
@@ -330,14 +330,14 @@ end)
 local lastMuteNote
 local function noteMuted()
     if not (GetCVar and FojjiCore.TTSUsesDialog()) then return end
-    local why
+    local why, notice
     if GetCVar("Sound_EnableAllSound") == "0" then why = "Game sound is off"
     elseif (tonumber(GetCVar("Sound_MasterVolume")) or 1) <= 0 then why = "Master volume is at zero"
-    elseif GetCVar("Sound_EnableDialog") == "0" then why = "Dialogue sound is off in the game's sound settings (or Audio & Voices)"
+    elseif GetCVar("Sound_EnableDialog") == "0" then notice = Addon.Tr("Check Dialogue in WoW sound settings and Audio & Voices.")
     elseif (tonumber(GetCVar("Sound_DialogVolume")) or 1) <= 0 then why = "Dialogue volume is at zero" end
-    if not why or (lastMuteNote and GetTime() - lastMuteNote < 60) then return end
+    if not (why or notice) or (lastMuteNote and GetTime() - lastMuteNote < 60) then return end
     lastMuteNote = GetTime()
-    print("|cff66b3ffFojjiCore|r: " .. Addon.Tr("%s, so text-to-speech is silent."):format(Addon.Tr(why)))
+    print("|cff66b3ffFojjiCore|r: " .. (notice or Addon.Tr("%s, so text-to-speech is silent."):format(Addon.Tr(why))))
 end
 
 FojjiCore.SpokenWords = {

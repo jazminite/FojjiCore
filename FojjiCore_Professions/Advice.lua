@@ -356,8 +356,8 @@ local function usedText(m)
     elseif not m.me and #m.names == 1 then who = m.names[1]
     elseif not m.me and #m.names == 2 then who = Addon.Tr("%s and %s"):format(m.names[1], m.names[2])
     else who = Addon.Tr("your characters") end
-    if m.n == 1 then return Addon.Tr("Used by a recipe %s can still level on."):format(who) end
-    return Addon.Tr("Used by %d recipes %s can still level on."):format(m.n, who)
+    if m.n == 1 then return Addon.Tr("Used in a recipe that can still give %s a skill point."):format(who) end
+    return Addon.Tr("%d recipes can still give %s skill points."):format(m.n, who)
 end
 
 -- How many of these to keep, and why. elsewhere: how many more you hold that are kept first.

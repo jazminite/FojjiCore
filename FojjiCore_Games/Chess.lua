@@ -465,18 +465,32 @@ local function finish(s, result, why)
     end
 end
 
-local function judge(s)
-    local st = s.st
+function Chess.Rules.Outcome(st)
     if not anyLegal(st) then
-        if inCheck(st) then finish(s, st.turn == "w" and "b" or "w", "checkmate") else finish(s, "d", "stalemate") end
-        return true
+        if inCheck(st) then return st.turn == "w" and "b" or "w", "checkmate" end
+        return "d", "stalemate"
     end
-    if bareMaterial(st.b) then finish(s, "d", "insufficient material") return true end
-    if st.half >= 100 then finish(s, "d", "50-move rule") return true end
+    if bareMaterial(st.b) then return "d", "insufficient material" end
+    if st.half >= 100 then return "d", "50-move rule" end
     local k = posKey(st)
     st.keys[k] = (st.keys[k] or 0) + 1
-    if st.keys[k] >= 3 then finish(s, "d", "threefold repetition") return true end
-    return false
+    if st.keys[k] >= 3 then return "d", "threefold repetition" end
+end
+local function judge(s)
+    local result, why = Chess.Rules.Outcome(s.st)
+    if not result then return false end
+    finish(s, result, why)
+    return true
+end
+function Chess.Rules.Motion(st, m, kind)
+    local gone = m.ep and sq(fileOf(m.to), rankOf(m.from)) or m.to
+    local a = { from = m.from, to = m.to, p = st.b[m.from], kind = kind, taken = st.b[gone], gone = gone }
+    if m.castle then
+        local rank = rankOf(m.from)
+        a.rook = sq(m.castle == "K" and 8 or 1, rank)
+        a.land = sq(m.castle == "K" and 6 or 4, rank)
+    end
+    return a
 end
 
 local function play(s, m)
@@ -501,10 +515,12 @@ local function play(s, m)
     s.states[#s.uci] = after
     s.marks = s.marks or {}
     s.marks[#s.uci] = { m.from, m.to }
-    if s.view and s.view:IsVisible() and st.turn ~= myColour(s) then
-        s.view.anim = { from = m.from, to = m.to, p = after.b[m.to], kind = kind }
+    if s.view then
+        s.view.look, s.view.anim = nil, nil
+        if s.view:IsVisible() and Games.Motion() and (st.turn ~= myColour(s) or not s.view.dropping) then
+            s.view.anim = Chess.Rules.Motion(st, m, kind)
+        end
     end
-    if s.view then s.view.look = nil end
     after.moves = st.moves
     after.keys = st.keys
     st.moves[#st.moves + 1] = text
@@ -882,7 +898,73 @@ local function mineAt(g, s)
     return p and p:sub(1, 1) == myColour(g)
 end
 
+function UI.practice(v, retry)
+    local g = v.session
+    if not (g and g.over and g.states) or v.drag then return end
+    if v.practice and not retry then
+        v.look, v.practice = v.practice.origin, nil
+    else
+        if retry then v.look = v.practice.origin end
+        local n = v.look or math.max(0, #g.uci - 1)
+        if not v.look and n > 0 and g.states[n].turn ~= myColour(g) then n = n - 1 end
+        local p = { origin = v.look, over = true, mins = 0, w = g.w, b = g.b, states = {}, marks = {}, uci = {} }
+        local st = {}
+        for k, value in pairs(g.states[n]) do st[k] = value end
+        st.moves, st.keys = {}, {}
+        p.states[0] = g.states[0]
+        for i = 1, n do
+            p.uci[i], p.marks[i], p.states[i], st.moves[i] = g.uci[i], g.marks[i], g.states[i], g.st.moves[i]
+        end
+        p.st, v.practice, v.look = st, p, nil
+        v.result:Close()
+        v.bubble:Hide()
+    end
+    v.sel, v.moves, v.promo, v.anim, v.pressed = nil, nil, nil, nil, nil
+    paintView()
+end
+function UI.study(v, to, right, promotion)
+    local p = v.practice
+    local n = v.look or #p.uci
+    local st = p.states[n]
+    if right then
+        v.sel, v.moves, v.promo = nil, nil, nil
+    elseif not v.look and p.result or v.promo and not promotion then return
+    else
+        if v.sel then
+            to = castleTarget(st, v.sel, to)
+            for _, m in ipairs(v.moves) do
+                if m.to == to and (not promotion or m.promo == promotion) then
+                    if m.promo and not promotion then v.promo = { from = v.sel, to = to } paintView() return end
+                    local after = make(st, m)
+                    after.keys, after.moves = {}, p.st.moves
+                    for i = math.max(0, n - after.half), n do
+                        local k = posKey(p.states[i])
+                        after.keys[k] = (after.keys[k] or 0) + 1
+                    end
+                    for i = #p.uci, n + 1, -1 do
+                        after.moves[i], p.marks[i], p.states[i], p.uci[i] = nil, nil, nil, nil
+                    end
+                    after.moves[n + 1], p.uci[n + 1] = notate(st, m, after), encode(m)
+                    p.marks[n + 1], p.states[n + 1], p.st = { m.from, m.to }, after, after
+                    p.result, p.why = Chess.Rules.Outcome(after)
+                    local kind = inCheck(after) and "check" or m.promo and "promote" or after.capture and "capture" or "move"
+                    v.look, v.sel, v.moves, v.promo = nil, nil, nil, nil
+                    v.anim = not v.dropping and Games.Motion() and Chess.Rules.Motion(st, m, kind) or nil
+                    sound(kind)
+                    paintView()
+                    return
+                end
+            end
+        end
+        local moves = legal(st, to)
+        if #moves > 0 and to ~= v.sel then v.sel, v.moves = to, moves
+        else v.sel, v.moves = nil, nil end
+    end
+    paintView()
+end
+
 local function onSquare(s, right)
+    if view and view.practice then UI.study(view, s, right) return end
     local g = game
     if not g or g.over or g.paused or not g.view or not myColour(g) then return end
     local v = g.view
@@ -909,16 +991,24 @@ local function onSquare(s, right)
 end
 
 local function startDrag(cell)
-    local g = game
-    if not g or g.over or g.paused or not g.view or g.view.look or not mineAt(g, cell.sq) then return end
-    if not myTurn(g) and not premovesOn() then return end
-    local v = g.view
-    if v.drag then return end
-    v.sel = cell.sq
-    v.moves = (myTurn(g) and #queue(v) == 0) and legal(g.st, cell.sq) or premoveTargets(planned(g), cell.sq)
-    v.drag = cell.sq
+    local g, v = game, view
+    if not (v and g) or v.drag then return end
+    local board
+    if v.practice then
+        if v.promo or not v.look and v.practice.result then return end
+        local st = v.practice.states[v.look or #v.practice.uci]
+        local moves = legal(st, cell.sq)
+        if #moves == 0 then return end
+        v.moves, board, v.anim = moves, st.b, nil
+    else
+        if g.over or g.paused or g.view ~= v or v.look or not mineAt(g, cell.sq) then return end
+        if not myTurn(g) and not premovesOn() then return end
+        board = planned(g)
+        v.moves = (myTurn(g) and #queue(v) == 0) and legal(g.st, cell.sq) or premoveTargets(board, cell.sq)
+    end
+    v.drag, v.sel = cell.sq, cell.sq
     local base = fitPiece(v.ghost, SQUARE + 4, v.ghostFrame)
-    v.ghost:SetTexCoord(pieceCoords(planned(g)[cell.sq]))
+    v.ghost:SetTexCoord(pieceCoords(board[cell.sq]))
     v.ghost:Show()
     v.ghostShadow:Show()
     local lift = 0
@@ -961,10 +1051,16 @@ local function stopDrag()
     v.ghostFrame:SetScript("OnUpdate", nil)
     v.hoverBox:Hide()
     v.hoverSq = nil
-    if not g or g.over then v.pressed = nil paintView() return end
+    if not g or g.over and not v.practice or not v:IsVisible() then v.pressed = nil paintView() return end
     local to = squareUnderCursor(v, pov(v, g))
     if to ~= from then v.pressed = nil end
-    if to and to ~= from and tryMove(g, from, to) then return end
+    if to and to ~= from then
+        v.dropping = true
+        local moved
+        if v.practice then UI.study(v, to) moved = true else moved = tryMove(g, from, to) end
+        v.dropping = nil
+        if moved then return end
+    end
     paintView()
 end
 
@@ -1098,11 +1194,12 @@ end
 
 function lookAt(n)
     local v = view
-    local s = v and v.session
-    if not (s and s.uci) then return end
+    local s = v and (v.practice or v.session)
+    if not (s and s.uci) or v.drag then return end
     local total = #s.uci
     n = math.max(0, math.min(total, n))
     v.look = n < total and n or nil
+    if v.practice then v.anim, v.promo = nil, nil end
     v.sel, v.moves = nil, nil
     paintView()
 end
@@ -1116,7 +1213,8 @@ function UI.peek(cell)
         for _, m in ipairs(v.peek) do v.cells[m.to].dot:Hide() end
         v.peek = nil
     end
-    local s = v.session
+    local s = v.practice or v.session
+    if v.practice and (v.sel or v.promo) then return end
     if cell and s and s.over and not v.anim and not v.result:IsOpen() then
         local pos = v.look and s.states[v.look] or s.st
         local own = pos.b[cell.sq] and pos.b[cell.sq]:sub(1, 1) or pos.turn
@@ -1230,19 +1328,20 @@ local function build()
         cell.piece:SetSize(SQUARE, SQUARE)
         cell.piece:SetPoint("CENTER", 0, 0)
         cell.piece:Hide()
-        -- coordinates sit inside the edge squares, under the pieces
         cell.file = cell:CreateFontString(nil, "ARTWORK")
         Kit.SetFont(cell.file, 11)
-        cell.file:SetPoint("BOTTOMRIGHT", -3, 2)
+        cell.file:SetPoint("CENTER", cell, "BOTTOM", 0, -8)
+        cell.file:SetTextColor(1, .88, .69)
         cell.rank = cell:CreateFontString(nil, "ARTWORK")
         Kit.SetFont(cell.rank, 11)
-        cell.rank:SetPoint("TOPLEFT", 3, -2)
+        cell.rank:SetPoint("CENTER", cell, "LEFT", -8, 0)
+        cell.rank:SetTextColor(1, .88, .69)
         cell.sq = s
         cell:SetScript("OnEnter", UI.peek)
         cell:SetScript("OnLeave", function() UI.peek() end)
         cell:SetScript("OnMouseDown", function(self, mouse)
             local g = game
-            if mouse ~= "LeftButton" or not (g and g.view) or g.view.sel == self.sq or not mineAt(g, self.sq) then return end
+            if v.practice or mouse ~= "LeftButton" or not (g and g.view) or g.view.sel == self.sq or not mineAt(g, self.sq) then return end
             local v = g.view
             if v.sel and castleTarget({ b = planned(g) }, v.sel, self.sq) ~= self.sq then return end
             onSquare(self.sq)
@@ -1267,6 +1366,8 @@ local function build()
     v.animFrame = CreateFrame("Frame", nil, board)
     v.animFrame:SetAllPoints(board)
     v.animFrame:SetFrameLevel(board:GetFrameLevel() + 12)
+    v.second = v.animFrame:CreateTexture(nil, "OVERLAY", nil, 6)
+    v.second:Hide()
     v.mover = v.animFrame:CreateTexture(nil, "OVERLAY", nil, 7)
     v.mover:Hide()
     v.hoverBox = CreateFrame("Frame", nil, board)
@@ -1291,7 +1392,10 @@ local function build()
     v.status:SetPoint("BOTTOMLEFT", px, 44)
     v.status:SetWidth(PANEL)
     v.status:SetWordWrap(true)
-    v.pauseBtn = Kit.Button(v, "Pause", 80, 28, function() Chess.Pause() end)
+    v.pauseBtn = Kit.Button(v, "Carry on", 80, 28, function() Chess.Pause() end)
+    v.pauseBtn.reserve = v.pauseBtn.label:GetStringWidth()
+    v.pauseBtn:SetLabel("Pause")
+    v.pauseBtn.reserve = math.max(v.pauseBtn.reserve, v.pauseBtn.label:GetStringWidth())
     -- Games against the computer can be paused: the shared "Paused" veil covers the board, and P,
     -- the header button, the Pause button or a click on the veil all do the same thing. Closing the
     -- window or starting a fight pauses too, and nothing carries on by itself.
@@ -1359,27 +1463,51 @@ local function build()
     v.resignBtn = Kit.Button(v, "Resign", 120, 28, function()
         Kit.Confirm("Resign this game?", function() Chess.Resign() end)
     end)
-    v.rematchBtn = Kit.Button(v, "Rematch", 120, 28, function() Chess.Rematch() end, "primary")
+    v.rematchBtn = Kit.Button(v, "Rematch", 120, 28, function()
+        if v.practice then UI.practice(v, true) else Chess.Rematch() end
+    end, "primary")
     v.newBtn = Kit.Button(v, "New game", 120, 28, function()
+        if v.practice then lookAt((v.look or #v.practice.uci) - 1) return end
         v:Hide()
         Chess.Setup(true)
     end)
+    v.practiceBtn = Kit.Button(v, "Practice", PANEL, 26, function() UI.practice(v) end)
+    v.practiceBtn:SetPoint("BOTTOMLEFT", v, "BOTTOMLEFT", px, 10)
     v.actionY = 88
     local mv = CreateFrame("Frame", nil, v)
     mv:SetPoint("TOPLEFT", v, "TOPLEFT", px, -48)
     mv:SetPoint("BOTTOMRIGHT", v, "BOTTOMRIGHT", -18, 160)
     Kit.Fill(mv, C.field, 0.6)
     Kit.Edge(mv, C.borderDim)
+    local head = CreateFrame("Frame", nil, mv)
+    head:SetPoint("TOPLEFT", 1, -1)
+    head:SetPoint("TOPRIGHT", -1, -1)
+    head:SetHeight(28)
+    Kit.Fill(head, C.field, .9)
+    Kit.Line(head, "BOTTOM", C.border, .65)
+    for i, c in ipairs({ "w", "b" }) do
+        local king = head:CreateTexture(nil, "ARTWORK")
+        king:SetPoint("LEFT", 38 + (i - 1) * 88, 0)
+        fitPiece(king, 20, head)
+        king:SetTexCoord(uiCoords(c .. "K"))
+        local label = Kit.Text(head, "small", UI.second, "LEFT")
+        label:SetPoint("LEFT", king, "RIGHT", 4, 0)
+        label:SetText(Addon.TrAs(c == "w" and "White" or "Black", "side"))
+    end
     v.list = Kit.Scroller(mv)
-    v.list:SetPoint("TOPLEFT", 1, -1)
+    v.list:SetPoint("TOPLEFT", 1, -29)
     v.list:SetPoint("BOTTOMRIGHT", -1, 1)
     v.rows = {}
+    v.current = v.list.content:CreateTexture(nil, "ARTWORK")
+    v.current:SetSize(2, 20)
+    Kit.Paint(v.current, C.accent)
+    v.current:Hide()
     v.empty = Kit.Text(mv, "small", UI.second, "CENTER")
-    v.empty:SetPoint("CENTER")
+    v.empty:SetPoint("CENTER", v.list)
     v.empty:SetText("No moves yet")
     local nav = {}
-    for i, def in ipairs({ { "«", function() lookAt(0) end }, { "<", function() local s = v.session lookAt((v.look or #s.uci) - 1) end },
-        { ">", function() local s = v.session lookAt((v.look or #s.uci) + 1) end }, { "»", function() lookAt(math.huge) end } }) do
+    for i, def in ipairs({ { "«", function() lookAt(0) end }, { "<", function() local s = v.practice or v.session lookAt((v.look or #s.uci) - 1) end },
+        { ">", function() local s = v.practice or v.session lookAt((v.look or #s.uci) + 1) end }, { "»", function() lookAt(math.huge) end } }) do
         local b = Kit.Button(v, def[1], 44, 26, def[2])
         b:SetPoint("BOTTOMLEFT", v, "BOTTOMLEFT", px + (i - 1) * 48, 124)
         nav[i] = b
@@ -1387,11 +1515,20 @@ local function build()
     v.nav = nav
     v.flipBtn = Kit.Button(v, "Flip", 64, 24, function()
         v.flip = not v.flip
+        v.anim = nil
+        if v.practice then v.promo = nil end
         v.sel, v.moves = nil, nil
         paintView()
-        if Chess.ShowQuip and v.session then Chess.ShowQuip(v, v.session, true) end
+        if not v.practice and Chess.ShowQuip and v.session then Chess.ShowQuip(v, v.session, true) end
     end)
     v.flipBtn:SetPoint("BOTTOMRIGHT", v, "BOTTOMRIGHT", -18, 124)
+    local flipWidth = math.max(64, math.ceil(v.flipBtn.label:GetStringWidth()) + 22)
+    v.flipBtn:SetWidth(flipWidth)
+    local step = math.floor((PANEL - flipWidth - 2) / 4)
+    for i, b in ipairs(nav) do
+        b:SetWidth(step - 4)
+        b:SetPoint("BOTTOMLEFT", v, "BOTTOMLEFT", px + (i - 1) * step, 124)
+    end
     local bub = CreateFrame("Frame", nil, v)
     bub:SetFrameLevel(board:GetFrameLevel() + 14)
     -- Keep banter in the review column so the clocks and player strips remain legible.
@@ -1434,6 +1571,7 @@ local function build()
         b:SetScript("OnClick", function(self)
             local g = game
             local pr = v.promo
+            if v.practice and pr then UI.study(v, pr.to, false, self.t) return end
             if not (g and pr) then return end
             v.promo = nil
             if pr.pre then
@@ -1470,7 +1608,9 @@ local function build()
     end)
     v:HookScript("OnShow", function() paintView() end)
     v:HookScript("OnHide", function()
-        v.sel, v.moves = nil, nil
+        v.sel, v.moves, v.anim = nil, nil, nil
+        if v.practice then v.promo = nil end
+        v.animFrame:SetScript("OnUpdate", nil)
         if v.drag then stopDrag() end
         v.clockLoop:Stop()
         v.top.pill.hot:Pulse(false)
@@ -1522,7 +1662,7 @@ local function showResult(v, s)
     else
         title = s.result == "w" and "White wins" or "Black wins"
     end
-    local lines = { WHY[s.why] or s.why or "" }
+    local lines = { s.why == "checkmate" and Addon.Translated and s.st.moves[#s.st.moves] or WHY[s.why] or s.why or "" }
     local best
     if s.bot and mine and s.result == mine then
         local boss = Chess.Boss(s.boss)
@@ -1569,7 +1709,7 @@ local function moveRow(v, i)
         b:SetFrameLevel(r:GetFrameLevel())
         b.hl = b:CreateTexture(nil, "BACKGROUND")
         b.hl:SetAllPoints()
-        b.hl:SetColorTexture(C.accent[1], C.accent[2], C.accent[3], 0.28)
+        b.hl:SetColorTexture(C.accent[1], C.accent[2], C.accent[3], 0.18)
         b.hl:Hide()
         local hot = b:CreateTexture(nil, "HIGHLIGHT")
         hot:SetAllPoints()
@@ -1677,7 +1817,7 @@ end
 
 function paintView(clocksOnly)
     local v = view
-    local s = v and v.session
+    local s = v and (v.practice or v.session)
     if not s then return end
     if not clocksOnly then themeBoard() end
     -- the veil belongs to a paused game against the computer and to nothing else
@@ -1706,18 +1846,12 @@ function paintView(clocksOnly)
         cell:ClearAllPoints()
         cell:SetPoint("BOTTOMLEFT", (f - 1) * SQUARE, (r - 1) * SQUARE)
         local light = (fileOf(sqi) + rankOf(sqi)) % 2 == 1
-        local col, other = light and LIGHT or DARK, light and DARK or LIGHT
+        local col = light and LIGHT or DARK
         cell.bg:SetVertexColor(col[1], col[2], col[3], 1)
         local fileCh = r == 1 and FILES:sub(fileOf(sqi), fileOf(sqi)) or ""
         local rankCh = f == 1 and tostring(rankOf(sqi)) or ""
         if cell.fileCh ~= fileCh then cell.fileCh = fileCh cell.file:SetText(fileCh) end
         if cell.rankCh ~= rankCh then cell.rankCh = rankCh cell.rank:SetText(rankCh) end
-        if fileCh ~= "" or rankCh ~= "" then
-            -- ink in the other square's colour, pushed darker on light squares so it stays easy to read
-            local k = light and 0.62 or 1
-            cell.file:SetTextColor(other[1] * k, other[2] * k, other[3] * k)
-            cell.rank:SetTextColor(other[1] * k, other[2] * k, other[3] * k)
-        end
         local p = board[sqi]
         useSheet(cell.piece, pieceSheet)
         cell.piece:SetSize(pieceSize, pieceSize)
@@ -1729,13 +1863,13 @@ function paintView(clocksOnly)
         end
         local mark
         if pre[sqi] then mark = PREMOVE
-        elseif v.sel == sqi and not looked then mark = SELECT
+        elseif v.sel == sqi and (not looked or v.practice) then mark = SELECT
         elseif kingHot == sqi then mark = UI.checkTint end
         if mark then cell.mark:SetVertexColor(mark[1], mark[2], mark[3], mark[4]); cell.mark:Show() else cell.mark:Hide() end
         cell.dot:Hide()
         local isLast = lm and (lm[1] == sqi or lm[2] == sqi)
         cell.last:SetShown(isLast and true or false)
-        if isLast then cell.last:SetAlpha(LAST_ALPHA) end
+        if isLast then cell.last:SetAlpha(lm[2] == sqi and LAST_ALPHA or LAST_ALPHA * .58) end
     end
     if kingHot then
         local g = v.checkGlow
@@ -1762,13 +1896,34 @@ function paintView(clocksOnly)
             v.mover:SetTexCoord(pieceCoords(a.p or "wP"))
             v.mover:ClearAllPoints()
             v.mover:SetPoint("CENTER", v.board, "BOTTOMLEFT", a.x1, a.y1)
+            v.second:Hide()
+            if a.rook or a.taken then
+                local cf, cr = cellAt(mine, a.rook or a.gone)
+                local dest = cellAt(mine, a.land or a.gone)
+                a.slide, a.y, a.span = (cf - .5) * SQUARE, (cr - .5) * SQUARE, (dest - cf) * SQUARE
+                useSheet(v.second, pieceSheet)
+                v.second:SetSize(pieceSize, pieceSize)
+                v.second:SetTexCoord(pieceCoords(a.taken or a.p:sub(1, 1) .. "R"))
+                v.second:ClearAllPoints()
+                v.second:SetPoint("CENTER", v.board, "BOTTOMLEFT", a.slide, a.y)
+                v.second:SetAlpha(1)
+                v.second:Show()
+            end
             v.animFrame:SetScript("OnUpdate", function(_, el)
                 if v.anim ~= a then v.animFrame:SetScript("OnUpdate", nil) return end
                 a.t = a.t + el
-                local k = math.min(1, a.t / 0.14)
-                k = 1 - (1 - k) * (1 - k)
+                local u = Games.Motion() and math.min(1, a.t / (a.rook and .22 or .14)) or 1
+                local k = u * u * (3 - 2 * u)
+                local lift = a.p:sub(2) == "N" and math.sin(u * math.pi) * SQUARE * .24 or 0
                 v.mover:ClearAllPoints()
-                v.mover:SetPoint("CENTER", v.board, "BOTTOMLEFT", a.x1 + (a.x2 - a.x1) * k, a.y1 + (a.y2 - a.y1) * k)
+                v.mover:SetPoint("CENTER", v.board, "BOTTOMLEFT", a.x1 + (a.x2 - a.x1) * k, a.y1 + (a.y2 - a.y1) * k + lift)
+                if a.rook then
+                    v.second:SetPoint("CENTER", v.board, "BOTTOMLEFT", a.slide + a.span * k, a.y)
+                elseif a.taken then
+                    local fade = math.max(0, 2 * u - 1)
+                    v.second:SetAlpha(1 - fade)
+                    v.second:SetSize(pieceSize * (1 - fade * .4), pieceSize * (1 - fade * .4))
+                end
                 if k >= 1 then
                     v.anim = nil
                     v.mover:Hide()
@@ -1781,21 +1936,24 @@ function paintView(clocksOnly)
             end)
         end
         v.cells[a.to].piece:Hide()
+        if a.land then v.cells[a.land].piece:Hide() end
         v.mover:Show()
     else
         v.mover:Hide()
+        v.second:Hide()
+        v.animFrame:SetScript("OnUpdate", nil)
     end
-    for _, m in ipairs(not looked and v.moves or {}) do
+    for _, m in ipairs((not looked or v.practice) and v.moves or {}) do
         local cell = v.cells[m.to]
         local take = board[m.to] ~= nil or m.ep
         if take then
-            cell.dot:SetSize(SQUARE, SQUARE)
-            cell.dot:SetTexture(UI.ring, nil, nil, "TRILINEAR")
-            cell.dot:SetVertexColor(0.05, 0.05, 0.06, 0.34)
+            cell.dot:SetSize(SQUARE - 2, SQUARE - 2)
+            cell.dot:SetTexture(Games.Media .. "board-reticle", nil, nil, "TRILINEAR")
+            cell.dot:SetVertexColor(.85, .18, .07, .98)
         else
             cell.dot:SetSize(SQUARE * 0.30, SQUARE * 0.30)
             cell.dot:SetTexture(UI.disc)
-            cell.dot:SetVertexColor(0.05, 0.05, 0.06, 0.26)
+            cell.dot:SetVertexColor(.04, .09, .12, .55)
         end
         cell.dot.take = take and true or false
         cell.dot:Show()
@@ -1814,6 +1972,12 @@ function paintView(clocksOnly)
         r:Show()
     end
     for i = n + 1, #v.rows do v.rows[i]:Hide() end
+    local row = v.rows[math.ceil(at / 2)]
+    v.current:SetShown(row ~= nil and at > 0)
+    if row and at > 0 then
+        v.current:ClearAllPoints()
+        v.current:SetPoint("LEFT", at % 2 == 1 and row.wb or row.bb, "LEFT")
+    end
     v.empty:SetShown(n == 0)
     v.list:SetContentHeight(n * 22 + 4)
     if v.look then
@@ -1831,15 +1995,24 @@ function paintView(clocksOnly)
     if v.promo then
         for _, b in ipairs(v.picker.buttons) do
             fitPiece(b.icon, SQUARE - 2, b)
-            b.icon:SetTexCoord(pieceCoords((myColour(s) or "w") .. b.t))
+            b.icon:SetTexCoord(pieceCoords((v.practice and seen.turn or myColour(s) or "w") .. b.t))
         end
         v.picker:Show()
     else
         v.picker:Hide()
     end
     local text
-    if s.over then
-        if s.result == "d" then text = FDJ.Paint("quest", Addon.Tr("Draw")) .. "  ·  " .. Addon.Tr(s.why)
+    if v.practice then
+        local side = Addon.TrAs(seen.turn == "w" and "White" or "Black", "side")
+        local note = side .. (kingHot and "  ·  " .. Addon.Tr("Check!") or "")
+        if not looked and s.why then
+            if s.why == "checkmate" then note = Addon.Tr(s.result == "w" and "White wins" or "Black wins") .. "  #"
+            else note = Addon.Tr(WHY[s.why] or s.why) end
+        end
+        text = FDJ.Paint("quest", Addon.Tr("Practice")) .. "  ·  " .. note
+    elseif s.over then
+        if s.result == "d" then text = FDJ.Paint("quest", Addon.Tr("Draw")) .. "  ·  " .. Addon.Tr(WHY[s.why] or s.why)
+        elseif s.why == "checkmate" then text = Addon.Tr("%s wins"):format(paint(nameOf(s, s.result))) .. "  #"
         else text = (Addon.Translated and Addon.Tr("%s wins"):format(paint(nameOf(s, s.result))) or paint(nameOf(s, s.result)) .. FDJ.Paint("quest", " wins")) .. "  ·  " .. Addon.Tr(s.why) end
     elseif s.paused then
         text = FDJ.Paint("quest", "Paused.") .. "  Press P or click the board to carry on."
@@ -1859,8 +2032,10 @@ function paintView(clocksOnly)
         text = FDJ.Paint("dim", Addon.Tr("Looking back at move %d.  "):format(math.ceil(math.max(1, v.look) / 2))) .. FDJ.Paint("accent", "Click the board to return")
     end
     v.status:SetText(text)
+    v.practiceBtn:SetShown(s.over and true or false)
+    v.practiceBtn:SetLabel(v.practice and "Back" or "Practice")
     if s.over then
-        if v.resultFor ~= s then v.resultFor = s; showResult(v, s) end
+        if not v.practice and v.resultFor ~= s then v.resultFor = s; showResult(v, s) end
     else
         v.resultFor = nil
         v.result:Close()
@@ -1877,16 +2052,39 @@ function paintView(clocksOnly)
     v.rematchBtn:SetShown(s.over and myColour(s) ~= nil)
     v.pauseBtn:SetShown(s.bot and not s.over and true or false)
     v.newBtn:SetShown(s.over)
-    local row = {}
-    for _, b in ipairs({ v.drawBtn, v.resignBtn, v.pauseBtn, v.rematchBtn, v.newBtn }) do if b:IsShown() then row[#row + 1] = b end end
-    local bw = math.floor((252 - (#row - 1) * 6) / math.max(1, #row))
+    if s.over then
+        v.rematchBtn:SetLabel(v.practice and "Retry" or "Rematch")
+        v.newBtn:SetLabel(v.practice and "Undo" or "New game")
+        enable(v.newBtn, not v.practice or (v.look or #v.practice.uci) > 0)
+    end
+    v.pauseBtn:SetLabel(s.paused and "Carry on" or "Pause")
+    local row, need, widest = {}, 0, 0
+    for _, b in ipairs({ v.drawBtn, v.resignBtn, v.pauseBtn, v.rematchBtn, v.newBtn }) do
+        if b:IsShown() then
+            b.want = math.ceil(math.max(b.reserve or 0, b.label:GetStringWidth())) + 16
+            need, widest = need + b.want, math.max(widest, b.want)
+            row[#row + 1] = b
+        end
+    end
+    if #row == 3 and need > 240 then
+        row[3] = nil
+        need = need - v.pauseBtn.want
+        v.pauseBtn:ClearAllPoints()
+        v.pauseBtn:SetSize(math.max(96, v.pauseBtn.want), 26)
+        v.pauseBtn:SetPoint("BOTTOMRIGHT", -18, 10)
+    end
+    local room, x = 252 - (#row - 1) * 6, v.px
+    local equal = widest * #row <= room
     for i, b in ipairs(row) do
+        local n = #row - i + 1
+        local width = math.floor(equal and room / n or b.want + (room - need) / n)
         b:ClearAllPoints()
-        b:SetSize(bw, 28)
-        b:SetPoint("BOTTOMLEFT", v, "BOTTOMLEFT", v.px + (i - 1) * (bw + 6), v.actionY)
+        b:SetSize(width, 28)
+        b:SetPoint("BOTTOMLEFT", v, "BOTTOMLEFT", x, v.actionY)
+        room, need, x = room - width, need - b.want, x + width + 6
     end
     v.boardBtn:SetLabel(Addon.Tr("Board: %s"):format(Addon.Tr(Chess.BoardStyle()[2])))
-    v.pauseBtn:SetLabel(s.paused and "Carry on" or "Pause")
+    v.boardBtn:SetWidth(math.max(96, math.ceil(v.boardBtn.label:GetStringWidth()) + 20))
     local tools = v.tools
     if tools then
         if tools.pause then tools.pause:SetAlpha(s.bot and not s.over and 1 or 0.35) end
@@ -1900,7 +2098,7 @@ end
 
 function open(s)
     if not view then view = build() Games.Window(view, "chess") end
-    view.session = s
+    view.session, view.practice, view.anim, view.pressed = s, nil, nil, nil
     s.view = view
     view.sel, view.moves, view.promo, view.premoves = nil, nil, nil, nil
     view.look, view.flip, view.bubble.token = nil, nil, nil
@@ -2249,7 +2447,7 @@ local function askAccept(from, id, mins, colour, inc, received)
         if incoming[key] == c then incoming[key] = nil if refreshIncoming then refreshIncoming() end end
     end)
     local yours = colour == "w" and "black" or colour == "b" and "white" or "a random colour"
-    FDJ.Print(Addon.Tr("%s challenges you to chess (%s, you play %s). Type %s to answer."):format(paint(from), Addon.Tr(clockName(mins, inc)), Addon.Tr(yours), "|cffffffff/fc chess|r"), true)
+    Games.PrintChallenge(Addon.Tr("%s challenges you to chess (%s, you play %s)."):format(paint(from), Addon.Tr(clockName(mins, inc)), Addon.Tr(yours)))
     if refreshIncoming then refreshIncoming() end
     Chess.AutoPop()
 end
@@ -2603,9 +2801,9 @@ local function tile(parent, w, h, onClick)
 end
 
 local function heading(parent, text, y)
-    local t = Kit.Text(parent, "small", C.muted, "LEFT")
+    local t = Kit.Text(parent, "small", C.accent, "LEFT")
     t:SetPoint("TOPLEFT", 18, y)
-    t:SetText(text:upper())
+    t:SetText(Addon.Tr(text):upper())
     return t
 end
 
@@ -2792,6 +2990,17 @@ local function buildMulti(win, f)
     card:SetPoint("BOTTOMRIGHT", -18, 70)
     Kit.Fill(card, C.field, 0.95)
     Kit.Edge(card, C.borderDim)
+    local art = card:CreateTexture(nil, "BACKGROUND", nil, 2)
+    art:SetPoint("TOPLEFT", 1, -1)
+    art:SetPoint("TOPRIGHT", -1, -1)
+    art:SetHeight(135)
+    art:SetTexture(Games.Media .. "cover-chess", nil, nil, "TRILINEAR")
+    art:SetTexCoord(0, 1, .12, .82)
+    art:SetAlpha(.60)
+    local fade = Kit.Gradient(card, "VERTICAL", C.field, 1, 0, "BACKGROUND", 3)
+    fade:SetPoint("BOTTOMLEFT", art)
+    fade:SetPoint("BOTTOMRIGHT", art)
+    fade:SetHeight(94)
     local function seat(x)
         local s = { face = Games.Stage.Tiles(card, 1, 1, 78, 0) }
         s.face:SetPoint("TOP", card, "TOP", x, -20)
@@ -2802,8 +3011,13 @@ local function buildMulti(win, f)
         return s
     end
     f.me, f.them = seat(-104), seat(104)
-    f.versus = Kit.Text(card, 18, C.dim, "CENTER")
-    f.versus:SetPoint("TOP", 0, -50)
+    f.rival = f.them.face.tiles[1]:CreateTexture(nil, "ARTWORK")
+    f.rival:SetPoint("CENTER")
+    f.rival:SetAlpha(.66)
+    f.versus = Kit.Text(card, 22, UI.gold, "CENTER")
+    f.versus:SetPoint("TOP", 0, -46)
+    f.versus:SetShadowColor(0, 0, 0, .95)
+    f.versus:SetShadowOffset(1, -2)
     f.versus:SetText("vs")
     f.record = Kit.Text(card, 12, C.text, "CENTER")
     f.record:SetPoint("BOTTOM", 0, 36)
@@ -2887,10 +3101,10 @@ function refreshSetup()
         b.locked = locked
         b.check:SetShown(n > 0)
         b.face:SetDesaturated(locked)
-        b.face:SetAlpha(locked and 0.35 or 1)
-        b.label:SetAlpha(locked and 0.4 or 1)
-        b.level:SetAlpha(locked and 0.4 or 1)
-        b.pips:SetAlpha(locked and 0.4 or 1)
+        b.face:SetAlpha(locked and .48 or 1)
+        b.label:SetAlpha(locked and .68 or 1)
+        b.level:SetAlpha(locked and .70 or 1)
+        b.pips:SetAlpha(locked and .70 or 1)
         b:Select(b.boss.id == P.boss)
     end
     sp.count:SetText(Addon.Tr("%d / %d defeated"):format(wins, #BOSSES))
@@ -2935,6 +3149,11 @@ function refreshSetup()
     Stage.Fit(mp.me.name, paint(me()), 14, 166, 9)
     mp.me.rating:SetText(tostring(myRating().r))
     mp.them.face:Fill(k and { { name = name } } or {})
+    if not k then
+        fitPiece(mp.rival, 54, mp.them.face)
+        mp.rival:SetTexCoord(uiCoords(P.colour == "w" and "bK" or P.colour == "b" and "wK" or "wN"))
+    end
+    mp.rival:SetShown(not k)
     Stage.Fit(mp.them.name, k and paint(name) or "", 14, 166, 9)
     mp.them.rating:SetText(seen and seen.r and tostring(seen.r) or FDJ.Paint("dim", "?"))
     mp.record:SetText(vs and Addon.Tr("%d won  ·  %d drawn  ·  %d lost"):format(vs.w or 0, vs.d or 0, vs.l or 0) or "")
@@ -3038,7 +3257,7 @@ end
 local function showPop(force)
     if not force and Chess.Fighting() then return end
     local key, c = waiting()
-    if not c then return end
+    if not c or GetTime() - c.t >= CHALLENGE_TIME then return end
     pop = pop or buildPop()
     themeBoard()
     pop.key = key
@@ -3047,6 +3266,7 @@ local function showPop(force)
     local yours = c.colour == "w" and "you're Black" or c.colour == "b" and "you're White" or "random colours"
     pop.what:SetText(("%s  ·  %s"):format(clockName(c.mins, c.inc), yours))
     pop:Show()
+    return true
 end
 Chess.ShowChallenge = showPop
 

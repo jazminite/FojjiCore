@@ -838,7 +838,7 @@ function Addon.CreateBagsPage(view, kit)
         end
         if not any then
             list:Section()
-            list:Row({ text = DIM .. (#q >= 2 and "Nothing you hold matches." or (st.only and ("Nothing to " .. TILE[st.only]:lower() .. ".") or "Nothing in your bags needs a decision.")) .. "|r" })
+            list:Row({ text = DIM .. (#q >= 2 and "Nothing you hold matches." or (st.only and ("Nothing to " .. TILE[st.only]:lower() .. ".") or "No bag suggestions right now.")) .. "|r" })
         end
         local never = A.NeverList()
         if #never > 0 and st.only == nil and #q < 2 then

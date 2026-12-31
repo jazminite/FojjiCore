@@ -355,17 +355,44 @@ function Plan.BuildStage(parent, api)
         local cur = Plan.SpecOf(api.view())
         local w = stage:GetWidth() or 0
         local each = math.floor((w - 8 - (#list - 1) * 4) / math.max(1, #list))
-        local x0 = math.floor((w - (#list * 64 + (#list - 1) * 16)) / 2)
+        local x0, total = 0, 0
+        if Addon.Native then
+            for i, sp in ipairs(list) do
+                local b = specPill(i)
+                b.text:SetText(sp.name)
+                b.need = math.ceil(Addon.UIKit.FullWidth(b.text)) + 4
+                b.span = math.max(80, b.need)
+                total = total + b.span
+            end
+            if total > w then
+                total = 0
+                for i = 1, #list do
+                    local b = specs[i]
+                    b.span = math.max(64, b.need)
+                    total = total + b.span
+                end
+            end
+            if total > w then
+                total = math.max(1, math.floor(w / math.max(1, #list))) * #list
+                for i = 1, #list do specs[i].span = total / #list end
+            end
+            x0 = math.floor((w - total) / 2)
+        end
         for i, sp in ipairs(list) do
             local b = specPill(i)
             b.key = sp.key
             b:ClearAllPoints()
             b.icon:SetTexture(sp.icon)
-            b.text:SetText(sp.name)
+            if not b.native then b.text:SetText(sp.name) end
             local on = sp.key == cur
             b:SetEnabled(api.mine() or Plan.IsBrowse(api.view()))
             if b.native then
-                b:SetPoint("TOPLEFT", x0 + (i - 1) * 80, -2)
+                b:SetPoint("TOPLEFT", x0, -2)
+                b:SetWidth(b.span)
+                b.text:SetWidth(math.max(1, b.span - 2))
+                b.full = b.need > b.span and sp.name or nil
+                b.text:SetShown(not b.full)
+                x0 = x0 + b.span
                 b.bg:SetColorTexture(0, 0, 0, 0)
                 b.under:SetColorTexture(0, 0, 0, 0)
                 b.glow:SetShown(on)

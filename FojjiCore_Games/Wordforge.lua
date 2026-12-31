@@ -590,7 +590,7 @@ WF._tilesOf = tilesOf
 -- ---------------------------------------------------------------- the opponents
 WF.FOES = {
     { name = "Apprentice Fizzlequill", short = "Fizzlequill", blurb = "Short, everyday words." },
-    { name = "Loremaster Brannoc", short = "Brannoc", blurb = "A solid vocabulary. Takes a good score when he sees one." },
+    { name = "Loremaster Brannoc", short = "Brannoc", blurb = "Brannoc aims for about 20 points a turn." },
     { name = "Archmage Velistra", short = "Velistra", blurb = "Knows every word and guards her best tiles." },
 }
 local KEEP = 16

@@ -228,9 +228,13 @@ end
 -- two turns can wait in line, so a quick double tap round a corner is never lost
 local function pushTurn(d)
     local g = game
-    if not g or g.state ~= "play" or g.qn >= 2 or not DX[d] then return false end
+    if not g or g.state ~= "play" or not DX[d] then return false end
     local last = g.qn == 0 and g.dir or (g.qn == 1 and g.q1 or g.q2)
-    if d == last or d == OPP[last] then return false end
+    if g.qn > 0 and d == OPP[last] then
+        if g.qn == 1 then g.q1 = d else g.q2 = d end
+        return true
+    end
+    if g.qn >= 2 or d == last or d == OPP[last] then return false end
     if g.qn == 0 then g.q1 = d else g.q2 = d end
     g.qn = g.qn + 1
     return true
@@ -288,6 +292,9 @@ local function steer(g, fresh)
                 g.qn = 0
                 return
             end
+            if g.acc > 0 and Games.Motion() then
+                fx.wave((bx[g.head]-.5)*CELL, -(by[g.head]-.5)*CELL, .2, 1, .84, 55)
+            end
             g.turnX, g.turnY = DX[g.dir] * g.acc * .38, DY[g.dir] * g.acc * .38
             g.acc = 0
         end
@@ -296,9 +303,31 @@ local function steer(g, fresh)
     g.nextX, g.nextY, g.danger = destination(g, g.dir)
 end
 
-local function go()
+-- Eight turns fit in the unused end of the body ring, even on a full board.
+-- Keep the food and rocks at each boundary. Rebuild occupancy only on retry.
+local function remember(g)
+    local i = (g.lastTurn or 0) % 8 + 1
+    local h = g.echo[i]
+    if not h then
+        h = { items={}, times={}, rocks={}, solid={} }
+        g.echo[i] = h
+    end
+    h.head, h.len, h.grow, h.dir = g.head, g.len, g.grow, g.dir
+    h.meals, h.score, h.longest = g.meals, g.score, g.longest
+    h.combo, h.comboT, h.bestCombo = g.combo, g.comboT, g.bestCombo
+    h.time, h.slowT, h.speed = g.time, g.slowT, g.speed
+    h.rockN, h.layout, h.arriving, h.warnT = g.rockN, g.layout, g.arriving, g.warnT
+    for j = 1, 4 do h.items[j], h.times[j] = itemC[j], itemT[j] end
+    for j = 1, g.rockN do h.rocks[j], h.solid[j] = rockC[j], rockS[j] end
+    g.lastTurn = i
+end
+
+local function go(d)
     local g = game
     if not g or g.state ~= "ready" then return false end
+    g.echo, g.lastTurn = {}, nil
+    remember(g)
+    g.dir = d or g.dir
     g.state = "play"
     steer(g, true)
     fx.state()
@@ -402,6 +431,7 @@ local function advance()
     end
     if g.state == "play" then
         if g.arriving > 0 and g.warnT <= 0 then settleRocks() end
+        remember(g)
         steer(g, true)
     end
 end
@@ -412,6 +442,10 @@ endGame = function()
     g.state = "over"
     if loop then loop:Stop() end
     local s = store()
+    if g.practice then
+        fx.over()
+        return
+    end
     local was = s.best[g.mode] or 0
     if g.score > was then s.best[g.mode] = g.score end
     if g.longest > (s.longest or 0) then s.longest = g.longest end
@@ -716,6 +750,35 @@ local function bodyAhead(g, c)
     return true
 end
 
+local function showTurns(g)
+    local n = g.state == "play" and not g.danger and g.qn or 0
+    local x, y = g.nextX, g.nextY
+    for i = 1, 2 do
+        local dot, c = V.turns[i]
+        local d = i == 1 and g.q1 or g.q2
+        if i <= n then
+            x, y = x + DX[d], y + DY[d]
+            if g.mode == "sky" then x,y = (x-1)%COLS+1,(y-1)%ROWS+1 end
+            if x < 1 or x > COLS or y < 1 or y > ROWS then n = 0
+            else
+                c = cellOf(x,y)
+                if rock[c] == 1 or i == 1 and bodyAhead(g,c) then c,n = nil,0 end
+            end
+        end
+        if c ~= dot.cell or c and dot.dir ~= d then
+            dot.cell = c
+            dot:SetShown(c ~= nil)
+            dot.shade:SetShown(c ~= nil)
+            if c then
+                dot.dir = d
+                if dot.SetRotation then dot:SetRotation(ANG[d]-pi/2) end
+                dot:SetPoint("CENTER", V.world, "TOPLEFT", cellXY(c))
+                Games.Pop(dot, 1.65, .115)
+            end
+        end
+    end
+end
+
 local function edgeCue(g)
     local c, danger
     if g.state == "play" then
@@ -784,6 +847,7 @@ function fx.render()
     local g = game
     if g.paint then dressBody() end
     edgeCue(g)
+    showTurns(g)
     local t = g.danger and .38 * g.acc or g.acc
     local motion = Games.Motion()
     local n, world = g.len, V.world
@@ -857,6 +921,9 @@ local COMBO_COLORS = { { 0.72, 0.74, 0.78 }, { 1, 1, 1 }, { 0.55, 0.95, 0.55 }, 
 function fx.combo()
     local g = game
     local c = g.combo
+    for i = 1, 5 do
+        V.scales[i]:SetAlpha(i <= c and 1 or .18)
+    end
     win.hud:Set("combo", c > 1 and ("x" .. c) or "x1", COMBO_COLORS[(c > 1 and c or 0) + 1])
     if c > 0 then
         local col = COMBO_COLORS[c + 1]
@@ -1134,6 +1201,11 @@ function fx.die()
     V.exit:Hide()
     V.exitLight:Hide()
     V.exit.cell = nil
+    for i = 1, 2 do
+        V.turns[i].cell = nil
+        V.turns[i]:Hide()
+        V.turns[i].shade:Hide()
+    end
     V.shaken = true
     V.sprout:Hide()
     fx.wave((bx[game.head] - .5) * CELL, -(by[game.head] - .5) * CELL, 1, .18, .04, 124)
@@ -1165,6 +1237,11 @@ function fx.clear()
     V.exit:Hide()
     V.exitLight:Hide()
     V.exit.cell = nil
+    for i = 1, 2 do
+        V.turns[i].cell = nil
+        V.turns[i]:Hide()
+        V.turns[i].shade:Hide()
+    end
     for k = 1, V.segShown do
         if V.segOn[k] then hideSegment(k) end
     end
@@ -1201,6 +1278,7 @@ function fx.clear()
     V.sprout:Hide()
     V.aura:Hide()
     fx.resetEffects()
+    for i = 1, 5 do V.scales[i]:SetAlpha(.18) end
     V.comboBar:Hide()
     V.slowBar:Hide()
     V.slowTint:Hide()
@@ -1322,6 +1400,7 @@ function fx.walls(mode)
     win.menu.title:SetTone(c)
     win.menu.line:SetVertexColor(unpack(c))
     win.hud.seal:SetVertexColor(unpack(c))
+    win.hud.crest:SetVertexColor(c[1],c[2],c[3],.54)
 end
 
 local HINT_KEYS = "Press an arrow key or WASD to start."
@@ -1339,6 +1418,10 @@ function fx.state()
     else
         text = "Arrow keys or WASD to steer. Press P to pause."
     end
+    if g and g.practice then text = Addon.Tr("Practice") .. "   ·   " .. Addon.Tr(text) end
+    if V.route and (st ~= "ready" or not g.practice) then
+        for _, dot in ipairs(V.route) do dot:Hide() end
+    end
     if win.helpShown ~= text then
         win.helpShown = text
         win.help:SetText(text)
@@ -1346,6 +1429,7 @@ function fx.state()
     win.help:SetShown(st ~= "ready" and V.bannerT <= 0)
     if st == "ready" then
         local hint = g.mouse and HINT_MOUSE or (Games.Fighting() and HINT_FIGHT or HINT_KEYS)
+        if g.practice then hint = Addon.Tr("Practice") .. "   ·   " .. Addon.Tr(hint) end
         if win.readyShown ~= hint then
             win.readyShown = hint
             win.ready.text:SetText(hint)
@@ -1399,6 +1483,62 @@ local function start(mode, diff)
     snd.Play(856)
 end
 
+-- Replay the last turn locally. The fatal path is visible until the first input.
+local function rehearse(g)
+    if g ~= game or g.state ~= "over" or not g.lastTurn then return end
+    local n = #g.echo
+    local i = g.lastTurn % n + 1
+    local h = g.echo[i]
+    fx.clear()
+    g.state, g.cause, g.practice, g.newBest = "ready", nil, true, false
+    g.acc, g.turnX, g.turnY, g.qn, g.chomp = 0, 0, 0, 0, 0
+    g.head, g.len, g.grow, g.dir = h.head, h.len, h.grow, h.dir
+    g.meals, g.score, g.longest = h.meals, h.score, h.longest
+    g.combo, g.comboT, g.bestCombo = h.combo, h.comboT, h.bestCombo
+    g.time, g.slowT, g.speed = h.time, h.slowT, h.speed
+    g.rockN, g.layout, g.arriving, g.warnT = h.rockN, h.layout, h.arriving, h.warnT
+    g.paint, g.ang, g.danger = true, ANG[g.dir], nil
+    for c = 1, NCELL do occ[c], rock[c] = 0, 0 end
+    for j = 1, g.len do
+        local slot = (g.head - j) % CAP + 1
+        local c = cellOf(bx[slot], by[slot])
+        occ[c] = occ[c] + 1
+    end
+    for j = 1, g.rockN do
+        rockC[j], rockS[j] = h.rocks[j], h.solid[j]
+        rock[rockC[j]] = rockS[j]
+    end
+    fx.rocks()
+    for j = 1, 4 do
+        itemC[j], itemT[j], bulge[j] = h.items[j], h.times[j], -1
+        if itemC[j] ~= 0 then fx.item(j, itemC[j]) end
+    end
+    if g.slowT > 0 then
+        V.slowTint:Show()
+        V.slowBar:SetWidth(max(1, FW * g.slowT / SLOW_TIME))
+        V.slowBar:Show()
+    end
+    g.nextX, g.nextY = bx[g.head], by[g.head]
+    fx.newGame()
+    V.head:SetRotation(g.ang)
+    V.route = V.route or {}
+    for j = 1, n - 1 do
+        local dot = V.route[j]
+        if not dot then
+            dot = V.world:CreateTexture(nil, "OVERLAY", nil, 6)
+            dot:SetTexture(Games.Media .. "sk-disc")
+            V.route[j] = dot
+        end
+        local slot = g.echo[(i - 1 + j) % n + 1].head
+        local x, y = cellXY(cellOf(bx[slot], by[slot]))
+        dot:SetPoint("CENTER", V.world, "TOPLEFT", x, y)
+        local fell = j == n - 1
+        dot:SetSize(fell and 12 or 6, fell and 12 or 6)
+        dot:SetVertexColor(1, fell and .27 or .82, fell and .22 or .45, .90)
+        dot:Show()
+    end
+end
+
 function fx.over()
     local g = game
     V.world:SetPoint("TOPLEFT", V.field, "TOPLEFT", 0, 0)
@@ -1421,6 +1561,9 @@ function fx.over()
     local s = store()
     local full = g.cause == "full"
     if g.newBest or full then snd.Play(888) else snd.Play("sb-lose") end
+    local buttons = { { "Menu", function() toMenu(g.mode) end } }
+    if g.lastTurn and not full then buttons[2] = { "Practice", function() rehearse(g) end } end
+    buttons[#buttons + 1] = { "Play again", function() start(g.mode, g.diff) end }
     win.card:Open({
         title = CAUSE[g.cause] or "Game over",
         tone = (g.newBest or full) and "win" or "lose",
@@ -1428,10 +1571,10 @@ function fx.over()
         lines = {
             Addon.Tr(g.meals == 1 and "Length %d after %d meal" or "Length %d after %d meals"):format(g.longest, g.meals),
             g.bestCombo > 1 and ("Best combo x" .. g.bestCombo) or "Eat fast for a combo",
-            not g.newBest and (s.best[g.mode] or 0) > 0 and Addon.Tr("Your best in %s: %s"):format(Addon.Tr(MODES[g.mode].name), commas(s.best[g.mode])) or nil,
+            g.practice and Addon.Tr("Practice") or not g.newBest and (s.best[g.mode] or 0) > 0 and Addon.Tr("Your best in %s: %s"):format(Addon.Tr(MODES[g.mode].name), commas(s.best[g.mode])) or nil,
         },
         best = g.newBest,
-        buttons = { { "Menu", function() toMenu(g.mode) end }, { "Play again", function() start(g.mode, g.diff) end } },
+        buttons = buttons,
     })
 end
 
@@ -1455,9 +1598,8 @@ local function onKey(key)
     local d = DIRKEY[key]
     if d then
         if st == "ready" then
-            if d == LEFT then return end     -- its body is in the way
-            g.dir = d
-            go()
+            if d == OPP[g.dir] then return end
+            go(d)
         elseif st == "play" then
             pushTurn(d)
         end
@@ -1523,6 +1665,19 @@ local function buildField(play)
         t:Hide()
         V.item[k] = t
     end
+    V.turns = {}
+    for i = 1, 2 do
+        local dot = art(world,"gd-chevron","OVERLAY",2)
+        dot:SetVertexColor(.55,1,1,i == 1 and 1 or .82)
+        dot:SetSize(26-i*3,26-i*3)
+        dot.shade = art(world, "sb-glow", "OVERLAY", 1)
+        dot.shade:SetPoint("CENTER", dot)
+        dot.shade:SetSize(32,32)
+        dot.shade:SetVertexColor(.01,.06,.14,.82)
+        dot.shade:Hide()
+        dot:Hide()
+        V.turns[i] = dot
+    end
     V.exit = art(world, "arc-pulse", "OVERLAY", 1, true)
     V.exit:SetSize(38,38)
     V.exit:Hide()
@@ -1571,10 +1726,19 @@ local function buildField(play)
     over:SetAllPoints(field)
     over:SetFrameLevel(field:GetFrameLevel() + 8)
     V.over = over
+    V.scales = {}
+    for i = 1, 5 do
+        local gem = art(win.hud, "wy-seg", "ARTWORK")
+        gem:SetPoint("RIGHT", win.hud.blocks.combo.value, "LEFT", -5 - 12 * (5-i), 0)
+        gem:SetSize(14,14)
+        gem:SetVertexColor(1,.34 + .105 * i,.10 + .04 * i)
+        gem:SetAlpha(.18)
+        V.scales[i] = gem
+    end
     V.comboBar = play:CreateTexture(nil, "ARTWORK")
     V.comboBar:SetColorTexture(1, 1, 1, .95)
     V.comboBar:SetPoint("TOPLEFT", win.hud, "BOTTOMLEFT", 0, 0)
-    V.comboBar:SetSize(FW, 2)
+    V.comboBar:SetSize(FW, 3)
     V.comboBar:Hide()
     V.slowBar = play:CreateTexture(nil, "ARTWORK")
     V.slowBar:SetColorTexture(.40, .80, 1, .95)
@@ -1622,12 +1786,22 @@ local function buildMenu(f, field)
     light:SetVertexColor(1,.26,.06,.36)
     local icon = art(m, "wy-head", "ARTWORK", 3)
     icon:SetSize(54,54)
-    icon:SetPoint("TOP",0,0)
-    icon:SetRotation(-.4)
+    icon:SetPoint("TOP",4,0)
+    icon:SetRotation(-.12)
+    for i = 1, 4 do
+        local seg = art(m, "wy-seg", "ARTWORK", 2)
+        local d = 34 - i*4
+        seg:SetSize(d,d)
+        seg:SetVertexColor(1 - i*.07,.59-i*.10,.16-i*.02)
+        seg:SetPoint("CENTER", icon, "CENTER", -14 - 18*i, -6 + 5*sin(1.5*i))
+    end
+    local sheep = art(m, "wy-sheep", "ARTWORK", 3)
+    sheep:SetSize(29,29)
+    sheep:SetPoint("CENTER", icon, "CENTER", 76, -4)
     for i=1,2 do
         local t = art(m, "arc-sheen", "BORDER", 2, true)
-        t:SetPoint("TOP", i==1 and -80 or 80,-21)
-        t:SetSize(122,9)
+        t:SetPoint("TOP", i==1 and -108 or 104,-23)
+        t:SetSize(88,9)
         t:SetVertexColor(1,.61,.15,.86)
     end
     m.line = m:CreateTexture(nil,"OVERLAY")
@@ -1698,6 +1872,9 @@ local function build()
     f.hud = Games.Hud(play, { { "SCORE", "score", "LEFT" }, { "BEST", "best", "LEFT" }, { "LENGTH", "length", "RIGHT" }, { "COMBO", "combo", "RIGHT" } })
     f.hud:SetPoint("TOPLEFT", 24, -4)
     f.hud:SetPoint("TOPRIGHT", -24, -4)
+    f.hud.crest = art(f.hud, "arc-sheen", "BACKGROUND", 2, true)
+    f.hud.crest:SetPoint("CENTER")
+    f.hud.crest:SetSize(132,30)
     local seal = art(f.hud, "su-rune", "BORDER", 1, true)
     seal:SetSize(40,40)
     seal:SetPoint("CENTER")
@@ -1767,6 +1944,7 @@ local function build()
             "Arrow keys or WASD to steer.",
             "Golden rams are worth more but run off.",
             "Eat fast for a combo.",
+            "After a crash, choose Practice to retry the last few turns without changing your score.",
         },
         sound = "wyrm", pause = true,
         -- ending a game goes back to the menu, the same as the Menu button; the game is not scored
@@ -1903,7 +2081,7 @@ function WY._state() return game end
 function WY._step(dt) frame(dt or 0.016) end
 function WY._tick() if game and game.state == "play" then advance() end return game end
 function WY._new(mode, diff) if not win then WY.Open() end start(mode, diff) return game end
-function WY._go(dir) if game then game.dir = dir or game.dir end return go() end
+function WY._go(dir) return go(dir) end
 function WY._turn(dir) return pushTurn(dir) end
 function WY._rand(fn) rand = fn or math.random end
 function WY._grid() return bx, by, occ, rock, itemC, itemT end

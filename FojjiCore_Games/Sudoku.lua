@@ -763,6 +763,9 @@ local function clock(sec)
     return ("%d:%02d"):format(floor(sec / 60), sec % 60)
 end
 SU.Clock = clock
+local function puzzleSeconds(rec)
+    return rec.state == "won" and math.max(1, floor(rec.t + .5)) or rec.t
+end
 -- Day 0 of the games calendar was a Monday: Journeyman on weekdays, Expert at the weekend.
 local function dailyLevel(day) return (day % 7) >= 5 and 3 or 2 end
 local function dailySeed(day) return day * 7919 end
@@ -836,12 +839,12 @@ local LIT = { 1.00, 0.93, 0.62 }
 local SOFT = { 0.80, 0.82, 0.86 }
 local GOLD = { 1.00, 0.82, 0.20 }
 local FILLS = {
-    [6] = { 0.24, 0.92, 0.75, 0.18 },   -- keypad hover: open for this digit
+    [6] = { 0.14, 0.85, 0.69, 0.26 },
     [0] = { 0, 0, 0, 0 },
-    { 0.62, 0.74, 1.00, 0.075 },  -- 1: shares a row, column or box with the picked cell
-    { 0.49, 0.77, 1.00, 0.24 },   -- 2: holds the same number
+    { 0.48, 0.68, 1.00, 0.13 },  -- 1: shares a row, column or box with the picked cell
+    { 0.38, 0.67, 1.00, 0.32 },   -- 2: holds the same number
     { 1.00, 0.30, 0.25, 0.26 },   -- 3: a mistake
-    { 0.49, 0.77, 1.00, 0.36 },   -- 4: the picked cell
+    { 0.19, 0.51, 0.87, 0.46 },   -- 4: the picked cell
     { 1.00, 0.30, 0.25, 0.14 },   -- 5: the number a mistake clashes with
 }
 local NOTE_X = { -15, 0, 15, -15, 0, 15, -15, 0, 15 }
@@ -872,7 +875,7 @@ end
 local function paintClock()
     if not win then return end
     local g = games[mode]
-    win.hud:Set("time", g and clock(g.rec.t) or "0:00")
+    win.hud:Set("time", g and clock(puzzleSeconds(g.rec)) or "0:00")
     if win.nextLine and win.nextLine:IsShown() then
         local text = "Next puzzle in " .. Games.NextIn()
         if win.nextShown ~= text then
@@ -935,8 +938,6 @@ end
 -- ---------------------------------------------------------------- painting
 local clash = {}
 
--- Temporary digit lens while the pointer is over the keypad. Derive the
--- open squares from placed digits only, including any player mistakes.
 local function openFor(g, i, d)
     if g.grid[i] ~= 0 then return false end
     local peers = PEERS[i]
@@ -989,7 +990,7 @@ local function paintCell(g, i, focus, sr, sc, sb, marks)
     elseif wrong then h = 3
     elseif clash[i] then h = 5
     elseif focus and v == focus then h = 2
-    elseif win.lens and openFor(g, i, win.lens) then h = 6
+    elseif g.pinned and openFor(g, i, g.pinned) then h = 6
     elseif sr and (ROW[i] == sr or COL[i] == sc or BOX[i] == sb) then h = 1 end
     if cell.h ~= h then
         cell.h = h
@@ -1031,6 +1032,13 @@ local function paintSide(g)
     local notes = live and g.sel and g.grid[g.sel] == 0 and g.notes[g.sel] or 0
     for d = 1, 9 do
         local key = f.pad[d]
+        local pinned = live and g.pinned == d or false
+        if key.pinned ~= pinned then
+            key.pinned = pinned
+            key.pin:SetShown(pinned)
+            key.remaining:SetColorTexture(pinned and .42 or .55, pinned and 1 or .8, pinned and .77 or 1, .95)
+            if pinned then Games.Pop(key.num, 1.15, .16) end
+        end
         local pencilled = notes % (2 * BIT[d]) >= BIT[d]
         if key.pencilled ~= pencilled then
             key.pencilled = pencilled
@@ -1042,13 +1050,15 @@ local function paintSide(g)
         if key.shown ~= text then
             key.shown = text
             key.count:SetText(text)
+            key.remaining:SetShown(g ~= nil and left > 0)
+            key.remaining:SetWidth(math.max(1, 3 * left))
         end
         -- 0: nothing to do here, 1: ready, 2: the lit number, 3: all nine are on the board
         local state = (not live and 0) or (g.digit == d and 2) or (left == 0 and 3) or 1
         if key.state ~= state then
             key.state = state
             local faded = state == 0 or state == 3
-            key.face:SetVertexColor(state == 2 and 0.62 or 1, state == 2 and 0.84 or 1, 1, faded and 0.4 or 1)
+            key.face:SetVertexColor(state == 2 and .47 or .69, state == 2 and .84 or .79, 1, faded and .4 or 1)
             key.num:SetAlpha(faded and 0.45 or 1)
             key.edge:SetShown(state == 2)
         end
@@ -1076,7 +1086,7 @@ local function paintSide(g)
 end
 local function paintHud(g)
     local f = win
-    f.hud:Set("time", g and clock(g.rec.t) or "0:00")
+    f.hud:Set("time", g and clock(puzzleSeconds(g.rec)) or "0:00")
     local lv = g and g.rec.level or (job and job.level) or (mode == "daily" and dailyLevel(Games.Today())) or store().level or 1
     f.hud:Set("level", LEVELS[lv] and LEVELS[lv].name or "")
     -- level names differ in width: keep the chevron just right of the name
@@ -1133,7 +1143,7 @@ function paintAll()
     local carving = job ~= nil and job.mode == mode
     win.carve:SetShown(carving)
     if g and not carving then
-        local focus = win.lens or g.sel and g.grid[g.sel] ~= 0 and g.grid[g.sel] or g.digit
+        local focus = g.pinned or g.sel and g.grid[g.sel] ~= 0 and g.grid[g.sel] or g.digit
         local sr, sc, sb
         if g.sel then sr, sc, sb = ROW[g.sel], COL[g.sel], BOX[g.sel] end
         local marks = showMistakes() and g.rec.state == "play"
@@ -1153,6 +1163,8 @@ function paintAll()
             win.ring:ClearAllPoints()
             win.ring:SetPoint("TOPLEFT", cells[g.sel], "TOPLEFT", -1, 1)
             win.ring:SetPoint("BOTTOMRIGHT", cells[g.sel], "BOTTOMRIGHT", 1, -1)
+            win.ring.row:SetPoint("RIGHT", win.slab, "TOPLEFT", -4, -CELL * (sr - .5))
+            win.ring.col:SetPoint("TOP", win.slab, "BOTTOMLEFT", CELL * (sc - .5), -3)
             win.ring:Show()
         else
             win.ring:Hide()
@@ -1194,6 +1206,7 @@ local function pick(i)
     if not g or busy() then return end
     if i and (i < 1 or i > 81) then i = nil end
     g.sel = i
+    if not i or (g.grid[i] ~= 0 and g.grid[i] ~= g.pinned) then g.pinned = nil end
     if i and g.grid[i] ~= 0 then g.digit = g.grid[i] end
     win.said = nil
     paintAll()
@@ -1204,6 +1217,7 @@ local function place(i, d)
     if g.grid[i] == d then return false end
     local e = pushUndo(g, i)
     g.grid[i], g.notes[i] = d, 0
+    if g.pinned ~= d then g.pinned = nil end
     g.digit = d
     -- pencil marks of this number in the same row, column and box have had their answer
     local bt, P = BIT[d], PEERS[i]
@@ -1214,11 +1228,14 @@ local function place(i, d)
             g.notes[p] = n - bt
             e.peers = e.peers or {}
             e.peers[#e.peers + 1] = p
+            local distance = math.abs(ROW[p]-ROW[i]) + math.abs(COL[p]-COL[i])
+            flash(cells[p], distance*.022, MINE, .23, .21)
         end
     end
     if e.v ~= 0 and autoNotes() then fillNotes(g) end
     recount(g)
     win.said = nil
+    if g.counts[d] >= 9 then g.pinned = nil end
     local right = d == g.sol[i]
     if not right then
         g.rec.mistakes = g.rec.mistakes + 1
@@ -1256,6 +1273,7 @@ local function toggleNote(i, d)
     local n, bt = g.notes[i], BIT[d]
     g.notes[i] = (n % (bt + bt) >= bt) and n - bt or n + bt
     g.digit = d
+    if g.pinned ~= d then g.pinned = nil end
     win.said = nil
     snd.Play(856)
     paintAll()
@@ -1291,6 +1309,7 @@ local function undo()
     recount(g)
     if autoNotes() then fillNotes(g) end
     g.sel = e.i
+    if g.pinned and e.v ~= 0 and e.v ~= g.pinned then g.pinned = nil end
     win.said = nil
     snd.Play(857)
     paintAll()
@@ -1351,6 +1370,7 @@ local function digit(d, asNote)
         end
     end
     -- nothing to write on: just light that number up across the board (again to switch it off)
+    g.pinned = nil
     if g.digit == d and not (i and g.grid[i] == d) then g.digit = nil else g.digit = d end
     if i and g.grid[i] ~= 0 and g.grid[i] ~= g.digit then g.sel = nil end
     win.said = nil
@@ -1389,23 +1409,39 @@ local function showCard(g)
     else
         local best = st.best[L.key]
         lines[2] = best and ("Your best: " .. clock(best)) or nil
-        buttons = { { "Look at it", function() end } }
+        buttons = { { Addon.TrAs("Look", "board") } }
         if rec.level < 4 and starsFor(rec) == 3 then
             local up = rec.level + 1
             buttons[2] = { Addon.Tr("Try %s"):format(Addon.Tr(LEVELS[up].name)), function() SU.New(up) end }
         end
         buttons[#buttons + 1] = { "New puzzle", function() SU.New(rec.level) end }
     end
-    win.card:Open({ title = mode == "daily" and "Daily puzzle solved!" or "Puzzle solved!", tone = "win", big = clock(rec.t),
+    win.card:Open({ title = mode == "daily" and "Daily puzzle solved!" or "Puzzle solved!", tone = "win", big = clock(puzzleSeconds(rec)),
         lines = lines, stars = starsFor(rec), best = g.newBest, buttons = buttons })
+    local box = win.card.box
+    local width = (#buttons - 1) * 8
+    for i = 1, #buttons do
+        local b = box.buttons[i]
+        b:SetWidth(math.max(b:GetWidth(), math.ceil(b.label:GetStringWidth() + 16)))
+        width = width + b:GetWidth()
+    end
+    box:SetWidth(math.max(300, width + 24))
+    local x = width / 2
+    for i = 1, #buttons do
+        local b = box.buttons[i]
+        b:ClearAllPoints()
+        b:SetPoint("BOTTOMRIGHT", box, "BOTTOM", x, 14)
+        x = x - b:GetWidth() - 8
+    end
 end
 function finish(g, last)
+    g.pinned = nil
     local rec, st = g.rec, store()
     flushClock()
     rec.state = "won"
     g.sel, g.digit = nil, nil
     notesMode = false
-    local secs = math.max(1, floor(rec.t + 0.5))
+    local secs = puzzleSeconds(rec)
     local L = LEVELS[rec.level]
     g.newBest = false
     if g == games.daily then
@@ -1560,6 +1596,7 @@ local HELP = {
     "Click a cell, then click or type a number.",
     "Right-click a cell to pencil in a note.",
     "Tab and Shift-Tab move between empty cells.",
+    "Right-click a filled cell to limit Tab to places where that digit fits.",
     "Stuck? Press H for a hint.",
 }
 local KEYS = {
@@ -1586,9 +1623,17 @@ local function onKey(key)
     elseif k == "right" then move(0, 1)
     elseif k == "gap" and g.sel then
         local step = IsShiftKeyDown and IsShiftKeyDown() and -1 or 1
+        local gap
         for n = 1, 80 do
             local i = (g.sel - 1 + n * step) % 81 + 1
-            if g.grid[i] == 0 then pick(i) break end
+            if g.grid[i] == 0 then
+                gap = gap or i
+                if not g.pinned or openFor(g, i, g.pinned) then pick(i) return end
+            end
+        end
+        if gap and g.pinned and not openFor(g, g.sel, g.pinned) then
+            g.pinned = nil
+            pick(gap)
         end
     elseif k == "notes" then setNotesMode(not notesMode)
     elseif k == "erase" then erase(g.sel)
@@ -1601,6 +1646,17 @@ local function cellClick(self, button)
     local g = games[mode]
     if not g or busy() then return end
     if button == "RightButton" then
+        local v = g.grid[self.i]
+        if v ~= 0 then
+            if g.pinned == v or g.counts[v] >= 9 then
+                g.pinned = nil
+            else
+                g.pinned = v
+                flash(self, 0, MINE, .47, .28)
+            end
+            pick(self.i)
+            return
+        end
         local d = g.digit
         if d and g.grid[self.i] == 0 and g.given[self.i] == 0 then
             toggleNote(self.i, d)
@@ -1619,27 +1675,17 @@ local function cellEnter(self)
 end
 local function cellLeave() win.hover:Hide() end
 local function padClick(self, button)
-    if win.lens then win.lens = nil paintAll() end
     digit(self.d, button == "RightButton" or (IsShiftKeyDown and IsShiftKeyDown()) or false)
 end
 local function padEnter(self)
     self.hl:Show()
     local g = games[mode]
-    if g and not busy() then
-        win.lens = self.d
-        paintAll()
-    end
     local left = g and math.max(0, 9 - g.counts[self.d]) or 9
     local tip = left == 0 and "All nine are on the board." or (left == 1 and "1 left to place." or left .. " left to place.")
-    if left > 0 and win.lens then tip = tip .. "\nGreen squares have no conflicts." end
     Kit.Tip(self, DIG[self.d], tip)
 end
 local function padLeave(self)
     self.hl:Hide()
-    if win.lens == self.d then
-        win.lens = nil
-        if win:IsVisible() then paintAll() end
-    end
     if GameTooltip then GameTooltip:Hide() end
 end
 
@@ -1705,7 +1751,12 @@ local function buildSlab(f, play, accent)
     art:SetTexture(MEDIA .. "su-board")
     local shade = slab:CreateTexture(nil, "BACKGROUND", nil, 1)
     shade:SetAllPoints()
-    shade:SetColorTexture(0, 0, 0, 0.28)
+    shade:SetColorTexture(.015, .035, .095, .46)
+    for i = 0, 8, 2 do
+        local band = line(slab, "BORDER", .3, .5, .86, .125)
+        band:SetPoint("TOPLEFT", (i % 3) * CELL * 3, -floor(i / 3) * CELL * 3)
+        band:SetSize(CELL * 3, CELL * 3)
+    end
     local host = CreateFrame("Frame", nil, slab)
     host:SetAllPoints()
     host:SetFrameLevel(slab:GetFrameLevel() + 1)
@@ -1740,11 +1791,11 @@ local function buildSlab(f, play, accent)
     over:SetFrameLevel(slab:GetFrameLevel() + 4)
     for k = 1, 8 do
         local thick = k % 3 == 0
-        local v = line(over, "ARTWORK", 0.80, 0.86, 1.00, thick and 0.62 or 0.14)
+        local v = line(over, "ARTWORK", .69, .83, 1, thick and .68 or .22)
         v:SetWidth(thick and 2 or 1)
         v:SetPoint("TOP", over, "TOPLEFT", k * CELL, 0)
         v:SetPoint("BOTTOM", over, "BOTTOMLEFT", k * CELL, 0)
-        local h = line(over, "ARTWORK", 0.80, 0.86, 1.00, thick and 0.62 or 0.14)
+        local h = line(over, "ARTWORK", .69, .83, 1, thick and .68 or .22)
         h:SetHeight(thick and 2 or 1)
         h:SetPoint("LEFT", over, "TOPLEFT", 0, -k * CELL)
         h:SetPoint("RIGHT", over, "TOPRIGHT", 0, -k * CELL)
@@ -1767,10 +1818,15 @@ local function buildSlab(f, play, accent)
         elseif k == 3 then e:SetPoint("TOPLEFT") e:SetPoint("BOTTOMLEFT") e:SetWidth(2)
         else e:SetPoint("TOPRIGHT") e:SetPoint("BOTTOMRIGHT") e:SetWidth(2) end
     end
+    local row = line(ring, "OVERLAY", .69, .9, 1, 1)
+    row:SetSize(4, 24)
+    local col = line(ring, "OVERLAY", .69, .9, 1, 1)
+    col:SetSize(24, 4)
+    ring.row, ring.col = row, col
     local halo = ring:CreateTexture(nil, "ARTWORK")
     halo:SetTexture(MEDIA .. "su-flash")
     halo:SetBlendMode("ADD")
-    halo:SetVertexColor(accent[1], accent[2], accent[3], 0.5)
+    halo:SetVertexColor(accent[1], accent[2], accent[3], .29)
     halo:SetPoint("TOPLEFT", -6, 6)
     halo:SetPoint("BOTTOMRIGHT", 6, -6)
     local breathe = halo:CreateAnimationGroup()
@@ -1849,11 +1905,19 @@ local function buildSide(f, play, slab, accent)
         key.num = Kit.Text(key, 22, C.white, "CENTER")
         key.num:SetPoint("CENTER", 0, 1)
         key.num:SetText(DIG[d])
+        key.pin = line(key, "ARTWORK", .42, 1, .77, 1)
+        key.pin:SetSize(22, 3)
+        key.pin:SetPoint("TOP", 0, -4)
+        key.pin:Hide()
         key.underline = line(key, "ARTWORK", LIT[1], LIT[2], LIT[3], 1)
         key.underline:SetSize(17, 3)
-        key.underline:SetPoint("BOTTOM", 0, 7)
+        key.underline:SetPoint("BOTTOM", 0, 10)
         key.underline:Hide()
-        key.count = Kit.Text(key, 11, NOTE, "RIGHT")
+        key.remaining = line(key, "ARTWORK", .55, .8, 1, .95)
+        key.remaining:SetPoint("BOTTOMLEFT", 6, 5)
+        key.remaining:SetHeight(2)
+        key.remaining:Hide()
+        key.count = Kit.Text(key, 12, SOFT, "RIGHT")
         key.count:SetPoint("BOTTOMRIGHT", -5, 4)
         key.tick = key:CreateTexture(nil, "OVERLAY")
         key.tick:SetTexture("Interface\\AddOns\\FojjiCore\\textures\\UI\\icon-check")
@@ -1988,10 +2052,9 @@ local function build()
     Games.Pausable(f, {
         running = function() return tab ~= "board" and playing() end,
         onPause = function()
-            win.lens = nil
             flushClock(true)
             local g = games[mode]
-            if g then g.sel = nil end
+            if g then g.sel, g.pinned = nil, nil end
             win.hover:Hide()
         end,
         onResume = function()
@@ -2013,6 +2076,7 @@ local function build()
         if f.paused and k ~= tab then f:Resume(true) end
         flushClock()
         if Kit.CloseMenu then Kit.CloseMenu() end
+        if games[mode] and tab ~= k then games[mode].pinned = nil end
         tab = k
         play:SetShown(k ~= "board")
         boardTab:SetShown(k == "board")
@@ -2048,14 +2112,13 @@ local function build()
         paintAll()
     end)
     f:HookScript("OnHide", function()
-        f.lens = nil
         for _, cell in ipairs(cells) do
             if cell.flash then cell.flash.ag:Stop() end
         end
         flushClock()
         lastTick = nil
         if f.ticker then f.ticker:Cancel() f.ticker = nil end
-        for _, g in pairs(games) do g.sel = nil end
+        for _, g in pairs(games) do g.sel, g.pinned = nil, nil end
         f.hover:Hide()
     end)
     Games.Window(f, "sudoku")

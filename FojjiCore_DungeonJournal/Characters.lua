@@ -242,14 +242,14 @@ end
 function A.Unlink(id)
     for _, acc in ipairs(Addon.Linked.Accounts()) do
         if acc.id == id then
-            K.AskBox("Unlink account", Addon.Tr("Unlink the account of %s? Its characters and cooldowns are removed here."):format(acc.name or "?"),
+            K.AskBox("Unlink account", Addon.Tr("Unlink %s’s account? Its characters and cooldowns will disappear from this list."):format(acc.name or "?"),
                 "Unlink", function() Addon.Linked.Unlink(id) end)
         end
     end
 end
 function A.Link()
     local target = UnitExists("target") and UnitIsPlayer("target") and not UnitIsUnit("target", "player") and Addon.FullName and Addon.FullName("target")
-    K.NameBox("Character on your other account", target or "", "Link", function(name)
+    K.NameBox("Character on the account to link", target or "", "Link", function(name)
         local ok, why = Addon.Linked.Ask(name)
         if ok then Addon.Print(Addon.Tr("Asking %s."):format(name)) elseif why then Addon.Print(why) end
         return ok
@@ -281,7 +281,7 @@ local function menu(button)
     K.openMenu(button, {
         { text = hide and "Hide character" or "Show character", onClick = function() A.Hide(key, hide) end },
         { text = "Remove from list", onClick = function()
-            K.AskBox("Remove from list", Addon.Tr("Remove %s from the list? Logging in again adds them back."):format(r.name),
+            K.AskBox("Remove from list", Addon.Tr("Remove %s from the list? They’ll return on their next login."):format(r.name),
                 "Remove", function() A.Remove(key) end)
         end },
     }, 190)

@@ -518,6 +518,17 @@ local function buildEditor(root)
             { text = "Cooldown plan", disabled = not plan, onClick = function() insert(plan .. "\n") end },
             { text = "Personal note", disabled = cur.kind == "personal", onClick = function() insert("{self}") end },
         }
+        local routes = RN.RouteEntries(n)
+        if #routes > 0 then
+            out[#out + 1] = { text = "Routes", header = true }
+            for _, route in ipairs(routes) do
+                local size = #route.text + 1
+                local tooLong = size > RN.MAX_SEND
+                out[#out + 1] = { text = route.name, glyph = "ui-route", disabled = tooLong,
+                    tip = tooLong and Addon.Tr("The note is too long: %d of %d bytes"):format(size, RN.MAX_SEND) or nil,
+                    onClick = function() insert(route.text .. "\n") end }
+            end
+        end
         local groups = {}
         for _, m in ipairs(RN.Group.members) do
             groups[m.group] = groups[m.group] or {}

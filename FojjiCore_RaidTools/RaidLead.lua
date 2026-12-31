@@ -1164,7 +1164,7 @@ function Addon.BuildRaidDataView(frame, UI)
                 if UISpecialFrames then table.insert(UISpecialFrames, "FojjiCoreRaidDataImport") end
                 local t = K.T(f, 15, "white"); t:SetPoint("TOPLEFT", 16, -14); t:SetText("Import raid data")
                 local hint = K.T(f, 12, "dim"); hint:SetPoint("TOPLEFT", 16, -36); hint:SetPoint("RIGHT", -16, 0); hint:SetJustifyH("LEFT")
-                hint:SetText("Paste an Export. It replaces this pack's raid data (send it to the raid afterwards).")
+                hint:SetText("Importing replaces raid data for the target pack. Send it to the raid afterwards.")
                 local field = CreateFrame("Frame", nil, f)
                 K.Surface(field, "field", 1, "border", 1)
                 field:SetPoint("TOPLEFT", 16, -58); field:SetPoint("BOTTOMRIGHT", -16, 50)

@@ -45,7 +45,7 @@ local dawnRest = {
         note = "In the library. Everything he asks for can be bought. Use the Arcanum of Binding he gives you on the Ancient Hilt in your bags; it works once." },
     { t = "Scrawled Note", item = 283387, npc = "Prince Tortheldrin", zone = "Dire Maul", note = "At the end of Dire Maul West. Talk to him for the riddle about the last step." },
     { t = "Eluvi'tor", item = 284042, zone = "Zephras Isle", x = 58.1, y = 24.1,
-        note = "Come with a raid. Put your hilt on the ground in front of Altairus before the pull and turn him so that his breath hits it; everyone else stays out. Then one player with Eluvi'ana and a warrior or paladin with Quel'Serrar click the hilt." },
+        note = "Place the hilt before pulling Altairus. Have the tank aim his breath at it while the raid stays clear. Two players then channel into the hilt, one with Eluvi'ana and the other with Quel'Serrar or Quel'Shalla." },
 }
 
 local echoes = "The last hall of the Scarlet Monastery Library. Use the echoes in this order: Swamp Echo on the warrior, Arathi Echo on the mage, Theramore Echo on the paladin, Graveyard Echo on the priest. After a mistake the dungeon has to be reset."
@@ -57,10 +57,10 @@ FDJ.GuideTabs = {
         { title = "Shortcuts", keys = { { "brd", "Blackrock Depths" }, { "strat_undead", "Stratholme" }, { "kroldok", "Krol'dok Stronghold" }, { "gnomeregan", "Gnomeregan" }, { "zulfarrak", "Zul'Farrak" }, { "maraudon", "Maraudon" } } },
     },
     secrets = {
-        { title = "Weapon", guides = {
+        { title = "Weapons", guides = {
             {
                 chain = true, key = "dawnwaker", name = "Dawn Waker", item = 284042, level = 60, fact = "Raid for the last step",
-                note = "Keep Eluvi'ana for the final step and bring a warrior or paladin with Quel'Serrar. You’ll receive Eluvi'tor and the Shen'dorei Wisp pet.",
+                note = "Keep Eluvi'ana. For the final ritual, bring someone with Quel'Serrar or Quel'Shalla. You’ll get Eluvi'tor and the Shen'dorei Wisp pet.",
                 sides = {
                     Alliance = chain(dawnStart, {
                         { t = "Mathystral Amulet", zone = "Darkshore", x = 59.0, y = 22.6, need = { { 279276, 20 } },
@@ -74,6 +74,24 @@ FDJ.GuideTabs = {
                         { t = "Baron Aquanis", q = 6922, npc = "Je'neu Sancrea", zone = "Ashenvale", x = 11.6, y = 34.2, note = "Zoram'gar Outpost. Hand in the globe that Aquanis dropped." },
                         { t = "Befouled Water Globe", item = 282337, npc = "Je'neu Sancrea", zone = "Ashenvale", x = 11.6, y = 34.2, note = "Talk to him again and ask for the globe back." },
                     }, dawnRest),
+                },
+            },
+            {
+                chain = true, key = "quelshalla", name = "Quel'Shalla", item = 276786, level = 60, have = { 97273 },
+                note = "The Darkened Glaive rewards Quel'Shalla. You can start it before Dawn Waker.",
+                steps = {
+                    { t = "Sonya's Darkened Glaive", item = 269027, zone = "Mount Hyjal", x = 68.9, y = 62.5, stop = "barrow",
+                        note = "Enter Barrow Deeps. One raider needs the Brooch of the Wardens to open the prison. Kill Sonya Darkhallow in the Shadow Expanse and loot the glaive if it drops." },
+                    { t = "Show Maerion the glaive", zone = "Mount Hyjal", x = 63.3, y = 25.9, stop = "maerion", npc = "Maerion Thaelemaches",
+                        note = "Equip the glaive before speaking to Maerion. Ask him about the blade." },
+                    { t = "Have Lydros inspect the blade", q = 97269, named = true, zone = "Feralas", x = 62.9, y = 24.9,
+                        note = "Enter Dire Maul North and find Lorekeeper Lydros in the library. Let him examine the glaive and take his next quest before you leave." },
+                    { t = "Return to Maerion", q = 96769, named = true, zone = "Mount Hyjal", x = 63.3, y = 25.9, stop = "maerion", npc = "Maerion Thaelemaches",
+                        note = "Tell Maerion what Lydros discovered." },
+                    { t = "Learn how to restore the blade", q = 97272, named = true, zone = "Mount Hyjal", x = 63.3, y = 25.9, stop = "maerion", npc = "Maerion Thaelemaches",
+                        note = "Finish the conversation. Before you leave, accept the quest to defeat Umbrinoth." },
+                    { t = "Empower the glaive", q = 97273, named = true, zone = "Mount Hyjal", x = 68.9, y = 62.5, stop = "barrow",
+                        note = "Kill Sonya in Barrow Deeps. Resurrect her and speak to her to open the way. Keep the glaive equipped and charge it on the summoned demons before killing Umbrinoth." },
                 },
             },
         } },
@@ -135,7 +153,7 @@ FDJ.GuideTabs = {
                 chain = true, key = "alcaztoy", name = "Alcaz Operative Insignia", item = 279471, level = 48, note = "A toy that disguises you as one of the Defias from Alcaz Island for ten minutes.",
                 steps = {
                     { q = 96335, t = "The Man in the Iron Chains", npc = "Mason Connery", zone = "Dustwallow Marsh", x = 75.5, y = 13.7, need = { { 274029 } },
-                        note = "At the end of Alcaz Prison. Leave The Questioner alive until you have this quest, then kill him for the key. If he is dead already, reset the dungeon." },
+                        note = "Leave The Questioner alive. Defeat Blazeroar, take Mason's quest, then go back and kill The Questioner for the key. If Mason has left his cell, hand it in at the prison entrance." },
                     { q = 96337, t = "More Valuable Than Gold", zone = "Westfall", x = 43.4, y = 67.8, note = "The inn in Moonbrook, upstairs: click the loose floorboard in the middle room for the Document Box. Do not sell the box." },
                     { q = { Alliance = 96377, Horde = 96376 }, alt = { 96379 }, t = "State Secrets", npc = { Alliance = "Renzik \"The Shiv\"", Horde = "Nazgrel" }, zone = { Alliance = "Stormwind City", Horde = "Orgrimmar" },
                         x = { Alliance = 78.4, Horde = 32.3 }, y = { Alliance = 71.0, Horde = 35.8 }, note = "Or Rix Xizzix in Booty Bay. You get one Fractured Insignia." },

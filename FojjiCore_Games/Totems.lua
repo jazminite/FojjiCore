@@ -617,14 +617,16 @@ function T.Build(host)
     local front = rack:CreateTexture(nil, "ARTWORK")
     front:SetAllPoints()
     front:SetTexture(MEDIA .. "tt-totem", nil, nil, "TRILINEAR")
+    view.guides = Tables.Guides(over, CELL - 5)
     local discs, falling, count, link, trail = {}, {}, 0, {}, {}
     local held, ghost = Tables.NewPiece(body, DISC, 7, 3), Tables.NewPiece(body, DISC, 7, 1)
-    ghost:SetAlpha(.40)
+    local landing = Tables.NewMark(over, "ring", CELL, true)
+    view.landing, view.held = landing, held
+    ghost:SetAlpha(.58)
     held:Hide()
     ghost:Hide()
     for k = 1, ROWS - 1 do
-        trail[k] = Tables.NewMark(body, "halo", 14, false, "ARTWORK", 1)
-        trail[k]:SetVertexColor(1, .93, .80, .7)
+        trail[k] = Tables.NewMark(body, "halo", 27 - k * 3, false, "ARTWORK", 1)
     end
     local beam = over:CreateTexture(nil, "BACKGROUND")
     beam:SetSize(CELL, ROWS * CELL)
@@ -721,6 +723,8 @@ function T.Build(host)
         return busy or grow ~= nil or count > 0, count > 0
     end
     function view:Settle(away)
+        landing:Hide()
+        self.guides:Clear()
         for k = 1, count do put(falling[k].t, falling[k].x, falling[k].to) end
         count = 0
         sparks:Clear()
@@ -764,6 +768,7 @@ function T.Build(host)
     end
     function view:Marks(g)
         g = g and (g.review or g)
+        self.guides:Clear()
         local ready = g ~= nil and T.MyTurn()
         local c = hover
         local on = c and ready and canPlay(g.pos, c)
@@ -775,22 +780,44 @@ function T.Build(host)
         held:SetShown(ready)
         if ready then
             Tables.Piece(held, 6 + g.me)
-            held:SetAlpha(on and 1 or .75)
-            put(held, POST + (rest - .5) * CELL, HELD)
+            held:SetDesaturated(c and not on or false)
+            held:SetAlpha(on and 1 or c and .38 or .75)
+            put(held, POST + ((c or rest) - .5) * CELL, HELD)
         end
         ghost:SetShown(on)
+        landing:SetShown(on)
         local rows = 0
         if on then
             local i = cellIndex(c, g.pos.h[c] + 1)
             local x, y = xy(i)
-            beam:SetPoint("BOTTOMLEFT", (c - 1) * CELL + POST, POST)
+            local tint = SIDE_TINT[g.me]
+            beam:SetPoint("BOTTOMLEFT", x - CELL * .5, y - CELL * .5)
+            beam:SetHeight((ROWS - g.pos.h[c]) * CELL)
+            beam:SetColorTexture(tint[1], tint[2], tint[3], .15)
             Tables.Piece(ghost, 6 + g.me)
             put(ghost, x, y)
+            landing:SetVertexColor(tint[1], tint[2], tint[3])
+            put(landing, x, y)
             if count == 0 then
                 rows = ROWS - g.pos.h[c] - 1
-                for k = 1, rows do put(trail[k], x, y + k * CELL) end
+                for k = 1, rows do
+                    trail[k]:SetVertexColor(tint[1], tint[2], tint[3], .95)
+                    put(trail[k], x, y + k * CELL)
+                end
                 local line = lineThrough(g.pos.cells, i, g.me)
                 for k = 1, line and 4 or 0 do put(link[k], xy(line[k])) end
+                if not line and g.mode == "bot" and (g.practice or g.level == 1) then
+                    for column = 1, COLS do
+                        local row = g.pos.h[column] + (column == c and 2 or 1)
+                        if row <= ROWS then
+                            local nextCell = cellIndex(column, row)
+                            if wins(g.pos.cells, nextCell, 3 - g.me) then
+                                local tx, ty = xy(nextCell)
+                                self.guides:Add(nextCell, true, tx, ty, 6 + 3 - g.me)
+                            end
+                        end
+                    end
+                end
             end
         end
         for k = rows + 1, #trail do trail[k]:Hide() end

@@ -51,6 +51,19 @@ local function coverOf(e)
     local key = file:match("^cover%-(.+)$")
     return key and COVERS[key] and file or nil
 end
+local MARKS = {
+    home = "gui-grid", arcade = "icon-play", classic = "ui-layers", daily = "icon-clock",
+    party = "ui-party", fav = "icon-star", settings = "icon-gear",
+}
+local function wash(t, c, a)
+    if t.SetGradient and CreateColor then
+        t:SetTexture("Interface\\Buttons\\WHITE8X8")
+        t:SetGradient("HORIZONTAL", CreateColor(c[1], c[2], c[3], a), CreateColor(c[1], c[2], c[3], 0))
+    else
+        t:SetColorTexture(c[1], c[2], c[3], a * 0.5)
+    end
+end
+
 local function playersText(e)
     local p = tostring(e.players or "1")
     return PLAYERS[p] and Addon.Tr(PLAYERS[p]) or Addon.Tr("%s players"):format((p:gsub("%-", Addon.Translated and "–" or " to ")))
@@ -125,7 +138,7 @@ end
 
 -- Games with a painted picture of their own: media/icon-<key>.tga, 64x64, drawn as one set.
 local ICON_ART = {
-    runner = true,
+    runner = true, poker = true,
     chess = true, deathroll = true, hilo = true, word = true, krillion = true, ["krillion-party"] = true,
     solitaire = true, mines = true, starfall = true, ["starfall-daily"] = true, siege = true,
     freecell = true, wordforge = true, ["wordforge-daily"] = true,
@@ -430,16 +443,13 @@ local function buildCard()
         tab.stroke:SetColorTexture(color[1], color[2], color[3], 1)
         tab.stroke:Hide()
         tab.text = Kit.Text(tab, 11, SOFT, "CENTER")
-        tab.text:SetPoint("CENTER", 5, 1)
+        tab.text:SetPoint("CENTER", 8, 1)
         tab.text:SetText(tab.caption)
-        tab.dot = tab:CreateTexture(nil, "ARTWORK")
-        tab.dot:SetSize(6, 6)
-        tab.dot:SetTexture(MEDIA .. "hub-disc", nil, nil, "TRILINEAR")
-        tab.dot:SetVertexColor(color[1], color[2], color[3], 1)
+        tab.dot = Kit.Glyph(tab, MARKS[d.key], 12, color)
         function tab:Paint()
             local on = b.tab == self.key
             self.stroke:SetShown(on)
-            self.dot:SetAlpha((on or self.hot) and 1 or 0.55)
+            self.dot:SetAlpha((on or self.hot) and 1 or 0.77)
             self.text:SetTone((on or self.hot) and C.white or SOFT)
         end
         tab:SetScript("OnEnter", function(self) self.hot = true self:Paint() end)
@@ -463,7 +473,7 @@ local function buildCard()
             tab.text:SetAlpha(1)
             tab.text:Show()
             tab.titleWidth = math.ceil(Addon.UIKit.FullWidth(tab.text))
-            tab.minWidth = tab.titleWidth + 16
+            tab.minWidth = tab.titleWidth + 22
             free = free + math.max(0, segment - tab.minWidth)
             needed = needed + tab.minWidth
         end
@@ -476,11 +486,11 @@ local function buildCard()
             tab:SetSize(w, BTN_H)
             tab:ClearAllPoints()
             tab:SetPoint("TOPLEFT", left, 0)
-            tab.text:SetSize(w - 10, BTN_H - 2)
-            local title = math.min(w - 11, tab.titleWidth)
+            tab.text:SetSize(w - 16, BTN_H - 2)
+            local title = math.min(w - 17, tab.titleWidth)
             tab.dot:ClearAllPoints()
             tab.dot:SetPoint("CENTER", tab, "CENTER", -math.floor(title / 2) - 3, 1)
-            tab.stroke:SetWidth(title + 11)
+            tab.stroke:SetWidth(title + 18)
             tab:Paint()
             left = right
         end
@@ -801,14 +811,17 @@ Hub._card = function() return fly end
 -- ---------------------------------------------------------------- the full menu
 -- (hub is declared with the small card above)
 local CARD_W, CARD_H, CARD_GAP, COLS = 180, 150, 12, 3
-local CHIP_W, CHIP_H, CHIP_GAP, CHIPS = 134, 52, 10, 4
+local CHIP_W, CHIP_H, CHIP_GAP, CHIPS = 135, 52, 8, 4
 local RAIL_W, SIDE = 160, 16
 local WIDE = COLS * CARD_W + (COLS - 1) * CARD_GAP -- 564: the width everything lines up to
 
 local function matches(e, q)
     if q == "" then return true end
     if e.name:lower():find(q, 1, true) then return true end
+    if Addon.Tr(e.name):lower():find(q, 1, true) then return true end
+    if e.desc and Addon.Tr(e.desc):lower():find(q, 1, true) then return true end
     if e.desc and e.desc:lower():find(q, 1, true) then return true end
+    if e.cardDesc and e.cardDesc:lower():find(q, 1, true) then return true end
     for _, w in ipairs(e.slash or {}) do if tostring(w):lower():find(q, 1, true) then return true end end
     return false
 end
@@ -832,7 +845,8 @@ local function hoverCard(card)
     local hot = card.hot
     card.star.icon:SetVertexColor(fav and GOLD[1] or 0.86, fav and GOLD[2] or 0.87, fav and GOLD[3] or 0.90, 1)
     card.star:SetAlpha((fav or hot) and 1 or 0)
-    card.cover:SetAlpha(hot and 1 or 0.88)
+    card.play:SetShown(hot and not card.badge:IsShown())
+    card.cover:SetAlpha(hot and 1 or 0.92)
     card.wash:SetAlpha(hot and 1 or 0.88)
     card.fill:SetColorTexture(CARD[1] + (hot and 0.025 or 0), CARD[2] + (hot and 0.025 or 0), CARD[3] + (hot and 0.03 or 0), 0.97)
     Kit.EdgeColor(card, hot and cat.color or C.borderDim, 1)
@@ -843,13 +857,17 @@ local function paintCard(card)
     if not e then return end
     local cat = Games.Category(e.category)
     local st = statusOf(e)
-    card.rule:SetColorTexture(cat.color[1], cat.color[2], cat.color[3], 1)
-    card.name:SetText(e.name)
-    card.desc:SetText(e.desc or "")
-    card.stat:SetText(st and st.stat or "")
-    card.pill.text:SetText(playersText(e))
-    card.pill:SetWidth((card.pill.text:GetStringWidth() or 40) + 14)
-    local bd = st and st.badge and BADGE[st.badge]
+    wash(card.rule, cat.color, 0.96)
+    card.play.icon:SetVertexColor(cat.color[1], cat.color[2], cat.color[3], 1)
+    Games.Stage.Fit(card.name, Addon.Tr(e.name), 14, CARD_W - 20, 11)
+    card.desc:SetText(e.cardDesc or e.desc or "")
+    local players = playersText(e)
+    local stat = st and st.stat or ""
+    local space = CARD_W - 25 - Addon.UIKit.TextWidth(players, 11)
+    card.players:SetText(players)
+    Games.Stage.Fit(card.stat, stat, 11, space, 10)
+    card.stat:SetShown(Addon.UIKit.FullWidth(card.stat) <= space)
+    local bd = st and st.badge and st.badge ~= "new" and BADGE[st.badge]
     if bd then
         local text = st.badgeText or bd.text
         card.badge.text:SetText(text)
@@ -908,7 +926,11 @@ end
 local function gameTip(owner, e, st)
     local word = firstSlash(e)
     local bd = st and st.badge and BADGE[st.badge]
-    Kit.Tip(owner, e.name, { e.desc or "", bd and (st.badgeText or bd.text) or nil, word and Addon.Tr("Type /fc %s"):format(word) or nil })
+    local lines = { e.desc or "" }
+    if st and st.stat and st.stat ~= "" then lines[#lines + 1] = st.stat end
+    if bd then lines[#lines + 1] = st.badgeText or bd.text end
+    if word then lines[#lines + 1] = Addon.Tr("Type /fc %s"):format(word) end
+    Kit.Tip(owner, e.name, lines)
 end
 
 local function newCard(parent)
@@ -921,7 +943,7 @@ local function newCard(parent)
     card.rule = card:CreateTexture(nil, "ARTWORK", nil, 4)
     card.rule:SetPoint("TOPLEFT", 1, -1)
     card.rule:SetPoint("TOPRIGHT", -1, -1)
-    card.rule:SetHeight(2)
+    Addon.UIKit.PixelLine(card.rule, false, 2)
     -- two layers, so a picture is never tinted by the colours of the card that used this slot before
     card.wash = card:CreateTexture(nil, "ARTWORK", nil, 0)
     card.wash:SetPoint("TOPLEFT", 1, -3)
@@ -953,12 +975,16 @@ local function newCard(parent)
     card.desc:SetWordWrap(true)
     if card.desc.SetMaxLines then card.desc:SetMaxLines(2) end
     if card.desc.SetSpacing then card.desc:SetSpacing(1) end
-    card.pill = Games.Chip(card, 54, 17)
-    card.pill:SetPoint("BOTTOMRIGHT", -7, 6)
-    card.pill.text:SetTextColor(STAT[1], STAT[2], STAT[3])
+    card.play = CreateFrame("Frame", nil, card)
+    card.play:SetPoint("TOPRIGHT", -7, -8)
+    card.play:SetSize(22, 22)
+    card.play.fill = Kit.Fill(card.play, PLATE, 0.93)
+    card.play.icon = Kit.Glyph(card.play, "icon-play", 14)
+    card.play.icon:SetPoint("CENTER")
+    card.players = Kit.Text(card, 11, SOFT, "RIGHT")
+    card.players:SetPoint("BOTTOMRIGHT", -9, 8)
     card.stat = Kit.Text(card, 11, STAT, "LEFT")
-    card.stat:SetPoint("BOTTOMLEFT", 9, 9)
-    card.stat:SetPoint("RIGHT", card.pill, "LEFT", -6, 0)
+    card.stat:SetPoint("BOTTOMLEFT", 9, 8)
     card.badge = Games.Chip(card, 70, 20)
     card.badge:SetPoint("TOPRIGHT", -6, -8)
     card.badge:SetFrameLevel(card:GetFrameLevel() + 3)
@@ -1027,11 +1053,12 @@ local function paintChip(chip)
     if not e then return end
     local cat = Games.Category(e.category)
     local st = statusOf(e)
-    if Games.Stage then Games.Stage.Fit(chip.name, Addon.Tr(e.name), 12, CHIP_W - 58, 9) else chip.name:SetText(e.name) end
-    chip.stat:SetText(st and st.stat or cat.name)
-    chip.rule:SetColorTexture(cat.color[1], cat.color[2], cat.color[3], 1)
+    Games.Stage.Fit(chip.name, Addon.Tr(e.name), 12, CHIP_W - 51, 10)
+    local stat = st and st.stat
+    chip.stat:SetText(stat and Addon.UIKit.TextWidth(stat, 11) <= CHIP_W - 51 and stat or cat.name)
+    wash(chip.rule, cat.color, chip.hot and 0.24 or 0.12)
     for _, art in pairs(chip.arts) do art:Hide() end
-    local art, fresh = slotArt(chip, e, 40)
+    local art, fresh = slotArt(chip, e, 34)
     if fresh then art:SetPoint("LEFT", chip, "LEFT", 8, 0) end
     art:Show()
     local bd = st and st.badge and st.badge ~= "done" and BADGE[st.badge]
@@ -1052,17 +1079,17 @@ local function newChip(parent)
     Kit.Edge(chip, C.borderDim)
     chip.rule = chip:CreateTexture(nil, "ARTWORK")
     chip.rule:SetPoint("TOPLEFT", 1, -1)
-    chip.rule:SetPoint("BOTTOMLEFT", 1, 1)
-    chip.rule:SetWidth(2)
+    chip.rule:SetPoint("BOTTOMRIGHT", -1, 1)
     chip.arts = {}
     chip.name = Kit.Text(chip, 12, C.white, "LEFT")
-    chip.name:SetPoint("TOPLEFT", 54, -16)
+    chip.name:SetPoint("TOPLEFT", 45, -14)
+    chip.name:SetWidth(CHIP_W - 51)
     chip.stat = Kit.Text(chip, 11, SOFT, "LEFT")
-    chip.stat:SetPoint("TOPLEFT", 54, -31)
+    chip.stat:SetPoint("TOPLEFT", 45, -30)
     chip.stat:SetPoint("RIGHT", -6, 0)
     chip.dot = chip:CreateTexture(nil, "OVERLAY")
     chip.dot:SetSize(8, 8)
-    chip.dot:SetPoint("TOPRIGHT", -20, -6)
+    chip.dot:SetPoint("TOPLEFT", 33, -8)
     chip.dot:SetTexture(MEDIA .. "hub-disc", nil, nil, "TRILINEAR")
     chip.dot:Hide()
     chip:SetScript("OnEnter", function(self)
@@ -1082,8 +1109,8 @@ local function newChip(parent)
     end)
     -- a small x to take the game off this list
     chip.x = CreateFrame("Button", nil, chip)
-    chip.x:SetSize(16, 16)
-    chip.x:SetPoint("TOPRIGHT", -2, -2)
+    chip.x:SetSize(15, 14)
+    chip.x:SetPoint("TOPRIGHT", -1, -1)
     chip.x:SetFrameLevel(chip:GetFrameLevel() + 3)
     chip.x.icon = chip.x:CreateTexture(nil, "OVERLAY")
     chip.x.icon:SetPoint("CENTER")
@@ -1183,6 +1210,7 @@ local function paintToday(f)
     setText(strip.count, done >= #list and (#list == 1 and "Done for today" or Addon.Tr("All %d done today"):format(#list)) or Addon.Tr("%d of %d done today"):format(done, #list))
     strip.count:SetTextColor(done >= #list and BADGE.done.color[1] or 1, done >= #list and BADGE.done.color[2] or 1, done >= #list and BADGE.done.color[3] or 1)
     setText(strip.next, nextText())
+    setText(f.banner.count, strip.count:GetText())
 end
 
 function layout(keep)
@@ -1305,6 +1333,8 @@ function layout(keep)
         b.bar:SetColorTexture(cat.color[1], cat.color[2], cat.color[3], 1)
         b.title:SetText(cat.name)
         b.blurb:SetText(cat.blurb or "")
+        if tab == "daily" then paintToday(f) end
+        b.count:SetShown(tab == "daily")
         b:Show()
         y = y + 52
         grid(Games.Each(cat.key))
@@ -1368,26 +1398,25 @@ local function buildHub()
         row:SetPoint("TOPLEFT", 0, y)
         row:SetPoint("TOPRIGHT", -1, y)
         row.key = key
-        row.fill = Kit.Fill(row, C.fieldHover, 1)
+        row.fill = row:CreateTexture(nil, "BACKGROUND")
+        row.fill:SetAllPoints()
+        wash(row.fill, color, 0.24)
         row.fill:SetAlpha(0)
         row.hover = row:CreateTexture(nil, "BACKGROUND", nil, 1)
         row.hover:SetAllPoints()
         row.hover:SetColorTexture(1, 1, 1, 0.045)
         row.hover:Hide()
         row.bar = row:CreateTexture(nil, "ARTWORK")
-        row.bar:SetPoint("TOPLEFT")
-        row.bar:SetPoint("BOTTOMLEFT")
-        row.bar:SetWidth(2)
+        row.bar:SetPoint("TOPLEFT", 0, -3)
+        row.bar:SetPoint("BOTTOMLEFT", 0, 3)
+        Addon.UIKit.PixelLine(row.bar, true, 2)
         row.bar:SetColorTexture(color[1], color[2], color[3], 1)
         row.bar:Hide()
-        row.pip = row:CreateTexture(nil, "ARTWORK")
-        row.pip:SetSize(8, 8)
-        row.pip:SetPoint("LEFT", 14, 0)
-        row.pip:SetTexture(MEDIA .. "hub-disc", nil, nil, "TRILINEAR")
-        row.pip:SetVertexColor(color[1], color[2], color[3], 1)
+        row.pip = Kit.Glyph(row, MARKS[key], 15, color)
+        row.pip:SetPoint("LEFT", 12, 0)
         row.label = Kit.Text(row, "normal", C.tab, "LEFT")
-        row.label:SetPoint("LEFT", 30, 0)
-        row.label:SetText(label)
+        row.label:SetPoint("LEFT", 34, 0)
+        Games.Stage.Fit(row.label, Addon.Tr(label), 13, RAIL_W - 74, 10)
         row.count = Kit.Text(row, "small", C.muted, "RIGHT")
         row.count:SetPoint("RIGHT", -12, 0)
         row.dot = row:CreateTexture(nil, "OVERLAY")
@@ -1473,7 +1502,9 @@ local function buildHub()
     b.bar:SetPoint("TOPLEFT", 0, -2)
     b.bar:SetPoint("BOTTOMLEFT", 0, 4)
     b.bar:SetWidth(3)
-    b.title = Kit.Text(b, 18, C.white, "LEFT")
+    b.count = Kit.Text(b, 12, Games.Category("daily").color, "RIGHT")
+    b.count:SetPoint("TOPRIGHT", -2, -5)
+    b.title = Kit.Text(b, 17, C.white, "LEFT")
     b.title:SetPoint("TOPLEFT", 12, -1)
     b.blurb = Kit.Text(b, 12, SOFT, "LEFT")
     b.blurb:SetPoint("TOPLEFT", 12, -23)

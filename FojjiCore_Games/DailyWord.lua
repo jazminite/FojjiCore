@@ -9,11 +9,11 @@ Games.DailyWord = Word
 
 local TILE, GAP = 56, 6
 local ROWS, LEN = 6, 5
-local GREEN = { 0.36, 0.70, 0.37 }
-local YELLOW = { 0.80, 0.61, 0.15 }
-local GREY = { 0.28, 0.29, 0.33 }
-local EMPTY = { 0.10, 0.105, 0.13 }
-local KEY = { 0.31, 0.32, 0.38 }
+local GREEN = { 0.13, 0.51, 0.34 }
+local YELLOW = { 0.66, 0.43, 0.075 }
+local GREY = { 0.23, 0.25, 0.34 }
+local EMPTY = { 0.075, 0.078, 0.132 }
+local KEY = { 0.24, 0.27, 0.39 }
 local KEY_USED = { 0.13, 0.135, 0.155 }
 local SOFT = { 0.72, 0.74, 0.78 }
 local MEDIA = Games.Media
@@ -170,7 +170,7 @@ local function paintTile(t, letter, state)
     end
     local look = state or (letter ~= "" and "typed" or "empty")
     if t.look == look then return end
-    t.look = look
+    t.look, t.emphasis = look, 0
     -- Position, misplaced and absent also have distinct silhouettes.
     local c = state == "g" and GREEN or state == "y" and YELLOW or state == "x" and GREY
     t.mark:SetShown(state == "g" or state == "y")
@@ -186,21 +186,74 @@ local function paintTile(t, letter, state)
         t.ring:Hide()
     else
         t.fill:SetVertexColor(EMPTY[1], EMPTY[2], EMPTY[3], 0.96)
-        if look == "typed" then t.ring:SetVertexColor(0.66, 0.68, 0.78, 1) else t.ring:SetVertexColor(0.30, 0.31, 0.37, 1) end
+        if look == "typed" then t.ring:SetVertexColor(.63, .69, .92, 1) else t.ring:SetVertexColor(.29, .32, .48, .77) end
         t.ring:Show()
     end
 end
 
 -- Reuse letters the player has already placed correctly. They are only
 -- guides, never entered on the player's behalf or used to test a guess.
+local function conflict(typed, i)
+    local ch = typed:sub(i, i)
+    if win.known[i] then return win.known[i] ~= ch end
+    local k = win.keys[ch]
+    if not k or not k.state then return false end
+    if k.state == "x" then return true end
+    local used = 1
+    for j = 1, LEN do
+        if win.known[j] == ch or (j < i and not win.known[j] and typed:sub(j, j) == ch) then used = used + 1 end
+    end
+    for _, past in ipairs(win.rows) do
+        local count, limited = 0, false
+        for j, t in ipairs(past.tiles) do
+            if t.shownLetter == ch then
+                if t.look == "g" or t.look == "y" then
+                    if j == i and t.look == "y" then return true end
+                    count = count + 1
+                elseif t.look == "x" then
+                    if j == i then return true end
+                    limited = true
+                end
+            end
+        end
+        if limited and used > count then return true end
+    end
+    return false
+end
+
 local function guide(row, typed, active)
     if not row then return end
+    row.active:SetShown(active)
+    if active then win.enterKey.ready:SetShown(#typed == LEN) end
     for i,t in ipairs(row.tiles) do
         local letter = active and i > #typed and win.known[i]
         if letter then t.ghost:SetText(letter) end
         t.ghost:SetShown(not not letter)
-        t.cursor:SetShown(active and i == (win.editing or #typed + 1))
-        t:EnableMouse(active and i <= #typed or false)
+        local current = active and i == (win.editing or #typed + 1)
+        t.cursor:SetShown(current)
+        if t.look == "typed" or t.look == "empty" then
+            local emphasis = current and 3 or active and (i <= #typed and 2 or 1) or 0
+            if t.emphasis ~= emphasis then
+                t.emphasis = emphasis
+                if current then
+                    t.fill:SetVertexColor(.19, .29, .45, 1)
+                    t.ring:SetVertexColor(.58, .87, 1, 1)
+                elseif active then
+                    t.fill:SetVertexColor(.14, .16, .28, 1)
+                    t.ring:SetVertexColor(.57, .62, .88, emphasis == 2 and 1 or .68)
+                elseif t.look == "empty" then
+                    t.fill:SetVertexColor(EMPTY[1], EMPTY[2], EMPTY[3], .96)
+                    t.ring:SetVertexColor(.29, .32, .48, .77)
+                end
+            end
+        end
+        local clash = active and i <= #typed and conflict(typed, i) or false
+        if clash ~= t.clash then
+            t.clash = clash
+            t.caution:SetShown(clash)
+            if clash then Games.Pop(t.caution, 1.28, .18) end
+        end
+        t:EnableMouse((active and (i <= #typed or (letter and i == #typed + 1))) or t.look == "g" or t.look == "y" or t.look == "x")
     end
 end
 
@@ -266,9 +319,11 @@ local function plateShow(text, tone)
     if p.tone ~= (tone or "") then
         p.tone = tone or ""
         if c then
+            p:SetFill(c[1] * .17, c[2] * .17, c[3] * .17, .97)
             p:SetEdge(c[1], c[2], c[3], 1)
             p.text:SetTextColor(c[1], c[2], c[3])
         else
+            p:SetFill(Games.Plate[1], Games.Plate[2], Games.Plate[3], .92)
             p:SetEdge(C.borderDim[1], C.borderDim[2], C.borderDim[3], 1)
             p.text:SetTextColor(SOFT[1], SOFT[2], SOFT[3])
         end
@@ -283,6 +338,7 @@ local function say(text, tone)
         return
     end
     plateShow(text, tone)
+    if tone == "bad" then win.enterKey.ready:Hide() end
     Games.Pop(win.plate, 1.05, 0.16)
     local at = msgStamp
     C_Timer.After(2, function()
@@ -306,6 +362,7 @@ local function settle(r, guess, res)
         local t = row.tiles[i]
         t.pending = nil
         paintTile(t, guess:sub(i, i), res[i])
+        t:EnableMouse(true)
     end
 end
 local function reveal(r, guess, res, done)
@@ -362,6 +419,7 @@ local function submit()
     local res = score(guess, answer)
     s.guesses[#s.guesses + 1] = guess
     win.editing = nil
+    win.enterKey.ready:Hide()
     traceLetter(nil)
     guide(row, "", false)
     win.typed = ""
@@ -388,7 +446,7 @@ local function submit()
             else
                 sound.Play("arc-rest")
             end
-            C_Timer.After(1.2, function() if win and win:IsShown() and not win.lb:IsShown() and store().over then showStats() end end)
+            C_Timer.After(1.2, function() if win and win:IsShown() and not win.lb:IsShown() and store().over and not win.swap:IsShown() then showStats() end end)
         end
     end)
 end
@@ -460,6 +518,7 @@ function showStats()
     local lit = (st.streak or 0) > 0
     p.streak:SetText(tostring(st.streak or 0))
     p.streak:SetTextColor(lit and Games.Gold[1] or SOFT[1], lit and Games.Gold[2] or SOFT[2], lit and Games.Gold[3] or SOFT[3])
+    p.streakSub:SetShown((st.streak or 0) < 100)
     p.streakSub:SetText(lit and (st.streak == 1 and "day in a row" or "days in a row") or "no streak yet")
     if lit then
         p.streakPlate:SetEdge(Games.Gold[1], Games.Gold[2], Games.Gold[3], 0.9)
@@ -483,6 +542,8 @@ function showStats()
         local c = mine and GREEN or GREY
         b.fill:SetColorTexture(c[1], c[2], c[3], 1)
     end
+    win.swap:Hide()
+    p.swap:SetShown(s.day>=12)
     p.share:SetShown((s.over and IsInGuild and IsInGuild()) and true or false)
     p.share:SetLabel(s.postedDay == s.day and "Shared" or "Share to guild")
     p.share:SetEnabled(s.postedDay ~= s.day)
@@ -495,6 +556,7 @@ end
 function refresh(typingOnly)
     local s = store()
     local r = #s.guesses + 1
+    if not typingOnly then win.swap:Hide() end
     if typingOnly then
         if win.plate.tone == "bad" then say() end
         local row = win.rows[r]
@@ -511,6 +573,7 @@ function refresh(typingOnly)
         win.box:SetCursorPosition(#win.typed)
     end
     win.day = s.day
+    win.enterKey.ready:Hide()
     traceLetter(nil)
     wipe(win.known)
     win.pending, win.busy = nil, nil
@@ -680,6 +743,16 @@ local function makeKey(parent, label, w, value)
     k.fill = k:CreateTexture(nil, "BACKGROUND")
     k.fill:SetAllPoints()
     k.fill:SetColorTexture(1, 1, 1, 1)
+    local lip = k:CreateTexture(nil, "BORDER")
+    lip:SetPoint("TOPLEFT")
+    lip:SetPoint("TOPRIGHT")
+    lip:SetHeight(1)
+    lip:SetColorTexture(.8, .87, 1, .29)
+    if value == "ENTER" then
+        k.ready = frameOf(k)
+        k.ready:SetVertexColor(.58, .87, 1, 1)
+        k.ready:Hide()
+    end
     if #value == 1 then
         k.mark = k:CreateTexture(nil, "ARTWORK")
         k.mark:SetPoint("BOTTOM", 0, 5)
@@ -720,6 +793,178 @@ local function makeKey(parent, label, w, value)
     return k
 end
 
+-- Optional local round after the daily. Only use past answers. A cycle of
+-- three, four or five distinct letters can be undone in two, three or four swaps.
+local function wordSwap(f, stats)
+    local p=CreateFrame("Frame",nil,f)
+    p:SetAllPoints(stats)
+    Games.Panel(p)
+    p:Hide()
+    f.swap=p
+    local tiles, bag, letters, used, previous = {}, {}, {}, {}, {}
+    p.tiles=tiles
+    local function mix(a)
+        for i=#a,2,-1 do
+            local j=math.random(i)
+            a[i],a[j]=a[j],a[i]
+        end
+    end
+    local function deal()
+        local limit=math.min(f.day,data().COUNT-1)
+        for tries=1,limit*2 do
+            if #bag==0 then
+                for i=1,limit do bag[i]=answerFor(f.day-i) end
+                mix(bag)
+            end
+            local word=table.remove(bag)
+            if not used[word] and (not previous[word] or tries>limit) and word~=answerFor(f.day) and valid(word) then
+                local order,seen={},{}
+                for i=1,LEN do
+                    local ch=word:sub(i,i)
+                    if not seen[ch] then order[#order+1]=i seen[ch]=true end
+                    letters[i]=ch
+                end
+                local count=p.level+2
+                if #order>=count then
+                    mix(order)
+                    local last=letters[order[count]]
+                    for i=count,2,-1 do letters[order[i]]=letters[order[i-1]] end
+                    letters[order[1]]=last
+                    if not valid(table.concat(letters)) then
+                        used[word],p.target=true,word
+                        return true
+                    end
+                end
+            end
+        end
+    end
+    local function back()
+        p:Hide()
+        if f:IsShown() then refresh() end
+    end
+    local title=Kit.Text(p,"normal",C.white,"CENTER")
+    p.title=title
+    title:SetPoint("TOP",0,-9)
+    title:SetWidth(352)
+    local info=Kit.Text(p,"small",SOFT,"CENTER")
+    info:SetPoint("TOP",0,-98)
+    info:SetWidth(354)
+    local function paint()
+        if p.done then
+            plateShow(Addon.Tr(p.level==3 and "Brilliant!" or "Nice one!"),"good")
+            -- Puzzle words like POWER are letter sequences, even in translated clients.
+            local set=title.trSetText or title.SetText
+            set(title,table.concat(p.words,"    "))
+        else
+            if p.to then plateShow(Addon.Tr("Hint"))
+            elseif p.swaps-p.startSwaps>=p.level+1 then plateShow(Addon.Tr("Word swap"))
+            else plateShow(Addon.Tr("Try to solve it in %d swaps."):format(p.level+1)) end
+            title:SetText("Swap two letters to make a word.")
+        end
+        if p.done and p.level==3 then
+            info:SetText(Addon.Tr("Total swaps %d    Hints %d"):format(p.swaps,p.hints))
+        else
+            info:SetText(Addon.Tr("Word %d/3    Swaps %d    Hints %d"):format(p.level,p.swaps-p.startSwaps,p.hints-p.startHints))
+        end
+        for i,b in ipairs(tiles) do
+            b.letter:SetText(letters[i])
+            local c=p.done and GREEN or (p.from==i or p.to==i) and YELLOW or KEY
+            b.fill:SetColorTexture(c[1],c[2],c[3],1)
+            b.ring:SetShown(i==p.from or i==p.to)
+        end
+        p.hint:SetEnabled(not p.done and not p.to)
+        p.next:SetEnabled(p.done)
+        p.next:SetLabel(p.level==3 and "Play again" or "Next")
+    end
+    local function advance()
+        if f.day~=today() then back() return end
+        if not p.level or p.level==3 then
+            previous,used=used,previous
+            wipe(used)
+            p.level,p.hints,p.swaps,p.words=0,0,0,{}
+        end
+        p.level=p.level+1
+        p.startSwaps,p.startHints=p.swaps,p.hints
+        p.done,p.from,p.to=false,nil,nil
+        if not deal() then p.level=nil back() return end
+        paint()
+        Games.Pop(tiles[3],1.08,.16)
+    end
+    local function choose(i)
+        if p.done then return end
+        local j=p.from
+        if p.to and i~=j and i~=p.to then j=nil end
+        if p.to and i==j then i=p.to end
+        p.to=nil
+        if j==i then p.from=nil
+        elseif not j then p.from=i
+        else
+            p.from=nil
+            if letters[i]~=letters[j] then
+                letters[i],letters[j]=letters[j],letters[i]
+                p.swaps=p.swaps+1
+                Games.Pop(tiles[i],1.12,.17)
+                Games.Pop(tiles[j],1.12,.17)
+                local word=table.concat(letters)
+                if valid(word) then
+                    p.done,p.words[p.level]=true,word
+                    sound.Play(p.level==3 and "arc-victory" or "sf-note9")
+                    Games.Glint(tiles[i],"mint",48,true)
+                else sound.Play("sf-note4") end
+            end
+        end
+        paint()
+    end
+    for i=1,LEN do
+        local b=CreateFrame("Button",nil,p)
+        b:SetSize(TILE,TILE)
+        b:SetPoint("TOP",(i-3)*(TILE+GAP),-34)
+        b.fill=b:CreateTexture(nil,"BACKGROUND")
+        b.fill:SetAllPoints()
+        b.ring=frameOf(b)
+        b.ring:SetVertexColor(1,.9,.45,1)
+        b.letter=Kit.Text(b,28,C.white,"CENTER")
+        b.letter:SetPoint("CENTER")
+        b:SetScript("OnClick",function() choose(i) end)
+        b:SetScript("OnEnter",function() if not p.done then b.ring:Show() end end)
+        b:SetScript("OnLeave",function() b.ring:SetShown(p.from==i or p.to==i) end)
+        tiles[i]=b
+    end
+    local function hint()
+        if p.done or p.to then return end
+        for i=1,LEN do
+            local want=p.target:sub(i,i)
+            if letters[i]~=want then
+                for j=i+1,LEN do
+                    if letters[j]==want and p.target:sub(j,j)~=want then
+                        p.from,p.to,p.hints=i,j,p.hints+1
+                        paint()
+                        Games.Pop(tiles[j],1.12,.2)
+                        return
+                    end
+                end
+            end
+        end
+    end
+    p.back=Kit.Button(p,"Results",112,26,back)
+    p.hint=Kit.Button(p,"Hint",112,26,hint)
+    p.next=Kit.Button(p,"Next",112,26,advance,"primary")
+    p.back:SetPoint("BOTTOM",-120,10)
+    p.hint:SetPoint("BOTTOM",0,10)
+    p.next:SetPoint("BOTTOM",120,10)
+    stats.swap=Kit.Button(stats,"Word swap",190,24,function()
+        if not stats:IsVisible() or f.day~=today() then return end
+        msgStamp=msgStamp+1
+        if p.day~=f.day then p.day=f.day p.level=nil wipe(bag) wipe(used) end
+        stats:Hide()
+        p:Show()
+        if not p.level then advance() else paint() end
+    end)
+    stats.swap:SetPoint("BOTTOMLEFT",8,8)
+    stats.swap.tip="Word swap"
+    stats.swap.tipBody="Solve three past words in as few swaps as you can. Your daily score stays the same."
+end
+
 local function build()
     local W, H = 400, 648
     local f = Kit.Window("FojjiCoreDailyWord", "Daily Word", W, H)
@@ -733,7 +978,9 @@ local function build()
         "Green is the right spot. Gold is the wrong spot.",
         "A bar marks a correct spot. A dot means move the letter.",
         "Faint letters show the spots you've solved.",
+        "An orange line above a letter marks a conflict with an earlier clue.",
         "Click a letter in your guess to replace it.",
+        "Click an earlier letter to reuse it or right-click to copy its word to an empty row.",
         "Same word for everyone, new every day.",
     } })
     f.lbBtn = Kit.Button(f.head, "Guild", 56, 22, function() Word.ShowBoard(not (f.lb and f.lb:IsShown())) end)
@@ -756,16 +1003,45 @@ local function build()
         local row = CreateFrame("Frame", nil, f)
         row:SetSize(gridW, TILE)
         row:SetPoint("TOPLEFT", x0, -TOP - (r - 1) * (TILE + GAP))
+        row.active = row:CreateTexture(nil, "BACKGROUND")
+        row.active:SetPoint("TOPLEFT", -9, 0)
+        row.active:SetPoint("BOTTOMLEFT", -9, 0)
+        row.active:SetWidth(3)
+        row.active:SetColorTexture(.58, .87, 1, 1)
+        row.active:Hide()
         row.tiles = {}
         for i = 1, LEN do
             local t = CreateFrame("Button", nil, row)
-            t:SetScript("OnClick", function()
+            t:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+            t:SetScript("OnEnter", function()
+                if not f.busy and not f.lb:IsShown() and RANK[t.look] then traceLetter(t.shownLetter) end
+            end)
+            t:SetScript("OnLeave", function()
+                if f.traced == t.shownLetter then traceLetter(nil) end
+            end)
+            t:SetScript("OnClick", function(_, button)
                 local s = store()
-                if f.busy or s.over or f.lb:IsShown() or f.day ~= s.day or r ~= #s.guesses + 1 or i > #f.typed then return end
-                f.editing = i
+                if f.busy or s.over or f.lb:IsShown() or f.day ~= s.day then return end
+                local n = #s.guesses + 1
+                if r > n then return end
                 f.box:SetFocus()
+                if r < n then
+                    if button == "RightButton" and f.typed == "" then
+                        f.typed = s.guesses[r]
+                        f.box:SetText(f.typed)
+                        refresh(true)
+                        Games.Pop(f.rows[n].tiles[i], 1.12, .17)
+                    else
+                        if button ~= "RightButton" then typeLetter(s.guesses[r]:sub(i, i)) end
+                        return
+                    end
+                elseif i > #f.typed then
+                    if i == #f.typed + 1 and f.known[i] then typeLetter(f.known[i]) end
+                    return
+                end
+                f.editing = i
                 f.box:HighlightText(i - 1, i)
-                guide(row, f.typed, true)
+                guide(f.rows[n], f.typed, true)
             end)
             t:SetSize(TILE, TILE)
             t:SetPoint("LEFT", (i - 1) * (TILE + GAP), 0)
@@ -782,6 +1058,12 @@ local function build()
             t.mark = t:CreateTexture(nil,"ARTWORK")
             t.mark:SetPoint("BOTTOM",0,6)
             t.mark:Hide()
+            t.caution = t:CreateTexture(nil,"ARTWORK")
+            t.caution:SetPoint("TOP",0,-5)
+            t.caution:SetSize(22,3)
+            t.caution:SetColorTexture(1,.53,.27,1)
+            t.caution:Hide()
+            t.clash = false
             t.cursor = t:CreateTexture(nil,"ARTWORK")
             t.cursor:SetSize(29,2)
             t.cursor:SetPoint("BOTTOM",0,7)
@@ -789,7 +1071,7 @@ local function build()
             t.cursor:Hide()
             t.ghost = Kit.Text(t,24,{.59,.97,.74},"CENTER")
             t.ghost:SetPoint("CENTER",0,1)
-            t.ghost:SetAlpha(.42)
+            t.ghost:SetAlpha(.63)
             t.ghost:Hide()
             -- the flip: squash flat, swap colour edge-on, open again; each tile waits its turn
             local ag = t:CreateAnimationGroup()
@@ -929,14 +1211,14 @@ local function build()
     p.bars = {}
     for i = 1, ROWS do
         local b = CreateFrame("Frame", nil, p)
-        b:SetSize(170, 12)
-        b:SetPoint("TOPLEFT", 28, -68 - (i - 1) * 15)
+        b:SetSize(170, 10)
+        b:SetPoint("TOPLEFT", 28, -63 - (i - 1) * 12)
         local lab = Kit.Text(b, 11, SOFT, "RIGHT")
         lab:SetPoint("RIGHT", b, "LEFT", -6, 0)
         lab:SetText(tostring(i))
         b.fill = b:CreateTexture(nil, "ARTWORK")
         b.fill:SetPoint("LEFT")
-        b.fill:SetHeight(12)
+        b.fill:SetHeight(10)
         b.count = Kit.Text(b, 11, C.white, "RIGHT")
         b.count:SetPoint("RIGHT", b.fill, "RIGHT", -4, 0)
         p.bars[i] = b
@@ -959,6 +1241,7 @@ local function build()
     end)
     p:Hide()
     f.stats = p
+    wordSwap(f,p)
 
     local lb = CreateFrame("Frame", nil, f)
     lb:SetPoint("TOPLEFT", 12, -below - 38)

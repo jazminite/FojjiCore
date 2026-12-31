@@ -95,7 +95,30 @@ local function aurasHidden()
     return not ok or secret(on) or on and true or false
 end
 
+local function remember(p, kind, name, icon)
+    if not (type(icon) == "number" and icon > 0 or type(icon) == "string" and icon ~= "") then icon = nil end
+    p[kind] = name
+    if kind == "food" then p.foodIcon = icon return end
+    local list = p.drinks
+    if not list then list = {} p.drinks = list end
+    for i = 1, #list, 2 do
+        if list[i] == name then
+            if icon then list[i + 1] = icon end
+            return
+        end
+    end
+    if kind == "flask" and #list > 0 then
+        table.insert(list, 1, icon or false)
+        table.insert(list, 1, name)
+    else
+        list[#list + 1] = name
+        list[#list + 1] = icon or false
+    end
+end
+
 local function read(p)
+    p.foodIcon = nil
+    if p.drinks then wipe(p.drinks) end
     p.food, p.flask, p.elixir, p.unknown = nil, nil, nil, nil
     p.has = p.has or {}
     wipe(p.has)
@@ -116,8 +139,9 @@ local function read(p)
         if secret(name) or secret(icon) or secret(spell) then
             p.unknown = true
         elseif type(name) == "string" then
-            if icon == DATA.food.icon or group.food[name] then p.food = name
-            elseif use.spells[spell or 0] or use.names[name] then p[use.spells[spell or 0] or use.names[name]] = name
+            local kind = use.spells[spell or 0] or use.names[name]
+            if icon == DATA.food.icon or group.food[name] then remember(p, "food", name, icon)
+            elseif kind then remember(p, kind, name, icon)
             else
                 for _, b in ipairs(group.list) do
                     if b.names[name] then p.has[b.key] = name end
@@ -158,11 +182,6 @@ local function tell()
     end)
 end
 
-local function missing(p, b)
-    if p.has[b.key] or b.mana and DATA.noMana[p.class] then return false end
-    return true
-end
-
 local function judge()
     local tally = { total = #order, ready = 0, food = 0, flask = 0, seen = 0, classes = {}, given = {} }
     for _, p in ipairs(order) do
@@ -181,16 +200,28 @@ local function judge()
         if tally.given[b.key] or tally.classes[b.class] and not b.talent then tally.buffs[#tally.buffs + 1] = b end
     end
     tally.waiting = 0
+    tally.buffChecked, tally.buffFull = 0, 0
     for _, p in ipairs(order) do
         p.lacks = p.lacks or {}
         wipe(p.lacks)
+        p.buffChecked = nil
         local bad = p.answer == "no" or p.answer == "away" or not p.online
         if p.answer == "wait" then tally.waiting = tally.waiting + 1 end
         if p.online and p.read and not p.unknown then
-            for _, b in ipairs(tally.buffs) do if missing(p, b) then p.lacks[#p.lacks + 1] = b end end
+            for _, b in ipairs(tally.buffs) do
+                if not b.mana or not DATA.noMana[p.class] then
+                    p.buffChecked = true
+                    if not p.has[b.key] then p.lacks[#p.lacks + 1] = b end
+                end
+            end
+            if p.buffChecked then
+                tally.buffChecked = tally.buffChecked + 1
+                if #p.lacks == 0 then tally.buffFull = tally.buffFull + 1 end
+            end
             if #p.lacks > 0 or tally.wantFood and not p.food or tally.wantFlask and not (p.flask or p.elixir) then bad = true end
         end
-        if p.percent and (p.percent < WORN or p.broken > 0) then bad = true end
+        p.repair = p.percent and (p.percent < WORN or p.broken > 0) or false
+        if p.repair then bad = true end
         p.bad = bad
         if not bad and p.answer ~= "wait" then tally.ready = tally.ready + 1 end
     end
@@ -301,6 +332,7 @@ events:SetScript("OnEvent", function(_, event, unit, ready)
         end
         settle = settle or C_Timer.NewTimer(0.5, flush)
     elseif event == "READY_CHECK_CONFIRM" then
+        if not asked then return end
         unit, ready = readable(unit), readable(ready)
         if type(unit) ~= "string" or ready == nil then return end
         for _, p in ipairs(order) do
@@ -467,8 +499,8 @@ function RC.Report()
             for _, lack in ipairs(p.lacks) do if lack == b then add("No " .. b.name, p) end end
         end
     end
-    for _, p in ipairs(order) do if p.percent and (p.percent < WORN or p.broken > 0) then add("Repair", p) end end
-    if #heads == 0 then return { "Everyone is ready." } end
+    for _, p in ipairs(order) do if p.repair then add("Repair", p) end end
+    if #heads == 0 then return {} end
     for _, limit in ipairs({ 40, 20, 12, 8, 6, 5, 4, 3, 2, 1, 0 }) do
         local lines, line = {}, ""
         for _, head in ipairs(heads) do

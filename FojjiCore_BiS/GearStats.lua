@@ -738,7 +738,7 @@ function Measure.GearScore(set, weights, class, enchants)
 end
 
 local scores = {}
-local queue, inspecting, lastAsk = nil, nil, 0
+local lastAsk = 0
 
 -- The tooltip's gear score is the familiar GearScore number: item level and
 -- quality per slot, weighted by slot. It's the same scale for every class and
@@ -758,7 +758,7 @@ local SKIP = { [4] = true, [19] = true } -- shirt and tabard
 
 local function itemScore(id, class)
     local _, _, rarity, ilvl, _, _, _, _, loc = C_Item.GetItemInfo(id)
-    if not rarity or not ilvl then return nil end
+    if not rarity or not ilvl or not loc or loc == "" then return nil end
     local mod = SLOT_MOD[loc or ""]
     if not mod then return 0, ilvl end
     local scale = 1.8618
@@ -802,36 +802,39 @@ function Measure.TooltipScore(set, class)
         local _, _, _, ilvl = C_Item.GetItemInfo(set[16])
         if ilvl then sum, n = sum + ilvl, n + 1 end
     end
-    return total, n > 0 and math.floor(sum / n + 0.5) or nil, missing
+    return total, n > 0 and math.floor(sum / n + 0.5) or nil, missing, n
 end
 
-local function specOfUnit(unit, class)
-    if UnitIsUnit(unit, "player") then return Gear.SpecOf() end
-    local spec = FojjiCore and FojjiCore.GetSpec and FojjiCore.GetSpec(unit)
-    return spec and spec.key or nil
-end
-
-local function readGear(unit)
-    local _, class = UnitClass(unit)
-    local set = {}
-    for _, slot in ipairs(SLOTS) do
-        local link = GetInventoryItemLink(unit, slot)
-        local id = not FDJ.Secret(link) and link and tonumber(link:match("item:(%d+)"))
-        if id then set[slot] = id end
+local function slotItem(unit, slot)
+    local id = GetInventoryItemID(unit, slot)
+    if FDJ.Secret(id) then return nil, true end
+    if id and id > 0 then return id end
+    local link = GetInventoryItemLink(unit, slot)
+    if FDJ.Secret(link) then return nil, true end
+    if link then
+        id = tonumber(link:match("item:(%d+)"))
+        if id and id > 0 then return id end
+        return nil, true
     end
-    if not next(set) then return nil end
-    return { set = set, class = class, spec = specOfUnit(unit, class) }
+    local icon = GetInventoryItemTexture and GetInventoryItemTexture(unit, slot)
+    if FDJ.Secret(icon) or icon and icon ~= 0 then return nil, true end
+    local quality = GetInventoryItemQuality and GetInventoryItemQuality(unit, slot)
+    return nil, FDJ.Secret(quality) or quality ~= nil
 end
 
-local function scoreGear(gear)
-    local score, ilvl, missing = Measure.TooltipScore(gear.set, gear.class)
-    return score, ilvl, missing
-end
-
-local function measure(unit)
-    local gear = readGear(unit)
-    if not gear then return nil end
-    return scoreGear(gear)
+local function readGear(unit, previous)
+    local _, class = UnitClass(unit)
+    local set, blocked, same = {}, false, previous ~= nil
+    for _, slot in ipairs(SLOTS) do
+        local skipOff = slot == 17 and set[16] and select(4, C_Item.GetItemInfoInstant(set[16])) == "INVTYPE_2HWEAPON"
+        if not SKIP[slot] and not skipOff then
+            local id, waiting = slotItem(unit, slot)
+            set[slot] = id
+            if waiting then blocked = true end
+            if same and previous.set[slot] ~= id then same = false end
+        end
+    end
+    return { set = set, class = class, blocked = blocked, stable = same and previous.stable + 1 or 0 }
 end
 
 local function lineText(data, ilvl)
@@ -919,14 +922,15 @@ local function hookLast(tooltip)
     lastHooked[tooltip] = true
     -- other addons call Show after adding their lines, so check then
     hooksecurefunc(tooltip, "Show", function(self) pcall(keepLast, self) end)
-    if tooltip.HookScript then tooltip:HookScript("OnTooltipCleared", function(self) self.fcGS = nil end) end
+    if tooltip.HookScript then
+        tooltip:HookScript("OnTooltipCleared", function(self) self.fcGS, self.fcGSUnit = nil, nil end)
+    end
 end
 
 -- one gear score line per tooltip: a fresh score replaces the old one instead of adding a second
 local function addLine(tooltip, data)
-    hookLast(tooltip)
-    tooltip.fcGS = true
     if not data or not data.score then return end
+    tooltip.fcGS = data
     -- in combat unit tooltips carry protected text, so they're never read: just add the line
     -- (no inspects happen in combat either, so nothing arrives to replace it)
     if not InCombatLockdown() then
@@ -937,7 +941,7 @@ local function addLine(tooltip, data)
         -- another addon may add its item level line just after ours: look again a moment later
         if own and C_Timer then
             C_Timer.After(0, function()
-                if InCombatLockdown() or not tooltip:IsShown() or not otherItemLevel(tooltip) then return end
+                if tooltip.fcGS ~= data or InCombatLockdown() or not tooltip:IsShown() or not otherItemLevel(tooltip) then return end
                 local line = existingLine(tooltip)
                 if line then line:SetText(lineText(data, false)) keepLast(tooltip) tooltip:Show() end
             end)
@@ -975,24 +979,52 @@ local function tooltipUnit(tooltip, data)
     local _, unit = tooltip:GetUnit()
     if type(unit) == "string" and not FDJ.Secret(unit) and UnitExists(unit) then return unit end
     local guid = data and data.guid
-    if type(guid) == "string" and not FDJ.Secret(guid) then
-        local u = unitToken(guid)
-        if u then return u end
-    end
+    if FDJ.Secret(guid) then return nil end
+    if type(guid) == "string" then return unitToken(guid) end
     return UnitExists("mouseover") and "mouseover" or nil
 end
 
-local function store(guid, gear, tries)
-    local score, ilvl, missing = scoreGear(gear)
-    if missing > 0 and (tries or 0) < 8 then
-        C_Timer.After(0.5, function() store(guid, gear, (tries or 0) + 1) end)
+local pendingGear = {}
+local delays = { 0.12, 0.28, 0.6, 1, 2 }
+
+local function refreshScore(guid, unit, attempt, previous)
+    local gear = readGear(unit, previous)
+    local score, ilvl, missing, slots = Measure.TooltipScore(gear.set, gear.class)
+    local me = UnitIsUnit(unit, "player")
+    local complete = slots == 17 or me and not gear.blocked
+    local settled = false
+    if not complete and not gear.blocked and not delays[attempt] and gear.stable >= 2 then
+        local level = UnitLevel(unit)
+        if not FDJ.Secret(level) and level and level > 0 then
+            settled = slots >= math.min(15, math.ceil(level / 4)) and (level < 60 or gear.set[16] ~= nil)
+        end
+    end
+    pendingGear[guid] = nil
+    if missing > 0 or not ilvl or not (complete or settled) then
+        local delay = delays[attempt]
+        if not delay then return end
+        pendingGear[guid] = gear
+        C_Timer.After(delay, function()
+            if pendingGear[guid] ~= gear then return end
+            pendingGear[guid] = nil
+            if InCombatLockdown() or not (Gear.Enabled() and Gear.Options().gearScore) then return end
+            local current = UnitGUID(unit)
+            local token = not FDJ.Secret(current) and current == guid and unit or unitToken(guid)
+            if token then refreshScore(guid, token, attempt + 1, gear) end
+        end)
         return
     end
-    scores[guid] = { score = score, ilvl = ilvl, t = GetTime() }
+    local known = scores[guid]
+    if not complete and known and known.slots > slots and GetTime() < known.expires then
+        known.stale = nil
+        return
+    end
+    scores[guid] = { score = score, ilvl = ilvl, slots = slots, expires = GetTime() + (complete and 60 or 10) }
+    if me and attempt == 1 then return end
     -- in combat the tooltip can't be read, so a late answer would add a second line; it shows next hover
     if InCombatLockdown() then return end
     local tip = liveTip
-    local tipUnit = tip and tip:IsShown() and tooltipUnit(tip)
+    local tipUnit = tip and tip.fcGSUnit == guid and tip:IsShown() and tooltipUnit(tip)
     local tipGuid = tipUnit and UnitGUID(tipUnit)
     if not FDJ.Secret(tipGuid) and tipGuid and tipGuid == guid and scores[guid].score then
         addLine(tip, scores[guid])
@@ -1000,9 +1032,32 @@ local function store(guid, gear, tries)
     end
 end
 
+local lastExternal, sending, retry
+local function pauseHover()
+    lastExternal = GetTime()
+    if retry then retry:Cancel() retry = nil end
+end
+
+local watching = NotifyInspect and hooksecurefunc and pcall(hooksecurefunc, "NotifyInspect", function()
+    if not sending then pauseHover() end
+end)
+if InspectUnit and hooksecurefunc then pcall(hooksecurefunc, "InspectUnit", pauseHover) end
+
+local function inspectBusy()
+    if not watching or sending or InCombatLockdown() then return true end
+    if InspectFrame and InspectFrame:IsShown() then return true end
+    local pending = InspectFrame and (FDJ.Secret(InspectFrame.unit) or InspectFrame.unit)
+    if pending and not lastExternal then lastExternal = GetTime() end
+    if lastExternal and GetTime() - lastExternal < (pending and 30 or 10) then return true end
+    local spells = _G.PlayerSpellsFrame
+    if spells and spells.IsInspecting then
+        local ok, open = pcall(spells.IsInspecting, spells)
+        if not ok or FDJ.Secret(open) or open then return true end
+    end
+    return false
+end
+
 local function canAsk(unit)
-    if InCombatLockdown() then return false end
-    if InspectFrame and InspectFrame:IsShown() then return false end
     if not (CanInspect and CanInspect(unit)) then return false end
     if CheckInteractDistance then
         local ok, near = pcall(CheckInteractDistance, unit, 1)
@@ -1011,7 +1066,6 @@ local function canAsk(unit)
     return GetTime() - lastAsk > 1.5
 end
 
-local retrying = false
 local unitTooltip
 function unitTooltip(tooltip, data)
     if not (Gear.Enabled() and Gear.Options().gearScore) then return end
@@ -1020,11 +1074,11 @@ function unitTooltip(tooltip, data)
     if not unit or not UnitIsPlayer(unit) or not UnitIsFriend("player", unit) then return end
     local guid = UnitGUID(unit)
     if FDJ.Secret(guid) or not guid then return end
-    if UnitIsUnit(unit, "player") then
-        if not scores[guid] or scores[guid].stale then
-            local score, ilvl = measure("player")
-            scores[guid] = { score = score, ilvl = ilvl, t = GetTime() }
-        end
+    if data and (FDJ.Secret(data.guid) or data.guid and data.guid ~= guid) then return end
+    hookLast(tooltip)
+    tooltip.fcGSUnit = guid
+    if UnitIsUnit(unit, "player") and not pendingGear[guid] and (not scores[guid] or scores[guid].stale) then
+        refreshScore(guid, "player", 1)
     end
     liveTip = tooltip
     local known = scores[guid]
@@ -1032,23 +1086,23 @@ function unitTooltip(tooltip, data)
     -- out of combat, hovering someone (in the world or on a unit frame) re-checks their gear once
     -- the score is more than a few seconds old, so a gear change shows up the next time you hover
     -- gear changes mark scores stale (UNIT_INVENTORY_CHANGED), so a minute between re-checks is plenty
-    if (not known or known.stale or GetTime() - known.t > 60) and not UnitIsUnit(unit, "player") then
+    if (not known or known.stale or GetTime() > known.expires) and not UnitIsUnit(unit, "player") then
+        if pendingGear[guid] or inspectBusy() then return end
         local asking = unitToken(guid) or unit
         if canAsk(asking) then
             lastAsk = GetTime()
-            inspecting = guid
-            NotifyInspect(asking)
-        elseif not retrying and not InCombatLockdown() and GetTime() - lastAsk <= 1.5 then
-            -- asked too recently for someone else: try again shortly if still hovering this player
-            retrying = true
-            C_Timer.After(1.6, function()
-                retrying = false
+            sending = true
+            pcall(NotifyInspect, asking)
+            sending = false
+        elseif not retry and GetTime() - lastAsk <= 1.5 then
+            retry = C_Timer.NewTimer(1.6, function()
+                retry = nil
                 local tip = liveTip
-                local u = tip and tooltipUnit(tip)
+                if inspectBusy() or not tip or tip.fcGSUnit ~= guid or not tip:IsShown() then return end
+                local u = tooltipUnit(tip)
                 local g = u and UnitGUID(u)
                 local d = scores[guid]
-                if InCombatLockdown() then return end
-                if tip:IsShown() and not FDJ.Secret(g) and g and g == guid and (not d or d.stale or GetTime() - d.t > 60) then
+                if not FDJ.Secret(g) and g and g == guid and (not d or d.stale or GetTime() > d.expires) then
                     pcall(unitTooltip, tip)
                 end
             end)
@@ -1078,19 +1132,17 @@ end)
 FDJ:On("ZONE_CHANGED_NEW_AREA", function()
     local me, now = UnitGUID("player"), GetTime()
     for guid, d in pairs(scores) do
-        if guid ~= me and now - (d.t or 0) > 1800 then scores[guid] = nil end
+        if guid ~= me and now - d.expires > 1800 then scores[guid] = nil end
     end
 end)
 
 FDJ:On("INSPECT_READY", function(guid)
     if FDJ.Secret(guid) or not guid then return end
-    local ours = guid == inspecting
-    if ours then inspecting = nil end
     -- also take the answer when you inspect someone yourself, so their score is fresh
+    if not (Gear.Enabled() and Gear.Options().gearScore) then return end
+    if InCombatLockdown() then return end
     local unit = unitToken(guid)
-    local gear = unit and readGear(unit)
-    if gear then store(guid, gear) end
-    if ours and not (InspectFrame and InspectFrame:IsShown()) and ClearInspectPlayer then ClearInspectPlayer() end
+    if unit then refreshScore(guid, unit, 1) end
 end)
 
 FDJ:On("PLAYER_LOGIN", function()
