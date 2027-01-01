@@ -12,7 +12,10 @@ local NOTE = "NOTE"
 local function say(msg) if Addon.Print then Addon.Print(msg) else print("FojjiCore: " .. msg) end end
 local function trim(s) return ((s or ""):gsub("^%s+", ""):gsub("%s+$", "")) end
 local function readable(v) if issecretvalue and issecretvalue(v) then return nil end return v end
-local function me() return (UnitName("player")) end
+local function me()
+    if Addon.IsForever then return Addon.FullName("player") end
+    return readable(UnitName("player"))
+end
 local function shortName(n) return ((strsplit("-", n or ""))) end
 
 local function db()
@@ -166,11 +169,17 @@ function RD:Rows(pack, key)
 end
 
 function RD:Mine(pack, key, name)
-    name = (shortName(name or me()) or ""):lower()
+    name = shortName(name or me()):gsub("%s", ""):lower()
     if name == "" then return nil end
     for i, row in ipairs(self:Rows(pack, key)) do
-        for _, n in ipairs(row.names) do
-            if shortName(n):lower() == name then return i, row end
+        local names = row.line:match("^.*:(.*)$") or row.line
+        for part in names:gmatch("[^,]+") do
+            local prev
+            for n in part:gmatch("%S+") do
+                local word = shortName(n):lower()
+                if word == name or (Addon.IsForever and prev and prev .. word == name) then return i, row end
+                prev = word
+            end
         end
     end
     return nil
@@ -269,26 +278,44 @@ local function channel()
     if IsInGroup() then return "PARTY" end
 end
 
-local outbox, pumping = {}, false
-local function pump()
-    local msg = outbox[1]
-    if not msg then pumping = false return end
-    local send = (C_ChatInfo and C_ChatInfo.SendAddonMessage) or SendAddonMessage
-    local throttled = false
-    if send then
-        local ok, r = pcall(send, PREFIX, msg[1], msg[2], msg[3])
-        local E = Enum and Enum.SendAddonMessageResult
-        -- the game holds back bursts: send the same chunk again a moment later instead of losing it
-        throttled = ok and (r == false or (E and (r == E.AddonMessageThrottle or r == E.ChannelThrottle))) and true or false
+local outboxes, clearInboxes = {}, {}
+function RD.NewInbox()
+    local receive, clear = Addon.NewMessageInbox(20, 180)
+    clearInboxes[#clearInboxes + 1] = clear
+    return receive
+end
+function RD.NewQueue(prefix)
+    local outbox, pumping = {}, false
+    outboxes[#outboxes + 1] = outbox
+    local budget = Addon.NewMessageBudget()
+    local function pump()
+        local msg = outbox[1]
+        if not msg then pumping = false return end
+        local api = C_ChatInfo
+        if api and api.InChatMessagingLockdown and api.InChatMessagingLockdown() then
+            C_Timer.After(1, pump)
+            return
+        end
+        local wait = budget()
+        if wait then C_Timer.After(wait, pump) return end
+        local send = (api and api.SendAddonMessage) or SendAddonMessage
+        local throttled = false
+        if send then
+            local ok, r = pcall(send, prefix, msg[1], msg[2], msg[3])
+            local E = Enum and Enum.SendAddonMessageResult
+            throttled = ok and (r == false or (type(r) == "number" and E and (r == E.AddonMessageThrottle or r == E.ChannelThrottle or r == E.GeneralError)))
+        end
+        msg.tries = (msg.tries or 0) + 1
+        if not throttled or msg.tries > 20 then table.remove(outbox, 1) end
+        C_Timer.After(throttled and 1 or 0.12, pump)
     end
-    msg.tries = (msg.tries or 0) + 1
-    if not throttled or msg.tries > 20 then table.remove(outbox, 1) end
-    C_Timer.After(throttled and 1 or 0.12, pump)
+    return function(text, ch, target)
+        outbox[#outbox + 1] = { text, ch, target }
+        if not pumping then pumping = true; pump() end
+    end
 end
-local function queue(text, ch)
-    outbox[#outbox + 1] = { text, ch }
-    if not pumping then pumping = true; pump() end
-end
+
+local queue = RD.NewQueue(PREFIX)
 
 function RD.CanSend()
     if not channel() then return false end
@@ -358,7 +385,7 @@ function RD.IsOfficer(sender, leaderOnly)
     return false
 end
 
-local receivePart = Addon.NewMessageInbox(20, 60)
+local receivePart = RD.NewInbox()
 local function receive(sender, body)
     local pack, values = deserialize(body)
     if not pack then return end
@@ -376,7 +403,13 @@ local lastAnswer = 0
 local comm = CreateFrame("Frame")
 comm:RegisterEvent("CHAT_MSG_ADDON")
 comm:RegisterEvent("GROUP_JOINED")
+comm:RegisterEvent("GROUP_LEFT")
 comm:SetScript("OnEvent", function(_, event, prefix, msg, channel, sender)
+    if event == "GROUP_LEFT" then
+        for _, outbox in ipairs(outboxes) do wipe(outbox) end
+        for _, clear in ipairs(clearInboxes) do clear() end
+        return
+    end
     if Addon.Hidden and Addon.Hidden.raiddata then return end
     if event == "GROUP_JOINED" then
         C_Timer.After(6, function() if IsInRaid() then RD:Request() end end)
@@ -400,7 +433,7 @@ comm:SetScript("OnEvent", function(_, event, prefix, msg, channel, sender)
     if not id or not RD.IsOfficer(sender) then return end
     i, n = tonumber(i), tonumber(n)
     if not (i and n) or n < 1 or n > 200 or i < 1 or i > n then return end
-    local key = channel .. ":" .. sender .. ":" .. id
+    local key = channel .. ":" .. (Addon.IsForever and short:gsub("%s", ""):lower() or sender) .. ":" .. id
     local body = receivePart(key, i, n, rest)
     if body then receive(short, body) end
 end)

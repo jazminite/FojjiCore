@@ -1000,119 +1000,6 @@ function SpellRanks.Missing(snapshot)
     return out
 end
 
-local NEW_SPELLS = { "Ferocious Bite", "Lacerate", "Primal Bite", "Voice of Truth", "Binding Heal", "Salvation", "Mass Salvation", "Revoke" }
-local finding
-function SpellRanks.FindSpells(text)
-    if text and text:lower() == "stop" then
-        if finding then SpellRanks.findCancel = true end
-        return
-    end
-    if finding then return end
-    finding = true
-    local want, order = {}, {}
-    local names = {}
-    for n in ((text and text ~= "") and text or table.concat(NEW_SPELLS, ",")):gmatch("[^,]+") do
-        n = n:gsub("^%s+", ""):gsub("%s+$", "")
-        if n ~= "" then want[n:lower()] = n names[#names + 1] = n end
-    end
-    say(("Looking for %s ..."):format(table.concat(names, ", ")))
-    local found, id, LAST = {}, 1, 2000000
-    local ticker
-    ticker = C_Timer.NewTicker(0.01, function()
-        if SpellRanks.findCancel then
-            SpellRanks.findCancel = nil
-            ticker:Cancel()
-            finding = nil
-            say("Spell search stopped.")
-            return
-        end
-        if InCombatLockdown() then return end
-        local start = debugprofilestop()
-        local i = id
-        while i <= LAST and debugprofilestop() - start < 4 do
-            local n = spellName(i)
-            if n and want[n:lower()] then
-                found[#found + 1] = i
-                if C_Spell and C_Spell.RequestLoadSpellData then pcall(C_Spell.RequestLoadSpellData, i) end
-            end
-            i = i + 1
-        end
-        id = i
-        if id > LAST then
-            ticker:Cancel()
-            finding = nil
-            C_Timer.After(3, function()
-                local lines = {}
-                for _, i in ipairs(found) do
-                    local sub = spellSub(i) or ""
-                    local lvl = GetSpellLevelLearned and GetSpellLevelLearned(i)
-                    local desc = C_Spell and C_Spell.GetSpellDescription and C_Spell.GetSpellDescription(i) or ""
-                    lines[#lines + 1] = ("%d  %s  [%s]  %s  %s"):format(i, spellName(i) or "?", sub, (lvl and lvl > 0) and ("level " .. lvl) or "", desc:gsub("\n", " "):sub(1, 70))
-                end
-                local text = #lines > 0 and table.concat(lines, "\n") or "nothing found"
-                if FDJ.Kit and FDJ.Kit.TextWindow then FDJ.Kit.TextWindow("Spell ids", text) else say(text) end
-            end)
-        end
-    end)
-end
-
-function SpellRanks.CheckData(query)
-    local rows = FDJ.SpellBase and FDJ.SpellBase[classKey()] or {}
-    local faction = (FDJ.Faction() or ""):sub(1, 1)
-    local race = UnitRace and select(3, UnitRace("player"))
-    local missing, shown = {}, 0
-    query = query and query:lower()
-    for _, row in ipairs(rows) do
-        local name = spellName(row[1])
-        if not name then missing[#missing + 1] = tostring(row[1]) .. "@" .. tostring(row[2]) end
-        if query and name and name:lower() == query then
-            shown = shown + 1
-            say(("%s (%d): level %s, rank %s, allowed %s, known %s, passive %s"):format(name, row[1], tostring(row[2]),
-                tostring(rankOf(spellSub(row[1]))), tostring(allowed(row, faction, race)), tostring(isKnownID(row[1])),
-                tostring(C_Spell and C_Spell.IsSpellPassive and C_Spell.IsSpellPassive(row[1]) or false)))
-        end
-    end
-    say(("%s: %d trainer rows, %d the game doesn't know: %s"):format(classKey(), #rows, #missing, table.concat(missing, " ")))
-    if query and shown == 0 then say(("No trainer row is called '%s'."):format(query)) end
-end
-
-function SpellRanks.Explain(query)
-    query = query:lower():gsub("^%s+", ""):gsub("%s+$", "")
-    local data, known = merged(), knownRanks()
-    local _, onBars = SpellRanks.Outdated()
-    local hit = false
-    for key, entry in pairs(data) do
-        if entry.name and entry.name:lower() == query then
-            hit = true
-            local have = haveRank(key, entry, known)
-            local barred = false
-            for k, b in pairs(onBars or {}) do
-                if ((k:match("^([^|]+)")) or k) == entry.name then barred = "slot " .. tostring(b.slot) end
-            end
-            local hiddenAt = {}
-            for slot = 1, 12 do
-                local what, id = GetActionInfo(slot)
-                if what == "spell" and spellName(id) == entry.name and hiddenSlot(slot) then hiddenAt[#hiddenAt + 1] = slot end
-            end
-            if #hiddenAt > 0 then say(("%s sits in hidden no-stance slot %s (ignored)"):format(entry.name, table.concat(hiddenAt, ", "))) end
-            say(("%s: key '%s', you have rank %d, spellbook %s, passive %s, pet %s, on bars %s, closed with X %s"):format(entry.name, key, have,
-                known[key] and ("rank " .. known[key].rank) or "no", tostring(isPassive(entry)), tostring(entry.pet or false), tostring(barred),
-                tostring(FDJ.char and FDJ.char.barsIgnore and FDJ.char.barsIgnore[entry.name] or false)))
-        end
-    end
-    for key, k in pairs(known) do
-        if k.name and k.name:lower() == query and not data[key] then
-            hit = true
-            say(("%s: in your spellbook (key '%s', rank %d) but not in the trainer list"):format(k.name, key, k.rank))
-        end
-    end
-    if not hit then say(("'%s' isn't in the trainer list or your spellbook (check the spelling)."):format(query)) end
-    local list = SpellRanks.Missing()
-    local names = {}
-    for _, item in ipairs(list) do names[#names + 1] = item.name end
-    say(("Card would show %d: %s"):format(#list, table.concat(names, ", ")))
-end
-
 local MICRO = {
     book = { "SpellbookMicroButton", "PlayerSpellsMicroButton" },
     talents = { "TalentMicroButton", "PlayerSpellsMicroButton" },
@@ -2165,7 +2052,18 @@ local function findFrames()
     if combined and combined.SpellBookFrame then hookTab(combined.SpellBookFrame, combined) end
 end
 
+local talentCard, talentHidden
+local function hideTalentCard()
+    if not (talentCard and talentCard:IsShown()) then return end
+    if InCombatLockdown() and opener and opener.visual == talentCard then
+        talentCard:RegisterEvent("PLAYER_REGEN_ENABLED")
+        return
+    end
+    talentCard:Hide()
+end
+
 function SpellRanks.HideAll()
+    hideTalentCard()
     if panel then
         panel:Hide()
         tab:Hide()
@@ -2704,7 +2602,6 @@ FDJ:On("PLAYER_MONEY", function()
     refreshSoon(0.4)
 end)
 
-local talentCard, talentHidden
 local lastLevelUp, lastUnspent = 0, nil
 
 local function unspentTalents()
@@ -2786,7 +2683,7 @@ local function buildCard(spec)
     close:SetFrameLevel(f:GetFrameLevel() + 10)
     close:SetScript("OnClick", function()
         spec.onClose()
-        f:Hide()
+        if f == talentCard then hideTalentCard() else f:Hide() end
     end)
     f:SetScript("OnClick", spec.onClick)
     local function stop(self)
@@ -2825,12 +2722,17 @@ local function buildCard(spec)
 end
 
 local function buildTalentCard()
-    return buildCard({
+    local card = buildCard({
         name = "FojjiCoreTalentReminder", posKey = "talentCard", secure = "talents",
         sub = L.TALENT_CARD_SUB, tip = L.TALENT_CARD_TIP, hint = L.TALENT_CARD_HINT,
         onClose = function() talentHidden = unspentTalents() end,
         onClick = function() if not SpellRanks.HasOpener("talents") then openTalents() end end,
     })
+    card:SetScript("OnEvent", function(self)
+        self:UnregisterEvent("PLAYER_REGEN_ENABLED")
+        hideTalentCard()
+    end)
+    return card
 end
 
 local function placeTalentCard(f)
@@ -2914,7 +2816,7 @@ FDJ:On("PLAYER_LEVEL_UP", function()
 end)
 FDJ:On("PLAYER_REGEN_DISABLED", function()
     if talentCard and talentCard:IsShown() then
-        talentCard:Hide()
+        hideTalentCard()
         talentsWaiting = true
     end
 end)
@@ -2991,6 +2893,12 @@ function Addon.CreateSpellRanksPage(page, UI)
         empty:SetShown(#spells == 0)
         local w = list:GetWidth() or 600
         local cols = w >= 760 and 2 or 1
+        if cols == 2 and #spells > 0 then
+            local space = math.floor((w - 8) / 2) - 44 - spellRow(1).sw:GetWidth() - 22
+            for _, item in ipairs(spells) do
+                if K.TextWidth(item.name, 13, list) > space then cols = 1 break end
+            end
+        end
         local colW = cols == 2 and math.floor((w - 8) / 2) or w
         for i, item in ipairs(spells) do
             local r = spellRow(i)

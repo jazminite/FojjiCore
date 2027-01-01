@@ -7,7 +7,7 @@ local M = BG.Match
 
 -- The enemy team beside the map, and the watch that finds which of your units (your target, a
 -- nameplate...) shows which enemy, so their health can be drawn.
-local E = { unitOf = {}, keyOf = {}, seen = {}, order = {}, names = {}, plates = {}, rows = {}, buttons = {}, last = {}, drawnFrom = {} }
+local E = { unitOf = {}, keyOf = {}, seen = {}, order = {}, names = {}, plates = {}, rows = {}, buttons = {}, last = {} }
 BG.Enemies = E
 local ROW, HEAD, NAME, PCT = 18, BG.HEAD, 11, 10
 
@@ -71,23 +71,6 @@ local function rank(unit)
     if unit == "mouseover" or unit:sub(1, 5) == "arena" then return 4 end
     return 1
 end
-E.Rank = rank
-
--- /fc bg debug: every change in who is read from which unit, printed as it happens
-local function said(v)
-    if issecretvalue ~= nil and issecretvalue(v) == true then return "secret" end
-    return tostring(v)
-end
-function E.Trace(fmt, ...)
-    if not BG.debug then return end
-    Addon.Print(("|cff8a8f98%s|r " .. fmt):format(date("%H:%M:%S"), ...))
-end
-local function nameOf(unit)
-    local ok, n, sur = pcall(UnitName, unit)
-    if not ok then return "error" end
-    return said(n) .. " / " .. said(sur)
-end
-E.NameOf = nameOf
 
 local function best(key)
     local pick, r = E.unitOf[key], -1
@@ -102,11 +85,7 @@ local function drop(unit)
     local key = E.keyOf[unit]
     if not key then return end
     E.keyOf[unit] = nil
-    E.Trace("%s no longer %s (now %s)", unit, key, nameOf(unit))
-    if E.unitOf[key] == unit then
-        E.unitOf[key] = best(key)
-        E.Trace("%s now read from %s", key, tostring(E.unitOf[key]))
-    end
+    if E.unitOf[key] == unit then E.unitOf[key] = best(key) end
     local S = BG.state
     local g = S and key:sub(1, 1) == "!" and S.generals[key:sub(2)]
     if g and g.unit == unit then g.unit = nil end
@@ -150,14 +129,9 @@ function E.Resolve(unit, now)
     local key = BG.UnitKeyIn(unit, S.foes)
     if key and unit:sub(1, 5) == "arena" then M.SeenCarrier(key) end
     if key and S.foes and S.foes[key] then
-        if E.keyOf[unit] ~= key then
-            drop(unit)
-            E.Trace("%s is %s (read %s)", unit, key, nameOf(unit))
-        end
+        if E.keyOf[unit] ~= key then drop(unit) end
         E.keyOf[unit], E.seen[key] = key, now
-        local was = E.unitOf[key]
         E.unitOf[key] = best(key)
-        if E.unitOf[key] ~= was then E.Trace("%s now read from %s", key, tostring(E.unitOf[key])) end
         E.dirty = true
     else
         drop(unit)
@@ -187,7 +161,7 @@ function E.Sweep(now)
 end
 
 function E.Forget()
-    for _, t in ipairs({ E.unitOf, E.keyOf, E.seen, E.order, E.names, E.plates, E.last, E.drawnFrom }) do wipe(t) end
+    for _, t in ipairs({ E.unitOf, E.keyOf, E.seen, E.order, E.names, E.plates, E.last }) do wipe(t) end
     E.dirty = true
 end
 
@@ -202,28 +176,6 @@ function E.FriendUnit(key)
         if BG.UnitIs(unit, key) then return unit end
     end
     return nil
-end
-
--- With debug on: the raw health the game gives the row's unit, beside the row. The values may be
--- secret, so they're only handed to the text, never read.
-function E.DebugRow(r, unit)
-    if not r.dbg then
-        r.dbg = BG.T(r, 10, "white", "LEFT", true)
-        r.dbg:SetPoint("LEFT", r, "RIGHT", 6, 0)
-        r.dbg:SetWordWrap(false)
-    end
-    r.dbg:Show()
-    if not unit then r.dbg:SetText("-") return end
-    local okH, hp = pcall(UnitHealth, unit)
-    local okM, max = pcall(UnitHealthMax, unit)
-    local pct = "?"
-    if UnitHealthPercent then
-        local ok, v = pcall(UnitHealthPercent, unit, false, CurveConstants and CurveConstants.ScaleTo100)
-        if ok then pct = v end
-    end
-    if not pcall(r.dbg.SetFormattedText, r.dbg, "%s  %s / %s  %s%%", unit, okH and hp or "?", okM and max or "?", pct) then
-        r.dbg:SetText(unit .. "  (can't show)")
-    end
 end
 
 ---------------------------------------------------------------- the list
@@ -375,17 +327,10 @@ function E.Refresh(S, now)
                 -- a unit such as a nameplate can have moved on to someone else since it was
                 -- matched: only paint it while it still shows this enemy
                 if unit and not BG.UnitIs(unit, key) then
-                    E.Trace("%s: %s shows %s now, dropped", key, unit, nameOf(unit))
                     E.Resolve(unit, now)
                     unit = nil
                 end
                 if unit then ok, hp, max, p = BG.PaintHealth(r.bar, r.pct, unit) end
-                if BG.debug then E.DebugRow(r, ok and unit or nil) elseif r.dbg then r.dbg:Hide() end
-                if BG.debug and E.drawnFrom[key] ~= (ok and unit or false) then
-                    E.drawnFrom[key] = ok and unit or false
-                    if ok then E.Trace("row %d %s drawn from %s (reads %s)", i, key, unit, nameOf(unit))
-                    else E.Trace("row %d %s: no unit, %s", i, key, E.last[key] and "last health kept" or "blank") end
-                end
                 if ok then
                     live = true
                     local last = E.last[key]
@@ -455,7 +400,9 @@ function E.Sync()
     local S = BG.state
     local db = BG.Cfg()
     local f = E.frame
-    local on = S and not S.preview and S.def.enemies and db.enemies and db.clickTarget and f and f:IsShown()
+    local list = S and S.def.enemies and db.enemies
+    if not list and f and f:IsShown() then f:Hide() end
+    local on = list and not S.preview and db.clickTarget and f and f:IsShown()
     if not E.sec then
         if not on then return true end
         E.sec = CreateFrame("Frame", "FojjiCoreBattlegroundTargets", UIParent)
@@ -504,5 +451,6 @@ function E.Show(S, now)
 end
 
 function E.Hide()
+    if E.sec and E.sec:IsShown() and InCombatLockdown and InCombatLockdown() then E.pending = true return end
     if E.frame then E.frame:Hide() end
 end

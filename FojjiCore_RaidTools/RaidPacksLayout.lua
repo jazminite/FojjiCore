@@ -1152,69 +1152,15 @@ end
 
 local function ofSet(m) return (m.def.class and true or false) == (L.set == "class") end
 
-local GRID_STEP = 40
 local grid
-local function buildGrid()
-    local g = CreateFrame("Frame", nil, UIParent)
-    g:SetFrameStrata("BACKGROUND")
-    g:SetAllPoints(UIParent)
-    g:EnableMouse(false)
-    g.lines = {}
-    function g:Draw()
-        local w, h = UIParent:GetWidth() or 0, UIParent:GetHeight() or 0
-        local scale = UIParent:GetEffectiveScale() or 1
-        local screenH
-        if GetPhysicalScreenSize then
-            local _, tall = GetPhysicalScreenSize()
-            screenH = tall
-        end
-        local px = (tonumber(screenH) and screenH > 0 and scale > 0) and (768 / screenH / scale) or 1
-        local r, gr, bl = C("accent")
-        local used = 0
-        local function line(upright, offset, centre)
-            used = used + 1
-            local t = self.lines[used]
-            if not t then
-                t = self:CreateTexture(nil, "BACKGROUND")
-                t:SetTexture(K.WHITE)
-                if t.SetSnapToPixelGrid then t:SetSnapToPixelGrid(false) end
-                if t.SetTexelSnappingBias then t:SetTexelSnappingBias(0) end
-                self.lines[used] = t
-            end
-            if centre then t:SetVertexColor(r, gr, bl, 0.6) else t:SetVertexColor(1, 1, 1, 0.13) end
-            local at = math.floor(offset / px + 0.5) * px
-            t:ClearAllPoints()
-            if upright then
-                t:SetSize(px, h)
-                t:SetPoint("CENTER", self, "CENTER", at, 0)
-            else
-                t:SetSize(w, px)
-                t:SetPoint("CENTER", self, "CENTER", 0, at)
-            end
-            t:Show()
-        end
-        for x = GRID_STEP, w / 2, GRID_STEP do line(true, x); line(true, -x) end
-        for y = GRID_STEP, h / 2, GRID_STEP do line(false, y); line(false, -y) end
-        line(true, 0, true)
-        line(false, 0, true)
-        for i = used + 1, #self.lines do self.lines[i]:Hide() end
-    end
-    g:SetScript("OnEvent", function(self) if self:IsShown() then self:Draw() end end)
-    g:RegisterEvent("UI_SCALE_CHANGED")
-    g:RegisterEvent("DISPLAY_SIZE_CHANGED")
-    g:Hide()
-    return g
-end
-
 function L.showGrid()
     local on = L.active and layoutDB().grid ~= false
     if not on then
         if grid then grid:Hide() end
         return
     end
-    grid = grid or buildGrid()
+    grid = grid or Addon.Movers.CreateGrid(nil, 40)
     grid:Show()
-    grid:Draw()
 end
 
 function L.putAway(m)
@@ -1493,6 +1439,7 @@ function RP:ExitLayout(quiet)
     L.showGrid()
     for _, m in pairs(L.movers) do
         m:StopMovingOrSizing()
+        m.dragging, m.hover, m.startX, m.startY = nil, nil, nil, nil
         m:Hide()
     end
     selected = nil
@@ -1542,6 +1489,6 @@ f:SetScript("OnEvent", function(_, event)
     else
         if L.viewPack then RP:StopView() end
         if L.timerPack then RP:StopTimerPreview() end
-        if L.active or L.ticker then RP:ExitLayout(event ~= "PLAYER_REGEN_DISABLED") end
+        if L.active or L.ticker then RP:ExitLayout(true) end
     end
 end)

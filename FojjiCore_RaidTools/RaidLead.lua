@@ -78,9 +78,9 @@ end
 RL.ResolveList = resolveList
 
 local function fullName(unit)
-    local n = UnitName(unit) or ""
+    local n = readable(UnitName(unit)) or ""
     local i = tonumber(unit:match("^raid(%d+)$"))
-    local rn = i and GetRaidRosterInfo(i)
+    local rn = i and readable(GetRaidRosterInfo(i))
     rn = rn and short(rn) or ""
     return #rn > #n and rn or n
 end
@@ -98,7 +98,7 @@ end
 local function myWholeName()
     if IsInRaid() then
         for i = 1, GetNumGroupMembers() do
-            if UnitIsUnit("raid" .. i, "player") then return wholeName("raid" .. i) end
+            if readable(UnitIsUnit("raid" .. i, "player")) then return wholeName("raid" .. i) end
         end
     end
     return wholeName("player")
@@ -111,7 +111,7 @@ local function rosterUnitByName(name)
     local lone = not trim(short(name)):find("%s")
     local hit, hitName, many
     for _, u in ipairs(unitList()) do
-        local n = UnitName(u)
+        local n = readable(UnitName(u))
         if n then
             if flat(n) == want then return u, n end
             -- a first name alone only counts when one person in the group has it
@@ -1296,9 +1296,9 @@ function Addon.CreateRaidLeadPage(page, UI)
         return views[key], g
     end
 
-    if Addon.BuildGroupsView then Addon.BuildGroupsView(tabs.views.groups) end
+    if Addon.BuildGroupsView then K.Later(tabs.views.groups, function() Addon.BuildGroupsView(tabs.views.groups) end) end
 
-    do
+    K.Later(tabs.views.versions, function()
         local v = view("versions")
         local ver = v.stack:Add(wide(K.Card(v.frame, "Versions")))
         local vt = Table(ver, { { title = "Player", w = 0.30 }, { title = "FojjiCore", w = 0.16 }, { title = "Raid packs", w = 0.54 } })
@@ -1307,16 +1307,51 @@ function Addon.CreateRaidLeadPage(page, UI)
         ver:Add(buttonRow({ vbtn }), 26, 10)
         ver:Add(vt, 22, 4)
 
+        local timer, queued
+        local function cancel()
+            if timer then timer:Cancel() end
+            timer, queued = nil, nil
+        end
+        local function update()
+            timer, queued = nil, nil
+            if v.frame:IsVisible() then v.refresh() end
+        end
+        function v.queue()
+            if queued or not v.frame:IsVisible() then return end
+            cancel()
+            queued = true
+            timer = C_Timer.NewTimer(0.1, update)
+        end
+        v.frame:HookScript("OnShow", function(self)
+            self:RegisterEvent("GROUP_ROSTER_UPDATE")
+            self:RegisterEvent("UNIT_CONNECTION")
+            self:RegisterEvent("UNIT_NAME_UPDATE")
+        end)
+        v.frame:HookScript("OnHide", function(self)
+            self:UnregisterEvent("GROUP_ROSTER_UPDATE")
+            self:UnregisterEvent("UNIT_CONNECTION")
+            self:UnregisterEvent("UNIT_NAME_UPDATE")
+            cancel()
+        end)
+        v.frame:SetScript("OnEvent", function(_, event, unit)
+            if event == "GROUP_ROSTER_UPDATE" or readable(unit) and type(unit) == "string" and
+                (unit == "player" or unit:match("^raid%d+$") or unit:match("^party%d+$")) then v.queue() end
+        end)
         v.refresh = function()
+            cancel()
+            if not v.frame:IsVisible() then return end
+            local left = RL.versionAsked and RL.versionAsked + 5 - GetTime()
+            local waiting = left and left > 0
+            local pending
             local vrows = {}
             local names = {}
             for n in pairs(RL.versions) do names[#names + 1] = n end
-            local unitOf = {}
+            local unitOf, nameOf = {}, {}
             for _, u in ipairs(unitList()) do
                 local n = wholeName(u)
                 if n ~= "" then
                     local k = charKey(n)
-                    unitOf[k] = u
+                    unitOf[k], nameOf[k] = u, n
                     if not RL.versions[k] then names[#names + 1] = k end
                 end
             end
@@ -1336,26 +1371,30 @@ function Addon.CreateRaidLeadPage(page, UI)
             for _, e in pairs(RL.versions) do if newer(e.fc, best) then best = e.fc end end
             for _, n in ipairs(names) do
                 local e = RL.versions[n]
-                local u = unitOf[n] or rosterUnitByName(n)
-                local class = (e and e.class) or (u and select(2, UnitClass(u)))
-                local shown = (e and e.full) or (u and wholeName(u)) or n
+                local u = unitOf[n]
+                if not u and not (e and e.class and e.full) then u = rosterUnitByName(n) end
+                local class = (e and e.class) or (u and readable(select(2, UnitClass(u))))
+                local shown = (e and e.full) or nameOf[n] or (u and wholeName(u)) or n
                 if e then
                     local packs = {}
                     for k2, v2 in pairs(e.packs or {}) do packs[#packs + 1] = k2 .. " " .. v2 end
                     table.sort(packs)
                     vrows[#vrows + 1] = { classColor(class) .. shown .. "|r", (e.fc == best and "|cff44ff88" or "|cffffaa33") .. tostring(e.fc or "?") .. "|r", #packs > 0 and table.concat(packs, ",  ") or "|cff8a8f98none|r" }
                 else
-                    vrows[#vrows + 1] = { classColor(class) .. shown .. "|r", (u and UnitIsConnected and not UnitIsConnected(u)) and "|cff8a8f98offline|r"
-                        or (RL.versionAsked and (GetTime() - RL.versionAsked < 5 and "|cff8a8f98waiting...|r" or "|cffff5555no FojjiCore|r"))
+                    local offline = u and UnitIsConnected and readable(UnitIsConnected(u)) == false
+                    if waiting and not offline then pending = true end
+                    vrows[#vrows + 1] = { classColor(class) .. shown .. "|r", offline and "|cff8a8f98offline|r"
+                        or (RL.versionAsked and (waiting and "|cff8a8f98waiting...|r" or "|cffff5555no FojjiCore|r"))
                         or "|cff8a8f98-|r", "" }
                 end
             end
             vt:Set(vrows)
             v.stack:Layout()
+            if pending then timer = C_Timer.NewTimer(math.max(0.01, left), update) end
         end
-    end
+    end)
 
-    do
+    K.Later(tabs.views.invites, function()
         local v, g = gridView("invites")
         local V = Addon.Vendor
         g:Section("Invite")
@@ -1401,9 +1440,9 @@ function Addon.CreateRaidLeadPage(page, UI)
             dropdownText(rankDD, #ranks > 0 and Addon.Tr("Up to %s"):format(ranks[d.invite.maxRank] or ranks[#ranks]) or "No guild")
         end
         g.refresh[#g.refresh + 1] = paintRank
-    end
+    end)
 
-    do
+    K.Later(tabs.views.roles, function()
         local v = view("roles")
         local roles = v.stack:Add(wide(K.Card(v.frame, "Raid roles", "Set while you're raid leader. Names or roster keys, comma separated.")))
         local tanksSw = K.SwitchRow(UIParent, "Main tanks, in order", function(val) d.roles.tanksOn = val end)
@@ -1456,9 +1495,9 @@ function Addon.CreateRaidLeadPage(page, UI)
             tanks.w:SetValue(d.roles.tanks); prom.w:SetValue(d.roles.promote); ml.w:SetValue(d.roles.ml)
             v.stack:Layout()
         end
-    end
+    end)
 
-    do
+    K.Later(tabs.views.attendance, function()
         local v = view("attendance")
         local days, offset, limit = 30, 0, 6
         local selected, boss, current, previousScroll
@@ -1532,6 +1571,7 @@ function Addon.CreateRaidLeadPage(page, UI)
                 sum.title:SetText("Attendance")
                 sum.desc:SetText(hint)
                 rangeDD:SetText(rangeName(days))
+                rangeDD:SetWidth(math.max(140, K.OwnWidth(rangeDD.label) + 44))
                 offset = math.max(0, math.min(offset, math.floor((#nights - 1) / limit) * limit))
                 newer:SetEnabled(offset > 0)
                 older:SetEnabled(offset + limit < #nights)
@@ -1552,14 +1592,16 @@ function Addon.CreateRaidLeadPage(page, UI)
             if #data > 0 then at:Set(data) end
             v.stack:Layout()
         end
-    end
+    end)
 
     if Addon.BuildProgressView then
-        views.progress = { frame = tabs.views.progress }
-        Addon.BuildProgressView(views.progress, UI)
+        K.Later(tabs.views.progress, function()
+            views.progress = { frame = tabs.views.progress }
+            Addon.BuildProgressView(views.progress, UI)
+        end)
     end
 
-    do
+    K.Later(tabs.views.loot, function()
         local v = view("loot")
         local selected, query, offset, limit = nil, "", 0, 20
         local WHERE = { { "raid", "In raids" }, { "instance", "In raids and dungeons" }, { "always", "Always" } }
@@ -1709,7 +1751,7 @@ function Addon.CreateRaidLeadPage(page, UI)
             lt:Set(data)
             v.stack:Layout()
         end
-    end
+    end)
 
     do
         local v, g = gridView("general")
@@ -1743,19 +1785,12 @@ function Addon.CreateRaidLeadPage(page, UI)
     RL:OnChange(function(what)
         if not page:IsVisible() then return end
         local m = (what == "versions" or what == "check") and "versions" or what
-        if views[m] and m == tabs.current then views[m].refresh() end
+        local v = views[m]
+        if v and m == tabs.current then (v.queue or v.refresh)() end
     end)
-    local ticker
     page:HookScript("OnShow", function()
         K.repaint()
         tabs:Select(tabs.current)
-    end)
-    local versions = views.versions
-    versions.frame:HookScript("OnShow", function()
-        if not ticker then ticker = C_Timer.NewTicker(2, versions.refresh) end
-    end)
-    versions.frame:HookScript("OnHide", function()
-        if ticker then ticker:Cancel() ticker = nil end
     end)
     page.SelectView = function(key) if key == "check" then key = "versions" end tabs:Select(key) end
     Addon.RaidLeadPage = page

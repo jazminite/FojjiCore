@@ -115,7 +115,7 @@ local function Initialize(db)
     for key, value in pairs(DEFAULTS) do
         if db[key] == nil then db[key] = value end
     end
-    for _, name in ipairs({ "bests", "imports", "history", "learned", "seen", "rules", "pinned", "bossOrder" }) do
+    for _, name in ipairs({ "bests", "imports", "history", "seen", "rules", "pinned", "bossOrder" }) do
         db[name] = db[name] or {}
     end
     if (tonumber(db.timesVersion) or 0) < TIMES_VERSION then

@@ -1,5 +1,20 @@
 # Changelog
 ## Versions
+## 4.1.44
+**Dungeons**
+- After the last boss, you’ll get a reminder about unfinished quests, hand-ins and any wishlist bosses you may have missed.
+- Reset and re-enter the same dungeon within an hour to see your character’s entry count and when the next slot should open up.
+
+**Gold farming**
+- Guides > Gold lists 15 farms with videos and estimated gold per hour. Farms for your class appear first.
+
+**BiS Manager**
+- Added a Phase 1 set for Protection Paladins and updated gear for Feral Druids (Cat) and Enhancement Shamans.
+- Item tooltips now show more drop locations, recipes and enchant sources.
+
+**Appearance**
+- Added two themes, Moonwell and Blackrock.
+
 ## 4.1.43
 **Gear score & BiS Manager**
 - Hovering over a player could show a much lower gear score until you opened Inspect. The tooltip now waits for their equipment to load

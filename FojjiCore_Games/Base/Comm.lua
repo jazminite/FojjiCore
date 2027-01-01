@@ -12,7 +12,7 @@ local PREFIX = "FojjiGames2"
 -- with them. What it sends in all is kept under BYTES_RATE a second, as too much at once on many
 -- prefixes can get a player disconnected.
 local BULK = { "FojjiGames2b", "FojjiGames2c", "FojjiGames2d", "FojjiGames2e" }
-local SLICE = 236
+local SLICE, MAX_PARTS = 236, 400
 local GAP = 0.35
 local BULK_GAP = 0.1
 local LANE_CAP, LANE_EVERY = 9, 1.05
@@ -102,6 +102,7 @@ local function bestLane()
 end
 local function pumpBulk()
     local q = bulk.q
+    if q[1] and q[1].failed and now() - q[1].failed >= GIVE_UP then table.remove(q, 1) end
     if #q == 0 then
         bulk.ticking = false
         return
@@ -121,11 +122,11 @@ local function pumpBulk()
                 bulk.turn = bulk.turn % #bulk.lanes + 1
                 table.remove(q, 1)
             elseif went == "full" then
+                item.failed = item.failed or now()
                 -- the game client knows better than this count: wait, and count more slowly from now on
                 lane.n, lane.every = 0, math.min(4, lane.every * 1.25)
             else
                 item.failed = item.failed or now()
-                if now() - item.failed >= GIVE_UP then table.remove(q, 1) end
                 break
             end
         end
@@ -147,6 +148,7 @@ function Comm.Send(kind, payload, channel, target, asBulk, invite)
     payload = payload or ""
     serial = (serial % 4095) + 1
     local total = math.max(1, math.ceil(#payload / SLICE))
+    if total > MAX_PARTS then return false end
     local lane = asBulk and bulk or lanes[false]
     for i = 1, total do
         local slice = payload:sub((i - 1) * SLICE + 1, i * SLICE)
@@ -177,7 +179,18 @@ function Comm.Room(size)
 end
 
 local CHANNELS = { PARTY = true, RAID = true, INSTANCE_CHAT = true, GUILD = true, WHISPER = true }
-local receivePart = Addon.NewMessageInbox(50, 120)
+local receivePart, clearGroup = Addon.NewMessageInbox(50, 120)
+local function removeGroup(q)
+    for i = #q, 1, -1 do
+        local ch = q[i].channel
+        if ch == "PARTY" or ch == "INSTANCE_CHAT" or ch == "RAID" then table.remove(q, i) end
+    end
+end
+FDJ:On("GROUP_LEFT", function()
+    clearGroup()
+    removeGroup(queue)
+    removeGroup(bulk.q)
+end)
 
 local function readable(value)
     if not FDJ.Secret(value) then return value end
@@ -289,7 +302,6 @@ receive = function(prefix, text, channel, sender, received)
     if FDJ.Secret(prefix) or not ours[prefix] or FDJ.Secret(text) or FDJ.Secret(sender) or FDJ.Secret(channel) then return end
     if type(text) ~= "string" or type(sender) ~= "string" or not CHANNELS[channel] then return end
     if channel == "GUILD" and FDJ.Quiet() then return end
-    Comm.lastSender = sender
     local who = FDJ.Short(sender)
     if not who or who == "" then return end
     if channel == "WHISPER" then
@@ -322,13 +334,13 @@ receive = function(prefix, text, channel, sender, received)
     local kind, id, index, total, slice = text:match("^(%w+)~(%x+)~(%x+)~(%x+)~(.*)$")
     if not kind then return end
     index, total = tonumber(index, 16), tonumber(total, 16)
-    if not index or not total or total < 1 or total > 400 or index < 1 or index > total then return end
+    if not index or not total or total < 1 or total > MAX_PARTS or index < 1 or index > total then return end
     if total == 1 then
         FDJ:Emit("FDJ_COMM", kind, slice, who, channel, prefix ~= PREFIX, received)
         return
     end
     local key = sender .. ":" .. channel .. ":" .. kind .. ":" .. id
-    local body = receivePart(key, index, total, slice)
+    local body = receivePart(key, index, total, slice, nil, channel == "GUILD" or channel == "WHISPER")
     if body then FDJ:Emit("FDJ_COMM", kind, body, who, channel, prefix ~= PREFIX) end
 end
 

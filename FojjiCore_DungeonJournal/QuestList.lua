@@ -1166,7 +1166,7 @@ function QuestList:PaintCard(row, qid, q, code, roster, grouped, active)
             or FDJ.Paint(TAG_CHAIN, (prequest and L.TAG_PREQUEST or L.TAG_PART):format(step.index, prequest and step.count - 1 or step.count))
     end
     -- a chain whose next step is picked up in the dungeon starts there too
-    local inside = Quests.StartsInside(q) or (step and step.qid ~= qid and not step.inLog and Quests.StartsInside(FDJ.QuestBook[step.qid]))
+    local inside = step and not step.inLog and Quests.StartsInside(Book[step.qid]) or not step and Quests.StartsInside(q)
     if (code == "open" or code == "chain" or code == "low") and inside then tags[#tags + 1] = FDJ.Paint("muted", L.TAG_INSIDE_SHORT or "Inside") end
     tags[#tags + 1] = meta
     row.sub:SetText(table.concat(tags, DOT))

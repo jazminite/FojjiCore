@@ -138,7 +138,7 @@ local themeTextures = setmetatable({}, { __mode = "k" })
 local themeFonts = setmetatable({}, { __mode = "k" })
 local themeGlows = setmetatable({}, { __mode = "k" })
 local THEME_ORDER = { "wow", "ember", "fojji", "arcane", "jade", "frost", "fel", "gold", "rose", "sunset", "void",
-    "midnight", "bloodmoon", "storm", "worldtree", "abyss", "neon", "holy", "slate" }
+    "midnight", "bloodmoon", "storm", "worldtree", "abyss", "neon", "holy", "blackrock", "moonwell", "slate" }
 local THEMES = {
     ember = { load = { "ej:moltencore", "ej:firelands1" }, name = "Ember", tag = "Warm forge glow", bg = { glow = { "bottomleft", 1.3, 0.120 }, glow2 = { "topright", 1.0, 0.060 } }, rgb = {1.00,0.30,0.26}, rgb2 = {1.00,0.62,0.20} },
     fojji = { load = { "wide:camelot160/main/loadscreen_camelot_easternkingdom", "ej:default" }, name = "Fojji", tag = "Soft azure light", bg = { glow = { "topright", 1.3, 0.096 }, glow2 = { "bottomleft", 1.0, 0.060 } }, rgb = {0.40,0.70,1.00}, rgb2 = {0.55,0.40,1.00} },
@@ -149,14 +149,16 @@ local THEMES = {
     gold = { load = { "ej:sunwellplateau", "ej:magisters terrace", "ej:magistersterrace-midnight" }, name = "Sunwell", tag = "Golden light", bg = { glow = { "topright", 1.4, 0.108 }, glow2 = { "bottomleft", 0.9, 0.048 } }, rgb = {1.00,0.78,0.30}, rgb2 = {1.00,0.52,0.20} },
     rose = { load = { "wide:camelot160/main/loadscreen_camelot_zephrasisle", "ej:terraceoftheendlessspring" }, name = "Blossom", tag = "Soft pink petals", bg = { glow = { "topright", 1.3, 0.096 }, glow2 = { "bottomleft", 1.1, 0.060 } }, rgb = {1.00,0.44,0.66}, rgb2 = {1.00,0.76,0.86} },
     sunset = { load = { "classic:loadscreenkalimdor" }, name = "Sunset", tag = "A low sun at dusk", bg = { glow = { "bottomright", 1.4, 0.120 }, glow2 = { "topleft", 1.1, 0.060 } }, rgb = {1.00,0.56,0.22}, rgb2 = {0.92,0.30,0.62} },
-    void = { load = { "ej:voidspire", "ej:nyalotha", "ej:scholomance" }, name = "Void", tag = "Shadow and stars", bg = { glow = { "topright", 1.3, 0.096 }, glow2 = { "bottomleft", 1.2, 0.072 } }, rgb = {0.52,0.46,1.00}, rgb2 = {0.85,0.30,1.00}, base = -0.02, tint = 0.02 },
+    void = { load = { "ej:voidspire", "ej:nyalotha", "ej:scholomance" }, name = "Void", tag = "Shadow and stars", bg = { glow = { "topright", 1.3, 0.096 }, glow2 = { "bottomleft", 1.2, 0.072 } }, rgb = {0.59,0.52,1.00}, rgb2 = {0.85,0.30,1.00}, base = -0.02, tint = 0.02 },
     midnight = { load = { "ej:midnight", "ej:darkwell", "ej:voidspire", "ej:nerubarpalace", "ej:scholomance" }, name = "Midnight", tag = "Xal'atath and the Void", bg = { glow = { "topright", 1.2, 0.084 }, glow2 = { "bottomleft", 1.0, 0.036 } }, rgb = {0.55,0.66,1.00}, rgb2 = {0.92,0.94,1.00}, base = -0.015 },
-    bloodmoon = { load = { "ej:blackwinglair", "ej:onxyiaslair" }, name = "Blood Moon", tag = "Deep red glow", bg = { glow = { "topright", 1.3, 0.120 }, glow2 = { "bottomleft", 1.0, 0.048 } }, rgb = {0.95,0.16,0.22}, rgb2 = {1.00,0.42,0.30}, tint = 0.02 },
+    bloodmoon = { load = { "ej:blackwinglair", "ej:onyxiaslair", "ej:onxyiaslair" }, name = "Blood Moon", tag = "Deep red glow", bg = { glow = { "topright", 1.3, 0.120 }, glow2 = { "bottomleft", 1.0, 0.048 } }, rgb = {1.00,0.34,0.39}, rgb2 = {1.00,0.42,0.30}, tint = 0.02 },
     storm = { load = { "ej:theemeraldnightmare", "ej:hallsoflightning" }, name = "Stormrage", tag = "Electric blue light", bg = { glow = { "topleft", 1.4, 0.096 }, glow2 = { "bottomright", 1.0, 0.060 } }, rgb = {0.30,0.80,1.00}, rgb2 = {0.72,0.58,1.00} },
     worldtree = { load = { "ej:emeralddream", "ej:wellofeternity", "ej:wailingcaverns" }, name = "World Tree", tag = "Hyjal greens and gold", bg = { glow = { "topright", 1.3, 0.096 }, glow2 = { "bottomleft", 1.1, 0.060 } }, rgb = {0.46,0.90,0.42}, rgb2 = {1.00,0.84,0.40} },
     abyss = { load = { "ej:throneofthetides", "ej:deadmines" }, name = "Abyss", tag = "Deep, still water", bg = { glow = { "bottomleft", 1.4, 0.096 }, glow2 = { "topright", 1.0, 0.060 } }, rgb = {0.16,0.86,0.76}, rgb2 = {0.30,0.52,1.00}, base = -0.01, tint = 0.02 },
     neon = { load = { "wide:camelot160/main/loadscreen_camelot_oldironforge", "ej:gnomeregan" }, name = "Neon", tag = "Pink and cyan glow", bg = { glow = { "bottomright", 1.3, 0.108 }, glow2 = { "topleft", 1.1, 0.072 } }, rgb = {1.00,0.28,0.80}, rgb2 = {0.20,0.88,1.00}, base = -0.01 },
     holy = { load = { "ej:trialofthecrusader", "ej:scarletmonastery" }, name = "Holy Light", tag = "Warm light from above", bg = { glow = { "topleft", 1.5, 0.108 }, glow2 = { "bottomright", 0.9, 0.036 } }, rgb = {1.00,0.86,0.52}, rgb2 = {1.00,1.00,0.92}, base = 0.02 },
+    blackrock = { load = { "ej:blackrockdepths", "ej:blackrockfoundry", "ej:moltencore" }, name = "Blackrock", bg = { glow = { "bottomleft", 1.5, 0.115 }, glow2 = { "topright", 1.1, 0.055 } }, rgb = {1.00,0.69,0.47}, rgb2 = {0.49,0.73,0.76}, ink = {0.00,0.009,0.012}, artRgb = {0.95,0.48,0.22}, base = -0.012 },
+    moonwell = { load = { "ej:wellofeternity", "ej:darkheartthicket", "ej:emeralddream" }, name = "Moonwell", bg = { glow = { "topleft", 1.35, 0.090 }, glow2 = { "bottomright", 1.6, 0.087 } }, rgb = {0.81,0.76,1.00}, rgb2 = {0.34,0.88,0.91}, ink = {-0.010,0.017,0.070}, artRgb = {0.40,0.72,1.00}, base = -0.014 },
     slate = { name = "Slate", tag = "Clean and plain - no art", rgb = {0.78,0.82,0.88}, rgb2 = {0.60,0.66,0.74} },
     wow = { name = "WoW Classic", rgb = {1.00,0.82,0.00}, rgb2 = {1.00,0.82,0.00}, tint = 0, blizzard = true },
 }
@@ -181,10 +183,19 @@ local function themePalette(theme, COLORS)
     COLORS.accent2 = theme.rgb2 or {r,g,b}
     COLORS.title = {0.90,0.94,1}
     local k0, base = theme.tint or 0.012, theme.base or 0
+    local ir, ig, ib = 0, 0.007, 0.017
+    if theme.ink then
+        ir, ig, ib = unpack(theme.ink)
+    elseif theme.bg then
+        local u, v, w = unpack(COLORS.accent2)
+        ir = ir + (r - 0.6) * 0.029 + (u - 0.6) * 0.015
+        ig = ig + (g - 0.6) * 0.029 + (v - 0.6) * 0.015
+        ib = ib + (b - 0.6) * 0.029 + (w - 0.6) * 0.015
+    end
     local function tint(v, k)
         local shade = v + base
         k = k * (k0 / 0.012)
-        return {shade+r*k, shade+0.007+g*k, shade+0.017+b*k}
+        return {shade+ir+r*k, shade+ig+g*k, shade+ib+b*k}
     end
     COLORS.frame = tint(0.070,0.012)
     COLORS.header = tint(0.085,0.020)
@@ -202,6 +213,61 @@ local function themePalette(theme, COLORS)
     COLORS.tab = {0.80,0.82,0.85}
     COLORS.tabHover = {1,1,1}
     COLORS.scroll = tint(0.180,0.020)
+end
+local function themeTile(parent, key, size)
+    local K, theme = Addon.UIKit, THEMES[key]
+    local palette = {}
+    themePalette(theme, palette)
+    local tile = CreateFrame("Button", nil, parent)
+    tile.key = key
+    local base = tile:CreateTexture(nil, "BACKGROUND")
+    base:SetAllPoints()
+    base:SetColorTexture(unpack(palette.frame))
+    local band = tile:CreateTexture(nil, "ARTWORK")
+    band:SetPoint("TOPLEFT", 1, -1)
+    band:SetPoint("BOTTOMLEFT", 1, 1)
+    band:SetWidth(5)
+    local light = tile:CreateTexture(nil, "BACKGROUND", nil, 1)
+    light:SetPoint("TOPLEFT", band, "TOPRIGHT")
+    light:SetPoint("BOTTOMRIGHT", -1, 1)
+    local r,g,b = unpack(theme.rgb)
+    local u,v,w = unpack(palette.accent2)
+    if band.SetGradient and CreateColor then
+        band:SetColorTexture(1,1,1,1)
+        light:SetColorTexture(1,1,1,1)
+        band:SetGradient("VERTICAL", CreateColor(u,v,w,1), CreateColor(r,g,b,1))
+        light:SetGradient("HORIZONTAL", CreateColor(r,g,b,0.26), CreateColor(u,v,w,0.045))
+    else
+        band:SetColorTexture(r,g,b,1)
+        light:SetColorTexture(r,g,b,0.14)
+    end
+    tile.bd = K.Border(tile, "borderDim")
+    tile.name = K.T(tile, size, "text", nil, true)
+    tile.name:SetPoint("LEFT", size == 11 and 10 or 13, 0)
+    tile.name:SetPoint("RIGHT", size == 11 and -18 or -21, 0)
+    tile.name:SetJustifyH("LEFT")
+    tile.name:SetText(theme.name)
+    tile.tick = K.Glyph(tile, "icon-check", 13, "accent")
+    tile.tick:SetPoint("RIGHT", size == 11 and -3 or -5, 0)
+    function tile:Mark()
+        local selected = DB.theme == key
+        self.bd:Set(selected and "accent" or (self.hot and "text" or "borderDim"), 1)
+        self.tick:SetShown(selected)
+        self.name:SetColorName((self.hot or selected) and "white" or "text")
+        light:SetAlpha((self.hot or selected) and 1 or 0.65)
+    end
+    tile:SetScript("OnEnter", function(self)
+        self.hot = true
+        self:Mark()
+        if self.preview then self.preview:Paint(key) end
+    end)
+    tile:SetScript("OnLeave", function(self)
+        self.hot = nil
+        self:Mark()
+        if self.preview then self.preview:Paint() end
+    end)
+    tile:SetScript("OnHide", function(self) self.hot = nil end)
+    return tile
 end
 function applyTheme(key)
     local theme = THEMES[key] or THEMES.sunset
@@ -901,7 +967,7 @@ local function readyPage(name, view)
     K.Ready(pages[name])
     if sub then K.Ready(sub.views[view or sub.current]) end
 end
-local function selectTabRaw(name)
+local function selectTab(name)
     hideDropdown()
     local subTab
     if SUBPAGE[name] and not pages[name] then name, subTab = SUBPAGE[name][1], SUBPAGE[name][2] end
@@ -909,14 +975,12 @@ local function selectTabRaw(name)
     if DB and pages[name] then DB.lastTab = name end
     local page = pages[name]
     if page and page.popped then page.popped:Hide() end
-    local T = Addon.Perf and Addon.Perf.tracing and Addon.Perf.Time or function(_, fn, ...) return fn(...) end
     if frame and page then
         local w, h = frame:GetWidth(), frame:GetHeight()
         local need = { pageFloor(name) }
         frame.minW, frame.minH = need[1], need[2]
         frame:SetResizeBounds(need[1], need[2], 1440, 1080)
         if w < need[1] or h < need[2] then
-            if Addon.Perf and Addon.Perf.tracing then Addon.Print("  the window was grown to fit this page") end
             local left, top = frame:GetLeft(), frame:GetTop()
             w, h = math.max(w, need[1]), math.max(h, need[2])
             frame:SetSize(w, h)
@@ -941,10 +1005,10 @@ local function selectTabRaw(name)
     for pageName,page in pairs(pages) do
         if pageName == name then
             if not page:IsShown() then
-                if Addon.Perf and Addon.Perf.tracing and Addon.Perf.Dissect then Addon.Perf.Dissect("  showing " .. pageName, page, fadePage, page) else fadePage(page) end
+                fadePage(page)
             end
         elseif not page.popped then
-            if page:IsShown() then T("  hiding " .. pageName, page.Hide, page) end
+            if page:IsShown() then page:Hide() end
         end
     end
 
@@ -968,11 +1032,7 @@ local function selectTabRaw(name)
         if button.icon then button.icon:SetColorName(active and "accent" or "dim") end
     end
     if frame and frame.ShowDestination and page then frame.ShowDestination(name) end
-    if subs and not early then T("  tab " .. subTab, subs.Select, subs, subTab) end
-end
--- timed when /fc perf trace is on
-local function selectTab(name)
-    if Addon.Perf and Addon.Perf.tracing then Addon.Perf.Time("Opening " .. tostring(name), selectTabRaw, name) else selectTabRaw(name) end
+    if subs and not early then subs:Select(subTab) end
 end
 
 local function updateMinimapVisibility()
@@ -1933,7 +1993,7 @@ local function createOptions()
         local mv
         if Addon.Native then
             mv = CreateFrame("Button", nil, frame)
-            mv:SetSize(124,24)
+            mv:SetHeight(24)
             mv.icon = createArtwork(mv,"icon-unlock","ARTWORK")
             mv.icon:SetSize(16,16)
             mv.icon:SetPoint("LEFT",10,0)
@@ -1941,6 +2001,13 @@ local function createOptions()
             Addon.UIKit.Type(mv.label, 12, Addon.UIKit.Style.shadow)
             mv.label:SetPoint("LEFT",mv.icon,"RIGHT",7,0)
             mv.label:SetText("Move elements")
+            local function fitMove()
+                mv:SetWidth(math.max(124, 43 + Addon.UIKit.OwnWidth(mv.label)))
+            end
+            fitMove()
+            frame:HookScript("OnShow", fitMove)
+            local hooks = Addon.UIKit.resnapHooks
+            hooks[#hooks + 1] = fitMove
             mv:SetScript("OnEnter",function(self) self.icon:SetVertexColor(1,1,1); self.label:SetTextColor(1,1,1) end)
             mv:SetScript("OnLeave",function(self) self.icon:SetVertexColor(.8,.82,.86); self.label:SetTextColor(.85,.87,.9) end)
             mv.icon:SetVertexColor(.8,.82,.86)
@@ -1948,7 +2015,7 @@ local function createOptions()
         else
             mv = Addon.UIKit.Button(frame, "Move elements", 116, 26, nil, "icon-unlock")
         end
-        if frame.nativeChrome then
+        if frame.nativeChrome and type(frame.nativeChrome.CloseButton) == "table" then
             mv:SetPoint("TOPRIGHT",frame,"TOPRIGHT",-18,-16)
         else
             mv:SetPoint("RIGHT",frame.minBtn,"LEFT",Addon.Native and -6 or -9,0)
@@ -2204,6 +2271,7 @@ local function createOptions()
         keybinds = "Keys that open FojjiCore's windows and tools",
         recipes = "Crafting costs and sale prices",
         guide_books = "Book locations and library rewards",
+        guide_gold = "Solo gold farms by class",
         spellranks = "Spell ranks, training, action bar and talent reminders",
         bis = "Best gear by slot and how to get it",
         tts = "Voice and sound channel",
@@ -2328,7 +2396,7 @@ local function createOptions()
     local NAV_COUNT = 23
     local TAB_ICONS = { worldroutes = "nav-worldroutes", dungeonjournal = "nav-dungeonjournal", djsettings = "nav-djsettings", guide = "nav-guide", spellranks = "nav-spellranks", bis = "nav-plan", raidpacks = "icon-raid", groupsetups = "icon-export", assignments = "icon-layout", raidlead = "nav-raidlead", raidnote = "icon-gossip", speedrun = "nav-speedrun", tts = "nav-tts",
         font = "nav-font", scale = "nav-scale", qol = "nav-tweaks", games = "qol-dice", general = "nav-general", about = "nav-about", profiles = "icon-export", modules = "nav-modules", levelling = "nav-levelling",
-        guide_keys = "icon-key", guide_secrets = "icon-search", guide_books = "nav-dungeonjournal", tooltips = "nav-about",
+        guide_keys = "icon-key", guide_secrets = "icon-search", guide_books = "nav-dungeonjournal", guide_gold = "nav-levelling", tooltips = "nav-about",
         auctions = "nav-plan", recipes = "icon-spark", exploration = "nav-worldroutes", guides = "nav-guide", codex = "ui-layers", professions = "nav-professions", keybinds = "icon-gear",
         battlegrounds = "icon-flag" }
     local function createTab(name,text,group)
@@ -2757,7 +2825,7 @@ local function createOptions()
         local page = createPage(name, title)
         local sub = K.SubTabs(page, items)
         page:HookScript("OnShow", function()
-            if Addon.Perf and Addon.Perf.tracing then Addon.Perf.Time("    " .. name .. " tab " .. tostring(sub.current), sub.Select, sub, sub.current) else sub:Select(sub.current) end
+            sub:Select(sub.current)
         end)
         sub:Select(items[1][1])
         pageSubs[name] = sub
@@ -2823,12 +2891,13 @@ local function createOptions()
         end
         -- questlines and collections: their own page, apart from getting around
         if Addon.CreateGuideRail then
-            local _, gd = tabbedPage("guides", "Guides", { { "tier05", "Tier 0.5" }, { "keys", "Keys", "guide_keys" }, { "secrets", "Secrets", "guide_secrets" }, { "guide_books", "Library Books" } })
+            local _, gd = tabbedPage("guides", "Guides", { { "tier05", "Tier 0.5" }, { "keys", "Keys", "guide_keys" }, { "secrets", "Secrets", "guide_secrets" }, { "guide_books", "Library Books" }, { "guide_gold", "Gold" } })
             pages.guides.popBtn = popoutButton(gd.strip, function() Addon.TogglePagePopout("guides", "Guides") end)
             lazy(gd.views.tier05, "Tier 0.5 page", Addon.CreateTier05Page, gd.views.tier05)
             lazy(gd.views.keys, "Keys page", Addon.CreateGuideRail, gd.views.keys, "keys")
             lazy(gd.views.secrets, "Secrets page", Addon.CreateGuideRail, gd.views.secrets, "secrets")
             lazy(gd.views.guide_books, "Library Books page", Addon.CreateGuidePage, gd.views.guide_books, Addon.DJ.BookGuide)
+            lazy(gd.views.guide_gold, "Gold page", Addon.CreateGoldGuidePage, gd.views.guide_gold)
         end
         if Addon.CreateSpellRanksPage then
             local ranksPage = createPage("spellranks","Spells & Talents")
@@ -3104,12 +3173,8 @@ local function createOptions()
             classic:SetPoint("RIGHT")
             local tiles = {}
             local function mark()
-                for _, tile in ipairs(tiles) do
-                    local selected = tile.key == DB.theme
-                    tile.bd:Set(selected and "accent" or (tile.hot and "text" or "borderDim"), 1)
-                    tile.tick:SetShown(selected)
-                    tile.name:SetColorName((tile.hot or selected) and "white" or "text")
-                end
+                for _, tile in ipairs(tiles) do tile:Mark() end
+                art:SetValue(DB.themeArt == true)
                 classic.fcOpen = DB.theme == "wow"
                 classic:Paint(false)
                 art:SetShown(THEMES[DB.theme] and THEMES[DB.theme].bg ~= nil)
@@ -3129,57 +3194,22 @@ local function createOptions()
                 end
             end
             classic:SetScript("OnClick", function() choose("wow") end)
+            local columns, gap, tileH = 5, 5, 32
             local function swatch(key)
-                local th = THEMES[key]
-                local tile = CreateFrame("Button", nil, palette)
-                tile.key = key
-                tile:SetHeight(38)
-                K.Surface(tile, "field", 1, "borderDim")
-                local band = tile:CreateTexture(nil, "ARTWORK")
-                band:SetPoint("TOPLEFT", 1, -1)
-                band:SetPoint("BOTTOMLEFT", 1, 1)
-                band:SetWidth(5)
-                local light = tile:CreateTexture(nil, "BACKGROUND", nil, 2)
-                light:SetPoint("TOPLEFT", 1, -1)
-                light:SetPoint("BOTTOMRIGHT", -1, 1)
-                local r,g,b = unpack(th.rgb)
-                local u,v,w = unpack(th.rgb2 or th.rgb)
-                band:SetColorTexture(1,1,1)
-                light:SetColorTexture(1,1,1)
-                if band.SetGradient and CreateColor then
-                    band:SetGradient("VERTICAL", CreateColor(u,v,w,1), CreateColor(r,g,b,1))
-                    light:SetGradient("HORIZONTAL", CreateColor(r,g,b,0.25), CreateColor(u,v,w,0.04))
-                else
-                    band:SetVertexColor(r,g,b)
-                    light:SetVertexColor(r,g,b,0.13)
-                end
-                tile.name = K.T(tile,12,"text",nil,true)
-                tile.name:SetPoint("LEFT",13,0)
-                tile.name:SetPoint("RIGHT",-21,0)
-                tile.name:SetWordWrap(true)
-                tile.name:SetText(th.name)
-                tile.tick = K.Glyph(tile,"icon-check",14,"accent")
-                tile.tick:SetPoint("RIGHT",-5,0)
+                local tile = themeTile(palette, key, 12)
+                tile:SetHeight(tileH)
                 tile:SetScript("OnClick", function() choose(key) end)
-                tile:SetScript("OnEnter", function(self)
-                    self.hot = true
-                    self.bd:Set("text",1)
-                    self.name:SetColorName("white")
-                end)
-                tile:SetScript("OnLeave", function(self) self.hot = nil mark() end)
                 tiles[#tiles+1] = tile
             end
-            local columns = 6
             local function arrange()
                 local width = palette:GetWidth() or 0
                 if width < 60 then return end
-                local gap = 6
                 for i, tile in ipairs(tiles) do
                     local col = (i-1)%columns
                     local left = math.floor((width+gap)*col/columns)
                     local right = math.floor((width+gap)*(col+1)/columns)
                     tile:ClearAllPoints()
-                    tile:SetPoint("TOPLEFT", left, -math.floor((i-1)/columns)*44)
+                    tile:SetPoint("TOPLEFT", left, -math.floor((i-1)/columns)*(tileH+gap))
                     tile:SetWidth(math.max(1, right-left-gap))
                 end
             end
@@ -3191,7 +3221,7 @@ local function createOptions()
                 gStack:Layout()
                 mark()
             end)
-            themeCard:Add(palette, 126, 10)
+            themeCard:Add(palette, tileH, 10)
             themeCard:Add(tools, 28, 6)
             local restack = themeCard.Restack
             function themeCard:Restack()
@@ -3200,8 +3230,8 @@ local function createOptions()
                 for _, tile in ipairs(tiles) do
                     target = math.max(target, K.TextWidth(tile.name:GetText(),12)+42)
                 end
-                columns = width >= target*6 and 6 or 3
-                local height = math.ceil(18/columns)*44-6
+                columns = math.max(1, math.min(5, math.floor((width+gap)/(target+gap))))
+                local height = math.max(1, math.ceil(#tiles/columns))*(tileH+gap)-gap
                 self.items[1].h = height
                 if palette:GetHeight() ~= height then palette:SetHeight(height) end
                 restack(self)
@@ -3339,6 +3369,12 @@ local function createOptions()
             if V then
                 lGrid:Column()
                 lGrid:Toggle("Screenshot at max level", V.ShotOn, function(on) if on then FojjiCoreDB.capScreenshot = nil else FojjiCoreDB.capScreenshot = false end end)
+            end
+
+            if Addon.DJ and Addon.DJ.Lockouts and not Addon.DJ.off then
+                lGrid:Toggle("Dungeon lockouts", function() return LV.On("dungeonLockouts") end,
+                    function(on) Addon.DJ:SetOption("dungeonLockouts", on) end,
+                    "Appears when you reset and re-enter the same dungeon within an hour.")
             end
 
             if LV.SetXPShow then
@@ -4167,8 +4203,7 @@ local function createOptions()
         cmd("/fc import", "Add someone's settings as a new profile")
         cmd("/fc position reset", "Centre all FojjiCore windows")
         cmd("/fc look", "Choose between the Classic and Modern look, and pick a colour")
-        if Addon.CheckWorldBuffs then cmd("/fc worldbuffs", "Preview world buff timers and check recent yells") end
-        cmd("/fc ids", "Check why a spell or aura ID isn't showing")
+        if Addon.PreviewWorldBuffs then cmd("/fc worldbuffs", "Preview world buff timers") end
         cmd("/fc gamepad [on|off|auto]", "Gamepad safe mode, if windows act up with a controller")
         group("Timers *")
         cmd("/pull [seconds]", "Pull timer (/pull cancel stops it)")
@@ -4410,8 +4445,8 @@ SlashCmdList["FOJJICORE"] = function(msg)
         if Addon.ToggleProfessionsWindow then Addon.ToggleProfessionsWindow() else FojjiCore:ToggleOptions("professions") end
         return
     end
-    if (lc == "cd" or lc == "cooldowns") and Addon.ProfCooldowns and Addon.ProfCooldowns.Slash then
-        Addon.ProfCooldowns.Slash(rest)
+    if (lc == "cd" or lc == "cooldowns") and Addon.ProfCooldowns and Addon.ProfCooldowns.Open then
+        Addon.ProfCooldowns.Open()
         return
     end
     if lc == "link" and Addon.Linked then
@@ -4424,17 +4459,6 @@ SlashCmdList["FOJJICORE"] = function(msg)
         return
     end
     if (lc == "profile" or lc == "export" or lc == "import") and Addon.Profile and Addon.Profile.Slash(lc, rest) then
-        return
-    end
-    if lc == "bischeck" then
-        local A = Addon.DJ and Addon.DJ.Gear and Addon.DJ.Gear.Advisor
-        if not (A and A.Audit) then return end
-        Addon.Print("Checking the pre-raid lists against every item the planner knows...")
-        A.Audit(function(text, left)
-            if text == "" then Addon.Print("Nothing found that beats the lists.") return end
-            local K = Addon.UIKit
-            K.CopyBox("Items missing from the pre-raid lists", text, left > 0 and (left .. " slots still loading.") or nil, true)
-        end)
         return
     end
     if lc == "version" or lc == "versions" then
@@ -4476,9 +4500,7 @@ SlashCmdList["FOJJICORE"] = function(msg)
         return
     end
     if lc == "talents" and Addon.DJ and Addon.DJ.SpellRanks and Addon.DJ.SpellRanks.Talents and Addon.DJ.SpellRanks.Talents.Panel then
-        local P = Addon.DJ.SpellRanks.Talents.Panel
-        local word, arg = (rest or ""):match("^(%S*)%s*(%S*)")
-        if (word or ""):lower() == "debug" then P.Debug(arg ~= "" and arg:upper() or nil) else P.Toggle() end
+        Addon.DJ.SpellRanks.Talents.Panel.Toggle()
         return
     end
     if lc == "questitems" and Addon.DJ and Addon.DJ.QuestItems and Addon.DJ.QuestItems.ResetIgnored then
@@ -4498,22 +4520,7 @@ SlashCmdList["FOJJICORE"] = function(msg)
         return
     end
     if lc == "worldbuffs" then
-        if Addon.CheckWorldBuffs then Addon.CheckWorldBuffs() else Addon.Print("World buff timers are not loaded.") end
-        return
-    end
-    if lc == "ids" and Addon.Tooltips then
-        local T = Addon.Tooltips
-        T.debug = not T.debug
-        Addon.Print(T.debug and "ID check on: hover a buff, debuff or spell and FojjiCore says what the game gave it. /fc ids again to stop."
-            or "ID check off.")
-        if T.debug and C_CVar and C_CVar.GetCVar then
-            Addon.Print("Spell ID option: " .. (T.IsOn("spellID") and "on" or "off") .. ", game setting tooltipShowAuraSpellIDs: " .. tostring(C_CVar.GetCVar("tooltipShowAuraSpellIDs")))
-            if T.Blocked("spellID") then Addon.Print("EllesmereUI is adding the IDs, so FojjiCore's are off.") end
-        end
-        return
-    end
-    if lc == "perf" and Addon.Perf then
-        Addon.Perf.Slash(rest)
+        if Addon.PreviewWorldBuffs then Addon.PreviewWorldBuffs() else Addon.Print("World buff timers are not loaded.") end
         return
     end
     if lc == "gamepad" then
@@ -4526,10 +4533,6 @@ SlashCmdList["FOJJICORE"] = function(msg)
         Addon.Print(("Gamepad UI safe mode: %s (setting: %s, game: gamepad UI %s)."):format(
             Addon.GamepadUI() and "|cff40ff40on|r" or "|cffff4040off|r", DB.gamepadUI or "auto",
             Addon.GamepadUIAuto() and "on" or "off"))
-        return
-    end
-    if cmd and cmd:lower() == "spec" and FojjiCore.SpecReport then
-        FojjiCore.SpecReport()
         return
     end
     if cmd and cmd:lower() == "groups" and Addon.GroupSetups then
@@ -4589,7 +4592,13 @@ local function showLookPicker()
     local function paintBack()
         local th = THEMES[DB.theme] or THEMES.sunset
         if th.blizzard then th = THEMES.sunset end
-        placeBackdrop(f, glow1, glow2, pat, th, f:GetWidth(), f:GetHeight(), 0.8)
+        if DB.themeArt == true then
+            placeBackdrop(f, glow1, glow2, pat, th, f:GetWidth(), f:GetHeight(), 0.8)
+        else
+            glow1:Hide()
+            glow2:Hide()
+            pat:Hide()
+        end
     end
     f:SetScript("OnHide", function()
         DB.lookAsk = nil
@@ -4754,10 +4763,10 @@ local function showLookPicker()
         arc:SetAllPoints(logo)
         local brand = text(side, 12, nil)
         brand:SetPoint("LEFT", logo, "RIGHT", 6, 0)
-        local rows = { "Dungeons", "Raid Tools", "Games", "Appearance" }
+        local rows = { "Dungeons", "Raids", "Games", "Profiles" }
         for i, label in ipairs(rows) do
             local r = text(side, 11, i == 1 and "white" or "tab", label)
-            r:SetPoint("TOPLEFT", 16, -26 - i * 21)
+            r:SetPoint("TOPLEFT", 11, -26 - i * 21)
             if i == 1 then
                 local hl = rect(side, "BACKGROUND", 1, "accent", 0.14)
                 hl:SetPoint("LEFT", side, "LEFT", 0, 0)
@@ -4781,20 +4790,35 @@ local function showLookPicker()
         local card = CreateFrame("Frame", nil, body)
         card:SetPoint("TOPLEFT", 0, -32)
         card:SetPoint("RIGHT", 0, 0)
-        card:SetHeight(64)
+        card:SetHeight(h > 200 and 85 or 64)
         rect(card, "BACKGROUND", 0, "panel", 0.97):SetAllPoints()
         edge(card, "borderDim")
         local ct = text(card, 11, "accent", "Quests")
         ct:SetPoint("TOPLEFT", 10, -9)
-        local track = rect(card, "ARTWORK", 0, "accent", 0.85)
-        track:SetSize(30, 16)
-        track:SetPoint("TOPLEFT", 10, -32)
-        local knob = card:CreateTexture(nil, "ARTWORK", nil, 1)
-        knob:SetTexture(WHITE8)
-        knob:SetSize(10, 10)
-        knob:SetPoint("RIGHT", track, "RIGHT", -3, 0)
-        local sl = text(card, 11, "text", "Show quest givers")
+        local track = CreateFrame("Frame", nil, card)
+        track:SetSize(26, 14)
+        track:SetPoint("TOPLEFT", 10, -33)
+        K.SwitchTrack(track)
+        K.PaintSwitch(track, 1, false, true)
+        rects[#rects + 1] = { track.bg, "accent", 1 }
+        rects[#rects + 1] = { track.rim, "accent", 1 }
+        local sl = text(card, 11, "text", "Hide done")
         sl:SetPoint("LEFT", track, "RIGHT", 8, 0)
+        sl:SetPoint("RIGHT", -6, 0)
+        sl:SetJustifyH("LEFT")
+        sl:SetWordWrap(true)
+        if h > 200 then
+            local count = text(card, 11, "dim", "4 / 7")
+            count:SetPoint("TOPRIGHT", -10, -9)
+            local rail = rect(card, "ARTWORK", 0, "field")
+            rail:SetPoint("BOTTOMLEFT", 10, 12)
+            rail:SetPoint("BOTTOMRIGHT", -10, 12)
+            rail:SetHeight(5)
+            local fill = rect(card, "ARTWORK", 1, "accent")
+            fill:SetPoint("TOPLEFT", rail, "TOPLEFT")
+            fill:SetPoint("BOTTOMLEFT", rail, "BOTTOMLEFT")
+            fill:SetWidth(math.floor((w - side:GetWidth() - 46) * 4 / 7))
+        end
         local function button(label, primary, x)
             local b = CreateFrame("Frame", nil, body)
             b:SetSize(74, 24)
@@ -4825,8 +4849,15 @@ local function showLookPicker()
             brand:SetText(("|cffffffffFojji|r|cff%02x%02x%02xCore|r"):format(math.floor(a[1]*255+0.5), math.floor(a[2]*255+0.5), math.floor(a[3]*255+0.5)))
             arc:SetVertexColor(a[1], a[2], a[3], 1)
             local ww, hh = self:GetWidth(), self:GetHeight()
-            placeBackdrop(self, self.g1, self.g2, self.pat, th, ww, hh, 1.4)
-            if DB.themeArt == true then placeLore(self.lore, self, th, ww, hh, 1.6) self.lore:Show() else self.lore:Hide() end
+            if DB.themeArt == true and th.bg then
+                placeBackdrop(self, self.g1, self.g2, self.pat, th, ww, hh, 1.4)
+                placeLore(self.lore, self, th, ww, hh, 1.6)
+            else
+                self.g1:Hide()
+                self.g2:Hide()
+                self.pat:Hide()
+                self.lore:Hide()
+            end
         end
         return m
     end
@@ -4841,7 +4872,10 @@ local function showLookPicker()
         f:Step(3)
     end)
     modern:SetScript("OnClick", function()
-        if DB.theme == "wow" then applyTheme("sunset") end
+        if DB.theme == "wow" then
+            applyTheme(f.prevTheme or "sunset")
+            if Addon.OnThemePicked then Addon.OnThemePicked() end
+        end
         f:Step(2)
     end)
 
@@ -4849,76 +4883,37 @@ local function showLookPicker()
     local big = mock(steps[2], 320, 250)
     big:SetPoint("TOPRIGHT", 0, -4)
     local tiles = {}
-    local list = {}
-    for _, k in ipairs(THEME_ORDER) do if not THEMES[k].blizzard then list[#list + 1] = k end end
-    local cols, tw, th_ = 3, 92, 34
+    local artRow = K.SwitchRow(steps[2], "Background art", function(v)
+        DB.themeArt = v
+        applyTheme(DB.theme)
+        if Addon.OnThemePicked then Addon.OnThemePicked() end
+        big:Paint()
+        paintBack()
+    end)
+    artRow:SetPoint("TOPLEFT", 0, -261)
+    artRow:SetWidth(288)
     local function paintTiles()
-        for _, t in ipairs(tiles) do
-            local on = DB.theme == t.key
-            t.bd:Set(on and "white" or (t.hot and "dim" or "borderDim"), on and 1 or t.hot and 0.6 or 0.9)
-            t.label:SetTextColor(on and 1 or 0.86, on and 1 or 0.87, on and 1 or 0.9)
-        end
+        for _, t in ipairs(tiles) do t:Mark() end
+        artRow:SetShown(THEMES[DB.theme] and THEMES[DB.theme].bg ~= nil)
     end
-    for i, k in ipairs(list) do
-        local th = THEMES[k]
-        local t = CreateFrame("Button", nil, steps[2])
-        t:SetSize(tw, th_)
-        local col, row = (i - 1) % cols, math.floor((i - 1) / cols)
-        t:SetPoint("TOPLEFT", col * (tw + 6), -4 - row * (th_ + 6))
-        local bg = t:CreateTexture(nil, "BACKGROUND")
-        bg:SetAllPoints()
-        bg:SetColorTexture(0.06, 0.065, 0.075, 1)
-        local band = t:CreateTexture(nil, "ARTWORK")
-        band:SetPoint("TOPLEFT", 1, -1)
-        band:SetPoint("BOTTOMLEFT", 1, 1)
-        band:SetWidth(5)
-        band:SetColorTexture(1, 1, 1, 1)
-        if band.SetGradient and CreateColor then
-            pcall(band.SetGradient, band, "VERTICAL", CreateColor(th.rgb2[1], th.rgb2[2], th.rgb2[3], 1), CreateColor(th.rgb[1], th.rgb[2], th.rgb[3], 1))
-        else
-            band:SetVertexColor(th.rgb[1], th.rgb[2], th.rgb[3], 1)
-        end
-        local wash = t:CreateTexture(nil, "BACKGROUND", nil, 1)
-        wash:SetPoint("TOPLEFT", band, "TOPRIGHT")
-        wash:SetPoint("BOTTOMRIGHT", -1, 1)
-        wash:SetColorTexture(1, 1, 1, 1)
-        if wash.SetGradient and CreateColor then
-            pcall(wash.SetGradient, wash, "HORIZONTAL", CreateColor(th.rgb[1], th.rgb[2], th.rgb[3], 0.22), CreateColor(th.rgb2[1], th.rgb2[2], th.rgb2[3], 0.02))
-        else
-            wash:SetVertexColor(th.rgb[1], th.rgb[2], th.rgb[3], 0.1)
-        end
-        t.bd = Border(t, "borderDim")
-        t.label = T(t, 11, "text", nil, true)
-        t.label:SetPoint("LEFT", 12, 0)
-        t.label:SetPoint("RIGHT", -4, 0)
-        t.label:SetJustifyH("LEFT")
-        t.label:SetText(th.name)
-        t.key = k
-        t:SetScript("OnEnter", function(self)
-            self.hot = true
-            paintTiles()
-            GameTooltip:SetOwner(self, "ANCHOR_TOP")
-            GameTooltip:SetText(Addon.TrText(th.name))
-            if th.tag then GameTooltip:AddLine(Addon.TrText(th.tag), 0.8, 0.8, 0.8) end
-            GameTooltip:Show()
-        end)
-        t:SetScript("OnLeave", function(self) self.hot = nil paintTiles() GameTooltip:Hide() end)
+    local rows = math.ceil((#THEME_ORDER - 1) / 2)
+    local function addTile(key)
+        local t = themeTile(steps[2], key, 11)
+        local col, row = #tiles % 2, math.floor(#tiles / 2)
+        t:SetSize(142, math.floor(253 / rows) - 3)
+        t:SetPoint("TOPLEFT", col * 146, -4 - math.floor(row * 253 / rows))
+        t.preview = big
         t:SetScript("OnClick", function()
-            applyTheme(k)
+            applyTheme(key)
             if Addon.OnThemePicked then pcall(Addon.OnThemePicked) end
             big:Paint() paintBack() paintTiles()
             if PlaySound then PlaySound(SOUNDKIT and SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON or 856) end
         end)
         tiles[#tiles + 1] = t
     end
-    local rowsUsed = math.ceil(#list / cols)
-    local artRow = K.SwitchRow(steps[2], "Background art", function(v)
-        DB.themeArt = v
-        applyTheme(DB.theme)
-        big:Paint()
-    end)
-    artRow:SetPoint("TOPLEFT", 0, -10 - rowsUsed * (th_ + 6))
-    artRow:SetWidth(200)
+    for _, key in ipairs(THEME_ORDER) do
+        if not THEMES[key].blizzard then addTile(key) end
+    end
     local back2 = K.Button(steps[2], "Back", 90, 28)
     back2:SetPoint("BOTTOMLEFT", 0, 0)
     back2:SetScript("OnClick", function() f:Step(1) end)

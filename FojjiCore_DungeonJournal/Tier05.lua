@@ -1075,6 +1075,8 @@ local function classLabel(class, size)
     return (icon ~= "" and (icon .. "  ") or "") .. FDJ.Paint(classTone(class), className(class))
 end
 
+FDJ.Guide.ClassIcon, FDJ.Guide.ClassLabel = setClassIcon, classLabel
+
 -- the classes by name, each in its colour with its icon
 local function classMenu(button)
     local list = {}

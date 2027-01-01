@@ -57,17 +57,18 @@ function FDJ:Shutdown()
     if self.WorldLayer and self.WorldLayer.route and self.WorldLayer.ShowRoute then pcall(self.WorldLayer.ShowRoute, nil) end
     self.off = true
     self.hub:UnregisterAllEvents()
-    for _, fn in ipairs({
-        self.Dock and self.Dock.Apply,
-        self.InstanceMap and self.InstanceMap.Update,
-        self.WorldLayer and self.WorldLayer.Refresh,
-        self.Pocket and self.Pocket.Apply,
-        self.SpellRanks and self.SpellRanks.HideAll,
-        self.Journal and self.Journal.HideWindow,
-        self.GoldRate and self.GoldRate.Stop,
-    }) do
-        pcall(fn)
+    local function stop(fn)
+        if fn then pcall(fn) end
     end
+    stop(self.Dock and self.Dock.Apply)
+    stop(self.InstanceMap and self.InstanceMap.Update)
+    stop(self.WorldLayer and self.WorldLayer.Refresh)
+    stop(self.Pocket and self.Pocket.Apply)
+    stop(self.SpellRanks and self.SpellRanks.HideAll)
+    stop(self.Journal and self.Journal.HideWindow)
+    stop(self.GoldRate and self.GoldRate.Stop)
+    stop(self.Levelling and self.Levelling.HideLockouts)
+    stop(self.Ferry and self.Ferry.Stop)
     SLASH_FOJJICOREDJ1 = "/fdj"
     SlashCmdList.FOJJICOREDJ = function(msg)
         local cmd = (msg or ""):lower():match("^%s*(%S*)")
@@ -146,150 +147,6 @@ local function restore()
 end
 FDJ.RestoreDialog = restore
 
-local function findMaps(query)
-    query = (query or ""):lower()
-    if query == "" or not (C_Map and C_Map.GetMapInfo) then
-        FDJ.Print("Usage: |cffffffff/fc dj findmap <name>|r, e.g. /fc dj findmap hyjal")
-        return
-    end
-    local function describe(mapID, info)
-        local parent = info.parentMapID and C_Map.GetMapInfo(info.parentMapID)
-        local line = ("%d  %s  type=%s  parent=%s (%s)"):format(mapID, tostring(info.name), tostring(info.mapType),
-            tostring(info.parentMapID), parent and parent.name or "?")
-        local group = C_Map.GetMapGroupID and C_Map.GetMapGroupID(mapID)
-        if group and C_Map.GetMapGroupMembersInfo then
-            local floors = {}
-            for _, m in ipairs(C_Map.GetMapGroupMembersInfo(group) or {}) do
-                floors[#floors + 1] = m.mapID .. "=" .. tostring(m.name)
-            end
-            line = line .. "  floors: " .. table.concat(floors, ", ")
-        end
-        return line
-    end
-    local root = tonumber(query)
-    if root then
-        local out = {}
-        for _, c in ipairs(C_Map.GetMapChildrenInfo and C_Map.GetMapChildrenInfo(root, nil, true) or {}) do
-            out[#out + 1] = describe(c.mapID, c)
-        end
-        if #out == 0 then FDJ.Print("No maps inside " .. root .. ".") return end
-        Kit.TextWindow("Maps inside " .. root, table.concat(out, "\n"), nil, "Copy this and send it over")
-        return
-    end
-    local instances = query == "instances"
-    FDJ.Print("Searching maps for \"" .. query .. "\"...")
-    local found, id, last = {}, 1, 12000
-    local function step()
-        local stop = math.min(id + 400, last)
-        for mapID = id, stop do
-            local info = C_Map.GetMapInfo(mapID)
-            local name = info and info.name
-            local hit
-            if not FDJ.Secret(name) and name then
-                if instances then
-                    hit = mapID >= 2400 and (info.mapType == 4 or info.mapType == 5 or info.mapType == 6)
-                else
-                    hit = name:lower():find(query, 1, true)
-                end
-            end
-            if hit then found[#found + 1] = describe(mapID, info) end
-        end
-        id = stop + 1
-        if id <= last then
-            C_Timer.After(0, step)
-        elseif #found == 0 then
-            FDJ.Print("No maps found for \"" .. query .. "\".")
-        else
-            Kit.TextWindow("Maps: " .. query, table.concat(found, "\n"), nil, "Copy this and send it over")
-        end
-    end
-    step()
-end
-
-local function raidNotes()
-    FDJ.db.raidNotes = FDJ.db.raidNotes or {}
-    return FDJ.db.raidNotes
-end
-local function keepNote(line)
-    local list = raidNotes()
-    for _, old in ipairs(list) do if old == line then FDJ.Print(line) return end end
-    list[#list + 1] = line
-    FDJ.Print(line)
-end
-local faceModel
-local function noteFace()
-    if not (UnitExists and UnitExists("target")) then
-        FDJ.Print("Target the boss, then type |cffffffff/fc dj face|r.")
-        return
-    end
-    local name, level, guid = UnitName("target"), UnitLevel("target"), UnitGUID("target")
-    if FDJ.Secret(name) or FDJ.Secret(guid) or FDJ.Secret(level) or type(name) ~= "string" or type(guid) ~= "string" then
-        FDJ.Print("The game is hiding this target's details right now. Try again out of combat.")
-        return
-    end
-    local _, _, _, _, _, npc = strsplit("-", guid)
-    npc = tonumber(npc)
-    if not faceModel then
-        local ok, model = pcall(CreateFrame, "PlayerModel", nil, UIParent)
-        if ok and model then
-            model:SetSize(4, 4)
-            model:SetPoint("BOTTOMRIGHT", UIParent, "TOPLEFT", -40, 40)
-            faceModel = model
-        end
-    end
-    local function finish(display)
-        if type(display) ~= "number" or FDJ.Secret(display) or display <= 0 then display = nil end
-        keepNote(("boss; %s; level %s; npc %s; display %s"):format(name, (type(level) == "number" and level > 0) and tostring(level) or "??",
-            npc and tostring(npc) or "?", display and tostring(display) or "?"))
-    end
-    if not (faceModel and faceModel.SetUnit and faceModel.GetDisplayInfo) then finish(nil) return end
-    faceModel:Show()
-    local set = pcall(faceModel.SetUnit, faceModel, "target")
-    if not set then faceModel:Hide() finish(nil) return end
-    C_Timer.After(0.4, function()
-        local ok, display = pcall(faceModel.GetDisplayInfo, faceModel)
-        if faceModel.ClearModel then pcall(faceModel.ClearModel, faceModel) end
-        faceModel:Hide()
-        finish(ok and display or nil)
-    end)
-end
-local function noteLoot()
-    local n = GetNumLootItems and GetNumLootItems() or 0
-    if n == 0 or not GetLootSlotLink then
-        FDJ.Print("Open the boss's loot window, then type |cffffffff/fc dj loot|r.")
-        return
-    end
-    local from = UnitExists and UnitExists("target") and UnitName("target") or nil
-    if type(from) ~= "string" or FDJ.Secret(from) then from = "?" end
-    local found = 0
-    for i = 1, n do
-        local link = GetLootSlotLink(i)
-        if type(link) == "string" and not FDJ.Secret(link) then
-            local id = tonumber(link:match("item:(%d+)"))
-            local item = link:match("%[(.-)%]")
-            if id then
-                found = found + 1
-                keepNote(("loot; %s; item %d; %s"):format(from, id, item or "?"))
-            end
-        end
-    end
-    if found == 0 then FDJ.Print("No items in the loot window.") end
-end
-local function showNotes(arg)
-    if arg == "clear" then
-        FDJ.db.raidNotes = {}
-        FDJ.Print("Raid notes cleared.")
-        return
-    end
-    local list = raidNotes()
-    if #list == 0 then
-        FDJ.Print("No raid notes yet.")
-        return
-    end
-    local K = Addon.UIKit
-    if K and K.CopyBox then K.CopyBox("Raid notes", table.concat(list, "\n"), nil, true) else for _, line in ipairs(list) do FDJ.Print(line) end end
-end
-
 local function slash(msg)
     local cmd = (msg or ""):lower():match("^%s*(%S*)")
     if cmd == "" then
@@ -318,41 +175,13 @@ local function slash(msg)
     elseif (cmd == "spells" or cmd == "ranks") and FDJ.SpellRanks then
         FDJ.SpellRanks.SetEnabled(not FDJ.SpellRanks.Enabled())
     elseif cmd == "bars" and FDJ.SpellRanks then
-        local spell = (msg or ""):match("^%s*%S+%s+(.+)$")
-        if spell then FDJ.SpellRanks.Explain(spell) else FDJ.SpellRanks.CheckBars() end
-    elseif cmd == "spellcheck" and FDJ.SpellRanks and FDJ.SpellRanks.CheckData then
-        FDJ.SpellRanks.CheckData((msg or ""):match("^%s*%S+%s+(.+)$"))
-    elseif cmd == "findspell" and FDJ.SpellRanks and FDJ.SpellRanks.FindSpells then
-        FDJ.SpellRanks.FindSpells((msg or ""):match("^%s*%S+%s+(.+)$"))
-    elseif cmd == "xpcheck" and FDJ.Levelling and FDJ.Levelling.Check then
-        FDJ.Levelling.Check()
+        FDJ.SpellRanks.CheckBars()
     elseif cmd == "xp" and FDJ.Levelling then
         FDJ.Levelling.Toggle("XP")
     elseif (cmd == "camp" or cmd == "campfire" or cmd == "campfires") and FDJ.Levelling then
         FDJ.Levelling.Toggle("Camp")
     elseif cmd == "bar" then
         FDJ.Pocket.ToggleShown()
-    elseif cmd == "findmap" then
-        findMaps((msg or ""):match("^%s*%S+%s+(.+)$"))
-    elseif cmd == "face" then
-        noteFace()
-    elseif cmd == "loot" then
-        noteLoot()
-    elseif cmd == "notes" then
-        showNotes((msg or ""):lower():match("^%s*%S+%s+(%S+)"))
-    elseif cmd == "findscreen" then
-        local name = (msg or ""):match("^%s*%S+%s+(%S+)%s*$")
-        local J = FDJ.Journal
-        if not (J and J.ScreenFile) then return end
-        if name then
-            local id = J.ScreenFile(name) or J.ScreenFile("camelot160/main/" .. name)
-            FDJ.Print(name .. ": " .. (id and ("found, file " .. id) or "not found"))
-        else
-            for _, d in ipairs(FDJ.Raids or {}) do
-                local hit = J.RaidScreen(d)
-                FDJ.Print(d.name .. ": " .. (hit and (hit.name .. ", file " .. hit.id) or "no loading screen found"))
-            end
-        end
     elseif cmd == "sharepin" or cmd == "pin" then
         FDJ.Pins.Share()
     elseif cmd == "reset" then
@@ -387,6 +216,7 @@ function Addon.CreateDungeonJournalPage(page, UI)
     g:Section("Journal")
     g:Toggle("Open the journal at a dungeon for my level", opt("autoDungeon"), setOpt("autoDungeon"),
         "Suggests a dungeon each level. At 60 the journal starts on the list. Your selection is remembered until you level up.")
+    g:Toggle("Before you leave", opt("beforeLeaving"), setOpt("beforeLeaving"))
     g:Column()
     local keyRow = g:Button("Key to open it", "", function()
         if FojjiCore and FojjiCore.ToggleOptions then FojjiCore:ToggleOptions("keybinds") end

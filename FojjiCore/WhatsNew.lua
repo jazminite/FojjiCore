@@ -2,6 +2,11 @@ local _, Addon = ...
 
 -- shown once, a short while after logging in on a new version
 Addon.WhatsNew = {
+    ["4.1.44"] = {
+        "After the last boss, check for unfinished quests and hand-ins.",
+        "Re-enter a dungeon after a reset to see your entries for the last hour.",
+        "Find 15 farming routes with videos in Guides > Gold.",
+    },
     ["4.1.43"] = {
         "Gear scores now wait for equipment to load when you hover over a player.",
         "BiS Manager has 20 new WoWSims templates across eight specs.",

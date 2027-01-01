@@ -120,18 +120,12 @@ local function xpChannels()
     return list
 end
 
--- what was sent and heard, for /fdj xpcheck
-local stats = { sent = {}, failed = {}, heard = {}, from = {} }
 local function transmit(prefix, msg, channel)
-    if FDJ.Quiet() then return false end
-    if FDJ.ChatLocked() then stats.failed[channel] = (stats.failed[channel] or 0) + 1 stats.lastFail = "chat locked" return false end
+    if FDJ.Quiet() or FDJ.ChatLocked() then return false end
     local fn = C_ChatInfo and (C_ChatInfo.SendAddonMessageLogged or C_ChatInfo.SendAddonMessage)
     if not fn then return false end
     local ok, res = pcall(fn, prefix, msg, channel)
-    local good = ok and (res == nil or res == true or (Enum and Enum.SendAddonMessageResult and res == Enum.SendAddonMessageResult.Success))
-    if good then stats.sent[channel] = (stats.sent[channel] or 0) + 1
-    else stats.failed[channel] = (stats.failed[channel] or 0) + 1 stats.lastFail = ok and tostring(res) or "error" end
-    return good
+    return ok and (res == nil or res == true or (Enum and Enum.SendAddonMessageResult and res == Enum.SendAddonMessageResult.Success))
 end
 
 local function readSelf()
@@ -224,8 +218,6 @@ end
 
 local function receiveXP(msg, channel, sender)
     if not (readable(msg) and readable(channel) and readable(sender)) or type(msg) ~= "string" or #msg > 80 then return end
-    stats.heard[channel] = (stats.heard[channel] or 0) + 1
-    stats.from[tostring(sender)] = channel
     local from = key(sender)
     if not from or from == selfKey() then return end
     if channel == "GUILD" then
@@ -2365,37 +2357,140 @@ end
 
 FDJ:On("PLAYER_LOGIN", function() Lev.Apply() end)
 
-function Lev.Check()
-    -- what the guild roster looks like to the Group XP window
-    do
-        local cap = GetMaxPlayerLevel and GetMaxPlayerLevel() or 60
-        local total, on, under, keyed, hiddenN, sample = GetNumGuildMembers() or 0, 0, 0, 0, 0, {}
-        for i = 1, total do
-            local name, _, _, level, _, _, _, _, online = GetGuildRosterInfo(i)
-            if not (readable(name) and readable(level) and readable(online)) then
-                hiddenN = hiddenN + 1
-            elseif online then
-                on = on + 1
-                if type(level) == "number" and level < cap then
-                    under = under + 1
-                    if key(name) then keyed = keyed + 1 end
-                    if #sample < 3 then sample[#sample + 1] = tostring(name) .. " " .. tostring(level) .. " -> " .. tostring(key(name)) end
-                end
-            end
-        end
-        local n = 0
-        for _ in pairs(xp.roster or {}) do n = n + 1 end
-        FDJ.Print(("guild roster: %d members, %d online, %d under level %s, %d named, %d hidden, %d listed, realm %s"):format(
-            total, on, under, tostring(cap), keyed, hiddenN, n, tostring((localRealm()))))
-        if #sample > 0 then FDJ.Print("  " .. table.concat(sample, ", ")) end
+do
+    local panel, current, pulse, create
+    local function hide()
+        current = nil
+        if panel then panel:Hide() end
+        if FDJ.Lockouts then FDJ.Lockouts.PanelHidden() end
     end
-    local function list(t) local o = {} for k, v in pairs(t) do o[#o + 1] = k .. " " .. v end return #o > 0 and table.concat(o, ", ") or "none" end
-    local reg = C_ChatInfo and C_ChatInfo.IsAddonMessagePrefixRegistered and C_ChatInfo.IsAddonMessagePrefixRegistered(XP_PREFIX)
-    local who = {}
-    for name in pairs(stats.from) do who[#who + 1] = name end
-    FDJ.Print(("XP sharing: prefix registered %s, guild sharing %s, capped %s"):format(tostring(reg), tostring(not opt("levPartyOnly") and IsInGuild()), tostring(capped())))
-    FDJ.Print(("sent: %s | failed: %s%s"):format(list(stats.sent), list(stats.failed), stats.lastFail and (" (" .. stats.lastFail .. ")") or ""))
-    FDJ.Print(("heard: %s | from: %s"):format(list(stats.heard), #who > 0 and table.concat(who, ", ") or "nobody yet"))
+    Lev.HideLockouts = hide
+
+    local function details(f)
+        if not current then return end
+        GameTooltip:SetOwner(f, "ANCHOR_RIGHT")
+        GameTooltip:SetText(Addon.Tr("Dungeon lockouts"))
+        GameTooltip:AddDoubleLine(Addon.Tr("Entered"), Addon.Tr("Free again (est.)"), 1, 1, 1, 1, 1, 1)
+        for _, t in ipairs(current.times) do
+            GameTooltip:AddDoubleLine(date("%H:%M:%S", t), date("%H:%M:%S", t + FDJ.Lockouts.window),
+                C.muted[1], C.muted[2], C.muted[3], C.text[1], C.text[2], C.text[3])
+        end
+        GameTooltip:Show()
+    end
+    local function clearTip(f)
+        if GameTooltip:IsOwned(f) then GameTooltip:Hide() end
+    end
+    local function countdown(left)
+        return ("%02d:%02d"):format(math.floor(left / 60), left % 60)
+    end
+    local function refresh()
+        local v = FDJ.Lockouts.Current()
+        local last = v and v.times[v.used]
+        local skip = FDJ.char.lockoutDismissed
+        if not v or (type(skip) == "table" and skip.t == last and skip.name == v.name) then hide() return end
+        current = v
+        if not panel then create() end
+        local f = panel
+        f.title:SetText(v.name)
+        local full = v.used >= FDJ.Lockouts.limit
+        f.count:SetText(v.used .. " / " .. FDJ.Lockouts.limit)
+        local tone = full and C.amber or C.accent
+        f.count:SetTone(full and C.amber or C.white)
+        f.clock:SetTone(full and C.amber or C.white)
+        f.clock:SetText(countdown(math.max(0, v.nextAt - time())))
+        local w = math.max(WIDTH, math.ceil(f.title:GetStringWidth()) + 66,
+            math.ceil(f.used:GetStringWidth() + f.next:GetStringWidth()) + 136)
+        f:SetWidth(w)
+        local step = (w - 18) / #f.bars
+        for i, bar in ipairs(f.bars) do
+            bar:SetPoint("BOTTOMLEFT", 10 + (i - 1) * step, 7)
+            bar:SetWidth(step - 2)
+            Kit.Paint(bar, i <= v.used and tone or C.border)
+        end
+        f:Show()
+        if GameTooltip:IsOwned(f) then details(f) end
+    end
+    local function tick()
+        if FDJ.off or IsInRaid() or not current then hide() return end
+        local left = current.nextAt - time()
+        if left <= 0 then refresh() else panel.clock:SetText(countdown(left)) end
+    end
+    local function save(f)
+        f:StopMovingOrSizing()
+        f:SetUserPlaced(false)
+        local l, t = f:GetLeft(), f:GetTop()
+        if l and t then FDJ.db.window.lockouts = { l, t } end
+    end
+    create = function()
+        FDJ.SyncTheme()
+        local f = CreateFrame("Frame", "FojjiCoreDungeonLockouts", UIParent)
+        panel = f
+        f:Hide()
+        f:SetSize(WIDTH, 64)
+        f:SetFrameStrata("MEDIUM")
+        Addon.FreeWindow(f)
+        f:SetMovable(true)
+        f:EnableMouse(true)
+        f:RegisterForDrag("LeftButton")
+        f:SetScript("OnDragStart", function(self) self:StartMoving() end)
+        f:SetScript("OnDragStop", save)
+        local pos = FDJ.db.window.lockouts
+        if pos then f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", pos[1], pos[2])
+        else f:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 40, -182) end
+        Kit.Fill(f, C.frame, 0.95)
+        Kit.Edge(f, C.border)
+        local head = CreateFrame("Frame", nil, f)
+        head:SetPoint("TOPLEFT", 1, -1)
+        head:SetPoint("TOPRIGHT", -1, -1)
+        head:SetHeight(26)
+        Kit.Fill(head, C.header)
+        Kit.Gradient(head, "VERTICAL", C.accent, 0, 0.09, "BACKGROUND", 1):SetAllPoints()
+        Kit.Line(head, "TOP", C.accent, 0.8)
+        Kit.Line(head, "BOTTOM", C.borderDim, 0.6)
+        local icon = Kit.Glyph(head, "fc:icon-reset", 16, C.accent)
+        icon:SetPoint("LEFT", 8, 0)
+        Kit.OnRepaint(function() icon:SetVertexColor(RGB(C.accent)) end)
+        f.title = Kit.Text(head, "normal", C.white)
+        f.title:SetPoint("LEFT", icon, "RIGHT", 7, 0)
+        f.close = Kit.IconButton(head, "ui-close", 20, CLOSE or "Close", function()
+            if current then FDJ.char.lockoutDismissed = { name = current.name, t = current.times[current.used] } end
+            hide()
+        end)
+        f.close:SetPoint("RIGHT", -2, 0)
+        f.used = Kit.Text(f, "small", C.muted)
+        f.used:SetPoint("LEFT", 10, -8)
+        f.used:SetText("Entries")
+        f.count = Kit.Text(f, "normal", C.white)
+        f.count:SetPoint("LEFT", f.used, "RIGHT", 6, 0)
+        f.clock = Kit.Text(f, "normal", C.white, "RIGHT")
+        f.clock:SetPoint("RIGHT", -10, -8)
+        f.clock:SetText("88:88")
+        f.clock:SetWidth(math.ceil(f.clock:GetStringWidth()) + 1)
+        f.next = Kit.Text(f, "small", C.muted, "RIGHT")
+        f.next:SetPoint("RIGHT", f.clock, "LEFT", -6, 0)
+        f.next:SetText("Next slot")
+        f.bars = {}
+        for i = 1, FDJ.Lockouts.limit do
+            local bar = f:CreateTexture(nil, "ARTWORK")
+            bar:SetHeight(3)
+            f.bars[i] = bar
+        end
+        f:SetScript("OnEnter", details)
+        f:SetScript("OnLeave", clearTip)
+        f:SetScript("OnShow", function()
+            if not pulse then pulse = C_Timer.NewTicker(1, tick) end
+        end)
+        f:SetScript("OnHide", function(self)
+            if pulse then pulse:Cancel() pulse = nil end
+            clearTip(self)
+        end)
+    end
+    FDJ:On("FDJ_LOCKOUTS", refresh)
+    FDJ:On("FDJ_OPTION", function(key, on)
+        if key ~= "dungeonLockouts" then return end
+        if on then FDJ.char.lockoutDismissed = nil end
+        FDJ.Lockouts.Apply()
+    end)
 end
 
 -- test hooks

@@ -2760,7 +2760,6 @@ listener:SetScript("OnEvent", function(_, event, text)
     local s = game or watch
     if not s or s.stream or s.done or type(text) ~= "string" or (issecretvalue and issecretvalue(text)) then return end
     local who, roll, lo, hi = parseRoll(text)
-    if DR.debug then FDJ.Print("deathroll saw: " .. text .. " -> " .. tostring(who) .. " " .. tostring(roll) .. " (" .. tostring(lo) .. "-" .. tostring(hi) .. "), waiting for " .. tostring(s.turn) .. " 1-" .. s.max) end
     if not who then return end
     if s.remote then
         if not same(who, me()) then return end

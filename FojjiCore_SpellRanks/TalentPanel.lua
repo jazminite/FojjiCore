@@ -1407,7 +1407,7 @@ function Panel.View(class, tpl)
     if win and win:IsShown() then
         data = Talents.Read(view)
         if not data then
-            FDJ.Print(Addon.Tr("Can't read the %s talents right now (/fc talents debug %s shows why)."):format(tostring(class), tostring(class)))
+            FDJ.Print(Addon.Tr("Can't read the %s talents right now."):format(tostring(class)))
             data = Talents.Read()
             view = nil
             return
@@ -1635,38 +1635,6 @@ FDJ:On("PLAYER_LOGIN", function()
     end
     if type(_G.ToggleTalentFrame) == "function" then hooksecurefunc("ToggleTalentFrame", talentKey) end
 end)
-
-function Panel.Debug(class)
-    if class then Talents.DebugNodes(class) return end
-    local outer, tf = talentWindow()
-    local function nm(f) return type(f) == "table" and f.GetName and (f:GetName() or "yes") or tostring(f) end
-    FDJ.Print("window: " .. nm(outer) .. ", tree frame: " .. nm(tf) .. ", api: " .. tostring(Talents.Available()))
-    local tab = outer and type(outer) == "table" and Panel.SecondaryTab(outer)
-    FDJ.Print("secondary tab: " .. (tab and ((tab:GetName() or tab:GetObjectType()) .. " " .. math.floor(tab:GetWidth()) .. "x" .. math.floor(tab:GetHeight())) or "not found")
-        .. ", entry: " .. tostring(entry and entry:IsShown()))
-    local d = Talents.Read()
-    if d then
-        local n, b = 0, 0
-        for _ in pairs(d.byID) do n = n + 1 end
-        if type(tf) == "table" and tf.GetChildren then for _ in pairs(nodeButtons(tf)) do b = b + 1 end end
-        FDJ.Print(("talents: %d, game buttons: %d, rows: %d, trees: %s / %s / %s"):format(n, b, d.tiers or 0, d.trees[1].name, d.trees[2].name, d.trees[3].name))
-        if data then
-            local deep, count = { 0, 0, 0 }, { 0, 0, 0 }
-            for _, tal in pairs(data.byID) do
-                deep[tal.tab] = math.max(deep[tal.tab], tal.tier or 0)
-                count[tal.tab] = count[tal.tab] + 1
-            end
-            FDJ.Print(("in use: rows %d / %d / %d, talents %d / %d / %d"):format(deep[1], deep[2], deep[3], count[1], count[2], count[3]))
-        end
-        if ov and ov.count then
-            local l, b, w, h = ov.count:GetRect()
-            local ol, ob, ow, oh = outerWin:GetRect()
-            FDJ.Print(("count: shown %s, text %s, at %s,%s %sx%s; window %s,%s %sx%s; overlay %s"):format(tostring(ov.count:IsVisible()), tostring(ov.count:GetText()),
-                tostring(l and math.floor(l)), tostring(b and math.floor(b)), tostring(w and math.floor(w)), tostring(h and math.floor(h)),
-                tostring(ol and math.floor(ol)), tostring(ob and math.floor(ob)), tostring(ow and math.floor(ow)), tostring(oh and math.floor(oh)), tostring(ov:IsShown())))
-        end
-    end
-end
 
 local lv, plannerEntry
 local function levelHost()

@@ -325,15 +325,30 @@ function Clears.Rows(k)
     return kept
 end
 
-local function send(text)
-    FDJ.Comm.Send(KIND, text, "GUILD")
+local shareEpoch = 0
+FDJ:On("FDJ_OPTION", function(option, value)
+    if option == "clearShare" and not value then shareEpoch = shareEpoch + 1 end
+end)
+
+local function permission(personal)
+    local epoch, guild = shareEpoch, GetGuildInfo and GetGuildInfo("player")
+    if FDJ.Secret(guild) or type(guild) ~= "string" or guild == "" then return end
+    return function()
+        if personal and (epoch ~= shareEpoch or not sharing()) then return false end
+        local current = GetGuildInfo("player")
+        return not FDJ.Secret(current) and current == guild
+    end
+end
+
+local function send(text, valid)
+    if valid then FDJ.Comm.Send(KIND, text, "GUILD", nil, valid) end
 end
 
 local owed
 function Clears.Share(k)
     if FDJ.Quiet() then owed = true return end
     local rec = Clears.Best(k)
-    if rec and sharing() then send("R;" .. encode(k, rec)) end
+    if rec and sharing() then send("R;" .. encode(k, rec), permission(true)) end
 end
 
 local lastAnswer
@@ -342,14 +357,17 @@ local function answer(spread)
     local me = myKey()
     if not me or not sharing() then return end
     if lastAnswer and GetTime() - lastAnswer < ANSWER_GAP then return end
+    local allowed = permission(true)
+    if not allowed then return end
     lastAnswer = GetTime()
     C_Timer.After(2 + math.random() * (spread and 58 or 8), function()
+        if not allowed() then return end
         local bits = {}
         for k, list in pairs(store()) do
             local rec = read(list[me])
             if rec then bits[#bits + 1] = encode(k, rec) end
         end
-        if #bits > 0 and sharing() then send("A;" .. table.concat(bits, "/")) end
+        if #bits > 0 then send("A;" .. table.concat(bits, "/"), allowed) end
     end)
 end
 
@@ -395,7 +413,8 @@ function Clears.Ask(force)
     end
     -- a big guild is checked a different part at a time
     while #bits > ASK_LIST do table.remove(bits, math.random(#bits)) end
-    send(("Q;%s;%s"):format(FDJ:Option("clearShare") and (sum(me) or "0") or "-", table.concat(bits, ",")))
+    local personal = FDJ:Option("clearShare")
+    send(("Q;%s;%s"):format(personal and (sum(me) or "0") or "-", table.concat(bits, ",")), permission(personal))
 end
 
 local function accept(k, who, rec)
@@ -412,6 +431,8 @@ local function hear(payload, sender)
     if kind == "R" then
         local k, rec = decode(body, sender)
         if not k then return end
+        local old = Clears.Best(k, from)
+        if old and old.full and trusted(k, old) and valid(k, old.t, old.at, old.n) and old.t <= rec.t then return end
         accept(k, from, rec)
         FDJ:Emit("FDJ_CLEARS")
     elseif kind == "A" then
@@ -438,11 +459,12 @@ local function hear(payload, sender)
         if mine and listed ~= mine and (listed or count < ASK_LIST) then answer(not listed) end
         -- their own bests have changed since they were last heard: ask, unless someone else does first
         if theirs ~= "-" and theirs ~= (sum(from) or "0") and not wanted[from] then
+            local allowed = permission(false)
             wanted[from] = true
             C_Timer.After(3 + math.random() * 9, function()
                 if not wanted[from] then return end
                 wanted[from] = nil
-                if theirs ~= (sum(from) or "0") then send(("N;%s=%s"):format(from, sum(from) or "0")) end
+                if theirs ~= (sum(from) or "0") then send(("N;%s=%s"):format(from, sum(from) or "0"), allowed) end
             end)
         end
     elseif kind == "N" then

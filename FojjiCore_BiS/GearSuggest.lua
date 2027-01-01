@@ -351,9 +351,9 @@ end
 local crafted
 function Gear.Crafted()
     if crafted then return crafted end
-    crafted = {}
     local D = Addon.ProfessionData
-    if not (D and D.recipes and D.profs) then return crafted end
+    if not (D and D.recipes and D.profs) then return {} end
+    crafted = {}
     local names = {}
     for _, p in ipairs(D.profs) do names[p.slug] = p.name end
     for slug, list in pairs(D.recipes) do
@@ -370,29 +370,20 @@ function Gear.Crafted()
                     if raid and had and had[1] == "craft" then
                         had[3] = raid
                     elseif not had then
-                        -- where the recipe comes from, when the data says
-                        local where = ""
-                        local src = rec.src and rec.src[1]
-                        if raid then
-                            where = raid
-                        elseif rec.m == "t" then
-                            where = Addon.Tr("Taught by %s trainers"):format(Addon.Tr(names[slug] or slug))
-                        elseif src and src[1] == "vendor" then
-                            where = Addon.Tr("Sold by %s"):format(src[3] or Addon.Tr("a vendor")) .. (src[4] and (", " .. src[4]) or "")
-                        elseif src and src[1] == "drop" then
-                            where = Addon.Tr("Drops from %s"):format(src[3] or Addon.Tr("a mob")) .. (src[4] and (", " .. src[4]) or "")
-                        elseif src and src[1] == "quest" then
-                            where = Addon.Tr("Quest: %s"):format(src[3] or "?")
-                        elseif src and src[1] == "world" then
-                            where = "World drop"
-                        end
-                        Gear.ItemSource[id] = { "craft", (names[slug] or slug) .. (skill and (" (" .. skill .. ")") or ""), where }
+                        Gear.ItemSource[id] = { "craft", (names[slug] or slug) .. (skill and (" (" .. skill .. ")") or ""), raid or "" }
                     end
                 end
             end
         end
     end
     return crafted
+end
+
+function Gear.SourceDetail(id, src)
+    if not src then return "" end
+    if src[3] and src[3] ~= "" then return src[3] end
+    if src[1] == "craft" then return Gear.RecipeLocation(id) or "" end
+    return ""
 end
 
 -- What a vendor item costs (Gear.VendorCost: item = { copper, { currency, amount, ... }, { item, count, ... } }),
@@ -1203,72 +1194,3 @@ FDJ:On("SKILL_LINES_CHANGED", function() wipe(blocked); stale = true end)
 FDJ:On("PLAYER_LEVEL_UP", function() wipe(blocked); stale = true end)
 FDJ:On("FDJ_GEAR_WEIGHTS", function() stale = true end)
 FDJ:On("PLAYER_EQUIPMENT_CHANGED", function() stale = true end)
-
--- A check of the pre-raid lists: for every class and spec at level 60, the items the planner rates
--- higher than the best one on that slot's list but that the list doesn't have. done(text) gets one
--- line per find, or an empty string when the lists hold up.
-local SPEC_CLASS = {}
-for c, map in pairs(Gear.PreRaidRole or {}) do
-    for spec, key in pairs(map) do
-        if spec ~= "any" and not SPEC_CLASS[key] then SPEC_CLASS[key] = { c, spec } end
-    end
-end
-function Advisor.Audit(done)
-    local jobs = {}
-    local keys = {}
-    for key in pairs(SPEC_CLASS) do keys[#keys + 1] = key end
-    table.sort(keys)
-    for _, key in ipairs(keys) do
-        local lists = Gear.PreRaid and Gear.PreRaid[key]
-        if lists then
-            for _, g in ipairs(Gear.GROUPS) do
-                if not g.optional and lists[g.key] and #lists[g.key] > 0 then jobs[#jobs + 1] = { key = key, g = g } end
-            end
-        end
-    end
-    local lines, i, rounds = {}, 0, 0
-    local again = {}
-    local function nameOf(id) return C_Item.GetItemInfo(id) or (Gear.ItemNames and Gear.ItemNames[id]) or ("item " .. id) end
-    local function step()
-        i = i + 1
-        local job = jobs[i]
-        if not job then
-            if #again > 0 and rounds < 20 then
-                rounds = rounds + 1
-                jobs, again, i = again, {}, 0
-                C_Timer.After(1, step)
-                return
-            end
-            done(table.concat(lines, "\n"), #again)
-            return
-        end
-        local c, spec = SPEC_CLASS[job.key][1], SPEC_CLASS[job.key][2]
-        local weights = Gear.Measure.StatValues(c, spec)
-        local listed, best, waiting = {}, nil, 0
-        for _, id in ipairs(Gear.PreRaid[job.key][job.g.key]) do
-            listed[id] = true
-            local ready = want(id)
-            if ready then
-                local s = Advisor.Rate(id, weights, c, 60, job.g.key)
-                if s and (not best or s > best) then best = s end
-            elseif ready == false then
-                waiting = waiting + 1
-            end
-        end
-        local list, w = Advisor.Contenders(job.g, { class = c, level = 60, weights = weights })
-        if waiting + (w or 0) > 0 then
-            again[#again + 1] = job
-        elseif best then
-            local found = 0
-            for _, e in ipairs(list) do
-                if e.score <= best or found >= 3 then break end
-                if not listed[e.id] and not otherFactionOnly(e.id) then
-                    found = found + 1
-                    lines[#lines + 1] = ("%s %s: %s (%d) %.1f, list best %.1f"):format(job.key, job.g.key, nameOf(e.id), e.id, e.score, best)
-                end
-            end
-        end
-        C_Timer.After(0, step)
-    end
-    step()
-end

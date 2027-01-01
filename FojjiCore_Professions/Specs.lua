@@ -492,5 +492,3 @@ function Addon.CreateSpecsPage(page, kit)
         C_Timer.After(0.5, function() due = false page.paint() end)
     end)
 end
-
-SP._test = { db = db }

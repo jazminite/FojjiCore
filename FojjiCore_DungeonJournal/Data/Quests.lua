@@ -2,6 +2,8 @@ local Addon = FojjiCoreNS
 if not (Addon and Addon.IsForever and Addon.ForeverModules ~= false) then return end
 local FDJ = Addon.DJ
 
+FDJ.MovingGivers = { Jereman = true }
+
 -- Credit: where quests start inside dungeons and the Forever dungeon quest starters were checked against Warcraft Tavern's dungeon quest guides and Warcraft Wiki.
 -- Required levels follow QuestieDB 1.1.7 (Forever data); 13 were brought into line with it on 5 December 2026:
 -- 303, 914, 1160, 1475, 2341, 4295, 5047, 5525, 5528, 7066, 7483, 7484, 7485.
@@ -216,6 +218,11 @@ FDJ.QuestBook = {
     [7463] = { t = "Arcane Refreshment", lv = 60, req = 60, by = "Lorekeeper Lydros", at = "Dire Maul", need = {18299} },
     [7488] = { t = "Lethtendris's Web", lv = 57, req = 54, side = "Alliance", by = "Latronicus Moonspear", at = "Feralas", need = {18426}, gives = {18491,270124,270125} },
     [7489] = { t = "Lethtendris's Web", lv = 57, req = 54, side = "Horde", by = "Talo Thornhoof", at = "Feralas", need = {18426}, gives = {18491,270124,270125} },
+    [93314] = { t = "The Gods of the Summit", lv = 60, req = 60, by = "Jereman", at = "Hyjal Summit", inside = true },
+    [99600] = { t = "The Darkness Below", lv = 60, req = 60, by = "Jereman", at = "Hyjal Summit", inside = true },
+    [99602] = { t = "The Wild King Must Die", lv = 60, req = 60, by = "Jereman", at = "Hyjal Summit", inside = true, gives = {294110} },
+    [97267] = { t = "Unsullied Owl Statuette", lv = 60, req = 60, by = "Unsullied Owl Statuette", at = "Barrow Deeps", inside = true, item = 275985, need = {275985}, endBy = "Thera Duskwhisper", endAt = "Winterspring" },
+    [97273] = { t = "The Darkened Glaive", lv = 60, req = 60, by = "Maerion Thaelemaches", at = "Mount Hyjal", need = {269027}, gives = {276786}, xp = 1650 },
     [7491] = { t = "For All To See", lv = 60, req = 60, side = "Horde", by = "Thrall", at = "Orgrimmar", gives = {18406,18403,18404}, endBy = "Overlord Runthak", endAt = "Orgrimmar" },
     [7496] = { t = "Celebrating Good Times", lv = 60, req = 60, side = "Alliance", by = "Highlord Bolvar Fordragon", at = "Stormwind City", gives = {18406,18403,18404}, endBy = "Major Mattingly", endAt = "Stormwind City" },
     [7498] = { t = "Garona: A Study on Stealth and Treachery", lv = 60, req = 54, by = "Garona: A Study on Stealth and Treachery", at = "Dire Maul", need = {18356}, gives = {18465}, endBy = "Lorekeeper Kildrath", endAt = "Dire Maul" },
@@ -278,11 +285,11 @@ FDJ.QuestBook = {
     [95262] = { t = "The Secret Prison", lv = 53, req = 48, side = "Alliance", by = "Sully McCleary", at = "Dustwallow Marsh", xp = 6550 },
     [95263] = { t = "Somber News", lv = 53, req = 48, side = "Alliance", by = "Learned inside the prison", at = "Alcaz Prison", inside = true, endBy = "Sully McCleary", endAt = "Dustwallow Marsh", xp = 1300 },
     [96381] = { t = "A Bit of Wet Work", lv = 53, req = 48, side = "Alliance", by = "Sully McCleary", at = "Dustwallow Marsh", need = {273883}, endBy = "Sully McCleary", endAt = "Dustwallow Marsh", gives = {279825,279826,279829}, xp = 5250 },
-    [95309] = { t = "No Orc Left Behind", lv = 53, req = 48, side = "Horde", by = "Sergeant Ulka", at = "Dustwallow Marsh", xp = 6550 },
-    [95454] = { t = "The Honor of the Kor'kron", lv = 53, req = 48, side = "Horde", by = "Not confirmed yet", xp = 6550 },
+    [95309] = { t = "No Orc Left Behind", lv = 53, req = 48, side = "Horde", by = "Sergeant Ulka", at = "Dustwallow Marsh", endBy = "Commander Folkar", endAt = "Alcaz Prison", endInside = true, xp = 6550 },
+    [95454] = { t = "The Honor of the Kor'kron", lv = 53, req = 48, side = "Horde", by = "Commander Folkar", at = "Alcaz Prison", inside = true, endBy = "Perfumed Note", endAt = "Alcaz Prison", endInside = true, xp = 6550 },
     [96332] = { t = "A Little Payback", lv = 53, req = 48, side = "Horde", by = "Sergeant Ulka", at = "outside Alcaz Prison, Alcaz Island, Dustwallow Marsh", gives = {279824,279826,279829}, xp = 5250 },
     [96334] = { t = "Blood Red Bandanas", lv = 53, req = 48, side = "Horde", by = "Sergeant Ulka", at = "outside Alcaz Prison, Alcaz Island, Dustwallow Marsh", gives = {279448,279473}, endBy = "Eitrigg", endAt = "Grommash Hold, Orgrimmar", xp = 5250 },
-    [96369] = { t = "Bad News for Folkar", lv = 53, req = 48, side = "Horde", by = "Not confirmed yet", xp = 1300 },
+    [96369] = { t = "Bad News for Folkar", lv = 53, req = 48, side = "Horde", by = "Perfumed Note", at = "Alcaz Prison", inside = true, endBy = "Commander Folkar", endAt = "Alcaz Prison", endInside = true, xp = 1300 },
     [96335] = { t = "The Man in the Iron Chains", lv = 53, req = 48, by = "Mason Connery", at = "Alcaz Prison", inside = true, need = {274029}, xp = 1300 },
     [96337] = { t = "More Valuable Than Gold", lv = 53, req = 48, by = "Mason Connery", at = "Alcaz Prison", gives = {274041}, inside = true, endBy = "Mason's hidden treasure in Moonbrook", endAt = "Westfall", xp = 5250 },
     [96772] = { t = "The Dragon's Journal", lv = 53, req = 46, side = "Alliance", by = "Archmage Lan'dalock", need = {276890}, at = "Violet Hold entrance, Dalaran", xp = 6550 },
@@ -331,7 +338,7 @@ FDJ.QuestBook = {
     [97197] = { t = "Fragment of the Firelands", lv = 55, req = 46, side = "Horde", by = "Alaana Stormwalker", need = {277129}, endBy = "Alaana Stormwalker", endAt = "Mulgore", at = "Skywatcher Plateau, Mulgore", xp = 7050 },
     [93404] = { t = "Rot and Regret", lv = 49, req = 35, by = "Woodwyrd", need = {258296}, gives = {272186,272187}, endBy = "Woodwyrd", endAt = "Forlorn Gardens, Desolace", at = "Forlorn Gardens, Desolace", xp = 5700 },
     [96776] = { t = "An'she's Radiance", lv = 51, req = 43, side = "Horde", by = "Olana Brighthoof", need = {277140}, at = "Skywatcher Plateau, Mulgore", xp = 6100 },
-    [98830] = { t = "The Broken Glaive", lv = 60, req = 52, by = "Not confirmed yet", endBy = "Shen'dralar Ancient", endAt = "Dire Maul", xp = 6600 },
+    [98830] = { t = "The Broken Glaive", lv = 60, req = 52, by = "Not confirmed yet", at = "Dire Maul", inside = true, endBy = "Shen'dralar Ancient", endAt = "Dire Maul", xp = 6600 },
     -- from Wowhead's Forever database; givers it doesn't list yet stay "Not confirmed yet"
     [92065] = { t = "Blackmaw Reclamation", lv = 60, req = 47, by = "Gatekeeper Rageroar", at = "Ursolan, Azshara", need = {249692}, gives = {260216,260217,260218,260219}, endBy = "Gatekeeper Rageroar", endAt = "Ursolan", xp = 6600 },
     [92066] = { t = "The Twin Bears", lv = 55, req = 47, by = "Lorekeeper Nok", at = "Ursolan", gives = {279891,279892}, endBy = "Lorekeeper Nok", endAt = "Ursolan", xp = 5650 },
@@ -341,7 +348,7 @@ FDJ.QuestBook = {
     [96376] = { t = "State Secrets", lv = 53, req = 48, side = "Horde", by = "Nazgrel", at = "Orgrimmar, or Rix Xizzix in Booty Bay", gives = {279450}, xp = 6550, alt = {96379} },
     [96377] = { t = "State Secrets", lv = 53, req = 48, side = "Alliance", by = "Renzik \"The Shiv\"", at = "Stormwind City, or Rix Xizzix in Booty Bay", gives = {279450}, endBy = "Renzik \"The Shiv\"", endAt = "Stormwind City, or Rix Xizzix in Booty Bay", xp = 6550, alt = {96379} },
     [96379] = { t = "State Secrets", lv = 53, req = 48, by = "Rix Xizzix", at = "Booty Bay, Stranglethorn Vale", gives = {279450}, xp = 6550, alt = {96377, 96376}, spare = true },
-    [95483] = { t = "Thrall Needs to Know", lv = 53, req = 48, side = "Horde", by = "Commander Folkar", gives = {279831,279833,279474}, endBy = "Thrall", endAt = "Orgrimmar", at = "inside Alcaz Prison", xp = 1300 },
+    [95483] = { t = "Thrall Needs to Know", lv = 53, req = 48, side = "Horde", by = "Commander Folkar", gives = {279831,279833,279474}, endBy = "Thrall", endAt = "Orgrimmar", at = "Alcaz Prison", inside = true, xp = 1300 },
     [95790] = { t = "Digestible Research", lv = 60, req = 55, side = "Alliance", by = "Curator Thorius", at = "Ironforge", endBy = "Curator Thorius", endAt = "Ironforge", gives = {279931,279901}, xp = 6600 },
     [95924] = { t = "Panic at the Digsite", lv = 60, req = 55, side = "Alliance", by = "Curator Thorius", at = "Ironforge", gives = {279903,279905}, xp = 6600 },
     [95925] = { t = "Mapping the Way Forward", lv = 60, req = 55, side = "Alliance", by = "Curator Thorius", at = "Ironforge", need = {271770}, gives = {279908,279910,279912}, xp = 6600 },

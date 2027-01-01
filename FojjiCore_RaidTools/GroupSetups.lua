@@ -275,12 +275,26 @@ local function knownClass(n, setup)
     return guildClasses[k] or (setup and setup.classes and setup.classes[k])
 end
 
+local function member(i)
+    local name, rank, sub, _, _, class, _, online = GetRaidRosterInfo(i)
+    if issecretvalue and (issecretvalue(name) or issecretvalue(rank) or issecretvalue(sub) or issecretvalue(class) or issecretvalue(online)) then return end
+    if type(name) ~= "string" or name == "" or type(sub) ~= "number" or sub < 1 or sub > 8 or sub % 1 ~= 0 then return end
+    return name, sub, class, rank, online
+end
+
+local function unavailable()
+    return Addon.Tr("The raid roster is unavailable. Try again in a moment.")
+end
+
 function GS:CaptureRaid()
     if not IsInRaid() then say("You are not in a raid.") return end
+    local count = GetNumGroupMembers()
+    if count < 1 then say(unavailable()) return end
     local s = newSetup(date("Raid %d/%m %H:%M"))
-    for i = 1, GetNumGroupMembers() do
-        local name, _, sub, _, _, class = GetRaidRosterInfo(i)
-        if name and sub and #s.groups[sub] < 5 then
+    for i = 1, count do
+        local name, sub, class = member(i)
+        if not name then say(unavailable()) return end
+        if #s.groups[sub] < 5 then
             local full = GS.KnownFull(trim((strsplit("-", name))))
             s.groups[sub][#s.groups[sub] + 1] = full
             s.classes = s.classes or {}
@@ -314,22 +328,27 @@ local function knownFull(name)
 end
 GS.KnownFull = knownFull
 
-function GS:Roster()
+function GS:Roster(ordered)
     local r, byFirst = {}, {}
     r.__first = byFirst
     if not IsInRaid() then return r end
-    for i = 1, GetNumGroupMembers() do
-        local name, rank, sub, _, _, classFile, _, online = GetRaidRosterInfo(i)
+    local count = GetNumGroupMembers()
+    local incomplete = count == 0
+    for i = 1, count do
+        local name, sub, classFile, rank, online = member(i)
         if name then
             local full = knownFull(trim((strsplit("-", name))))
             local u = { name = name, full = full, index = i, subgroup = sub, class = classFile, online = online, rank = rank }
+            if ordered then ordered[#ordered + 1] = u end
             local k = norm(full)
             r[k] = u
             local f = first(k)
             if byFirst[f] == nil then byFirst[f] = u else byFirst[f] = false end
+        else
+            incomplete = true
         end
     end
-    return r
+    return r, incomplete
 end
 
 function GS:Resolve(roster, sheetName)
@@ -345,27 +364,40 @@ end
 local need, busy, passes
 local driver = CreateFrame("Frame")
 
+local function permitted(value)
+    return not (issecretvalue and issecretvalue(value)) and value
+end
+
 local function canMove()
-    if UnitIsGroupLeader and UnitIsGroupLeader("player") then return true end
-    if UnitIsGroupAssistant and UnitIsGroupAssistant("player") then return true end
-    if IsRaidLeader and IsRaidLeader() then return true end
-    if IsRaidOfficer and IsRaidOfficer() then return true end
+    if UnitIsGroupLeader and permitted(UnitIsGroupLeader("player")) then return true end
+    if UnitIsGroupAssistant and permitted(UnitIsGroupAssistant("player")) then return true end
+    if IsRaidLeader and permitted(IsRaidLeader()) then return true end
+    if IsRaidOfficer and permitted(IsRaidOfficer()) then return true end
     return false
 end
 
 function GS.CanMove() return canMove() and true or false end
 
 local function inCombat()
+    if InCombatLockdown and InCombatLockdown() then return "" end
     local list
     for i = 1, GetNumGroupMembers() do
         local u = "raid" .. i
-        if UnitAffectingCombat(u) then list = (list and list .. ", " or "") .. (UnitName(u) or "?") end
+        local fighting = UnitAffectingCombat(u)
+        if issecretvalue and issecretvalue(fighting) then return "" end
+        if fighting then
+            local name = UnitName(u)
+            if issecretvalue and issecretvalue(name) then name = nil end
+            list = (list and list .. ", " or "") .. (name or "?")
+        end
     end
     return list
 end
 
 local function finish(msg)
     need, busy = nil, nil
+    if driver.t then driver.t:Cancel() driver.t = nil end
+    if driver.fb then driver.fb:Cancel() driver.fb = nil end
     driver:UnregisterEvent("GROUP_ROSTER_UPDATE")
     if msg then say(msg) end
     changed()
@@ -373,16 +405,22 @@ end
 
 local function step()
     if not need then return end
+    if not IsInRaid() or not canMove() then return finish(Addon.Tr("Group sort stopped")) end
     passes = passes + 1
     if passes > 40 then return finish("|cffff4444Group sort stopped|r - the raid did not settle.") end
     local fighting = inCombat()
+    if fighting == "" then return finish(Addon.Tr("Can't sort in combat")) end
     if fighting then return finish("|cffff4444" .. Addon.Tr("Group sort stopped") .. "|r - " .. Addon.Tr("in combat: %s"):format(fighting)) end
 
+    if GetNumGroupMembers() == 0 then return finish(unavailable()) end
     local cur, id, size = {}, {}, {}
     for g = 1, 8 do size[g] = 0 end
     for i = 1, GetNumGroupMembers() do
-        local name, _, sub = GetRaidRosterInfo(i)
-        if name then cur[name] = sub; id[name] = i; size[sub] = size[sub] + 1 end
+        local name, sub = member(i)
+        if not name then return finish(unavailable()) end
+        cur[name] = sub
+        id[name] = i
+        size[sub] = size[sub] + 1
     end
 
     local moved = false
@@ -430,8 +468,10 @@ function GS:Apply(setup)
     if not IsInRaid() then say("You need to be in a raid.") return end
     if not canMove() then say("You need to be raid leader or assistant to move players.") return end
     local fighting = inCombat()
-    if fighting then say("|cffff4444" .. Addon.Tr("Can't sort in combat") .. "|r: " .. fighting) return end
-    local roster, missing = self:Roster(), {}
+    if fighting then say("|cffff4444" .. Addon.Tr("Can't sort in combat") .. "|r" .. (fighting ~= "" and (": " .. fighting) or "")) return end
+    local ordered, missing = {}, {}
+    local roster = self:Roster(ordered)
+    if #ordered == 0 or #ordered ~= GetNumGroupMembers() then say(unavailable()) return end
     need = {}
     local classSlots = {}
     for g = 1, 8 do
@@ -446,9 +486,8 @@ function GS:Apply(setup)
         end
     end
     local spare = {}
-    for i = 1, GetNumGroupMembers() do
-        local name, _, _, _, _, class = GetRaidRosterInfo(i)
-        if name and not need[name] then spare[#spare + 1] = { name = name, class = class } end
+    for _, p in ipairs(ordered) do
+        if not need[p.name] then spare[#spare + 1] = p end
     end
     for _, slot in ipairs(classSlots) do
         local hit
@@ -622,6 +661,30 @@ function GS:OpenPaste()
     K.repaint()
 end
 
+local function watchRoster(view, refresh, connections)
+    local pending
+    local function update()
+        pending = nil
+        if view:IsVisible() then refresh(view) end
+    end
+    local function watch()
+        view:RegisterEvent("GROUP_ROSTER_UPDATE")
+        if connections then view:RegisterEvent("UNIT_CONNECTION") end
+        view:RegisterEvent("GUILD_ROSTER_UPDATE")
+    end
+    view:SetScript("OnEvent", function()
+        if not pending then pending = C_Timer.NewTimer(0.1, update) end
+    end)
+    view:HookScript("OnShow", watch)
+    view:HookScript("OnHide", function()
+        view:UnregisterEvent("GROUP_ROSTER_UPDATE")
+        if connections then view:UnregisterEvent("UNIT_CONNECTION") end
+        view:UnregisterEvent("GUILD_ROSTER_UPDATE")
+        if pending then pending:Cancel() pending = nil end
+    end)
+    if view:IsVisible() then watch() end
+end
+
 local function buildPopup()
     kit()
     local f = CreateFrame("Frame", "FojjiCoreGroupPopup", UIParent)
@@ -718,9 +781,7 @@ local function buildPopup()
     cap:SetScript("OnClick", function() local i = GS:CaptureRaid(); if i then f:Select(i) end end)
 
     f:SetScript("OnShow", function(self) K.repaint(); self:Refresh() end)
-    f:RegisterEvent("GROUP_ROSTER_UPDATE")
-    f:RegisterEvent("GUILD_ROSTER_UPDATE")
-    f:SetScript("OnEvent", function(self) if self:IsShown() then self:Refresh() end end)
+    watchRoster(f, f.Refresh)
     GS:OnChange(function() if f:IsShown() then f:Refresh() end end)
     local pos = db().popupPos
     if pos then f:SetPoint(pos[1], UIParent, pos[2], pos[3], pos[4]) else f:SetPoint("CENTER", 0, 60) end
@@ -855,20 +916,20 @@ function GS:LoadDraft(i)
 end
 
 function GS:DraftFromRaid()
+    if not IsInRaid() then say("You are not in a raid.") return end
+    local count = GetNumGroupMembers()
+    if count < 1 then say(unavailable()) return end
     local d = emptyDraft()
     d.name = date("Raid %d/%m %H:%M")
-    if IsInRaid() then
-        local fill = {}
-        for i = 1, GetNumGroupMembers() do
-            local name, _, sub, _, _, class = GetRaidRosterInfo(i)
-            if name and sub then
-                fill[sub] = (fill[sub] or 0) + 1
-                if fill[sub] <= 5 then
-                    local full = knownFull(trim((strsplit("-", name))))
-                    d.groups[sub][fill[sub]] = full
-                    d.classes[classKey(full)] = class
-                end
-            end
+    local fill = {}
+    for i = 1, count do
+        local name, sub, class = member(i)
+        if not name then say(unavailable()) return end
+        fill[sub] = (fill[sub] or 0) + 1
+        if fill[sub] <= 5 then
+            local full = knownFull(trim((strsplit("-", name))))
+            d.groups[sub][fill[sub]] = full
+            d.classes[classKey(full)] = class
         end
     end
     self.draft = d
@@ -1163,12 +1224,29 @@ local function buildBuilderView(view)
     local function placeChips(w)
         w = w or chips:GetWidth() or 200
         local per = w >= 210 and 3 or 2
+        local widths = {0, 0, 0}
+        if per == 3 then
+            for i = 1, #CLASSES do
+                local col = (i - 1) % per + 1
+                widths[col] = math.max(widths[col], K.OwnWidth(chips[i].t) + 4)
+            end
+            if widths[1] + widths[2] + widths[3] + 4 > w then per = 2 end
+        end
         local cw = math.floor((w - (per - 1) * 2) / per)
+        if per == 2 or math.max(widths[1], widths[2], widths[3]) <= cw then
+            widths[1], widths[2], widths[3] = cw, cw, cw
+        else
+            local extra = math.floor((w - widths[1] - widths[2] - widths[3] - 4) / 3)
+            for i = 1, 3 do widths[i] = widths[i] + extra end
+        end
+        local x = 0
         for i = 1, #CLASSES do
-            local ch = chips[i]
+            local ch, col = chips[i], (i - 1) % per + 1
+            if col == 1 then x = 0 end
             ch:ClearAllPoints()
-            ch:SetSize(cw, 18)
-            ch:SetPoint("TOPLEFT", ((i - 1) % per) * (cw + 2), -math.floor((i - 1) / per) * 20)
+            ch:SetSize(widths[col], 18)
+            ch:SetPoint("TOPLEFT", x, -math.floor((i - 1) / per) * 20)
+            x = x + widths[col] + 2
         end
         local rowsN = math.ceil(#CLASSES / per)
         chips:SetHeight(rowsN * 20)
@@ -1176,6 +1254,7 @@ local function buildBuilderView(view)
         listSc:SetPoint("TOPLEFT", 6, -(40 + rowsN * 20 + 6)); listSc:SetPoint("BOTTOMRIGHT", -6, 6)
     end
     chips:SetScript("OnSizeChanged", function(_, w) placeChips(w) end)
+    chips:SetScript("OnShow", function() placeChips() end)
     placeChips()
     listSc:EnableMouseWheel(true)
     listSc:SetScript("OnMouseWheel", function(self, d) self:SetVerticalScroll(math.max(0, math.min(self:GetVerticalScrollRange(), self:GetVerticalScroll() - d * 40))) end)
@@ -1292,9 +1371,7 @@ local function buildBuilderView(view)
     -- only repaint what's on screen; opening the page repaints anyway
     local function refreshIfShown() if view:IsVisible() then refresh() end end
     GS:OnChange(refreshIfShown)
-    view:RegisterEvent("GROUP_ROSTER_UPDATE")
-    view:RegisterEvent("GUILD_ROSTER_UPDATE")
-    view:SetScript("OnEvent", refreshIfShown)
+    watchRoster(view, refresh)
     view:HookScript("OnShow", function() if GetNumGuildMembers and C_GuildInfo and C_GuildInfo.GuildRoster then pcall(C_GuildInfo.GuildRoster) end; refresh() end)
     view:HookScript("OnHide", function()
         ghost:Hide()
@@ -1374,7 +1451,7 @@ local function buildRosterView(view, UI)
         end
         copy:SetEnabled(n > 0); copy:SetAlpha(n > 0 and 1 or 0.45)
         clear:SetEnabled(n > 0); clear:SetAlpha(n > 0 and 1 or 0.45)
-        local raid = GS:Roster()
+        local raid, incomplete = GS:Roster()
         local inRaid = IsInRaid and IsInRaid()
         for i, key in ipairs(order) do
             local row = rows[i]
@@ -1391,7 +1468,8 @@ local function buildRosterView(view, UI)
             row[1]:SetText("|cffffcc66" .. key .. "|r")
             local c = u and u.class or knownClass(nm)
             row[2]:SetText(c and (classHex(c) .. nm .. "|r") or nm)
-            row[3]:SetText(not inRaid and "|cff8a8f98-|r" or (u and (u.online and "|cff44ff88yes|r" or "|cffffaa33offline|r") or "|cffff5555no|r"))
+            local unknown = not inRaid or (not u and incomplete) or (u and u.online == nil)
+            row[3]:SetText(unknown and "|cff8a8f98-|r" or (u and (u.online and "|cff44ff88yes|r" or "|cffffaa33offline|r") or "|cffff5555no|r"))
             row.bg:Show(); for c = 1, #cols do row[c]:Show() end
         end
         for i = n + 1, #rows do rows[i].bg:Hide(); for c = 1, #cols do rows[i][c]:Hide() end end
@@ -1403,9 +1481,7 @@ local function buildRosterView(view, UI)
         stack:Layout()
     end
     GS:OnChange(function() if view:IsVisible() then refresh() end end)
-    view:RegisterEvent("GROUP_ROSTER_UPDATE")
-    view:RegisterEvent("GUILD_ROSTER_UPDATE")
-    view:SetScript("OnEvent", function() if view:IsVisible() then refresh() end end)
+    watchRoster(view, refresh, true)
     view:HookScript("OnShow", refresh)
 end
 

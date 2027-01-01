@@ -406,7 +406,6 @@ local function start(buff, now, preview)
     bar:RegisterEvent("PLAYER_LEAVING_WORLD")
     bar:SetScript("OnUpdate", tick)
     bar:Show()
-    if not preview then buff.starts = (buff.starts or 0) + 1 end
 end
 
 local function clearPreview()
@@ -414,14 +413,11 @@ local function clearPreview()
     if might.bar and might.bar.preview then stop(might.bar) end
 end
 
-local received, restricted = 0, 0
 local yells = CreateFrame("Frame")
 yells:RegisterEvent("CHAT_MSG_MONSTER_YELL")
 yells:SetScript("OnEvent", function(_, _, msg)
     if IsInInstance() then return end
-    received = received + 1
     if issecretvalue and issecretvalue(msg) or hasanysecretvalues and hasanysecretvalues(msg) then
-        restricted = restricted + 1
         return
     end
     if type(msg) ~= "string" then return end
@@ -433,9 +429,7 @@ yells:SetScript("OnEvent", function(_, _, msg)
     start(buff, now)
 end)
 
-function Addon.CheckWorldBuffs()
-    Addon.Print(Addon.Tr("Since reload  ·  Outdoor NPC yells %d  ·  Restricted %d  ·  Onyxia %d  ·  Might of Stormwind %d"):format(
-        received, restricted, onyxia.starts or 0, might.starts or 0))
+function Addon.PreviewWorldBuffs()
     local now = GetTime()
     if active(onyxia, now) or active(might, now) then return end
     clearPreview()

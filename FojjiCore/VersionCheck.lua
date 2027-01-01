@@ -83,7 +83,7 @@ local function repaintSoon()
 end
 
 Messages.Listen(V, QUERY, function(message, short, channel, _, fromMe)
-    if channel ~= "GUILD" or type(message) ~= "string" or #message > 16 then return end
+    if channel ~= "GUILD" or not parse(message) then return end
     if not active() then begin() end
     if note(short, message) then repaintSoon() end
     if fromMe or replyDue then return end

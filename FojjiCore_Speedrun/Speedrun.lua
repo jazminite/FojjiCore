@@ -180,6 +180,15 @@ local function RecordPrior(run, route, pending, done, total, index)
     return changed
 end
 
+local function LiveProgress(run, route, pending)
+    if GetInstanceLockTimeRemaining then
+        local ok, left, extending, total, done = pcall(GetInstanceLockTimeRemaining)
+        if ok and not Secret(left, extending, total, done) and not extending and type(left) == "number" and left >= 0 then
+            return RecordPrior(run, route, pending, done, total)
+        end
+    end
+end
+
 local function ReadRaid(self, ask, onPrompt)
     local route, run = self.route, self.run
     if loading or not route or (run and (run.demo or self.state ~= "running")) then return end
@@ -203,12 +212,7 @@ local function ReadRaid(self, ask, onPrompt)
         prompt = nil
     end
     local pending = self.engaged and not run.splits[self.engaged.id] and self.engaged.id
-    if GetInstanceLockTimeRemaining then
-        local ok, left, extending, total, done = pcall(GetInstanceLockTimeRemaining)
-        if ok and not Secret(left, extending, total, done) and not extending and type(left) == "number" and left >= 0 then
-            changed = RecordPrior(run, route, pending, done, total) or changed
-        end
-    end
+    changed = LiveProgress(run, route, pending) or changed
     if not self.run then
         if changed then prompt = run end
         return
@@ -599,12 +603,24 @@ end
 local function MemberUnit(sender)
     if type(sender) ~= "string" then return end
     local short = Ambiguate(sender, "short")
+    if Secret(short) or not short or short == "" then return end
+    local joined = Addon.IsForever and short:gsub("%s", ""):lower()
     local raid = IsInRaid()
+    local found
     for index = 1, raid and GetNumGroupMembers() or 4 do
         local unit = (raid and "raid" or "party") .. index
-        local name = UnitName(unit)
-        if not Secret(name) and name and (name == short or (Addon.FullName and Addon.FullName(unit) == short)) then return unit end
+        if joined then
+            local name = Addon.FullName(unit)
+            if name and name:gsub("%s", ""):lower() == joined then
+                if found then return end
+                found = unit
+            end
+        else
+            local name = UnitName(unit)
+            if not Secret(name) and name and (name == short or (Addon.FullName and Addon.FullName(unit) == short)) then return unit end
+        end
     end
+    return found
 end
 
 -- A raid hears its leader and assistants start and reset the run ("S:<seconds>", "R"). Any group hears
@@ -630,12 +646,17 @@ local function OnSync(prefix, message, channel, sender)
     if channel ~= "RAID" and not (channel == "PARTY" and dungeon) then return end
     if not Store().follow then return end
     local unit = MemberUnit(sender)
-    if not unit or UnitIsUnit(unit, "player") then return end
+    if not unit then return end
+    local mine, leader = UnitIsUnit(unit, "player"), UnitIsGroupLeader(unit)
+    if Secret(mine, leader) or mine then return end
     if dungeon then
-        if UnitIsGroupLeader(unit) then SR:DungeonReset(dungeon) end
+        if leader then SR:DungeonReset(dungeon) end
         return
     end
-    if not (UnitIsGroupLeader(unit) or UnitIsGroupAssistant(unit)) then return end
+    if not leader then
+        local assistant = UnitIsGroupAssistant(unit)
+        if Secret(assistant) or not assistant then return end
+    end
     if message == "R" then
         if SR.state ~= "idle" then
             SR:Reset(true, true)
@@ -726,13 +747,7 @@ local function RecomputeBest(key)
     end
 end
 
-function SR:Finish(at)
-    if self.state ~= "running" then return end
-    local run = self.run
-    run.elapsed = at or self:GetElapsed()
-    run.endedAt = GetTime()
-    self.state = "finished"
-    self.engaged = nil
+local function CommitFinish(run, ended)
     local isPB = false
     if not run.demo and run.late ~= "lockout" then
         local db = Store()
@@ -741,9 +756,9 @@ function SR:Finish(at)
         db.nextRunId = id + 1
         if not best or run.elapsed < best.final then
             isPB = true
-            db.bests[run.key] = { id = id, final = run.elapsed, splits = Copy(run.splits), pulls = Copy(run.pulls), date = time(), name = UnitName("player") }
+            db.bests[run.key] = { id = id, final = run.elapsed, splits = Copy(run.splits), pulls = Copy(run.pulls), date = ended, name = UnitName("player") }
         end
-        table.insert(db.history, 1, { id = id, key = run.key, final = run.elapsed, date = time(), pb = isPB, splits = Copy(run.splits), pulls = Copy(run.pulls), name = UnitName("player") })
+        table.insert(db.history, 1, { id = id, key = run.key, final = run.elapsed, date = ended, pb = isPB, splits = Copy(run.splits), pulls = Copy(run.pulls), name = UnitName("player") })
         local index = #db.history
         while #db.history > MAX_HISTORY and index > 0 do
             local entry = db.history[index]
@@ -760,6 +775,43 @@ function SR:Finish(at)
     end
     Emit("FOJJI_CORE_SPEEDRUN_FINISH", run.key, run.elapsed, isPB)
     Changed()
+end
+
+function SR:Finish(at)
+    if self.state ~= "running" then return end
+    local run = self.run
+    run.elapsed = at or self:GetElapsed()
+    run.endedAt = GetTime()
+    self.state = "finished"
+    self.engaged = nil
+    local route, ended = self.route, time()
+    if not run.demo and run.late ~= "lockout" and (GetInstanceLockTimeRemaining or (GetNumSavedInstances and GetSavedInstanceInfo))
+        and route and not route.expectedBosses and route.final and run.splits[route.final]
+        and #run.order < #route.bosses and Store().finishMode == "final" then
+        local id, name, kind, difficulty = InstanceInfo()
+        if kind == "raid" and id == D.PhysicalKey(run.key) and D.raids[run.key] and D.raids[run.key].expansion ~= "Dungeon" then
+            local history = Store().history
+            run.checkingFinish = true
+            C_Timer.After(1, function()
+                run.checkingFinish = nil
+                if self.run ~= run or self.state ~= "finished" or not self:IsEnabled() then return end
+                if Store().history ~= history then
+                    if run.dismissAfterCheck then self:EndRun() end
+                    return
+                end
+                if not loading and GetInstanceLockTimeRemaining then
+                    local map, _, kindNow, diff = InstanceInfo()
+                    if map == id and kindNow == "raid" and SameDifficulty(diff, difficulty) then LiveProgress(run, route) end
+                end
+                RecordPrior(run, route, nil, SavedRaid(id, name, difficulty))
+                CommitFinish(run, ended)
+                if run.dismissAfterCheck and self.run == run then self:EndRun() end
+            end)
+            Changed()
+            return
+        end
+    end
+    CommitFinish(run, ended)
 end
 
 function SR:Reset(silent, fromSync)
@@ -782,6 +834,12 @@ function SR:EndRun()
     if self.state ~= "finished" and self.state ~= "stopped" then return false end
     local completed = self.state == "finished" and self.run and not self.run.demo and self.run.key
     self.showOnly, self.preview, self.arrivalUntil = nil, nil, nil
+    if self.run and self.run.checkingFinish then
+        self.run.dismissAfterCheck = true
+        self.manuallyHidden = true
+        Changed()
+        return true
+    end
     self:Reset(true)
     self.dismissedKey = completed or nil
     self.manuallyHidden = true
@@ -988,7 +1046,6 @@ function SR:OnEncounterStart(id, name)
     self:FoughtAgain(id, name)
     self:SelectDungeonWing(id, name)
     local db = Store()
-    if not (self.run and self.run.demo) then db.learned[id] = name end
     local physKey = RouteKeyForInstance()
 
     if not (self.run and self.run.demo) then RememberBoss((self.route and self.route.key) or physKey, id, name) end
@@ -1022,8 +1079,6 @@ function SR:OnEncounterEnd(id, name, _, _, success)
     local killed = success == 1 or success == true
     if not acceptEncounter(self, id, name, false) then return end
     if type(id) == "number" and type(name) == "string" then self:SelectDungeonWing(id, name) end
-    local db = Store()
-    if type(id) == "number" and type(name) == "string" then db.learned[id] = name end
     local engaged = self.engaged
     if type(id) == "number" and type(name) == "string" then
         RememberBoss((self.route and self.route.key) or RouteKeyForInstance(), id, name)
@@ -1554,12 +1609,6 @@ SlashCmdList["FOJJISPEEDRUN"] = function(msg)
     elseif cmd == "preview" then SR:TogglePreview()
     elseif cmd == "lock" then db.locked = true; Changed(false); Addon.Print("Tracker locked.")
     elseif cmd == "unlock" then db.locked = false; Changed(false); Addon.Print("Tracker unlocked: drag it to move.")
-    elseif cmd == "ids" then
-        local ids = {}
-        for id in pairs(db.learned) do ids[#ids + 1] = id end
-        table.sort(ids)
-        if #ids == 0 then Addon.Print("No encounters seen yet. Pull a boss first.") end
-        for _, id in ipairs(ids) do Addon.Print(("%d = %s"):format(id, db.learned[id])) end
     elseif cmd == "" or cmd == "toggle" then
         SR.manuallyHidden, SR.dismissedKey = nil, nil
         if db.visibility == "never" then db.visibility = db.lastVisibility or "instance"
@@ -1575,6 +1624,6 @@ SlashCmdList["FOJJISPEEDRUN"] = function(msg)
         if db.visibility ~= "never" then db.lastVisibility = db.visibility end
         db.visibility = "never"; Changed(false)
     else
-        Addon.Print("/fc speedrun  [enable | disable | start | stop | reset | demo | show | hide | preview | lock | unlock | ids]")
+        Addon.Print("/fc speedrun  [enable | disable | start | stop | reset | demo | show | hide | preview | lock | unlock]")
     end
 end

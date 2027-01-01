@@ -219,13 +219,6 @@ local function auctionPrice(id)
     if id ~= nil then ahKnown[id] = p or false end
     return p
 end
-local function priceOf(id)
-    local AH = Gold.AHOn() and Addon.Auctions
-    local p = AH and AH.Price(id)
-    if p then return p * 0.95 end
-    if Gold.VendorOn() then return sellPrice(id) end
-    return nil
-end
 -- an item's worth for the loot list: auction price after the cut when you have one, else what a vendor pays
 local function shownPrice(id)
     -- the auction price only when you've turned it on; otherwise (or without one) the vendor price
@@ -470,6 +463,126 @@ function Gold.Kills(r)
     return math.max(r.kills or 0, r.xpKills or 0)
 end
 
+local Lockouts = { limit = 5, window = 3600 }
+FDJ.Lockouts = Lockouts
+local ENTRY_LIMIT = 40
+local visit
+
+local function latest(entries, id, copy)
+    for i = #entries, 1, -1 do
+        local e = entries[i]
+        if e.id == id and (not copy or e.copy == copy) then return e, i end
+    end
+end
+
+local function enter(entries, v, copy)
+    entries[#entries + 1] = { id = v.id, name = v.name, t = v.t, copy = copy }
+    if #entries > ENTRY_LIMIT then table.remove(entries, 1) end
+end
+
+local function leave()
+    if not visit then return end
+    visit = nil
+    events:UnregisterEvent("GROUP_ROSTER_UPDATE")
+    FDJ:Emit("FDJ_LOCKOUTS")
+end
+
+local function inRaid()
+    return IsInRaid and IsInRaid()
+end
+
+local function zone(inside, kind, name, id, refresh)
+    if (inside and kind ~= "party") or inRaid() or FDJ:Option("dungeonLockouts") == false then
+        leave()
+        return
+    end
+    local entries = FDJ.char.dungeonEntries
+    if type(entries) ~= "table" then
+        if not inside then leave() return end
+        entries = {}
+        FDJ.char.dungeonEntries = entries
+    end
+    local now = time()
+    for i = #entries, 1, -1 do
+        local e = entries[i]
+        if type(e) ~= "table" or type(e.id) ~= "number" or type(e.name) ~= "string"
+            or type(e.t) ~= "number" or e.t > now or e.t + Lockouts.window <= now then
+            table.remove(entries, i)
+        end
+    end
+    if inside then
+        if not readable(id) or type(id) ~= "number" or id <= 0 or not readable(name) or type(name) ~= "string" or name == "" then
+            leave()
+            return
+        end
+        if visit and visit.id == id and not visit.outside and not refresh then return end
+        entries.last = id
+        visit = { id = id, name = name, t = now, pending = true }
+        local prev = latest(entries, id)
+        if not prev or prev.reset then enter(entries, visit) end
+    else
+        local prev = latest(entries, entries.last)
+        if not prev then leave() return end
+        if visit and visit.outside then return end
+        visit = { id = prev.id, name = prev.name, outside = true }
+    end
+    events:RegisterEvent("GROUP_ROSTER_UPDATE")
+    FDJ:Emit("FDJ_LOCKOUTS")
+end
+
+function Lockouts.Reset(text)
+    if not visit or not visit.outside or inRaid() then return end
+    if type(INSTANCE_RESET_SUCCESS) ~= "string" or not readable(text) then return end
+    local entries = FDJ.char.dungeonEntries
+    local pattern = INSTANCE_RESET_SUCCESS:gsub("%%1%$s", "%%s")
+    for i = #entries, 1, -1 do
+        local e = entries[i]
+        if type(e.name) == "string" and pattern:format(e.name) == text then
+            e.reset = true
+            break
+        end
+    end
+end
+
+local function observed(copy)
+    if inRaid() then return end
+    local map, uid = copy:match("^(%d+)%-(%d+)$")
+    if tonumber(map) ~= visit.id or tonumber(uid) == 0 then return end
+    visit.pending = nil
+    local entries = FDJ.char.dungeonEntries
+    local prev, index = latest(entries, visit.id)
+    if not prev then return end
+    if latest(entries, visit.id, copy) then
+        if not prev.copy then
+            table.remove(entries, index)
+            latest(entries, visit.id).reset = nil
+            FDJ:Emit("FDJ_LOCKOUTS")
+        end
+    elseif prev.copy then
+        enter(entries, visit, copy)
+        FDJ:Emit("FDJ_LOCKOUTS")
+    else
+        prev.copy = copy
+    end
+end
+
+function Lockouts.PanelHidden()
+    if visit and visit.outside then events:UnregisterEvent("GROUP_ROSTER_UPDATE") end
+end
+
+function Lockouts.Current()
+    if not visit or inRaid() or FDJ:Option("dungeonLockouts") == false then return end
+    local entries, cutoff = FDJ.char.dungeonEntries, time() - Lockouts.window
+    local times = {}
+    for i = 1, #entries do
+        local e = entries[i]
+        if e.id == visit.id and e.t > cutoff then times[#times + 1] = e.t end
+    end
+    if #times < 2 then return end
+    while #times > Lockouts.limit do table.remove(times, 1) end
+    return { name = visit.name, used = #times, times = times, nextAt = times[1] + Lockouts.window, expires = times[#times - 1] + Lockouts.window }
+end
+
 -- The creatures you target, mouse over or see a nameplate for are only read to learn which copy of
 -- the dungeon a run is in. Those events fire all the time out in the world, so they are listened
 -- to only while a run is open and its copy isn't known yet.
@@ -478,7 +591,7 @@ local looking = false
 local function syncLook()
     local s = FDJ.char and FDJ.char.goldRate
     local r = type(s) == "table" and s.run
-    local want = (not FDJ.off and type(r) == "table" and not r.copy) and true or false
+    local want = (not FDJ.off and type(r) == "table" and (not r.copy or (visit and visit.pending))) and true or false
     if want == looking then return end
     looking = want
     for _, e in ipairs(LOOK) do
@@ -524,9 +637,11 @@ end
 local function readCopy(guid)
     local s = store()
     local r = s and s.run
-    if not r or r.copy then return end
+    if not r or (r.copy and not (visit and visit.pending)) then return end
     local copy = copyOf(guid)
     if not copy then return end
+    if visit and visit.pending then observed(copy) end
+    if r.copy then syncLook() return end
     r.copy = copy
     local prev = s.runs and s.runs[1]
     if prev and prev.copy == copy and prev.name == r.name and time() - (prev.ended or 0) <= MERGE_WITHIN then
@@ -550,13 +665,26 @@ local function readCopy(guid)
     syncLook()
 end
 Gold.ReadCopy = readCopy
-local function readInstance()
+function Lockouts.Apply()
+    if not FDJ.char then return end
+    local inside, kind = IsInInstance()
+    if inside and kind == "party" then
+        local name, _, _, _, _, _, _, id = GetInstanceInfo()
+        zone(inside, kind, name, id)
+    else
+        zone(inside, kind)
+    end
+    syncLook()
+end
+
+local function readInstance(refresh)
     local s = store()
     if not s then return end
     local inside, kind = false, nil
     if IsInInstance then inside, kind = IsInInstance() end
     if inside and (kind == "party" or kind == "raid") then
-        local name, _, _, diff = GetInstanceInfo()
+        local name, _, _, diff, _, _, _, id = GetInstanceInfo()
+        if kind == "party" then zone(inside, kind, name, id, refresh) else leave() end
         if s.run and s.run.name == name then
             runSince = runSince or GetTime()
             listen(Gold.Mode() ~= "never")
@@ -568,11 +696,12 @@ local function readInstance()
         runSince = GetTime()
         listen(Gold.Mode() ~= "never")
     else
+        zone(inside, kind)
         closeRun(s)
     end
 end
-local function checkInstance()
-    readInstance()
+local function checkInstance(refresh)
+    readInstance(refresh)
     syncLook()
 end
 function Gold.ClearRuns()
@@ -663,6 +792,7 @@ function Gold.Stop()
     liveSince = nil
     events:UnregisterAllEvents()
     looking = false
+    leave()
     syncTicker()
 end
 
@@ -706,9 +836,11 @@ events:SetScript("OnEvent", function(_, event, ...)
         end
         last = m
         tick()
+    elseif event == "GROUP_ROSTER_UPDATE" then
+        if visit and inRaid() then leave() syncLook() end
     elseif event == "NAME_PLATE_UNIT_ADDED" or event == "PLAYER_TARGET_CHANGED" or event == "UPDATE_MOUSEOVER_UNIT" then
         local s = FDJ.char and FDJ.char.goldRate
-        if s and s.run and not s.run.copy then
+        if s and s.run and (not s.run.copy or (visit and visit.pending)) then
             local unit = (event == "NAME_PLATE_UNIT_ADDED" and ...) or (event == "PLAYER_TARGET_CHANGED" and "target") or "mouseover"
             readCopy(UnitGUID and UnitGUID(unit))
         end
@@ -717,7 +849,7 @@ events:SetScript("OnEvent", function(_, event, ...)
     elseif event == "LOOT_OPENED" or event == "LOOT_READY" then
         looting = true
         local s = FDJ.char and FDJ.char.goldRate
-        if s and s.run and not s.run.copy and GetLootSourceInfo and GetNumLootItems then
+        if s and s.run and (not s.run.copy or (visit and visit.pending)) and GetLootSourceInfo and GetNumLootItems then
             for i = 1, GetNumLootItems() do
                 local guid = GetLootSourceInfo(i)
                 if guid then readCopy(guid) break end
@@ -767,7 +899,7 @@ events:SetScript("OnEvent", function(_, event, ...)
         end
         -- each login starts a fresh count (a /reload doesn't), unless you chose to keep counting
         if login and not reload and not FDJ:Option("goldKeep") then Gold.Reset() end
-        checkInstance()
+        checkInstance(login or reload)
         syncTicker()
         tick()
     elseif event == "ZONE_CHANGED_NEW_AREA" then

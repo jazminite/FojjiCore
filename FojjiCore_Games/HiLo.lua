@@ -946,8 +946,13 @@ end
 local function scoreList(parent, x, w, captions)
     local list = Kit.Scroller(parent)
     list:SetPoint("TOPLEFT", x, -104)
-    list:SetSize(w, 272)
+    list:SetWidth(w)
+    list:SetPoint("BOTTOMLEFT", x, 48)
     list.rows = {}
+    local rule = Kit.Gradient(parent, "HORIZONTAL", GOLD, .38, .08, "BORDER")
+    rule:SetPoint("BOTTOMLEFT", list, "TOPLEFT", 0, 1)
+    rule:SetPoint("BOTTOMRIGHT", list, "TOPRIGHT", -10, 1)
+    Addon.UIKit.PixelLine(rule)
     for _, col in ipairs(captions) do
         local h = scoreText(parent, x + col[2], 88, 13, PALE, col[3])
         Stage.Fit(h, Addon.Tr(col[1]), 13, col[4], 9)
@@ -955,7 +960,7 @@ local function scoreList(parent, x, w, captions)
     return list
 end
 
-local function scoreRow(list, i)
+local function scoreRow(list, i, mark)
     local r = list.rows[i]
     if not r then
         r = CreateFrame("Frame", nil, list.content)
@@ -964,9 +969,20 @@ local function scoreRow(list, i)
         r:SetHeight(33)
         r.bg = r:CreateTexture(nil, "BACKGROUND")
         r.bg:SetAllPoints()
-        r.lit = Kit.Gradient(r, "HORIZONTAL", GOLD, .19, .015)
-        r.lit:SetAllPoints()
         list.rows[i] = r
+    end
+    if mark then
+        if not r.lit then
+            r.lit = Kit.Gradient(r, "HORIZONTAL", GOLD, .17, .025, "BACKGROUND", 1)
+            r.lit:SetAllPoints()
+            r.mark = Kit.Line(r, "LEFT", mark, .92, 2, 2)
+        end
+        Kit.Paint(r.mark, mark, .92)
+        r.lit:Show()
+        r.mark:Show()
+    elseif r.lit then
+        r.lit:Hide()
+        r.mark:Hide()
     end
     r:Show()
     r.bg:SetColorTexture(1, 1, 1, i % 2 == 1 and .045 or .017)
@@ -982,10 +998,14 @@ end
 local function buildScores(f)
     local box = CreateFrame("Frame", nil, f.ui)
     box:SetSize(858, 424)
-    box:SetPoint("TOP", 0, -38)
+    box:SetPoint("CENTER", f.ui, "TOP", 0, -250)
     box:SetFrameLevel(f.ui:GetFrameLevel() + 38)
     box:EnableMouse(true)
-    Kit.Fill(box, { .052, .045, .066 }, .985)
+    local shade = box:CreateTexture(nil, "BACKGROUND", nil, -5)
+    shade:SetPoint("TOPLEFT", f.ui, "TOPLEFT", 0, f.tabs and -38 or 0)
+    shade:SetPoint("BOTTOMRIGHT", f.ui, "TOPRIGHT", 0, -470)
+    shade:SetColorTexture(.025, .022, .031, .82)
+    Kit.Fill(box, { .052, .045, .066 }, 1)
     Kit.Edge(box, GOLD, .48)
     local head = Kit.Gradient(box, "HORIZONTAL", GOLD, .17, .01, "BACKGROUND", 2)
     head:SetPoint("TOPLEFT", 1, -1)
@@ -993,9 +1013,10 @@ local function buildScores(f)
     head:SetHeight(56)
     local crown = box:CreateTexture(nil, "ARTWORK")
     crown:SetTexture(Games.Media .. "sk-crown")
-    crown:SetSize(28, 28)
-    crown:SetPoint("TOPLEFT", 18, -14)
-    box.title = scoreText(box, 56, 28, 21, GOLD)
+    crown:SetSize(26, 26)
+    crown:SetVertexColor(unpack(GOLD))
+    crown:SetPoint("TOPLEFT", 18, -15)
+    box.title = scoreText(box, 56, 28, 20, WHITE)
     box.count = scoreText(box, 794, 28, 15, PALE, "RIGHT")
     box.close = Kit.IconButton(box, "fc:x", 28, "Close", function() box:Hide() end)
     box.close:SetPoint("TOPRIGHT", -13, -14)
@@ -1006,8 +1027,15 @@ local function buildScores(f)
     box.payments = scoreList(box, 424, 422, {
         { "Who owes whom", 9, "LEFT", 280 }, { "Gold", 401, "RIGHT", 96 },
     })
-    box.empty = scoreText(box, 630, 213, 16, PALE, "CENTER")
-    box.hint = scoreText(box, 429, 400, 13, PALE, "CENTER")
+    box.empty = Kit.Text(box, 16, PALE, "CENTER")
+    box.empty:SetPoint("CENTER", box.payments, "CENTER", -5, 0)
+    box.hint = Kit.Text(box, 13, SOFT, "CENTER")
+    box.hint:SetPoint("CENTER", box, "BOTTOM", 0, 22)
+    local rule = box:CreateTexture(nil, "BORDER")
+    rule:SetPoint("BOTTOMLEFT", 18, 41)
+    rule:SetPoint("BOTTOMRIGHT", -22, 41)
+    Addon.UIKit.PixelLine(rule)
+    rule:SetColorTexture(1, 1, 1, .1)
     f:HookScript("OnHide", function() box:Hide() end)
     box:Hide()
     return box
@@ -1021,8 +1049,8 @@ function renderScores(f, b)
     if not reset and box.round == b.completed then return end
     box.book, box.round = b, b.completed
     box:Show()
-    local title = Addon.Tr(nameOf(b)) .. "   ·   " .. Addon.Tr("Leaderboard")
-    Stage.Fit(box.title, title, 21, 525)
+    local title = "|cffffcf64" .. Addon.Tr(nameOf(b)) .. "|r  ·  " .. Addon.Tr("Leaderboard")
+    Stage.Fit(box.title, title, 20, 525)
     Stage.Fit(box.count, Addon.Tr("Rounds") .. "   |cffffffff" .. commas(b.completed) .. "|r", 15, 191)
     local order, due, mine = {}, {}, b.index[flat(me())]
     for i in ipairs(b.players) do
@@ -1043,9 +1071,13 @@ function renderScores(f, b)
         if a.from ~= c.from then return a.from < c.from end
         return a.to < c.to
     end)
+    local rows = math.min(8, math.max(3, #order, #due))
+    local inset = (8 - rows) * 17
+    box:SetHeight(152 + rows * 34)
+    box:SetHitRectInsets(0, 0, -inset, -inset)
     local rank
     for i, k in ipairs(order) do
-        local r, net, prev = scoreRow(box.ranks, i), b.net[k], order[i - 1]
+        local r, net, prev = scoreRow(box.ranks, i, k == mine and GOLD), b.net[k], order[i - 1]
         if not r.place then
             r.place = scoreText(r, 16, 16, 13, PALE, "CENTER")
             r.name = scoreText(r, 36, 16, 15)
@@ -1054,7 +1086,6 @@ function renderScores(f, b)
             r.net = scoreText(r, 366, 16, 15, WHITE, "RIGHT")
         end
         if not prev or b.net[prev] ~= net or b.wins[prev] ~= b.wins[k] or b.losses[prev] ~= b.losses[k] then rank = i end
-        r.lit:SetShown(k == mine)
         r.place:SetText(rank)
         r.place:SetTone(rank == 1 and GOLD or SOFT)
         Stage.Fit(r.name, paint(b.players[k]), 15, 137, 9)
@@ -1067,21 +1098,25 @@ function renderScores(f, b)
     end
     scoreHeight(box.ranks, #order, reset)
     for i, d in ipairs(due) do
-        local r = scoreRow(box.payments, i)
+        local tone = d.from == mine and LOSS or d.to == mine and GAIN or GOLD
+        local r = scoreRow(box.payments, i, d.mine and tone)
         if not r.debtor then
             r.debtor = scoreText(r, 9, 16, 15)
-            r.arrow = Kit.Glyph(r, "fc:icon-chevron-right", 15, GOLD)
-            r.arrow:SetPoint("LEFT", 144, 0)
+            r.arrow = r:CreateTexture(nil, "ARTWORK")
+            r.arrow:SetTexture(Games.Media .. "hl-arrow")
+            r.arrow:SetSize(18, 18)
+            r.arrow:SetRotation(-math.pi / 2)
+            r.arrow:SetVertexColor(unpack(GOLD))
+            r.arrow:SetPoint("LEFT", 143, 0)
             r.creditor = scoreText(r, 166, 16, 15)
             r.gold = scoreText(r, 401, 16, 15, GOLD, "RIGHT")
             r.debtor:SetWidth(131)
             r.creditor:SetWidth(131)
         end
-        r.lit:SetShown(d.mine)
         Stage.Fit(r.debtor, paint(b.players[d.from]), 15, 131, 9)
         Stage.Fit(r.creditor, paint(b.players[d.to]), 15, 131, 9)
         Stage.Fit(r.gold, money(d.gold), 15, 97, 9)
-        r.gold:SetTone(d.from == mine and LOSS or d.to == mine and GAIN or GOLD)
+        r.gold:SetTone(tone)
     end
     scoreHeight(box.payments, #due, reset)
     box.empty:SetShown(#due == 0)

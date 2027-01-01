@@ -306,9 +306,8 @@ end
 
 -- the profession recipe behind an enchant, when the Professions data has it
 local recipes
-local function recipeFor(row)
+local function recipeFor(spell, item)
     if recipes == nil then
-        recipes = false
         local D = Addon.ProfessionData
         if D and D.recipes and D.profs then
             recipes = { spell = {}, item = {}, names = {} }
@@ -322,7 +321,7 @@ local function recipeFor(row)
         end
     end
     if not recipes then return nil end
-    local hit = recipes.spell[row.spell] or (row.item and recipes.item[row.item]) or nil
+    local hit = recipes.spell[spell] or (item and recipes.item[item]) or nil
     if not hit then return nil end
     return hit.rec, recipes.names[hit.slug] or hit.slug
 end
@@ -372,15 +371,78 @@ local function learned(rec, prof)
     return nil
 end
 
+local routes, recipeLocations = {}, {}
+local recipeData = Addon.ProfessionData and Addon.ProfessionData.recipes
+local function checkRecipes()
+    local data = Addon.ProfessionData and Addon.ProfessionData.recipes
+    if data ~= recipeData then
+        routes, recipeLocations, recipes, recipeData = {}, {}, nil, data
+    end
+end
+
+function Gear.RecipeLocation(item)
+    if not item then return end
+    checkRecipes()
+    local cached = recipeLocations[item]
+    if cached ~= nil then return cached or nil end
+    local rec, prof = recipeFor(nil, item)
+    if not rec then return end
+    local location = Gear.RaidRecipeDrop and Gear.RaidRecipeDrop(rec.b)
+    if not location then
+        if rec.m == "t" or rec.m == "a" then
+            location = learned(rec, prof)
+        elseif rec.src and not (Addon.ProfGuide and Addon.ProfGuide.Sources) then
+            return
+        elseif rec.src then
+            local lines, _, sources = Addon.ProfGuide.Sources(rec)
+            local drops, zones = {}, {}
+            local name, zone = sources[1] and sources[1].name, sources[1] and sources[1].zone
+            for i, source in ipairs(sources) do
+                if source.kind == "world" then lines[i] = L.PLAN_SRC_WORLD end
+                if source.kind == "vendor" and #sources > 1 and source.name then
+                    lines[i] = source.name .. (source.zone and " (" .. source.zone .. ")" or "")
+                end
+                if source.kind == "drop" and source.name then
+                    if source.name ~= name or not source.zone then name = nil end
+                    if source.zone ~= zone then zone = nil end
+                    zones[#zones + 1] = source.zone
+                    drops[#drops + 1] = source.name
+                end
+            end
+            if #drops > 1 and #drops == #lines then
+                if name then
+                    location = L.PLAN_SRC_DROPS_FROM:format(name .. " (" .. table.concat(zones, ", ") .. ")")
+                elseif zone then
+                    location = L.PLAN_SRC_DROPS_FROM:format(table.concat(drops, ", ") .. " (" .. zone .. ")")
+                else
+                    for i, source in ipairs(sources) do
+                        if source.zone then drops[i] = source.name .. " (" .. source.zone .. ")" end
+                    end
+                    location = L.PLAN_SRC_DROPS_FROM:format(table.concat(drops, ", "))
+                end
+            elseif #lines > 0 then
+                location = table.concat(lines, "\n")
+            end
+        end
+    end
+    if not location and rec.b and Addon.ProfessionData and Addon.ProfessionData.items then
+        local book = Addon.ProfessionData.items[rec.b]
+        if book and book[1] then location = book[1] .. "  ·  " .. L.PLAN_SRC_SHORT_unknown end
+    end
+    recipeLocations[item] = location or false
+    return location
+end
+
 -- Where an enchant comes from, as steps of { title, detail }. Only what the data says: an
 -- enchant with nothing listed says its source is not confirmed.
-local routes = {}
 function Ench.Route(row)
     if not row then return {} end
+    checkRecipes()
     if routes[row] then return routes[row] end
+    row.unknown = nil
     local steps = {}
     local mine = sideOf()
-    local rec, prof = recipeFor(row)
+    local rec, prof = recipeFor(row.spell, row.item)
     local rep, listed = nil, {}
     local sided = false
     for _, src in ipairs(row.src) do
@@ -416,23 +478,30 @@ function Ench.Route(row)
             where[1] = { L.PLAN_SRC_SHORT_unknown, "" }
             row.unknown = true
         end
-        local title, detail = where[1][1], where[1][2]
-        if title == L.PLAN_SRC_WORLD then
-            detail = ""
-        elseif title == L.ENCH_DROP_TRASH then
-            for i = 2, #where do
-                if where[i][1] == title then detail = detail .. " / " .. where[i][2] end
+        local lines, seen, trash = {}, {}, nil
+        for _, pair in ipairs(where) do
+            local title, detail = pair[1], pair[2]
+            local text = title
+            if title ~= L.PLAN_SRC_WORLD and detail ~= "" then text = text .. "  ·  " .. detail end
+            if not seen[text] then
+                if title == L.ENCH_DROP_TRASH and trash then
+                    lines[trash] = lines[trash] .. " / " .. detail
+                else
+                    lines[#lines + 1] = text
+                    if title == L.ENCH_DROP_TRASH then trash = #lines end
+                end
+                seen[text] = true
             end
         end
         local heading = rec and (rec.m == "a" or rec.m == "t") and Addon.Tr("How to learn it") or L.ENCH_FORMULA
-        steps[1] = { heading, title .. (detail ~= "" and ("  ·  " .. detail) or "") }
+        steps[1] = { heading, table.concat(lines, "\n") }
         local skill = rec and rec.k and rec.k[1]
         steps[2] = { skill and L.ENCH_CAST_SKILL:format(skill) or L.ENCH_CAST, L.ENCH_CAST_SUB }
     else
         for _, src in ipairs(listed) do
             if src.kind == "craft" then
-                local raid = rec and Gear.RaidRecipeDrop and Gear.RaidRecipeDrop(rec.b)
-                if raid then steps[#steps + 1] = { L.PLAN_SRC_RECIPE, raid } end
+                local where = Gear.RecipeLocation(row.item)
+                if where then steps[#steps + 1] = { L.PLAN_SRC_RECIPE, where } end
                 local skill = rec and rec.k and rec.k[1]
                 local what = (prof or src.a or "?") .. (skill and (" (" .. skill .. ")") or "")
                 steps[#steps + 1] = { L.PLAN_SRC_CRAFT:format(Addon.TrText(what)), "" }
@@ -460,10 +529,10 @@ end
 function Ench.SourceText(row)
     local steps = Ench.Route(row)
     if row.formula then
-        return steps[2][1] .. "  ·  " .. steps[1][2]
+        return steps[2][1] .. "  ·  " .. steps[1][2]:match("^[^\n]+")
     end
     local first = steps[1]
-    if first and first[1] == L.PLAN_SRC_RECIPE then return first[2] end
+    if first and first[1] == L.PLAN_SRC_RECIPE then return first[2]:match("^[^\n]+") end
     return first and first[1] or ""
 end
 

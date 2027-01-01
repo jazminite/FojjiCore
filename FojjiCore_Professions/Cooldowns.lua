@@ -591,16 +591,49 @@ local function bannerLayout(f)
     bannerPlace(f, rise)
 
     local x, side = round(BAN.PAD, u) + BAN.EDGE * u, round(BAN.ICON, u)
-    f.eyebrow:SetPoint("TOPLEFT", x, -round(11, u))
-    f.more:SetPoint("BOTTOMLEFT", x, round(10, u))
+    local width, gap = w - x - round(BAN.PAD, u), round(11, u)
+    local titleH = round(18, u)
+    f.eyebrow:SetSize(width, round(15, u))
+    f.eyebrow:SetPoint("TOPLEFT", x, -round(9, u))
+    f.more:SetSize(width, round(16, u))
+    f.more:SetPoint("BOTTOMLEFT", x, round(8, u))
     for i = 1, math.min(#f.list, BAN.MAX) do
-        local icon = f.rows[i].icon
-        icon:SetSize(side, side)
-        icon:SetPoint("TOPLEFT", x, -round(BAN.TOP + (i - 1) * BAN.ROW, u))
+        local r = f.rows[i]
+        r.icon:SetSize(side, side)
+        r.icon:SetPoint("TOPLEFT", x, -round(BAN.TOP + (i - 1) * BAN.ROW, u))
+        r.name:SetSize(width - side - gap, titleH)
+        r.name:SetPoint("TOPLEFT", r.icon, "TOPRIGHT", gap, 0)
+        r.who:SetSize(width - side - gap, side - titleH)
+        r.who:SetPoint("TOPLEFT", r.name, "BOTTOMLEFT")
     end
     f.clip:SetPoint("TOPLEFT", BAN.EDGE * u, -u)
     f.clip:SetPoint("BOTTOMRIGHT", -u, u)
     if f.shine then f.shine:SetSize(h * 2.4, h * 2.4) end
+end
+
+local function bannerLabels(f)
+    local UI = Addon.UIKit
+    local n = math.min(#f.list, BAN.MAX)
+    f.eyebrow:SetText("READY TO CRAFT")
+    local wide = UI.OwnWidth(f.eyebrow)
+    for i = 1, n do
+        local e, r = f.list[i], f.rows[i]
+        local who = e.who or "?"
+        r.name:SetText(e.name or "?")
+        r.who:SetText(R.ClassText and R.ClassText(who, e.class) or who)
+        wide = math.max(wide, BAN.ICON + 11 + math.max(UI.OwnWidth(r.name), UI.OwnWidth(r.who)))
+    end
+    local extra = #f.list - n
+    f.more:SetText(extra > 0 and ("+" .. extra .. " more") or "")
+    f.more:SetShown(extra > 0)
+    if extra > 0 then wide = math.max(wide, UI.OwnWidth(f.more)) end
+    f.widthUI = math.max(280, BAN.EDGE + BAN.PAD * 2 + wide + 6)
+    f.heightUI = BAN.TOP + n * BAN.ROW + (extra > 0 and 18 or 0) + 2
+    bannerLayout(f)
+end
+
+local function settleBanner()
+    if banner and banner:IsShown() and banner.list then bannerLabels(banner) end
 end
 
 -- runs only while the banner slides in, shines or fades out
@@ -608,10 +641,10 @@ local function bannerTick(f, dt)
     dt = math.min(dt or 0, 0.05)
     local busy = false
     if f.tIn then
+        if f.tIn == 0 then bannerLabels(f) end
         f.tIn = f.tIn + dt
         local p = math.min(1, f.tIn / 0.32)
         local e = 1 - (1 - p) ^ 3
-        if not f.tOut then f:SetAlpha(e) end
         bannerPlace(f, (1 - e) * 16)
         local q = math.min(1, f.tIn / 0.95)
         if f.shine then
@@ -669,9 +702,7 @@ local function bannerRow(f, i)
     local r = f.rows[i]
     if r then return r end
     local UI = Addon.UIKit
-    r = { icon = UI.Icon(f, BAN.ICON), name = UI.T(f, 15, "white", "LEFT", true), who = UI.T(f, 12, "dim", "LEFT", true) }
-    r.name:SetPoint("TOPLEFT", r.icon, "TOPRIGHT", 11, -1)
-    r.who:SetPoint("BOTTOMLEFT", r.icon, "BOTTOMRIGHT", 11, 2)
+    r = { icon = UI.Icon(f, BAN.ICON), name = UI.T(f.labels, 15, "white", "LEFT", true), who = UI.T(f.labels, 12, "dim", "LEFT", true) }
     f.rows[i] = r
     return r
 end
@@ -683,6 +714,7 @@ local function bannerBuild()
     f:SetFrameLevel(40)
     f:SetClampedToScreen(true)
     f:Hide()
+    f:SetSize(BAN.GHOST_W, BAN.GHOST_H)
     UI.Surface(f, "header", 0.96, "border", 1)
     -- Keep the tint inside the rim. Only the short arrival flash colours the border.
     if UI.Sheen then
@@ -694,9 +726,11 @@ local function bannerBuild()
     f.edge = UI.solid(f:CreateTexture(nil, "ARTWORK", nil, 2), "accent", 1)
     f.edge:SetPoint("TOPLEFT") f.edge:SetPoint("BOTTOMLEFT")
     UI.PixelLine(f.edge, true, BAN.EDGE)
-    f.eyebrow = UI.T(f, 10, "accent", "LEFT", true)
-    f.eyebrow:SetText("READY TO CRAFT")
-    f.more = UI.T(f, 11, "dim", "LEFT", true)
+    f.labels = CreateFrame("Frame", nil, f)
+    f.labels:SetAllPoints()
+    f.labels:SetFrameLevel(f:GetFrameLevel() + 2)
+    f.eyebrow = UI.T(f.labels, 10, "accent", "LEFT", true)
+    f.more = UI.T(f.labels, 11, "dim", "LEFT", true)
     -- arrival: the accent border flashes and fades, a soft light crosses the card
     f.flash = CreateFrame("Frame", nil, f)
     f.flash:SetAllPoints()
@@ -712,7 +746,7 @@ local function bannerBuild()
         f.shine:SetAlpha(0)
     end
     f.rows = {}
-    UI.ScaleLayout(f, bannerLayout)
+    UI.resnapHooks[#UI.resnapHooks + 1] = settleBanner
     f:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     f:SetScript("OnClick", function(self, button)
         bannerClose(self)
@@ -740,30 +774,19 @@ local function bannerShow(entries)
     for _, e in ipairs(entries) do list[#list + 1] = e end
     f.list = list
     local n = math.min(#list, BAN.MAX)
-    local wide = UI.TextWidth("READY TO CRAFT", 10)
     for i = 1, n do
-        local e, r = list[i], bannerRow(f, i)
-        local who = e.who or "?"
-        r.icon:SetIcon(e.icon or 134400)
-        r.name:SetText(e.name or "?")
-        r.who:SetText(R.ClassText and R.ClassText(who, e.class) or who)
+        local r = bannerRow(f, i)
+        r.icon:SetIcon(list[i].icon or 134400)
         r.icon:Show() r.name:Show() r.who:Show()
-        wide = math.max(wide, BAN.ICON + 11 + math.max(UI.TextWidth(e.name or "?", 15), UI.TextWidth(who, 12)))
     end
     for i = n + 1, #f.rows do
         local r = f.rows[i]
         r.icon:Hide() r.name:Hide() r.who:Hide()
     end
-    local extra = #list - n
-    f.more:SetText(extra > 0 and ("+" .. extra .. " more") or "")
-    f.more:SetShown(extra > 0)
-    if extra > 0 then wide = math.max(wide, UI.TextWidth(f.more:GetText(), 11)) end
-    f.widthUI = math.max(280, BAN.EDGE + BAN.PAD * 2 + wide + 6)
-    f.heightUI = BAN.TOP + n * BAN.ROW + (extra > 0 and 18 or 0) + 2
     f.rise = 16
-    bannerLayout(f)
+    bannerLabels(f)
     f.tOut, f.tIn, f.over = nil, 0, f:IsMouseOver() and f:IsShown() or false
-    f:SetAlpha(0)
+    f:SetAlpha(1)
     f:Show()
     f:SetScript("OnUpdate", bannerTick)
     if not f.over then bannerLeave(f, 6.4) end
@@ -984,30 +1007,6 @@ f:SetScript("OnEvent", function(_, event, ...)
         queueWindow()
     end
 end)
-
--- /fc cd test shows the banner with your own cooldowns (a sample when there are none)
-function CD.TestBanner()
-    local entries = {}
-    for _, card in ipairs(CD.Cards()) do
-        for _, row in ipairs(card.rows) do
-            if #entries < 3 then
-                entries[#entries + 1] = { name = row.name, who = card.who, class = card.class, icon = row.icon }
-            end
-        end
-    end
-    if #entries == 0 then
-        local _, class = UnitClass("player")
-        entries[1] = { name = "Mooncloth", who = UnitName("player") or "?", class = class, icon = "Interface\\Icons\\INV_Fabric_MoonRag_01" }
-    end
-    if banner and banner:IsShown() then bannerClose(banner) end
-    loud(entries, CD.Alerts().sound == true)
-end
-function CD.Slash(rest)
-    if type(rest) == "string" and rest:lower():match("^%s*test") then CD.TestBanner() else CD.Open() end
-end
-
-CD._test = { pruneMine = pruneMine, readStudy = readStudy, readSalt = readSalt, readWindow = readWindow, readLogin = readLogin, cast = cast, announce = announce, set = set, mine = mine }
-
 
 ---------------------------------------------------------------- the tab
 

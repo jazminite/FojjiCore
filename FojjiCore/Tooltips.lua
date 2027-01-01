@@ -188,16 +188,8 @@ local function already(tooltip, tag)
     end
     return false
 end
-TT.debug = false
-local function dbg(...)
-    if TT.debug and Addon.Print then Addon.Print("|cff8a8f98[ids]|r " .. table.concat({ tostringall(...) }, "  ")) end
-end
 local function idLines(tooltip, spellID, iconID)
     local added = false
-    if TT.debug then
-        dbg("lines: spell", tostring(spellID), "option", TT.IsOn("spellID") and "on" or "off",
-            "already there", already(tooltip, "Spell ID") and "yes" or "no", "lines", tostring(tooltip:NumLines()))
-    end
     if not secret(spellID) and spellID and TT.IsOn("spellID") and not already(tooltip, "Spell ID") then
         TT.Line(tooltip, "Spell ID", tostring(spellID))
         added = true
@@ -242,7 +234,6 @@ local function onSpell(tooltip, data)
         run("spell", tooltip, { spell = id })
     end
     if not (TT.IsOn("spellID") or TT.IsOn("iconID")) then return end
-    if TT.debug then dbg("tooltip", what, "id", secret(id) and "hidden by the game" or tostring(id)) end
     if type(id) ~= "number" or secret(id) then return end
     idLines(tooltip, id, spellIcon(id))
 end
@@ -270,7 +261,6 @@ local function hookInstances()
                 if secret(unit) or secret(instance) then return end
                 local ok, a = pcall(C_UnitAuras.GetAuraDataByAuraInstanceID, unit, instance)
                 local id = ok and a and a.spellId
-                if TT.debug then dbg(method, "id", secret(id) and "hidden by the game" or tostring(id)) end
                 if type(id) ~= "number" or secret(id) then return end
                 local icon = a.icon
                 if secret(icon) then icon = nil end
@@ -298,7 +288,6 @@ local function hookActions()
     hooksecurefunc(GameTooltip, "SetAction", function(tooltip, slot)
         if not (TT.IsOn("spellID") or TT.IsOn("iconID")) then return end
         local id = actionSpell(slot)
-        if TT.debug and not secret(slot) then dbg("SetAction", slot, "id", tostring(id)) end
         if id then idLines(tooltip, id, spellIcon(id)) end
     end)
 end

@@ -1196,7 +1196,7 @@ local function build()
         if menu.friend.box:HasFocus() then menu.friend.box:ClearFocus() end
         C_Timer.After(.3, function()
             local m = Net.Match()
-            if view:IsShown() or Games.InTransit() or not m or m.outcome or m.solo then return end
+            if view:IsShown() or Games.InTransit(view) or not m or m.outcome or m.solo then return end
             if Games.Fighting() then Net.Stop("combat") else Net.GiveUp() end
         end)
     end)

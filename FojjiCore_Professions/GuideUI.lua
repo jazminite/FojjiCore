@@ -8,10 +8,6 @@ local D = Addon.ProfessionData or {}
 local K = Addon.UIKit
 local function money(c) return AH and AH.Money(c) or tostring(c) end
 local DIM = "|cffa3a8b1"
-local function accentCode()
-    local r, g, b = Addon.UIKit.C("accent")
-    return ("|cff%02x%02x%02x"):format(r * 255, g * 255, b * 255)
-end
 
 -- bags plus this character's bank (remembered from the last visit)
 local function haveCount(id)
@@ -723,7 +719,7 @@ end
 local browseState
 -- A view repaints on show only when something it shows changed while it was hidden (or its width
 -- did): repainting a whole profession on every open is what made opening the window hitch.
-local function showWhenChanged(view, label)
+local function showWhenChanged(view)
     local paint, dirty, lastW = view.refresh, true, nil
     view.refresh = function(...)
         dirty = false
@@ -733,7 +729,7 @@ local function showWhenChanged(view, label)
     view.markDirty = function() dirty = true end
     if PG.OnItemInfo then PG.OnItemInfo(function() if not view:IsVisible() then dirty = true end end) end
     view:HookScript("OnShow", function()
-        if dirty or view:GetWidth() ~= lastW then Addon.Perf.Time(label, view.refresh) end
+        if dirty or view:GetWidth() ~= lastW then view.refresh() end
     end)
 end
 
@@ -1066,18 +1062,6 @@ local function buildBrowse(view, kit)
     view.paintTrainers = function() paintTrainers() end
 
     st.sort = st.sort or "skill"
-    local function menuDD(width, list, key)
-        local dd = K.Dropdown(view, width, function(self)
-            local items = {}
-            for _, it in ipairs(list) do
-                items[#items + 1] = { text = it[2], checked = st[key] == it[1], onClick = function() st[key] = it[1] self:SetText(it[2]) view.refresh() end }
-            end
-            K.openMenu(self, items)
-        end)
-        dd:SetHeight(26)
-        for _, it in ipairs(list) do if it[1] == st[key] then dd:SetText(it[2]) end end
-        return dd
-    end
     seg:SetPoint("TOPLEFT", strip, "BOTTOMLEFT", 0, -10)
     local SOURCES = { { nil, "Anywhere" }, { "t", "|cff6fb7ffTrainer|r" }, { "b", "|cffc69bffRecipe|r" }, { "a", "|cff66dd77Start|r" } }
     QUALITIES[1][2] = "Any quality"
@@ -2226,7 +2210,7 @@ local function buildBrowse(view, kit)
             return r
         end
     end
-    showWhenChanged(view, "Professions: Browse")
+    showWhenChanged(view)
     -- Update stock on the selected recipe without sorting the whole catalogue again.
     local stock = CreateFrame("Frame", nil, view)
     local function updateStock()
@@ -3459,7 +3443,7 @@ local function buildLevelling(view, kit)
             return r
         end
     end
-    showWhenChanged(view, "Professions: Levelling")
+    showWhenChanged(view)
     local bags = CreateFrame("Frame", nil, view)
     bags:RegisterEvent("BAG_UPDATE_DELAYED")
     pcall(bags.RegisterEvent, bags, "SKILL_LINES_CHANGED")
