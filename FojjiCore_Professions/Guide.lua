@@ -749,25 +749,6 @@ function PG.Bracket(skill)
     return 300
 end
 
-local function worldPos(map, x, y)
-    if not (C_Map and C_Map.GetWorldPosFromMapPos and CreateVector2D and map and x and y) then return nil end
-    local ok, inst, pos = pcall(C_Map.GetWorldPosFromMapPos, map, CreateVector2D(x, y))
-    if not (ok and inst and pos) then return nil end
-    local px, py = pos.x, pos.y
-    if pos.GetXY then px, py = pos:GetXY() end
-    return inst, px, py
-end
-
-local function playerPos()
-    if not (C_Map and C_Map.GetBestMapForUnit and C_Map.GetPlayerMapPosition) then return nil end
-    local map = C_Map.GetBestMapForUnit("player")
-    local p = map and C_Map.GetPlayerMapPosition(map, "player")
-    if not p then return nil end
-    local x, y = p.x, p.y
-    if p.GetXY then x, y = p:GetXY() end
-    return worldPos(map, x, y)
-end
-
 local ZONE_POS = {
     ["Teldrassil"] = { "K", 43, 10 }, ["Darnassus"] = { "K", 40, 12 }, ["Darkshore"] = { "K", 47, 23 }, ["Moonglade"] = { "K", 53, 15 },
     ["Winterspring"] = { "K", 62, 20 }, ["Felwood"] = { "K", 50, 28 }, ["Ashenvale"] = { "K", 48, 37 }, ["Azshara"] = { "K", 64, 32 },

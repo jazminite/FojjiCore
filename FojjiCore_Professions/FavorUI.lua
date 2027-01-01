@@ -473,7 +473,7 @@ function Addon.CreateFavorPage(page, UI)
     local function later()
         if queued then return end
         queued = true
-        C_Timer.After(0, function() queued = false Addon.Perf.Time("Professions: Merchant's Favor", page.refresh) end)
+        C_Timer.After(0, function() queued = false page.refresh() end)
     end
     if AH and AH.OnChange then AH.OnChange(function()
         wipe(cache)

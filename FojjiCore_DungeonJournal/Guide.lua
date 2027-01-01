@@ -1699,3 +1699,237 @@ function Addon.CreateGuideRail(page, key)
     refresh()
     return view
 end
+
+function Addon.CreateGoldGuidePage(page)
+    FDJ.SyncTheme()
+    local K, tr, farms = Addon.UIKit, Addon.Tr, FDJ.GoldFarms
+    local view = CreateFrame("Frame", nil, page)
+    view:SetPoint("TOPLEFT", 0, -54)
+    view:SetPoint("BOTTOMRIGHT")
+    local nav = Kit.Scroller(view)
+    nav:SetPoint("TOPLEFT", 0, -37)
+    nav:SetPoint("BOTTOMLEFT")
+    Draw.NavDivider(nav)
+    local scroll = Kit.Scroller(view)
+    scroll:SetPoint("TOPLEFT", nav, "TOPRIGHT", 12, 37)
+    scroll:SetPoint("BOTTOMRIGHT")
+    local body, pool, requested = scroll.content, Draw.New(view), {}
+    local head = Guide.MakeHead(body)
+    local art = head:CreateTexture(nil, "BACKGROUND", nil, 1)
+    art:SetAllPoints()
+    art:SetAlpha(0.22)
+    Kit.Gradient(head, "HORIZONTAL", C.panel, 0.94, 0.3, "BACKGROUND", 2):SetAllPoints()
+    Kit.Gradient(head, "HORIZONTAL", C.accent, 0.14, 0, "BACKGROUND", 3):SetAllPoints()
+    local rule = Kit.Gradient(head, "HORIZONTAL", C.accent, 1, 0, "BORDER")
+    rule:SetPoint("BOTTOMLEFT")
+    rule:SetPoint("BOTTOMRIGHT")
+    K.PixelLine(rule, false)
+    local icon = head:CreateTexture(nil, "ARTWORK")
+    icon:SetSize(36, 36)
+    icon:SetPoint("LEFT", 14, 0)
+    local _, player = UnitClass("player")
+    if FDJ.Secret(player) then player = nil end
+    local list, rows, classes, seen = {}, {}, {}, {}
+    for _, farm in ipairs(farms) do
+        if farm.class and not seen[farm.class] then
+            seen[farm.class] = true
+            classes[#classes + 1] = farm.class
+        end
+        if farm.class and farm.class == player then list[#list + 1] = farm end
+    end
+    for _, farm in ipairs(farms) do
+        if not farm.class then list[#list + 1] = farm end
+    end
+    for _, farm in ipairs(farms) do
+        if farm.class and farm.class ~= player then list[#list + 1] = farm end
+    end
+    local pick, filter, refresh = list[1]
+    local function classText(class)
+        return class and Guide.ClassLabel(class, 15) or tr("All classes")
+    end
+    local menu = K.Dropdown(view, 230, function(self)
+        local items = {}
+        local function option(class)
+            items[#items + 1] = { text = classText(class), selected = class == filter, onClick = function()
+                filter = class
+                if filter and pick.class ~= filter then
+                    for _, farm in ipairs(list) do if farm.class == filter then pick = farm break end end
+                end
+                refresh()
+                nav:To(0)
+                scroll:To(0)
+            end }
+        end
+        option()
+        for _, class in ipairs(classes) do option(class) end
+        K.openMenu(self, items)
+    end)
+    menu:SetPoint("TOPLEFT")
+    menu:SetHeight(27)
+    local function priceLabel(rate, size)
+        local low, high = rate:match("^(%d+)–(%d+)$")
+        return (low and low .. "–" or "") .. Addon.Money(tonumber(high or rate) * 10000, size)
+    end
+    for i, farm in ipairs(list) do
+        rows[i] = Draw.NavRow(nav.content, function()
+            pick = farm
+            refresh()
+            scroll:To(0)
+        end)
+    end
+    local function copy(name, url)
+        K.CopyBox(name, url, "Press Ctrl+C, then paste it in your browser.")
+    end
+    local youtube = "https://www.youtube.com/watch?v="
+    local video = Kit.Button(body, "Copy video link", nil, 26, function()
+        copy("YouTube  ·  " .. pick.by, youtube .. pick.video .. (pick.at and "&t=" .. pick.at .. "s" or ""))
+    end, nil, "fc:icon-play")
+    local source = Kit.Button(body, "Rate source", nil, 26, function()
+        if pick.source then copy(pick.source, pick.url or youtube .. pick.proof) end
+    end, nil, "fc:icon-link")
+    local tracker = Kit.Button(body, "Gold tracker", nil, 26, function()
+        local gold = FDJ.GoldRate
+        if not gold.Enabled() then gold.SetMode("always") end
+        Addon.Levelling.ShowGold()
+        refresh()
+    end, nil, "fc:icon-stats")
+    local function sidebar(width)
+        nav:SetWidth(width)
+        local w, y = width - 10, 0
+        menu:SetWidth(w)
+        menu:SetText(classText(filter))
+        nav.content:SetWidth(w)
+        for i, f in ipairs(list) do
+            local row = rows[i]
+            if not filter or not f.class or f.class == filter then
+                row:Show()
+                y = y + Draw.LayNavRow(row, y, w, { active = f == pick, label = tr(f.title),
+                    count = priceLabel(f.rate, 11), countTone = f == pick and C.white or C.muted }) + 2
+                row.face:Show()
+                if f.class then Guide.ClassIcon(row.face, f.class)
+                else row.face:SetTexture("Interface\\Icons\\" .. f.icon) end
+            else row:Hide() end
+        end
+        nav:SetContentHeight(y)
+    end
+    local function banner(f, w)
+        local facts = { f.class and (LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[f.class] or f.class) or tr("Any class"),
+            tr("Level %d"):format(f.level), tr(f.zone) }
+        local rate = priceLabel(f.rate, 15)
+        local rw = math.max(measure(rate, 18), measure(tr("Gold per hour"), 11)) + 6
+        local room = w - 94 - rw
+        local left = put(head, 62, 13, room, tr(f.title), 16, C.white)
+        left = left + 6 + put(head, 62, left + 19, room, table.concat(facts, "   ·   "), 11, C.text)
+        local right = put(head, w - 15 - rw, 12, rw, rate, 18, C.white, "RIGHT")
+        right = right + 5 + put(head, w - 15 - rw, right + 17, rw, tr("Gold per hour"), 11, C.text, "RIGHT")
+        icon:SetTexture("Interface\\Icons\\" .. f.icon)
+        K.Crop(icon)
+        local h = 26 + math.max(left, right, 36)
+        head:SetHeight(h)
+        if f.dungeon then FDJ.Journal.PaintWideArt(art, FDJ.ByKey[f.dungeon], w, h) else art:Hide() end
+        return h + 17
+    end
+    local function itemLine(id, y, w)
+        local name = C_Item.GetItemNameByID(id)
+        if not name and not requested[id] then
+            requested[id] = true
+            C_Item.RequestLoadItemDataByID(id)
+        end
+        if not name and Addon.ProfessionData and Addon.ProfessionData.items then
+            local item = Addon.ProfessionData.items[id]
+            if item then name = item[1] end
+        end
+        local ah = Addon.Auctions
+        local price, age
+        if ah and ah.Price then
+            local p, _, stamp, provider = ah.Price(id)
+            if p and p > 0 then
+                price = Addon.Money(p, 12)
+                age = provider == "tsm" and "TSM" or (stamp and ah.Ago(stamp))
+            end
+        end
+        price = price or tr("No price")
+        local side = measure(price, 11) + 4
+        local when = age and measure(age, 10) + 18 or 0
+        Draw.Tile(body, 14, y + 5, id, 22)
+        local h = put(body, 46, y + 10, w - 78 - side - when, name or ("#" .. id), 11, C.text)
+        put(body, w - side - 14, y + 10, side, price, 11, age and C.white or C.muted, "RIGHT")
+        if age then put(body, w - side - when - 14, y + 11, when - 12, age, 10, C.muted, "RIGHT") end
+        return y + math.max(32, h + 17)
+    end
+    function refresh()
+        if not view:IsVisible() or view:GetWidth() < 400 then return end
+        local width = view:GetWidth() < 800 and 219 or 250
+        sidebar(width)
+        local f, w = pick, math.floor(view:GetWidth() - width - 12 - GUTTER)
+        body:SetWidth(w)
+        head:SetPoint("TOPRIGHT", 0, 0)
+        Draw.Begin(pool)
+        local y = banner(f, w)
+        local function section(title)
+            local h, fs = put(body, 14, y, w - 28, tr(title), 12, C.accent)
+            local x = 25 + Draw.Natural(fs)
+            if x < w - 26 then Draw.Hair(body, x, y + math.floor(h / 2), w - x - 14) end
+            y = y + h + 7
+        end
+        section("Before you start")
+        y = y + put(body, 14, y, w - 28, tr(f.prep), 12, C.text) + 18
+        section("Route")
+        for i, step in ipairs(f.route) do
+            local row = pool.rows:Get(body)
+            row:SetPoint("TOPLEFT", 0, -y)
+            row:SetWidth(w)
+            Guide.PaintRow(row, tostring(i), false, false, i % 2 == 1)
+            row.picture:SetSize(20, 20)
+            row.picture:SetPoint("TOPLEFT", 12, -9)
+            local h = math.max(38, put(row, 43, 12, w - 57, tr(step), 12, C.text) + 23)
+            row:SetHeight(h)
+            y = y + h
+        end
+        if f.items then
+            y = y + 16
+            section("Price per item")
+            for _, id in ipairs(f.items) do y = itemLine(id, y, w) end
+        end
+        y = y + 17
+        section("About this rate")
+        local detail = { FDJ.Paint("accent", tr(f.basis)), f.source or ("YouTube   ·   " .. f.by), f.sourceDate or f.date }
+        y = y + put(body, 14, y, w - 28, table.concat(detail, "   ·   "), 11, C.muted) + 5
+        y = y + put(body, 14, y, w - 28, tr(f.note), 11, C.text) + 16
+        Draw.Hair(body, 14, y, w - 28)
+        y = y + 12
+        if f.source then y = y + put(body, 14, y, w - 28, "YouTube   ·   " .. f.by .. "   ·   " .. f.date, 11, C.muted) + 7 end
+        source:SetShown(f.source ~= nil)
+        tracker:SetShown(Addon.Levelling and FDJ.GoldRate and not FDJ.off)
+        if tracker:IsShown() then tracker:SetLabel(FDJ.GoldRate.Enabled() and "Gold tracker" or "Enable gold tracker") end
+        local x = 14
+        for _, b in ipairs({video, source, tracker}) do
+            if b:IsShown() then
+                if x + b:GetWidth() > w - 14 then x, y = 14, y + 32 end
+                b:ClearAllPoints()
+                b:SetPoint("TOPLEFT", x, -y)
+                x = x + b:GetWidth() + 7
+            end
+        end
+        scroll:SetContentHeight(y + 42)
+    end
+    view:SetScript("OnShow", refresh)
+    view:SetScript("OnSizeChanged", refresh)
+    local function loaded(id, ok)
+        if view:IsVisible() and pick.items and not FDJ.Secret(ok) and ok ~= false and not FDJ.Secret(id) then
+            for _, item in ipairs(pick.items) do
+                if item == id then FDJ.Debounce(view, 0.15, refresh) break end
+            end
+        end
+    end
+    FDJ:On("GET_ITEM_INFO_RECEIVED", loaded)
+    FDJ:On("ITEM_DATA_LOAD_RESULT", loaded)
+    if Addon.Auctions and Addon.Auctions.OnChange then
+        Addon.Auctions.OnChange(function()
+            if view:IsVisible() and pick.items then FDJ.Debounce(view, 0.15, refresh) end
+        end)
+    end
+    Kit.OnRepaint(refresh)
+    refresh()
+    return view
+end

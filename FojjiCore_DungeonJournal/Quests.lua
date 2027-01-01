@@ -240,7 +240,7 @@ function Quests.Start(qid)
         s.kind, s.item, s.name = "item", item, info.itemName or Quests.ItemName(item)
         s.drop = info.drop or (q.drop and q.drop[1])
         s.from = info.from
-    elseif info.object and not q.by then s.kind, s.name = "object", info.object
+    elseif info.object and (not q.by or q.by == info.object) then s.kind, s.name = "object", info.object
     else s.kind, s.name = "npc", q.by end
     return s
 end
@@ -363,24 +363,35 @@ local INSIDE = {
     ["City of Dalaran"] = "dalaran", ["Alcaz Prison"] = "alcaz",
 }
 
+local function fixedGiver(name)
+    return name and not FDJ.MovingGivers[name]
+end
+
+local function atDoor(zone)
+    local door = zone and INSIDE[zone] and FDJ.EntranceSpot and FDJ.EntranceSpot(INSIDE[zone])
+    if door then return { m = door.m, x = door.x, y = door.y, how = "known" } end
+end
+
 function Quests.Spot(qid)
     local db = FDJ.db
     local step = Quests.Step(qid)
     if step then
+        local spot = db.spots[step.qid]
         if step.inLog then
             local way = Quests.NextStep(step.qid)
             if way then return way, "step" end
+            if spot and spot.how == "pin" then return spot, "pin" end
             -- No waypoint from the game. A part is nearly always handed in to whoever
             -- gives the next part, and failing that to the one who gave this part.
             local function at(name, m, x, y)
                 if m and x and x >= 0 then return { m = m, x = x / 100, y = y / 100, how = "known" }, "known", name end
-                local spot = name and FDJ.GiverSpot(name)
+                local spot = fixedGiver(name) and FDJ.GiverSpot(name)
                 if spot then return spot, "known", name end
             end
             local done = Book[step.qid]
             if done and done.endBy then
-                local spot, how, who = at(done.endBy)
-                if spot then return spot, how, who end
+                local spot = at(done.endBy) or done.endInside and atDoor(done.endAt)
+                if spot then return spot, "known", done.endBy end
             end
             local chain, nextID = Chains[qid] or {}, qid
             for i, sid in ipairs(chain) do
@@ -391,43 +402,54 @@ function Quests.Spot(qid)
             if not spot then spot, how, who = at(step.by, step.m, step.x, step.y) end
             return spot, how, who
         end
-        local spot = db.spots[step.qid]
         if spot then return spot, spot.how or "met" end
-        local seen = step.by and db.spots["@" .. step.by]
+        local seen = fixedGiver(step.by) and db.spots["@" .. step.by]
         if seen and not (seen.how == "seen" and step.m and step.x) then return seen, seen.how or "seen" end
         if step.m and step.x then return { m = step.m, x = step.x / 100, y = step.y / 100, how = "known" }, "known" end
+        local door = Book[step.qid] and Book[step.qid].inside and atDoor(step.at)
+        if door then return door, "known" end
         return nil
     end
     local q = Book[qid]
     -- a remembered spot is where the player stood, which can be a few steps off (Bigglefuzz up on his
     -- crane gets recorded next to Sputtervalve); when it's close to the giver's known spot, use that
-    local known = q and ((q.m and { m = q.m, x = q.x / 100, y = q.y / 100, how = "known" }) or (q.by and FDJ.GiverSpot(q.by)))
+    local known = q and ((q.m and { m = q.m, x = q.x / 100, y = q.y / 100, how = "known" }) or (fixedGiver(q.by) and FDJ.GiverSpot(q.by)))
     local function near(s)
         return known and s and s.m == known.m and math.abs(s.x - known.x) < 0.012 and math.abs(s.y - known.y) < 0.012
     end
     local spot = db.spots[qid]
-    if spot and spot.how ~= "pin" and near(spot) then return known, "known" end
+    if spot and spot.how == "pin" then return spot, "pin" end
+    if q and (q.endInside or FDJ.MovingGivers[q.by]) and Quests.InLog(qid) then
+        local way = Quests.NextStep(qid)
+        if way then return way, "step" end
+        local door = q.endInside and atDoor(q.endAt)
+        if door then return door, "known", q.endBy end
+        return nil
+    end
+    if spot and near(spot) then return known, "known" end
     if spot then return spot, spot.how or "met" end
-    if q and q.by then
+    if q and fixedGiver(q.by) then
         spot = db.spots["@" .. q.by]
         if spot and near(spot) then return known, "known" end
         if spot and not (spot.how == "seen" and q.m) then return spot, spot.how or "seen" end
     end
     if q and q.m then return { m = q.m, x = q.x / 100, y = q.y / 100, how = "known" }, "known" end
-    if q and q.by then
+    if q and fixedGiver(q.by) then
         spot = FDJ.GiverSpot(q.by)
         if spot then return spot, "known" end
     end
     if q and q.drop then return { m = q.drop[2], x = q.drop[3] / 100, y = q.drop[4] / 100, how = "known" }, "known" end
-    local door = q and q.at and INSIDE[q.at] and FDJ.EntranceSpot and FDJ.EntranceSpot(INSIDE[q.at])
-    if door then return { m = door.m, x = door.x, y = door.y, how = "known" }, "known" end
+    local door = q and atDoor(q.at)
+    if door then return door, "known" end
     return nil
 end
 
 function Quests.NextStep(qid)
     if not Quests.InLog(qid) or not C_QuestLog.GetNextWaypoint then return nil end
     local ok, mapID, x, y = pcall(C_QuestLog.GetNextWaypoint, qid)
-    if ok and mapID and x and y then return { m = mapID, x = x, y = y, how = "step" } end
+    if ok and not FDJ.Secret(mapID) and not FDJ.Secret(x) and not FDJ.Secret(y) and mapID and x and y then
+        return { m = mapID, x = x, y = y, how = "step" }
+    end
     return nil
 end
 
@@ -468,7 +490,7 @@ local function learn(qid, how)
     local mapID, x, y = playerSpot()
     if not mapID then return end
     local changed = Quests.Remember(qid, mapID, x, y, how)
-    if q.by and npc == q.by then changed = Quests.Remember("@" .. q.by, mapID, x, y, how) or changed end
+    if fixedGiver(q.by) and npc == q.by then changed = Quests.Remember("@" .. q.by, mapID, x, y, how) or changed end
     if changed and how == "met" and FDJ.Party then FDJ.Party.ShareSpot(qid) end
 end
 
@@ -581,7 +603,7 @@ FDJ:On("PLAYER_TARGET_CHANGED", function()
     if InCombatLockdown() or not UnitExists("target") or UnitIsPlayer("target") then return end
     local name = UnitName("target")
     if FDJ.Secret(name) then return end
-    local list = name and FDJ.GiverQuests[name]
+    local list = fixedGiver(name) and FDJ.GiverQuests[name]
     if not list then return end
     local mapID, x, y = playerSpot()
     if mapID then Quests.Remember("@" .. name, mapID, x, y, "seen") end

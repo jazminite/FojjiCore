@@ -5372,19 +5372,6 @@ function Addon.RaidPackSlash(msg)
     local RP = FojjiCore.RaidPacks
     local cmd, rest = (msg or ""):match("^%s*(%S*)%s*(.-)%s*$")
     cmd = cmd:lower()
-    if cmd == "packs" and rest:lower() == "check" then
-        local saved = Addon.AuraSaved or ForeverAurasSaved
-        if not (saved and saved.displays) then Addon.Print("Raid packs: no ForeverAuras saved data found.") return true end
-        RP:ScanInstalledPacks()
-        local r = RP.lastScan or {}
-        Addon.Print(("Raid packs: %d auras, %d named \"Fojji - ...\", %d boss parts found, %d set to never load, %d failed to read, %d pack%s registered."):format(
-            r.auras or 0, r.fojji or 0, r.found or 0, r.never or 0, r.failed or 0, #RP:GetPacks(), #RP:GetPacks() == 1 and "" or "s"))
-        local listed, live = 0, 0
-        for _, pk in ipairs(RP:GetPacks()) do for _ in pairs(RP.packs[pk.key].debuffs or {}) do listed = listed + 1 end end
-        for _ in pairs(RP.auraSoundIDs or {}) do live = live + 1 end
-        Addon.Print(("Aura sounds: %d listed, %d registered with the game right now."):format(listed, live))
-        return true
-    end
     if cmd == "packs" then FojjiCore:ToggleOptions("raidpacks") return true end
     if cmd == "sounds" then
         FojjiCore:ToggleOptions("raidpacks")

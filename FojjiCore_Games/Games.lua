@@ -360,11 +360,16 @@ watch:SetScript("OnEvent", function()
     if closed then FDJ.Print("Game closed for the fight. Type |cffffd100/fc resume|r to go back to it.") end
 end)
 
+local returning = {}
 function Games.Watch(frame)
     if not frame or frame.gamesWatched then return end
     frame.gamesWatched = true
     watched[frame] = true
-    frame:HookScript("OnShow", function(self) self.gamesFought = nil Games.Rewatch() end)
+    frame:HookScript("OnShow", function(self)
+        returning[self] = nil
+        self.gamesFought = nil
+        Games.Rewatch()
+    end)
     frame:HookScript("OnHide", function(self)
         self.gamesHidAt = GetTime()
         if self.gameKey then Games.lastClosed = self end
@@ -381,7 +386,7 @@ control:RegisterEvent("PLAYER_CONTROL_LOST")
 control:SetScript("OnEvent", function()
     local at = GetTime()
     C_Timer.After(0, function()
-        if Games.CombatHideOn() and InCombatLockdown and InCombatLockdown() then return end
+        if Games.InTransit() or (Games.CombatHideOn() and Games.Fighting()) then return end
         for f in pairs(watched) do
             if not f:IsShown() and f.gamesHidAt and math.abs(f.gamesHidAt - at) < 0.3 then f:Show() end
         end
@@ -392,34 +397,57 @@ Games._control = control
 -- A loading screen (a portal, a hearthstone, a dungeon door) shuts the game windows too. They come back
 -- once you're in the world again, and group games don't count it as leaving (Games.InTransit).
 local transit = CreateFrame("Frame")
-local transitAt
+local transitAt, arrival
+local restoreGames
+local function afterFight()
+    if Games.Fighting() then C_Timer.After(0.1, restoreGames) else restoreGames() end
+end
+restoreGames = function()
+    if transitAt or not next(returning) then return end
+    if Games.CombatHideOn() and Games.Fighting() then Games.AfterCombat(afterFight) return end
+    for f in pairs(returning) do
+        returning[f] = nil
+        if not f:IsShown() and not f.gamesFought then f:Show() end
+    end
+end
 transit:RegisterEvent("PLAYER_LEAVING_WORLD")
 transit:RegisterEvent("LOADING_SCREEN_ENABLED")
 transit:RegisterEvent("LOADING_SCREEN_DISABLED")
 transit:RegisterEvent("PLAYER_ENTERING_WORLD")
 transit:SetScript("OnEvent", function(_, event)
     if event == "PLAYER_LEAVING_WORLD" or event == "LOADING_SCREEN_ENABLED" then
-        transitAt = transitAt or GetTime()
+        if transitAt and not arrival then return end
+        transitAt, arrival = GetTime(), nil
+        for f in pairs(watched) do
+            if f:IsShown() or (f.gamesHidAt and f.gamesHidAt >= transitAt - 0.5 and not f.gamesFought) then
+                returning[f] = true
+            end
+        end
         return
     end
-    local began = transitAt
-    if not began then return end
-    C_Timer.After(1, function()
-        if transitAt ~= began then return end
-        for f in pairs(watched) do
-            if not f:IsShown() and f.gamesHidAt and f.gamesHidAt >= began - 0.5 then f:Show() end
-        end
-        transitAt = nil
-    end)
+    if not transitAt or arrival then return end
+    for f in pairs(returning) do
+        if f:IsShown() then returning[f] = nil end
+    end
+    local function landed()
+        if arrival ~= landed then return end
+        transitAt, arrival = nil, nil
+        restoreGames()
+    end
+    arrival = landed
+    C_Timer.After(1, landed)
 end)
-function Games.InTransit() return transitAt ~= nil end
+function Games.InTransit(frame)
+    if frame then return returning[frame] == true end
+    return transitAt ~= nil
+end
 -- for a window whose closing leaves a group game: waits a moment, so a loading screen
 -- (which shuts it first and says so after) isn't taken for leaving
 function Games.LeaveOnHide(f, leave)
     f.leavesGroupOnClose = true
     f:HookScript("OnHide", function()
         C_Timer.After(0.3, function()
-            if f:IsShown() or Games.InTransit() then return end
+            if f:IsShown() or Games.InTransit(f) then return end
             leave()
         end)
     end)
@@ -681,7 +709,7 @@ Remind._frame = remindAt
 function Games.HasSlash(word)
     if type(word) ~= "string" then return false end
     word = word:lower()
-    if word == "games" or word == "names" or word == "join" or word == "challenges" or word == "resume" then return true end
+    if word == "games" or word == "join" or word == "challenges" or word == "resume" then return true end
     adopt()
     return slashWords[word] ~= nil
 end
@@ -833,11 +861,6 @@ function Games.Slash(cmd, rest)
     if (cmd == "deathroll" or cmd == "dr" or cmd == "gamble") and Games.Deathroll and Games.Deathroll.Command and Games.Deathroll.Command(arg) then
         return true
     end
-    if (cmd == "deathroll" or cmd == "dr") and Games.Deathroll and arg == "debug" then
-        Games.Deathroll.debug = not Games.Deathroll.debug
-        FDJ.Print("Deathroll debug " .. (Games.Deathroll.debug and "on: rolls are echoed in chat." or "off."))
-        return true
-    end
     if cmd == "resume" then
         Games.Resume()
         return true
@@ -848,31 +871,6 @@ function Games.Slash(cmd, rest)
     end
     if cmd == "join" and Games.Party then
         Games.Party.JoinLatest(arg)
-        return true
-    end
-    if cmd == "names" then
-        local function show(label, ...)
-            local parts = {}
-            for i = 1, select("#", ...) do parts[#parts + 1] = "[" .. tostring((select(i, ...))) .. "]" end
-            FDJ.Print(label .. ": " .. table.concat(parts, " "))
-        end
-        show("UnitName", UnitName("player"))
-        show("UnitFullName", UnitFullName and UnitFullName("player"))
-        show("GetUnitName", GetUnitName and GetUnitName("player", true))
-        show("Games uses", FDJ.PlayerName())
-        if UnitExists("target") and UnitIsPlayer("target") then
-            show("Target UnitName", UnitName("target"))
-            show("Target UnitFullName", UnitFullName and UnitFullName("target"))
-            show("Target GetUnitName", GetUnitName and GetUnitName("target", true))
-        end
-        if IsInGuild and IsInGuild() and GetGuildRosterInfo then
-            local me = UnitName("player")
-            for i = 1, (tonumber((GetNumGuildMembers())) or 0) do
-                local n = GetGuildRosterInfo(i)
-                if type(n) == "string" and n:find(me, 1, true) == 1 then show("Guild roster", n) end
-            end
-        end
-        show("Last addon message from", FDJ.Comm and FDJ.Comm.lastSender)
         return true
     end
     adopt()

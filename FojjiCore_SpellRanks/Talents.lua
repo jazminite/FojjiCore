@@ -249,53 +249,6 @@ local function readTrees(class)
 end
 Talents.Read = readTrees
 
-function Talents.DebugNodes(class)
-    local cfg = configID()
-    local tree
-    if class and class ~= classKey() then tree = treeOf(class) end
-    if class ~= classKey() and not tree then FDJ.Print("no tree for " .. tostring(class)) return end
-    local ids
-    if tree then
-        local ok, list = pcall(C_Traits.GetTreeNodes, tree)
-        ids = ok and list or {}
-    else
-        local ok, config = pcall(C_Traits.GetConfigInfo, cfg)
-        local okT, list = pcall(C_Traits.GetTreeNodes, ok and config and config.treeIDs and config.treeIDs[1])
-        ids = okT and list or {}
-    end
-    local n, valid, xs, ys, hidden, samples = 0, 0, {}, {}, 0, {}
-    for _, nodeID in ipairs(ids or {}) do
-        n = n + 1
-        local okN, node = pcall(C_Traits.GetNodeInfo, cfg, nodeID)
-        if okN and type(node) == "table" and node.ID and node.ID ~= 0 then
-            valid = valid + 1
-            xs[tostring(node.posX)] = true
-            ys[tostring(node.posY)] = true
-            if node.isVisible == false then hidden = hidden + 1 end
-            if #samples < 10 then samples[#samples + 1] = ("%s:%s,%s%s"):format(nodeID, tostring(node.posX), tostring(node.posY), node.isVisible == false and "h" or "") end
-        end
-    end
-    local function count(t) local c = 0 for _ in pairs(t) do c = c + 1 end return c end
-    FDJ.Print(("%s tree %s: %d nodes, %d with info, %d distinct x, %d distinct y, %d not visible"):format(tostring(class), tostring(tree or "mine"), n, valid, count(xs), count(ys), hidden))
-    FDJ.Print(table.concat(samples, "  "))
-    local d = readTrees(class)
-    if not d then FDJ.Print("layout: nothing read") return end
-    local per, maxc, rows, sample = { 0, 0, 0 }, 0, {}, {}
-    for id, tal in pairs(d.byID) do
-        per[tal.tab] = per[tal.tab] + 1
-        maxc = math.max(maxc, tal.col or 0)
-        rows[tal.tier or 0] = true
-        if #sample < 8 then sample[#sample + 1] = ("%d:t%d r%s c%s"):format(id, tal.tab, tostring(tal.tier), tostring(tal.col)) end
-    end
-    FDJ.Print(("layout: trees %d/%d/%d, rows %d (%d used), widest column %d"):format(per[1], per[2], per[3], d.tiers or 0, count(rows), maxc))
-    local needs = {}
-    for _, tal in pairs(d.byID) do
-        if tal.need and #needs < 12 then needs[#needs + 1] = ("%s=%d (t%d row%d)"):format(tal.name or "?", tal.need, tal.tab, tal.row or 0) end
-    end
-    FDJ.Print("needs from the game: " .. (#needs > 0 and table.concat(needs, ", ") or "none"))
-    FDJ.Print(table.concat(sample, "  "))
-end
-
 local function unspent(data)
     if data and C_Traits.GetTreeCurrencyInfo then
         local ok, config = pcall(C_Traits.GetConfigInfo, data.cfg)

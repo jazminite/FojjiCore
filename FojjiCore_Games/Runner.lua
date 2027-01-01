@@ -1099,7 +1099,7 @@ local function drawItems(g, dist, x, y, clock, base)
             end
             t:SetSize(size, size)
             t:SetPoint("CENTER", world, "BOTTOMLEFT", sx, sy)
-            t:SetAlpha(a)
+            if v.itemAlpha ~= a then v.itemAlpha = a t:SetAlpha(a) end
         end
     end
 end

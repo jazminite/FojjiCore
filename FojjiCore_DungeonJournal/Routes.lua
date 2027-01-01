@@ -652,8 +652,7 @@ function Routes.Share(route)
         return
     end
     local text = Routes.Encode(route)
-    if not text then FDJ.Print(L.EXPORT_LARGE) return end
-    FDJ.Comm.Send("RT", text)
+    if not text or not FDJ.Comm.Send("RT", text) then FDJ.Print(L.EXPORT_LARGE) return end
     FDJ.Print(L.ROUTE_SENT:format(FDJ.Hi(route.name)))
 end
 

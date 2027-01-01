@@ -73,7 +73,6 @@ function store()
                 end
             end
         end
-        -- a finished /fc codex scan is only kept for a week
         if type(s.scan) == "table" and (tonumber(s.scan.t) or 0) < time() - 7 * 86400 then s.scan = nil end
     end
     return s
@@ -148,15 +147,6 @@ function Codex.AllClasses(on)
     if FojjiCoreDB and FojjiCoreDB.codex then FojjiCoreDB.codex.allClasses = allClasses end
     if Codex.ForgetIndex then Codex.ForgetIndex() end
     if Codex.Refresh then Codex.Refresh() end
-end
-local function myClassBit()
-    local _, _, id = UnitClass("player")
-    return type(id) == "number" and 2 ^ (id - 1) or 0
-end
-local function forMe(mask)
-    if allClasses or not mask or mask == 0 then return true end
-    local bit = myClassBit()
-    return bit == 0 or math.floor(mask / bit) % 2 == 1
 end
 
 -- the data keeps Wowhead's standing (4 Friendly to 7 Exalted); the game counts one higher
@@ -2842,91 +2832,6 @@ do
     end
 end
 
----------------------------------------------------------------- checking the lists against the game
-
--- /fc codex scan: asks the game for every item in every list, and keeps what it says
--- (name, quality and any "Requires ..." lines), so the lists can be corrected from it
-local scanner
-local function plain(text) return (text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) end
-local function requires(id)
-    if not (C_TooltipInfo and C_TooltipInfo.GetItemByID) then return nil end
-    local ok, data = pcall(C_TooltipInfo.GetItemByID, id)
-    if not ok or type(data) ~= "table" or not data.lines then return nil end
-    local pre = type(ITEM_REQ_SKILL) == "string" and ITEM_REQ_SKILL:match("^(.-)%%s") or "Requires "
-    local out
-    for i = 2, #data.lines do
-        local text = data.lines[i].leftText
-        if type(text) == "string" and not secret(text) and pre ~= "" and text:sub(1, #pre) == pre then
-            out = out or {}
-            out[#out + 1] = plain(text)
-        end
-    end
-    return out
-end
-local function startScan()
-    if scanner and scanner:IsShown() then FDJ.Print("Codex check is already running.") return end
-    local ids, have = {}, {}
-    for _, h in ipairs(Codex.Index()) do
-        if type(h.id) == "number" and not have[h.id] then have[h.id] = true ids[#ids + 1] = h.id end
-    end
-    local result = { t = time(), items = {} }
-    store().scan = result
-    local tries, last, at, done, found, gone = {}, {}, 1, 0, 0, 0
-    local pending = {}
-    scanner = scanner or CreateFrame("Frame")
-    local wait = 0
-    FDJ.Print(("Codex check: looking up %d items. This takes a few minutes; keep playing."):format(#ids))
-    scanner:SetScript("OnUpdate", function(self, dt)
-        wait = wait + dt
-        if wait < 0.1 then return end
-        wait = 0
-        if InCombatLockdown() then return end
-        local asked = 0
-        while at <= #ids and asked < 8 and #pending < 64 do
-            local id = ids[at]
-            at = at + 1
-            asked = asked + 1
-            pending[#pending + 1] = id
-            if C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
-            last[id] = GetTime()
-            tries[id] = 1
-        end
-        -- see which have come back
-        local now = GetTime()
-        for i = #pending, 1, -1 do
-            local id = pending[i]
-            local name, _, quality = C_Item.GetItemInfo(id)
-            if name then
-                result.items[id] = { name, quality, requires(id) }
-                found = found + 1
-                table.remove(pending, i)
-            elseif now - last[id] > 2 then
-                if tries[id] >= 4 then
-                    result.items[id] = 0
-                    gone = gone + 1
-                    table.remove(pending, i)
-                else
-                    tries[id] = tries[id] + 1
-                    last[id] = now
-                    if C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
-                end
-            end
-        end
-        local total = found + gone
-        if total >= done + 500 then
-            done = total - total % 500
-            FDJ.Print(("Codex check: %d of %d"):format(total, #ids))
-        end
-        if at > #ids and #pending == 0 then
-            self:Hide()
-            self:SetScript("OnUpdate", nil)
-            result.done = time()
-            FDJ.Print(("Codex check done: %d found, %d unresolved. Type /reload to save it."):format(found, gone))
-        end
-    end)
-    scanner:Show()
-end
-
 -- /fc codex vendors: the vendors in the lists you haven't opened yet, and where they are
 local function vendorsLeft()
     local seen = store().seen
@@ -2951,7 +2856,6 @@ end
 
 function Codex.Slash(rest)
     local cmd = type(rest) == "string" and rest:lower():match("^%s*(%S+)") or ""
-    if cmd == "scan" or cmd == "check" then startScan() return true end
     if cmd == "vendors" then vendorsLeft() return true end
     return false
 end

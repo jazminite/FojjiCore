@@ -350,20 +350,6 @@ local function scaleTo(frame, from, to, secs, hold)
     g.canHold = a.SetScaleFrom ~= nil and a.SetEndDelay ~= nil
     return g
 end
--- a hairline that fades out towards both ends
-local function softLine(parent, color, alpha, half, layer)
-    local l = Kit.Gradient(parent, "HORIZONTAL", color, 0, alpha, layer or "ARTWORK")
-    local r = Kit.Gradient(parent, "HORIZONTAL", color, alpha, 0, layer or "ARTWORK")
-    l:SetSize(half, 1)
-    r:SetSize(half, 1)
-    r:SetPoint("TOPLEFT", l, "TOPRIGHT")
-    r:SetPoint("BOTTOMLEFT", l, "BOTTOMRIGHT")
-    if Addon.UIKit and Addon.UIKit.PixelLine then
-        Addon.UIKit.PixelLine(l)
-        Addon.UIKit.PixelLine(r)
-    end
-    return l, r
-end
 local function stopAnim(g) if g and g:IsPlaying() then g:Stop() end end
 
 local function tileHover(t, on)

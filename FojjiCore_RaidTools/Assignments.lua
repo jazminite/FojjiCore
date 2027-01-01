@@ -42,7 +42,10 @@ local function changed(plan)
 end
 AM.Changed = changed
 
-local function me() return (UnitName("player")) end
+local function me()
+    if Addon.IsForever then return Addon.FullName("player") end
+    return readable(UnitName("player"))
+end
 
 AM.COLORS = {
     { 1.00, 0.30, 0.30 }, { 1.00, 0.62, 0.20 }, { 1.00, 0.90, 0.25 }, { 0.35, 0.90, 0.40 },
@@ -370,8 +373,9 @@ end
 local function myTokens(name)
     name = name or me()
     local t = { [(name or ""):lower()] = true }
+    if Addon.IsForever and name then t[name:gsub("%s", ""):lower()] = true end
     local GS = Addon.GroupSetups
-    if GS and GS.KnownFull then
+    if name and GS and GS.KnownFull then
         local full = GS.KnownFull(name)
         t[full:lower()] = true
     end
@@ -393,9 +397,14 @@ function AM:GetMine(encounterID, name)
     if not plan then return res end
     local mine = myTokens(name)
     for line in ((plan.note or "") .. "\n"):gmatch("([^\n]*)\n") do
-        local l = line:lower()
-        for word in l:gmatch("[%w_]+") do
-            if mine[word] then res.lines[#res.lines + 1] = trim(line) break end
+        local found
+        for part in line:lower():gmatch("[^,]+") do
+            local prev
+            for word in part:gmatch("[%w_\128-\255]+") do
+                if mine[word] or (Addon.IsForever and prev and mine[prev .. word]) then found = true break end
+                prev = word
+            end
+            if found then res.lines[#res.lines + 1] = trim(line) break end
         end
     end
     for _, it in ipairs(plan.items or {}) do
@@ -415,7 +424,6 @@ pullFrame:SetScript("OnEvent", function(_, _, encounterID)
     if plan then fireAuras("FOJJI_ASSIGNMENTS_PULL", encounterID, plan.key) end
 end)
 
-local function n3(v) return tostring(math.floor((v or 0) * 1000 + 0.5)) end
 local function d3(s) return (tonumber(s) or 0) / 1000 end
 local function clean(s) return (tostring(s or ""):gsub("[~%^]", ""):gsub("\n", "{nl}")) end
 local function unclean(s) return (tostring(s or ""):gsub("{nl}", "\n")) end
@@ -661,26 +669,7 @@ local function channel()
     if IsInGroup() then return "PARTY" end
 end
 
-local outbox, pumping = {}, false
-local function pump()
-    local msg = outbox[1]
-    if not msg then pumping = false return end
-    local send = (C_ChatInfo and C_ChatInfo.SendAddonMessage) or SendAddonMessage
-    local throttled = false
-    if send then
-        local ok, r = pcall(send, PREFIX, msg[1], msg[2], msg[3])
-        local E = Enum and Enum.SendAddonMessageResult
-        -- the game holds back bursts: send the same chunk again a moment later instead of losing it
-        throttled = ok and (r == false or (E and (r == E.AddonMessageThrottle or r == E.ChannelThrottle))) and true or false
-    end
-    msg.tries = (msg.tries or 0) + 1
-    if not throttled or msg.tries > 20 then table.remove(outbox, 1) end
-    C_Timer.After(throttled and 1 or 0.12, pump)
-end
-local function queue(text, ch)
-    outbox[#outbox + 1] = { text, ch }
-    if not pumping then pumping = true; pump() end
-end
+local queue = Addon.RaidData.NewQueue(PREFIX)
 
 AM.CanShare = function() return channel() ~= nil end
 
@@ -705,7 +694,7 @@ local function senderAllowed(sender)
     return Addon.RaidData.IsOfficer(sender, mode == "leader")
 end
 
-local receivePart = Addon.NewMessageInbox(20, 60)
+local receivePart = Addon.RaidData.NewInbox()
 local toast
 local function showToast(plan, sender)
     kit()
@@ -770,7 +759,7 @@ comm:SetScript("OnEvent", function(_, event, prefix, msg, channel, sender)
     if not senderAllowed(sender) then return end
     i, n = tonumber(i), tonumber(n)
     if not (i and n) or n < 1 or n > 200 or i < 1 or i > n then return end
-    local key = channel .. ":" .. sender .. ":" .. id
+    local key = channel .. ":" .. (Addon.IsForever and short:gsub("%s", ""):lower() or sender) .. ":" .. id
     local show = i == n and rest:sub(1, 1) == "!"
     if show then rest = rest:sub(2) end
     local body, open = receivePart(key, i, n, rest, show)

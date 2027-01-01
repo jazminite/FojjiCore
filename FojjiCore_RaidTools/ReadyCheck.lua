@@ -9,7 +9,7 @@ local PREFIX = "LibDRBLT"
 local PER_FRAME, CLOSE_AFTER, WORN = 8, 5, 30
 
 local people, order = RC.people, RC.order
-local queue, queued = {}, {}
+local queue, queued, byUnit, answers = {}, {}, {}, {}
 local asked, foreign, closing, settle, rebuild, soon, again
 local lastTold, lastAsked = -10, -10
 
@@ -223,7 +223,7 @@ local function judge()
         p.repair = p.percent and (p.percent < WORN or p.broken > 0) or false
         if p.repair then bad = true end
         p.bad = bad
-        if not bad and p.answer ~= "wait" then tally.ready = tally.ready + 1 end
+        if not bad and (not asked or p.answer == "yes") then tally.ready = tally.ready + 1 end
     end
     RC.tally = tally
     return tally
@@ -235,7 +235,9 @@ local function roster()
     for _, p in ipairs(order) do old[p.key] = p end
     wipe(order)
     wipe(people)
-    for i = 1, GetNumGroupMembers() do
+    wipe(byUnit)
+    local count = GetNumGroupMembers()
+    for i = 1, count do
         local name, rank, group, _, _, class, _, online = GetRaidRosterInfo(i)
         name, class = readable(name), readable(class)
         if type(name) == "string" and name ~= "" then
@@ -243,14 +245,24 @@ local function roster()
             local whole = RL.WholeName(unit)
             local key = RL.Flat(whole)
             local p = old[key] or { key = key, answer = RC.ends and "wait" or nil }
-            p.unit, p.name, p.class, p.group = unit, whole, class or "", readable(group) or 0
             local on = readable(online) ~= false
-            if p.online ~= on then p.read = nil end
+            if p.online ~= on or p.unit ~= unit then p.read = nil end
+            p.unit, p.name, p.class, p.group = unit, whole, class or "", readable(group) or 0
+            p.answer = answers[key] or p.answer
+            answers[key] = nil
             p.online = on
             p.me = readable(UnitIsUnit(unit, "player")) and true or false
             order[#order + 1] = p
             people[key] = p
+            byUnit[unit] = p
         end
+    end
+    if count == 0 or #order < count then
+        for key, p in pairs(old) do
+            if not people[key] and not answers[key] then answers[key] = p.answer end
+        end
+    else
+        wipe(answers)
     end
     table.sort(order, function(a, b)
         if a.group ~= b.group then return a.group < b.group end
@@ -274,14 +286,16 @@ end
 local function stopTimer(t) if t then t:Cancel() end end
 
 local function finish()
+    stopTimer(soon)
+    soon = nil
     stopTimer(closing)
     closing = nil
     local t = judge()
     changed()
-    if not asked or t.waiting > 0 or #queue > 0 then return end
-    for _, p in ipairs(order) do if p.bad then return end end
+    if not asked or #queue > 0 or t.total == 0 or t.ready ~= t.total or t.total ~= GetNumGroupMembers() then return end
     closing = C_Timer.NewTimer(CLOSE_AFTER, function()
         closing = nil
+        if rebuild or soon or settle or #queue > 0 then return end
         if RC.Hovered and RC.Hovered() then finish() return end
         RC.Close()
     end)
@@ -320,38 +334,57 @@ local function flush()
     for p in pairs(dirty) do enqueue(p) end
     wipe(dirty)
 end
+local function queueRoster()
+    if rebuild then return end
+    rebuild = C_Timer.NewTimer(0.5, function()
+        rebuild = nil
+        if not IsInRaid() then RC.Close() return end
+        roster()
+        for _, p in ipairs(order) do if not p.read then enqueue(p) end end
+        if #queue == 0 then finish() end
+    end)
+end
+local function raidUnit(unit)
+    if byUnit[unit] or unit:match("^raid%d+$") then return unit end
+    for i = 1, GetNumGroupMembers() do
+        local u = "raid" .. i
+        if readable(UnitIsUnit(u, unit)) then return u end
+    end
+end
 events:SetScript("OnEvent", function(_, event, unit, ready)
     if event == "PLAYER_REGEN_DISABLED" or event == "ENCOUNTER_START" then
         RC.Close()
     elseif event == "UNIT_AURA" then
         if secret(unit) or type(unit) ~= "string" then return end
-        local index = tonumber(unit:match("^raid(%d+)$"))
-        if not index then return end
-        for _, p in ipairs(order) do
-            if p.unit == unit then dirty[p] = true break end
-        end
+        local p = byUnit[unit]
+        if not p then return end
+        dirty[p] = true
         settle = settle or C_Timer.NewTimer(0.5, flush)
     elseif event == "READY_CHECK_CONFIRM" then
         if not asked then return end
         unit, ready = readable(unit), readable(ready)
         if type(unit) ~= "string" or ready == nil then return end
-        for _, p in ipairs(order) do
-            if p.unit == unit or readable(UnitIsUnit(p.unit, unit)) then p.answer = ready and "yes" or "no" end
+        unit = raidUnit(unit)
+        if not unit then return end
+        local answer = ready and "yes" or "no"
+        local p = byUnit[unit]
+        if rebuild or not p or readable(UnitName(unit)) ~= p.name then
+            local key = RL.Flat(RL.WholeName(unit))
+            if key == "" then return end
+            if not p or p.key ~= key then queueRoster() end
+            p = people[key]
+            if not p then answers[key] = answer return end
         end
+        if p.answer == answer then return end
+        p.answer = answer
         finishSoon()
     elseif event == "READY_CHECK_FINISHED" then
         for _, p in ipairs(order) do if p.answer == "wait" then p.answer = "away" end end
+        for key, answer in pairs(answers) do if answer == "wait" then answers[key] = "away" end end
         RC.ends = nil
         finish()
-    elseif event == "GROUP_ROSTER_UPDATE" then
-        if rebuild then return end
-        rebuild = C_Timer.NewTimer(0.5, function()
-            rebuild = nil
-            if not IsInRaid() then RC.Close() return end
-            roster()
-            for _, p in ipairs(order) do if not p.read then enqueue(p) end end
-            if #queue == 0 then finish() end
-        end)
+    elseif event == "GROUP_ROSTER_UPDATE" or event == "UNIT_CONNECTION" then
+        queueRoster()
     end
 end)
 
@@ -368,6 +401,8 @@ function RC.Close()
     RC.asked = nil
     wipe(queue)
     wipe(queued)
+    wipe(byUnit)
+    wipe(answers)
     wipe(dirty)
     if RC.Hide then RC.Hide() end
 end
@@ -382,8 +417,8 @@ local function learn(left)
     end)
 end
 
-local function begin()
-    for _, e in ipairs({ "PLAYER_REGEN_DISABLED", "ENCOUNTER_START", "UNIT_AURA", "READY_CHECK_CONFIRM", "READY_CHECK_FINISHED", "GROUP_ROSTER_UPDATE" }) do events:RegisterEvent(e) end
+local function begin(initiator)
+    for _, e in ipairs({ "PLAYER_REGEN_DISABLED", "ENCOUNTER_START", "UNIT_AURA", "READY_CHECK_CONFIRM", "READY_CHECK_FINISHED", "GROUP_ROSTER_UPDATE", "UNIT_CONNECTION" }) do events:RegisterEvent(e) end
     wipe(order)
     roster()
     RC.sure = consumables(true).complete
@@ -393,6 +428,10 @@ local function begin()
     for _, p in ipairs(order) do
         if p.me then p.percent, p.broken = durability() end
         enqueue(p)
+    end
+    if type(initiator) == "string" then
+        local p = byName(initiator)
+        if p then p.answer = "yes" end
     end
     judge()
     RC.Show()
@@ -438,14 +477,7 @@ local function start(initiator, seconds)
     seconds = readable(seconds)
     asked, RC.asked = true, true
     RC.ends = GetTime() + (type(seconds) == "number" and seconds or 30)
-    begin()
-    initiator = readable(initiator)
-    if type(initiator) == "string" then
-        local p = byName(initiator)
-        if p then p.answer = "yes" end
-    end
-    judge()
-    changed()
+    begin(readable(initiator))
 end
 
 local function heard(text, sender)

@@ -500,10 +500,10 @@ end
 Gear.AdditionalDrops = { [18671] = true, [18678] = true, [19287] = true, [19290] = true, [282027] = true, [282085] = true, [284042] = true, [284231] = true, [286590] = true }
 Gear.ItemSource = {
     [10388] = { "world", "World drop (BoE)", "" }, [15219] = { "world", "World drop (BoE)", "" },
-    [20525] = { "unknown", "where it comes from", "" },
-    [20721] = { "unknown", "where it comes from", "" },
-    [221344] = { "unknown", "where it comes from", "" },
-    [227935] = { "unknown", "where it comes from", "" },
+    [20525] = { "unknown", "", "" },
+    [20721] = { "container", "Chest of Spoils", "Silithus" },
+    [221344] = { "quest", "A Lesson in Literacy", "Zul'Farrak" },
+    [227935] = { "quest", "A Thane's Gratitude", "Mysterious Chest, Eastern Plaguelands" },
     [15863] = { "quest", "Return to Tinkee", "Winterspring" },
     [20512] = { "quest", "Forging the Mightstone", "Paladin class quest (Alliance)" },
     [20517] = { "quest", "Voodoo Feathers (Warrior only)", "Fallen Hero of the Horde, Swamp of Sorrows" },
@@ -682,6 +682,8 @@ Gear.ItemSource = {
     [19597] = { "pvp", "Warsong Gulch rep reward", "Kelm Hargunth (Barrens) / Illiyana Moonblaze (Ashenvale), 1 WSG Mark" },
     [20130] = { "quest", "Voodoo Feathers (Warrior only)", "Fallen Hero of the Horde, Swamp of Sorrows" },
     [20171] = { "pvp", "The Defilers, Honored", "Arathi Basin quartermaster, Hammerfall (Horde)" },
+    [20177] = { "pvp", "The Defilers, Honored", "Rutherford Twing, Arathi Highlands" },
+    [20181] = { "pvp", "The Defilers, Revered", "Rutherford Twing, Arathi Highlands" },
     [20186] = { "pvp", "The Defilers, Revered", "Arathi Basin quartermaster, Hammerfall (Horde)" },
     [20190] = { "pvp", "The Defilers, Honored", "Arathi Basin quartermaster, Hammerfall (Horde)" },
     [20427] = { "pvp", "Warsong Outriders, Honored", "Kelm Hargunth, The Barrens (Horde), 1 WSG Mark" },
@@ -721,6 +723,7 @@ Gear.ItemSource = {
     [252549] = { "craft", "Leatherworking", "" },
     [226802] = { "quest", "Tier 0.5 questline", "" },
     [275983] = { "rep", "The Watchers, Exalted", "" },
+    [275984] = { "rep", "The Watchers, Exalted", "" },
     [287040] = { "world", "World drop (BoE)", "" },
     [252475] = { "craft", "Leatherworking", "" },
     [226797] = { "quest", "Tier 0.5 questline", "" },
@@ -811,6 +814,7 @@ Gear.ItemSource = {
     [249385] = { "craft", "Enchanting", "" },
     [226861] = { "quest", "Tier 0.5 questline", "" },
     [16482] = { "pvp", "PvP vendor", "" },
+    [16547] = { "pvp", "PvP vendor", "" },
     [226859] = { "quest", "Tier 0.5 questline", "" },
     [226857] = { "quest", "Tier 0.5 questline", "" },
     [226869] = { "quest", "Tier 0.5 questline", "" },
@@ -1448,6 +1452,7 @@ local function pair(alliance, horde)
     Gear.FactionTwin[alliance], Gear.FactionTwin[horde] = horde, alliance
 end
 pair(12543, 12545)
+pair(16482, 16547)
 pair(19094, 19090)
 pair(19100, 19099)
 pair(19102, 19101)
@@ -1502,6 +1507,8 @@ pair(274222, 273360)
 pair(278158, 272685)
 
 Gear.ItemNames = {
+    [227935] = "Hammer of the Fallen Thane",
+    [20525] = "Earthen Sigil",
     [279246] = "Torch of Light",
     [1076] = "Defias Renegade Ring",
     [1318] = "Night Reaver",
@@ -2133,6 +2140,7 @@ Gear.ItemNames = {
     [274250] = "Premier Champion's Lamellar Gloves",
     [275609] = "Swarmtender's Footpads",
     [275983] = "Warden's Signet of Resolve",
+    [275984] = "Warden's Signet of Vigilance",
     [276754] = "Sunderbark Vigil",
     [278205] = "Longwatch Handguards",
     [278210] = "Moonwake Bands",
@@ -2518,6 +2526,8 @@ Gear.ItemNames = {
     [19491] = "Amulet of the Darkmoon",
     [20130] = "Diamond Flask",
     [20171] = "Defiler's Lizardhide Girdle",
+    [20177] = "Defiler's Lamellar Girdle",
+    [20181] = "Defiler's Lamellar Greaves",
     [20186] = "Defiler's Leather Boots",
     [20190] = "Defiler's Leather Girdle",
     [20427] = "Battle Healer's Cloak",
@@ -2924,6 +2934,7 @@ Gear.ItemNames = {
     [226861] = "Gauntlets of Heroism",
     [272403] = "Valiant's Waistguard",
     [16482] = "Marshal's Plate Girdle",
+    [16547] = "General's Plate Girdle",
     [13498] = "Handcrafted Mastersmith Leggings",
     [226859] = "Legplates of Heroism",
     [226857] = "Battleboots of Heroism",

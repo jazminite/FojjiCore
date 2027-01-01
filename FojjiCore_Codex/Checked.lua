@@ -1,7 +1,7 @@
 local Addon = FojjiCoreNS
 if not (Addon and Addon.IsForever and Addon.ForeverModules ~= false and Addon.Codex) then return end
 
--- Checked in game with /fc codex scan: items WoW Forever doesn't have, and the PvP rank items say they need
+-- Checked in game: items WoW Forever doesn't have, and the PvP rank items say they need
 Addon.Codex.Gone = {
     [11743]=true,[11768]=true,[12588]=true,[12731]=true,[13148]=true,[13175]=true,[13950]=true,[14543]=true,[16795]=true,[16796]=true,[16797]=true,[16798]=true,[16799]=true,[16800]=true,[16801]=true,[16802]=true,
     [16803]=true,[16804]=true,[16805]=true,[16806]=true,[16807]=true,[16808]=true,[16809]=true,[16810]=true,[16811]=true,[16812]=true,[16813]=true,[16814]=true,[16815]=true,[16816]=true,[16817]=true,[16818]=true,

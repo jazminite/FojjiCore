@@ -2424,6 +2424,20 @@ function Journal.Open(d, tab, boss)
     end
 end
 
+function Journal.OpenQuest(d, qid)
+    Journal.Open(d, "quests")
+    local list = pages.quests.list
+    list.open[qid] = true
+    list:Refresh()
+    for _, row in ipairs(list.rows.used) do
+        if row.qid == qid then
+            local _, _, _, _, y = row:GetPoint(1)
+            if y then list.scroll:To(-y) end
+            break
+        end
+    end
+end
+
 function Journal.Toggle()
     if shell and shell:IsShown() then
         shell:Hide()

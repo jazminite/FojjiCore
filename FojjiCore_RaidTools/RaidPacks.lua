@@ -1164,19 +1164,13 @@ function RP:ScanInstalledPacks()
     if not displays then return 0 end
     pcall(repairStrayInterrupt, displays)
     local n = 0
-    local report = { auras = 0, found = 0, never = 0, failed = 0, fojji = 0 }
-    self.lastScan = report
     for id, data in pairs(displays) do
-        report.auras = report.auras + 1
-        if type(id) == "string" and id:find("^Fojji %- ") then report.fojji = report.fojji + 1 end
         local init = type(data) == "table" and data.actions and data.actions.init
         local code = init and init.do_custom and init.custom
         local never = type(data) == "table" and type(data.load) == "table" and data.load.use_never
         local isPack = type(code) == "string" and ((code:find(MARKER, 1, true)
             and code:find("\n%s*[%w_.:]*rp:RegisterBoss%(PACK")) or (code:find(SOUNDS_MARKER, 1, true)
             and code:find("\n%s*[%w_.:]*rp:RegisterAuraSounds%(PACK")))
-        if isPack then report.found = report.found + 1 end
-        if isPack and never then report.never = report.never + 1 end
         if not never and isPack then
             local name, env, fn = "FojjiCore scan: " .. tostring(id), sandboxEnv(id, data), nil
             if setfenv and loadstring then
@@ -1185,8 +1179,7 @@ function RP:ScanInstalledPacks()
             else
                 fn = load(code, name, "t", env)
             end
-            local ok = fn and pcall(fn)
-            if ok then n = n + 1 else report.failed = report.failed + 1 end
+            if fn and pcall(fn) then n = n + 1 end
         end
     end
     self.scanned = true

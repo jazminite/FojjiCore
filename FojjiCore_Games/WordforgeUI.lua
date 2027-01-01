@@ -112,9 +112,6 @@ end
 local function pendAt(idx)
     for i, p in ipairs(pend) do if p.idx == idx then return p, i end end
 end
-local function slotOf(place)
-    for s = 1, RACK do if slots[s] == place then return s end end
-end
 local function freeSlot()
     for s = 1, RACK do if not slots[s] then return s end end
 end

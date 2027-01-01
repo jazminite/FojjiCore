@@ -145,7 +145,8 @@ function Addon.CreateBattlegroundsPage(page, UI)
         g:Refresh()
     end)
     K.Tip(head.reset, "Use All", "Clear this battleground’s overrides and use the shared settings.")
-    head.prev = K.Button(sub.strip, "Preview", 120, 24, nil, "icon-eye")
+    local stopWidth = K.TextWidth("Stop preview", K.Style.type.body, sub.strip) + K.Style.icon.small + 27
+    head.prev = K.Button(sub.strip, "Preview", math.max(120, stopWidth), 24, nil, "icon-eye")
     head.prev:SetPoint("RIGHT", sub.strip, "RIGHT", 0, 2)
     head.prev:SetScript("OnClick", function()
         if BG.Previewing() then

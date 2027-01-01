@@ -490,49 +490,6 @@ end
 
 function BG.Previewing() return BG.state and BG.state.preview and BG.state.key or nil end
 
----------------------------------------------------------------- /fc bg health
--- What the game hands over for your target and every enemy matched to a unit, as read.
-local function show(v)
-    if issecretvalue ~= nil and issecretvalue(v) == true then return "secret" end
-    if type(v) == "number" then return ("%.1f"):format(v) end
-    return tostring(v)
-end
-local function unitLine(unit)
-    local okN, name, surname = pcall(UnitName, unit)
-    local okH, hp = pcall(UnitHealth, unit)
-    local okM, max = pcall(UnitHealthMax, unit)
-    local pct = "-"
-    if UnitHealthPercent then
-        local ok, v = pcall(UnitHealthPercent, unit, false, CurveConstants and CurveConstants.ScaleTo100)
-        pct = ok and show(v) or "error"
-    end
-    local okV, vis = pcall(UnitIsVisible, unit)
-    return ("%s: name %s / %s, health %s of %s, percent %s, visible %s, key %s"):format(unit,
-        okN and show(name) or "error", okN and show(surname) or "error", okH and show(hp) or "error",
-        okM and show(max) or "error", pct, okV and show(vis) or "error", tostring(BG.UnitKeyIn(unit, BG.state and BG.state.foes)))
-end
-function BG.HealthReport()
-    local E, S = BG.Enemies, BG.state
-    Addon.Print("Battlegrounds health check")
-    if not S then Addon.Print("Not in a battleground.") return end
-    Addon.Print(unitLine("target"))
-    local n = 0
-    for key, unit in pairs(E.unitOf) do
-        n = n + 1
-        local row
-        for _, r in ipairs(E.rows) do if r:IsShown() and r.key == key then row = r end end
-        Addon.Print(("%s -> %s (rank %d), row shows %s"):format(key, unit, E.Rank(unit), row and show(row.pct:GetText()) or "no row"))
-        Addon.Print("  " .. unitLine(unit))
-    end
-    local others = {}
-    for unit, key in pairs(E.keyOf) do if E.unitOf[key] ~= unit then others[#others + 1] = unit .. "=" .. key end end
-    Addon.Print(("%d enemies matched. Also seen: %s"):format(n, #others > 0 and table.concat(others, ", ") or "none"))
-    local plates = 0
-    for _ in pairs(E.plates) do plates = plates + 1 end
-    local cv = C_CVar and C_CVar.GetCVar
-    Addon.Print(("Nameplates known: %d. Enemy nameplates setting: %s"):format(plates, cv and show(cv("nameplateShowEnemies")) or "?"))
-end
-
 ---------------------------------------------------------------- /fc bg
 function BG.Slash(msg)
     local cmd, rest = (msg or ""):lower():match("^%s*(%S*)%s*(.-)%s*$")
@@ -548,11 +505,6 @@ function BG.Slash(msg)
         else Addon.Print("/fc bg preview ab, ds, wsg or av. The same again turns it off.") end
     elseif cmd == "off" or cmd == "hide" then
         if BG.Previewing() then BG.Leave() end
-    elseif cmd == "health" then
-        BG.HealthReport()
-    elseif cmd == "debug" then
-        BG.debug = not BG.debug
-        Addon.Print(BG.debug and "Battlegrounds debug on: enemy matching is printed as it changes." or "Battlegrounds debug off.")
     elseif cmd == "move" then
         if Addon.Movers then Addon.Movers.Toggle() end
     elseif cmd == "on" or cmd == "enable" or cmd == "disable" then
@@ -560,7 +512,7 @@ function BG.Slash(msg)
         if db.enabled then BG.Check() else BG.Leave() end
         Addon.Print(db.enabled and "Battlegrounds is on." or "Battlegrounds is off.")
     else
-        Addon.Print("/fc bg  [history | preview ab/ds/wsg/av | health | debug | move | enable | disable]")
+        Addon.Print("/fc bg  [history | preview ab/ds/wsg/av | move | enable | disable]")
     end
 end
 SlashCmdList["FOJJIBATTLEGROUNDS"] = BG.Slash

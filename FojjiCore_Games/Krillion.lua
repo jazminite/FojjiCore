@@ -551,11 +551,6 @@ local function plateFor(plate, a, m, sub)
     end
 end
 
-local function darkCard(parent)
-    local f = CreateFrame("Frame", nil, parent)
-    Games.Panel(f, "dark")
-    return f
-end
 
 ---------------------------------------------------------------- the dive
 
@@ -1741,10 +1736,6 @@ end
 -- One loop for the whole window. It runs while a clock is counting or a gauge is gliding, and
 -- puts itself to sleep the moment nothing is moving.
 local function nameOf(n) return "|cff" .. Games.ClassHex(Games.Name(n), true) .. (Games.Name(n) or "?") .. "|r" end
-local function classRGB(n)
-    local hex = Games.ClassHex(Games.Name(n), true)
-    return (tonumber(hex:sub(1, 2), 16) or 255) / 255, (tonumber(hex:sub(3, 4), 16) or 255) / 255, (tonumber(hex:sub(5, 6), 16) or 255) / 255
-end
 
 -- Party standings move locally when the host reveals the scores.
 local function moveBars(f, dt)

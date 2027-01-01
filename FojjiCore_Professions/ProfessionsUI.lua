@@ -6,7 +6,6 @@ local K
 
 local function kit() K = K or Addon.UIKit return K end
 
-local function secret(v) return issecretvalue ~= nil and issecretvalue(v) == true end
 
 local function Scroll(parent)
     local s = CreateFrame("ScrollFrame", nil, parent)
@@ -627,7 +626,7 @@ function Addon.CreateRecipesPage(page, UI)
         page:RegisterEvent("BAG_UPDATE_DELAYED")
         page:RegisterEvent("BANKFRAME_CLOSED")
         page:RegisterEvent("BANKFRAME_OPENED")
-        Addon.Perf.Time("Professions: My Recipes", page.refresh)
+        page.refresh()
     end)
     page:HookScript("OnHide", function()
         page:UnregisterEvent("BAG_UPDATE_DELAYED")

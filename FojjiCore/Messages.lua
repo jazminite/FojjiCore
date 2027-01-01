@@ -67,6 +67,21 @@ local function SendOne(item)
     return true
 end
 
+function Addon.NewMessageBudget()
+    local nextSlot = 0
+    return function()
+        local now = GetTime()
+        local wait = nextSlot - now - 9
+        if wait > 0 then return math.max(0.01, wait) end
+        nextSlot = math.max(now, nextSlot) + 1
+    end
+end
+
+local budget = Addon.NewMessageBudget()
+local function guildQuiet(topic)
+    return topic ~= "FCV" and topic ~= "FCQ" and IsInRaid and IsInRaid()
+end
+
 local function Pump()
     if #queue == 0 then pumping = false return end
     if InBattleground() then
@@ -74,7 +89,24 @@ local function Pump()
         pumping = false
         return
     end
+    while queue[1] and queue[1].channel == "GUILD" and guildQuiet(queue[1].topic) do
+        table.remove(queue, 1)
+    end
+    if not queue[1] then pumping = false return end
     if not Locked() then
+        local msg = queue[1].msg
+        if msg.valid then
+            local ok, keep = pcall(msg.valid)
+            if not ok or not keep then
+                for i = #queue, 1, -1 do
+                    if queue[i].msg.valid == msg.valid then table.remove(queue, i) end
+                end
+                C_Timer.After(GAP, Pump)
+                return
+            end
+        end
+        local wait = budget()
+        if wait then C_Timer.After(wait, Pump) return end
         local item = queue[1]
         item.tries = (item.tries or 0) + 1
         -- an error here must not stop the pump for the rest of the session
@@ -95,9 +127,10 @@ function Messages.Send(topic, message, channel, target, opts)
     if type(message) ~= "string" then return false end
     if InBattleground() then return false end
     channel = channel or GroupChannel()
-    if not channel then return false end
+    if type(channel) ~= "string" or (channel == "GUILD" and guildQuiet(topic)) then return false end
     if channel == "WHISPER" and (type(target) ~= "string" or target == "") then return false end
-    local parts = math.max(1, math.ceil(#message / SLICE))
+    local slice = math.min(SLICE, 255 - #topic - 11)
+    local parts = math.max(1, math.ceil(#message / slice))
     if parts > MAX_PARTS then return false end
     local key = topic .. "\0" .. channel .. "\0" .. tostring(target)
     if not (type(opts) == "table" and opts.queue) then
@@ -120,12 +153,15 @@ function Messages.Send(topic, message, channel, target, opts)
         end
     end
     serial = (serial % 4095) + 1
-    local msg = {}
+    local msg = { group = GROUP[channel] or (type(opts) == "table" and opts.group == true) }
+    if type(opts) == "table" and type(opts.valid) == "function" then msg.valid = opts.valid end
+    local urgent = channel == "GUILD" and parts == 1 and (topic == "FCQ" or topic == "FCV")
     for i = 1, parts do
-        queue[#queue + 1] = {
-            key = key, msg = msg, channel = channel, target = channel == "WHISPER" and target or nil,
-            text = ("%s~%x~%x~%x~%s"):format(topic, serial, i, parts, message:sub((i - 1) * SLICE + 1, i * SLICE)),
+        local item = {
+            key = key, msg = msg, topic = topic, channel = channel, target = channel == "WHISPER" and target or nil,
+            text = ("%s~%x~%x~%x~%s"):format(topic, serial, i, parts, message:sub((i - 1) * slice + 1, i * slice)),
         }
+        if urgent then table.insert(queue, 1, item) else queue[#queue + 1] = item end
     end
     if not pumping then
         pumping = true
@@ -162,10 +198,15 @@ local function MyName()
     return name
 end
 
+local function senderKey(name)
+    if not Addon.IsForever then return name end
+    return (name:gsub("%-.*$", ""):gsub("%s", ""):lower())
+end
+
 local function Deliver(topic, message, sender, channel)
     local short = Ambiguate and Ambiguate(sender, "short") or sender:gsub("%-.*$", "")
     local me = MyName()
-    local fromMe = me ~= nil and short == me
+    local fromMe = me ~= nil and senderKey(short) == senderKey(me)
     local heard = listeners[topic]
     if heard then
         for _, l in pairs(heard) do
@@ -196,7 +237,12 @@ function Addon.NewMessageInbox(limit, timeout)
         scheduled = count > 0
         if scheduled then C_Timer.After(math.max(0.1, delay), expire) end
     end
-    return function(key, index, total, slice, show)
+    local function clearGroup()
+        for key, box in pairs(boxes) do
+            if not box.keepOnLeave then discard(key) end
+        end
+    end
+    return function(key, index, total, slice, show, keepOnLeave)
         if total == 1 then return slice, show end
         local now = GetTime()
         local box = boxes[key]
@@ -212,7 +258,7 @@ function Addon.NewMessageInbox(limit, timeout)
                 end
                 discard(oldest)
             end
-            box = { total = total, got = 0, parts = {} }
+            box = { total = total, got = 0, parts = {}, keepOnLeave = keepOnLeave }
             boxes[key] = box
             count = count + 1
             if not scheduled then
@@ -229,10 +275,10 @@ function Addon.NewMessageInbox(limit, timeout)
             discard(key)
             return table.concat(box.parts, "", 1, total), box.show
         end
-    end
+    end, clearGroup
 end
 
-local receivePart = Addon.NewMessageInbox(MAX_INBOX, 60)
+local receivePart, clearGroup = Addon.NewMessageInbox(MAX_INBOX, 60)
 local function Receive(prefix, text, channel, sender)
     if IsSecret(prefix) or prefix ~= PREFIX then return end
     if IsSecret(text) or IsSecret(channel) or IsSecret(sender) then return end
@@ -247,14 +293,21 @@ local function Receive(prefix, text, channel, sender)
         Deliver(topic, slice, sender, channel)
         return
     end
-    local key = channel .. ":" .. sender .. ":" .. topic .. ":" .. id
-    local body = receivePart(key, index, total, slice)
+    local key = channel .. ":" .. senderKey(sender) .. ":" .. topic .. ":" .. id
+    local body = receivePart(key, index, total, slice, nil, not GROUP[channel])
     if body then Deliver(topic, body, sender, channel) end
 end
 
 local events = CreateFrame("Frame")
 events:RegisterEvent("CHAT_MSG_ADDON")
-events:SetScript("OnEvent", function(_, _, ...) Receive(...) end)
+events:RegisterEvent("GROUP_LEFT")
+events:SetScript("OnEvent", function(_, event, ...)
+    if event == "CHAT_MSG_ADDON" then Receive(...) return end
+    clearGroup()
+    for i = #queue, 1, -1 do
+        if queue[i].msg.group then table.remove(queue, i) end
+    end
+end)
 if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then
     C_ChatInfo.RegisterAddonMessagePrefix(PREFIX)
 end
@@ -311,8 +364,11 @@ do
 
     -- which version each guildmate or group member said they run, for this session
     Messages.versions = Messages.versions or {}
+    local versionsByName = {}
     function Messages.VersionOf(name)
-        return type(name) == "string" and Messages.versions[(name:match("^([^%-]+)") or name)] or nil
+        if type(name) ~= "string" or IsSecret(name) then return end
+        if Addon.IsForever then return versionsByName[senderKey(name)] end
+        return Messages.versions[(name:match("^([^%-]+)") or name)]
     end
     -- whether that player said they run at least this version (nil: never heard)
     function Messages.HasVersion(name, want)
@@ -321,8 +377,11 @@ do
         return not newer(w, v)
     end
     Messages.Listen(Messages, VTOPIC, function(message, short)
-        if type(short) == "string" and parse(message) then Messages.versions[short] = message end
         local theirs, own = parse(message), mine()
+        if type(short) == "string" and theirs then
+            Messages.versions[short] = message
+            if Addon.IsForever then versionsByName[senderKey(short)] = message end
+        end
         -- a big jump in the first number is more likely nonsense than a real release
         -- a jump of more than one minor version is more likely nonsense than a real release
         local sane = theirs and own and ((theirs[1] == own[1] and theirs[2] <= own[2] + 1) or (theirs[1] == own[1] + 1 and theirs[2] == 0))

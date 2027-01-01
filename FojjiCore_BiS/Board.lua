@@ -156,19 +156,46 @@ local function upgradeText(gain)
     return ("%+d"):format(pts), pts > 0 and "good" or "bad"
 end
 
+local function sourceTip(id, cached)
+    local journal = cached and TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall
+        and Enum and Enum.TooltipDataType and FDJ:Option("tooltips")
+    local special = Plan.SpecialRoute(id)
+    if special then
+        local first = special.steps[1]
+        return (first[1] or "") .. (first[2] and first[2] ~= "" and ("  ·  " .. first[2]) or "")
+    end
+    local boss = Plan.Source(id)
+    if boss then
+        if journal then return end
+        if boss.unverified or boss.uncertain then return L.PLAN_SRC_SHORT_unknown end
+        return boss.n .. "  ·  " .. shortFrom(id)
+    end
+    local quest = Plan.QuestFor(id)
+    if quest then
+        if not journal then return L.PLAN_QUEST_SHORT:format(quest.t) end
+        return
+    end
+    local from = shortFrom(id)
+    local src = Plan.ItemSource and Plan.ItemSource[id]
+    if not from or not src then return from end
+    local detail = Plan.SourceDetail(id, src)
+    return from .. (detail ~= "" and ("  ·  " .. detail) or "")
+end
+
 local function itemTip(owner, itemID)
     GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
-    if C_Item.GetItemInfo(itemID) then
+    local cached = C_Item.GetItemInfo(itemID)
+    if cached then
         FDJ.ItemTip(itemID)
     else
         C_Item.RequestLoadItemDataByID(itemID)
         GameTooltip:SetText(Addon.TrText(Plan.ItemNames and Plan.ItemNames[itemID] or ("Item " .. itemID)), 1, 1, 1)
         local g = Plan.SlotFor and Plan.SlotFor(itemID)
         if g then GameTooltip:AddLine(Addon.TrText(Plan.SlotName(g)), C.muted[1], C.muted[2], C.muted[3]) end
-        local from = shortFrom(itemID)
-        if from then GameTooltip:AddLine(Addon.TrText(from), C.text[1], C.text[2], C.text[3]) end
         GameTooltip:AddLine(L.PLAN_NOT_SENT, C.dim[1], C.dim[2], C.dim[3], true)
     end
+    local from = sourceTip(itemID, cached)
+    if from then GameTooltip:AddLine(Addon.TrText(from), C.muted[1], C.muted[2], C.muted[3], true) end
     GameTooltip:Show()
 end
 
@@ -177,17 +204,6 @@ local function linkItem(itemID)
     if link then HandleModifiedItemClick(link) end
 end
 
-local function pinnedAt(p)
-    if not (p and FDJ.WP and FDJ.WP.List) then return nil end
-    for _, wp in ipairs(FDJ.WP.List()) do
-        if wp.m == p.m and math.abs(wp.x - p.x) < 0.001 and math.abs(wp.y - p.y) < 0.001 then return wp end
-    end
-end
-local function togglePin(p)
-    if not (p and FDJ.WP) then return end
-    local wp = pinnedAt(p)
-    if wp then FDJ.WP.Remove(wp) else FDJ.WP.Add(p.m, p.x, p.y, p.label, { focus = true }) end
-end
 
 local function prompt(title, default, done)
     Kit.Prompt(title, default or "", function(text)
@@ -495,11 +511,26 @@ local function buildPlanner(host, top, pad)
             FDJ.Print(L.BIS_PRESET_MADE:format(name))
             FDJ:Emit("FDJ_WISHES")
         end
+        local specName
+        for _, sp in ipairs(Plan.Specs(v)) do if sp.key == spec then specName = sp.name break end end
+        local function preview(title, picks, tag)
+            local count = 0
+            for _, ids in pairs(picks) do count = count + #ids end
+            local who = specName and (specName .. " " .. className(cls)) or className(cls)
+            local text = who .. (tag and "  ·  " .. tag or "") .. "\n" .. title .. "  ·  " .. L.PLAN_DROPS_N:format(count)
+            local weapons = {}
+            for _, slot in ipairs({ "mainhand", "offhand" }) do
+                local id = picks[slot] and picks[slot][1]
+                local name = id and (C_Item.GetItemInfo(id) or Plan.ItemNames[id])
+                if name then weapons[#weapons + 1] = name end
+            end
+            return text .. (#weapons > 0 and ("\n" .. table.concat(weapons, "  ·  ")) or "")
+        end
         local function section(title, guide, sim, guideName, simName, raid)
             if not guide and not sim then return end
             items[#items + 1] = { text = title, title = true }
             if guide then
-                items[#items + 1] = { text = "Wowhead", onClick = function()
+                items[#items + 1] = { text = "Wowhead", tip = preview(title, guide), onClick = function()
                     apply(guide, guideName, nil, true, raid)
                 end }
             end
@@ -507,9 +538,10 @@ local function buildPlanner(host, top, pad)
             local function preset(set, tag, variant)
                 if not set then return end
                 local label = tag and Addon.TrText(tag)
-                items[#items + 1] = { text = "WoWSims", tag = label, onClick = function()
+                local picked = Plan.ResolvePicks(set.items, presetKey)
+                items[#items + 1] = { text = "WoWSims", tag = label, tip = preview(title, picked, label), onClick = function()
                     local name = label and (Addon.Tr(simName) .. " · " .. label) or simName
-                    apply(Plan.ResolvePicks(set.items, presetKey), name, set.enchants, false, raid, variant)
+                    apply(picked, name, set.enchants, false, raid, variant)
                 end }
             end
             preset(sim, variants and variants.tag)
@@ -1145,14 +1177,15 @@ local function buildPlanner(host, top, pad)
             self.plus:SetVertexColor(RGB(C.accent))
             if self.itemID then
                 itemTip(self, self.itemID)
-                if self.origin then
-                    GameTooltip:AddLine(Addon.TrText(self.origin), C.muted[1], C.muted[2], C.muted[3], true)
-                    GameTooltip:Show()
-                end
                 if self.enchRow then
                     GameTooltip:AddLine(" ")
                     GameTooltip:AddLine(Addon.TrText(Addon.Tr(L.ENCH_TIP):format(Ench.Name(self.enchRow))), C.good[1], C.good[2], C.good[3], true)
                     GameTooltip:AddLine(Addon.TrText(Ench.Text(self.enchRow)), C.text[1], C.text[2], C.text[3], true)
+                    local first = Ench.Route(self.enchRow)[1]
+                    if first then
+                        local source = first[1] .. (first[2] and first[2] ~= "" and ("  ·  " .. first[2]) or "")
+                        GameTooltip:AddLine(Addon.TrText(source), C.muted[1], C.muted[2], C.muted[3], true)
+                    end
                     GameTooltip:Show()
                 end
             end
@@ -1276,7 +1309,6 @@ local function buildPlanner(host, top, pad)
         t.status = status
         t.level(id and not t.group.flavour and id or nil)
         t:Layout(tileW, tileH, enchLine, where, narrow)
-        t.origin = id and where and (not t.src:IsShown() or t.src:GetText() ~= where) and where or nil
         local open = state.open and state.open.group == t.group and state.open.index == t.index
         t.plus:SetShown(not id and canEdit() and not where)
         t.bar:SetShown(id and mine() and status ~= "missing" and not open or false)
@@ -1880,7 +1912,7 @@ local function buildPlanner(host, top, pad)
                 local token = tier and Plan.TierToken(id)
                 local src = Plan.ItemSource and Plan.ItemSource[id]
                 if not name:lower():find(query, 1, true)
-                    and not (src and ((src[2] or ""):lower():find(query, 1, true) or (src[3] or ""):lower():find(query, 1, true)))
+                    and not (src and ((src[2] or ""):lower():find(query, 1, true) or Plan.SourceDetail(id, src):lower():find(query, 1, true)))
                     and not (token and (token == wanted or (Plan.ItemNames[token] or ""):lower():find(query, 1, true)))
                     and not (tier and tier[1]:lower():find(query, 1, true))
                     and not sourceFor(token or id, query, true) then return end
@@ -1976,7 +2008,8 @@ local function buildPlanner(host, top, pad)
         end
         local src = Plan.ItemSource and Plan.ItemSource[itemID]
         if src then
-            local kind, what, where = src[1], src[2] or "", src[3] or ""
+            local kind, what, where = src[1], src[2] or "", Plan.SourceDetail(itemID, src)
+            if kind == "unknown" then return { steps = { { L.PLAN_SRC_SHORT_unknown, "" } } } end
             local steps = {}
             if kind == "craft" then
                 -- the recipe first, then the craft

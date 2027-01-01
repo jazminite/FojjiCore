@@ -161,7 +161,8 @@ function Plan.PlaceOf(itemID)
     if src and src[1] == "quest" then return "quest", L.PLAN_QUESTS, nil, src[2] end
     local short = src and L["PLAN_SRC_SHORT_" .. src[1]]
     local label = short and short:format(src[2] or "") or L.PLAN_SRC_SHORT_unknown
-    return "s:" .. label, label, nil, src and src[3] ~= "" and src[3] or nil
+    local detail = Plan.SourceDetail(itemID, src)
+    return "s:" .. label, label, nil, detail ~= "" and detail or nil
 end
 
 function Plan.Todo(view, mine, worn)

@@ -3025,6 +3025,7 @@ end
 -- Leaving a group game: the others are told (and it ends for everyone if you are the host).
 local function leaveParty()
     local g = game
+    if not g and plobby:Active() then plobby:Leave() return end
     if not g then return end
     if not g.over and plobby:Active() then plobby:Leave() end
     g.over = true

@@ -165,7 +165,7 @@ function activeConfig()
     end
 end
 
-local function columnPoints(report)
+local function tabPoints()
     if not (C_Traits and C_Traits.GetConfigInfo and C_Traits.GetTreeNodes and C_Traits.GetNodeInfo) then return nil end
     local configID = activeConfig()
     if not configID then return nil end
@@ -210,12 +210,9 @@ local function columnPoints(report)
         local b = bandOf[n.x]
         points[b] = points[b] + n.rank
     end
-    if report then report(configID, config.treeIDs[1], #nodes, step) end
     if points[1] + points[2] + points[3] == 0 then return nil end
     return points
 end
-
-local tabPoints = columnPoints
 
 local SPEC_POINTS = 21
 function FojjiCore.SpecFromPoints(class, points)
@@ -477,58 +474,3 @@ watcher:SetScript("OnEvent", function(_, event)
         if wasGrouped then C_Timer.After(5, FojjiCore.ShareSpec) end
     end
 end)
-
-function FojjiCore.SpecReport()
-    local say = function(t) Addon.Print(t) end
-    local _, class = UnitClass("player")
-    local learned = learnedFromTraits()
-    local n = 0
-    for _ in pairs(learned or {}) do n = n + 1 end
-    say("class " .. tostring(class) .. ", talents read: " .. (learned and (n .. " learned (talent tree)") or "talent tree unavailable, checking marker spells"))
-    local banded = false
-    columnPoints(function(cfg, tree, n, step)
-        banded = true
-        say(("trait config %s, tree %s, %d nodes, column step %s: three bands found"):format(tostring(cfg), tostring(tree), n, tostring(step)))
-    end)
-    if not banded then say("trait tree: not read as three bands (not loaded yet, or a different layout)") end
-    local pts = tabPoints()
-    if pts then
-        local spec = FojjiCore.SpecFromPoints(class, pts)
-        say(("points %d / %d / %d: %s"):format(pts[1] or 0, pts[2] or 0, pts[3] or 0, spec and spec.name or "no tree at 21 yet"))
-    end
-    if learned then
-        local names = {}
-        for spellID in pairs(learned) do
-            local name = C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(spellID)
-            names[#names + 1] = (not secret(name) and name and name or "?") .. " " .. spellID
-        end
-        table.sort(names)
-        say("  learned: " .. table.concat(names, ", "))
-    end
-    for _, sp in ipairs(MARKERS[class] or {}) do
-        local hits = {}
-        for spellID, value in pairs(sp[3]) do
-            if (learned and learned[spellID]) or (not learned and knownSpell(spellID)) then
-                local name = C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(spellID) or spellID
-                hits[#hits + 1] = tostring(name) .. " (" .. value .. ")"
-            end
-        end
-        say("  " .. sp[2] .. ": " .. (#hits > 0 and table.concat(hits, ", ") or "no marker talents"))
-    end
-    local points = tabPoints()
-    if points then
-        local parts = {}
-        for i, sp in ipairs(MARKERS[class] or {}) do parts[#parts + 1] = sp[2] .. " " .. (points[i] or 0) end
-        say("  points spent: " .. table.concat(parts, " / "))
-    else
-        say("  points spent: not available")
-    end
-    dirty = true
-    refresh()
-    local spec = mine
-    if spec then
-        say("result: |cffffffff" .. spec.name .. "|r (" .. spec.key .. ")" .. (spec.guess and (" - guessed from " .. spec.points .. " points, no marker talent yet") or (" - depth " .. spec.depth)) .. (#spec.keys > 1 and (", tied with " .. table.concat(spec.keys, ", ")) or ""))
-    else
-        say("result: none (no marker talent learned and no talent points to go by)")
-    end
-end

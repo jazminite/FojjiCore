@@ -88,10 +88,16 @@ local function nearStretch(seg, x, y)
     if dx * dx + dy * dy > 22 * 22 then return nil end
     return f, math.sqrt(len2)
 end
+local function position()
+    local x, y, _, cont = UnitPosition("player")
+    if type(x) ~= "number" or type(y) ~= "number" or type(cont) ~= "number" then return end
+    if secret(x) or secret(y) or secret(cont) then return end
+    return x, y, cont
+end
 local function tick()
     if UnitOnTaxi("player") or IsSwimming() or IsFlying() then last = nil return end
-    local x, y, _, cont = UnitPosition("player")
-    if type(x) ~= "number" or secret(x) or type(cont) ~= "number" then last = nil return end
+    local x, y, cont = position()
+    if not x then last = nil return end
     local t = GetTime()
     if last and last.cont == cont and t > last.t then
         local dx, dy, dt = x - last.x, y - last.y, t - last.t
@@ -295,9 +301,10 @@ end
 Ferry.Docks = docks
 
 -- this zone, and the zone around it when in a city
-local hereMaps = {}
+local hereMaps, view = {}, {}
 local function readZone()
     wipe(hereMaps)
+    view.x = nil
     local map = C_Map.GetBestMapForUnit("player")
     if not map or secret(map) then return end
     hereMaps[map] = true
@@ -336,6 +343,11 @@ local function setSprite(pin, kind)
     pin.shade:SetTexture(file, nil, nil, "TRILINEAR")
 end
 local pins, shown, over = {}, 0, nil
+local function leavePin(pin)
+    if over ~= pin then return end
+    over = nil
+    if GameTooltip:IsOwned(pin) then GameTooltip:Hide() end
+end
 local function tip(pin)
     local dock = pin.dock
     if not dock then return end
@@ -377,12 +389,12 @@ local function dress(pin, size)
     -- not allowed in combat; a pin made then still works, it just takes the left click too
     if pin.SetPassThroughButtons and not (InCombatLockdown and InCombatLockdown()) then pcall(pin.SetPassThroughButtons, pin, "LeftButton") end
     pin:SetScript("OnEnter", function(self) over = self tip(self) end)
-    pin:SetScript("OnLeave", function() over = nil GameTooltip:Hide() end)
+    pin:SetScript("OnLeave", leavePin)
     pin:SetScript("OnMouseUp", function(self, button)
         if button ~= "RightButton" or not self.dock then return end
         local items = {}
         for _, e in ipairs(self.dock.stops) do markItems(items, e.i, e.s) end
-        GameTooltip:Hide()
+        leavePin(self)
         Kit.Menu(self, items, 170)
     end)
 end
@@ -459,8 +471,8 @@ local function newPin()
 end
 local function hidePins(from)
     for n = from, #pins do
-        if pins[n] == over then over = nil GameTooltip:Hide() end
-        pins[n]:Hide()
+        leavePin(pins[n])
+        if pins[n]:IsShown() then pins[n]:Hide() end
     end
 end
 
@@ -490,6 +502,7 @@ local function paintWorld()
     end
 end
 local function stopWorld()
+    if over and over.tipSide then leavePin(over) end
     if worldTicker then worldTicker:Cancel() end
     worldTicker = nil
 end
@@ -506,9 +519,7 @@ local function drawWorld(mapID)
             return pin
         end)
     end
-    for _, pin in ipairs(worldPins.used) do
-        if pin == over then over = nil GameTooltip:Hide() end
-    end
+    if over and over.tipSide then leavePin(over) end
     worldPins:Reset()
     local info = on() and mapID and not secret(mapID) and C_Map.GetMapInfo(mapID)
     local kind = info and info.mapType
@@ -564,16 +575,24 @@ end
 local armed, stale = nil, "zone"
 local function place()
     local Way = FDJ.Way
-    local x, y, _, cont = UnitPosition("player")
-    if not on() or type(x) ~= "number" or secret(x) or type(cont) ~= "number" then
+    local enabled = on() and not IsInInstance()
+    local x, y, cont
+    if enabled then x, y, cont = position() end
+    if not x then
+        view.x = nil
+        if not enabled then armed = nil end
         shown = 0
         hidePins(1)
-        watchRides(on() and armed and GetTime() < armed or false)
+        watchRides(armed and GetTime() < armed or false)
         return
     end
     local side, n, near = myFaction(), 0, false
     local radius, facing
     if Minimap and Way and Way.MinimapView then radius, facing = Way.MinimapView(stale) end
+    local w, h
+    if radius then w, h = Minimap:GetWidth(), Minimap:GetHeight() end
+    if not stale and x == view.x and y == view.y and cont == view.cont and side == view.side
+        and radius == view.radius and facing == view.facing and w == view.w and h == view.h then return end
     stale = nil
     for _, d in ipairs(docks) do
         if d.cont == cont and mine(d, side) then
@@ -587,8 +606,9 @@ local function place()
                 local edge
                 pin.mapX, pin.mapY, edge = Way.MinimapOffset(east, south, radius, facing)
                 fitPin(pin)
-                pin:SetAlpha(edge and 0.75 or 1)
-                pin:Show()
+                local alpha = edge and 0.75 or 1
+                if pin.opacity ~= alpha then pin:SetAlpha(alpha) pin.opacity = alpha end
+                if not pin:IsShown() then pin:Show() end
             end
             if far2 < (NEAR + JOIN) * (NEAR + JOIN) then
                 for _, e in ipairs(d.stops) do
@@ -599,6 +619,8 @@ local function place()
             end
         end
     end
+    view.x, view.y, view.cont, view.side = x, y, cont, side
+    view.radius, view.facing, view.w, view.h = radius, facing, w, h
     local fresh = n ~= shown
     shown = n
     hidePins(n + 1)
@@ -610,7 +632,22 @@ end
 Ferry._place = function() place() return shown, rideTicker ~= nil end
 
 local driver, look
+function Ferry.Stop()
+    if look then look:Cancel() look = nil end
+    if driver then driver:Hide() end
+    armed, view.x, shown = nil, nil, 0
+    hidePins(1)
+    watchRides(false)
+    if not on() then
+        stopWorld()
+        if worldPins then worldPins:Reset() end
+    end
+end
 local function start()
+    if not on() or IsInInstance() then
+        Ferry.Stop()
+        return
+    end
     readZone()
     stale = "zone"
     if not driver then
@@ -630,29 +667,18 @@ local function start()
             end
         end)
     end
-    local want = on() and not IsInInstance()
-    if want and not look then
+    if not look then
         look = C_Timer.NewTicker(1, function()
             if driver:IsShown() then return end
             stale = stale or true
             pcall(place)
             if shown > 0 then pcall(paint) driver:Show() end
         end)
-    elseif look and not want then
-        look:Cancel()
-        look = nil
     end
-    if not want then driver:Hide() end
     if FDJ.WorldLayer and FDJ.WorldLayer.Refresh and WorldMapFrame and WorldMapFrame:IsVisible() then pcall(FDJ.WorldLayer.Refresh) end
-    if not on() then
-        shown = 0
-        hidePins(1)
-        watchRides(false)
-        return
-    end
     pcall(place)
     pcall(paint)
-    if want and shown > 0 then driver:Show() end
+    if shown > 0 then driver:Show() end
     -- in a zone with a dock, ask the guild, group and anyone nearby who has a time
     if docksHere() then
         if IsInGuild() then ask("GUILD") end
@@ -669,8 +695,12 @@ FDJ:On("PLAYER_LOGIN", function()
     -- the old floating board's saved spot
     if FDJ.db and FDJ.db.window then FDJ.db.window.ferryBoard = nil end
 end)
-FDJ:On("PLAYER_ENTERING_WORLD", function() C_Timer.After(2, function() pcall(start) end) end)
-FDJ:On("ZONE_CHANGED_NEW_AREA", function() C_Timer.After(1, function() pcall(start) end) end)
+local function entered(delay)
+    if IsInInstance() then Ferry.Stop() return end
+    C_Timer.After(delay, function() pcall(start) end)
+end
+FDJ:On("PLAYER_ENTERING_WORLD", function() entered(2) end)
+FDJ:On("ZONE_CHANGED_NEW_AREA", function() entered(1) end)
 FDJ:On("ZONE_CHANGED", function() pcall(readZone) end)
 FDJ:On("ZONE_CHANGED_INDOORS", function() stale = "zone" end)
 FDJ:On("FDJ_OPTION", function(key)

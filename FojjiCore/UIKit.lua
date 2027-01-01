@@ -89,13 +89,6 @@ local function repaint()
     for i = 1, #painters do painters[i]() end
 end
 
--- how many of each there are (for /fc perf data)
-function K.Counts()
-    local function count(t) local n = 0 for _ in pairs(t) do n = n + 1 end return n end
-    return { texts = count(fontSizes), solids = count(solidName), borders = count(borders), glyphs = count(glyphs),
-        painted = count(painted), painters = #painters }
-end
-
 local function solid(tex, name, alpha)
     tex:SetTexture(WHITE)
     solidName[tex] = name

@@ -129,10 +129,15 @@ end
 local ROLE_WORDS = { TANK = "TANKS", TANKS = "TANKS", HEALER = "HEALERS", HEALERS = "HEALERS", MELEE = "MELEEDPS", MELEEDPS = "MELEEDPS",
     RANGED = "RANGEDDPS", RANGEDDPS = "RANGEDDPS", DPS = "DPS" }
 
+local function playerName()
+    if Addon.IsForever then return Addon.FullName("player") end
+    return readable(UnitName("player"))
+end
+
 local meCache
 local function me()
     if meCache and GetTime() - meCache.t < 5 then return meCache end
-    local name = UnitName("player") or ""
+    local name = playerName() or ""
     local GS = Addon.GroupSetups
     local full = GS and GS.KnownFull and GS.KnownFull(name) or name
     local _, class = UnitClass("player")
@@ -158,6 +163,7 @@ function CD:IsMe(token, key)
     if role then return role == m.role or (role == "DPS" and (m.role == "MELEEDPS" or m.role == "RANGEDDPS")) end
     local low = (strsplit("-", token)):lower()
     if low == m.full or low == m.first then return true end
+    if Addon.IsForever and low ~= "" and low:gsub("%s", "") == m.full:gsub("%s", "") then return true end
     local f = low:match("^(%S+)")
     if f == m.first then
         if low:find("%s") and m.full:find("%s") then return false end
@@ -235,7 +241,7 @@ function CD:Use(i, noSend)
     if not p then return end
     db().selected = i
     local list = resolve((self:Parse(p.text)))
-    setActive({ title = p.title, by = UnitName("player"), t = time(), list = list, own = true })
+    setActive({ title = p.title, by = playerName(), t = time(), list = list, own = true })
     if not noSend and IsInGroup() then self:Send() end
 end
 
@@ -261,26 +267,7 @@ local function channel()
     if IsInGroup() then return "PARTY" end
 end
 
-local outbox, pumping = {}, false
-local function pump()
-    local msg = outbox[1]
-    if not msg then pumping = false return end
-    local send = (C_ChatInfo and C_ChatInfo.SendAddonMessage) or SendAddonMessage
-    local throttled = false
-    if send then
-        local ok, r = pcall(send, PREFIX, msg[1], msg[2], msg[3])
-        local E = Enum and Enum.SendAddonMessageResult
-        -- the game holds back bursts: send the same chunk again a moment later instead of losing it
-        throttled = ok and (r == false or (E and (r == E.AddonMessageThrottle or r == E.ChannelThrottle))) and true or false
-    end
-    msg.tries = (msg.tries or 0) + 1
-    if not throttled or msg.tries > 20 then table.remove(outbox, 1) end
-    C_Timer.After(throttled and 1 or 0.12, pump)
-end
-local function queue(text, ch, target)
-    outbox[#outbox + 1] = { text, ch, target }
-    if not pumping then pumping = true; pump() end
-end
+local queue = Addon.RaidData.NewQueue(PREFIX)
 
 local function isLead() return UnitIsGroupLeader and UnitIsGroupLeader("player") end
 
@@ -321,7 +308,7 @@ local function senderAllowed(sender)
     return Addon.RaidData.IsOfficer(sender, mode == "leader")
 end
 
-local receivePart, lastAsk = Addon.NewMessageInbox(20, 60), 0
+local receivePart, lastAsk = Addon.RaidData.NewInbox(), 0
 local function ask()
     if isLead() or not IsInGroup() or GetTime() - lastAsk < 60 then return end
     lastAsk = GetTime()
@@ -394,7 +381,7 @@ comm:SetScript("OnEvent", function(_, event, prefix, msg, channel, sender)
     if not id or not senderAllowed(sender) then return end
     i, n = tonumber(i), tonumber(n)
     if not (i and n) or n < 1 or n > 200 or i < 1 or i > n then return end
-    local key = channel .. ":" .. sender .. ":" .. id
+    local key = channel .. ":" .. (Addon.IsForever and short:gsub("%s", ""):lower() or sender) .. ":" .. id
     local body = receivePart(key, i, n, rest)
     if not body then return end
     if CD.active and CD.active.own and isLead() then return end

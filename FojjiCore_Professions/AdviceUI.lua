@@ -887,7 +887,7 @@ function Addon.CreateBagsPage(view, kit)
         if dirty or view.lastW ~= view:GetWidth() then
             dirty = false
             view.lastW = view:GetWidth()
-            Addon.Perf.Time("Professions: Bags", view.refresh)
+            view.refresh()
         end
     end)
 end

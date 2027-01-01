@@ -229,70 +229,167 @@ local function buildBar()
 end
 
 ---------------------------------------------------------------- grid and fades
--- A fine grid over the screen while moving things, brighter every fourth line and through the middle.
 local grid
-local GRID = 32
-local function buildGrid()
-    local K = Addon.UIKit
-    grid = CreateFrame("Frame", "FojjiCoreMoversGrid", UIParent)
-    grid:SetAllPoints()
-    grid:SetFrameStrata("BACKGROUND")
-    grid:EnableMouse(false)
-    grid.shade = grid:CreateTexture(nil, "BACKGROUND")
-    grid.shade:SetAllPoints()
-    grid.shade:SetColorTexture(0, 0, 0, 0.28)
-    grid.lines = {}
-    grid:Hide()
+local function reducedMotion()
+    return FojjiCoreDB and FojjiCoreDB.gamesReduceMotion
 end
-local function layGrid()
+
+local travel, settle = 0.34, 0.16
+local function revealMovers(p)
+    local eased = p * (2 - p)
+    bar:SetAlpha(0.5 + 0.5 * eased)
+    for _, g in pairs(ghosts) do
+        if g:IsShown() then g:SetAlpha(0.4 + 0.6 * eased) end
+    end
+end
+
+local function revealGrid(self, elapsed)
+    local time = self.time + elapsed
+    local done = time >= travel + settle
+    local r, g, b = self.r, self.g, self.b
+    if self.time < settle then
+        local fade = math.min(1, time / settle)
+        if self.shade then self.shade:SetAlpha(fade) end
+        if self.reveal then self.reveal(fade) end
+    end
+    for i = 1, self.used do
+        local t = self.lines[i]
+        if t.startAt and time >= t.startAt then
+            local p = done and 1 or math.min(1, (time - t.startAt) / settle)
+            if t.axis then
+                t:SetVertexColor(r, g, b, t.rest * math.min(1, p * 2))
+            else
+                local glow = 4 * p * (1 - p)
+                t:SetVertexColor(1 + (r - 1) * glow, 1 + (g - 1) * glow, 1 + (b - 1) * glow, t.rest * p + 0.16 * glow)
+            end
+            if p >= 1 then t.startAt = nil end
+        end
+    end
+    if self.time < travel then
+        local p = math.min(1, time / travel)
+        local reach = p * (2 - p)
+        for _, tip in ipairs(self.tips) do
+            tip:SetPoint("CENTER", self, "CENTER", tip.dx * self.w * reach, tip.dy * self.h * reach)
+            tip:SetAlpha(math.min(1, p * 8, (1 - p) * 4))
+            if p >= 1 then tip:Hide() end
+        end
+    end
+    self.time = time
+    if done then self:SetScript("OnUpdate", nil) end
+end
+
+local function stopGrid(self)
+    self:SetScript("OnUpdate", nil)
+    for _, tip in ipairs(self.tips) do tip:Hide() end
+end
+
+local function drawGrid(self, animate)
     local K = Addon.UIKit
-    local w, h = UIParent:GetWidth() or 1920, UIParent:GetHeight() or 1080
-    if grid.w == w and grid.h == h then return end
-    grid.w, grid.h = w, h
-    for _, t in ipairs(grid.lines) do t:Hide() end
-    local n = 0
-    local function line(vertical, off, i)
-        n = n + 1
-        local t = grid.lines[n]
+    stopGrid(self)
+    local px, step = K.PixelUnit(self), self.step
+    local w, h = UIParent:GetWidth(), UIParent:GetHeight()
+    local r, g, b = K.C("accent")
+    self.w, self.h, self.r, self.g, self.b = w, h, r, g, b
+    local used = 0
+    local function line(vertical, i, distance)
+        used = used + 1
+        local t = self.lines[used]
         if not t then
-            t = grid:CreateTexture(nil, "ARTWORK")
+            t = self:CreateTexture(nil, "ARTWORK")
             t:SetTexture(K.WHITE)
-            grid.lines[n] = t
+            K.SnapTexture(t)
+            self.lines[used] = t
         end
-        t:ClearAllPoints()
-        if vertical then
-            Addon.UIKit.PixelLine(t, true)
-            t:SetPoint("TOP", grid, "TOP", off, 0)
-            t:SetPoint("BOTTOM", grid, "BOTTOM", off, 0)
-        else
-            Addon.UIKit.PixelLine(t)
-            t:SetPoint("LEFT", grid, "LEFT", 0, off)
-            t:SetPoint("RIGHT", grid, "RIGHT", 0, off)
-        end
-        if i == 0 then
-            local r, g, b = K.C("accent")
-            t:SetVertexColor(r, g, b, 0.55)
-        elseif i % 4 == 0 then
-            t:SetVertexColor(1, 1, 1, 0.13)
-        else
-            t:SetVertexColor(1, 1, 1, 0.06)
-        end
+        local at = K.Round(i * step, px)
+        t:SetSize(vertical and px or w, vertical and h or px)
+        t:SetPoint("CENTER", self, "CENTER", vertical and at or 0, vertical and 0 or at)
+        t.axis = i == 0
+        t.rest = t.axis and (self.shade and 0.55 or 0.60) or (self.shade and i % 4 ~= 0 and 0.06 or 0.13)
+        t.startAt = animate and travel * (1 - math.sqrt(math.max(0, 1 - distance))) or nil
+        if animate then t:SetVertexColor(1, 1, 1, 0)
+        elseif t.axis then t:SetVertexColor(r, g, b, t.rest)
+        else t:SetVertexColor(1, 1, 1, t.rest) end
         t:Show()
     end
-    for i = 0, math.floor(w / 2 / GRID) do
-        line(true, i * GRID, i)
-        if i > 0 then line(true, -i * GRID, i) end
+    local function axis(vertical, half)
+        line(vertical, 0, 0)
+        for i = 1, math.floor(half / step) do
+            line(vertical, i, i * step / half)
+            line(vertical, -i, i * step / half)
+        end
     end
-    for i = 0, math.floor(h / 2 / GRID) do
-        line(false, i * GRID, i)
-        if i > 0 then line(false, -i * GRID, i) end
+    axis(true, w / 2)
+    axis(false, h / 2)
+    for i = used + 1, #self.lines do self.lines[i]:Hide() end
+    self.used = used
+    if self.shade then self.shade:SetAlpha(animate and 0 or 1) end
+    if self.reveal then self.reveal(animate and 0 or 1) end
+    if not animate then return end
+    for _, tip in ipairs(self.tips) do
+        tip.glow:SetVertexColor(r, g, b, 0.55)
+        tip:SetAlpha(0)
+        tip:Show()
     end
+    self.time = 0
+    self:SetScript("OnUpdate", revealGrid)
+end
+
+function Movers.CreateGrid(name, step, shade)
+    local g = CreateFrame("Frame", name, UIParent)
+    g:Hide()
+    g:SetAllPoints(UIParent)
+    g:SetFrameStrata("BACKGROUND")
+    g:EnableMouse(false)
+    g.step, g.lines, g.tips = step, {}, {}
+    if shade then
+        g.shade = g:CreateTexture(nil, "BACKGROUND")
+        g.shade:SetAllPoints()
+        g.shade:SetColorTexture(0, 0, 0, shade)
+    end
+    local function tip(dx, dy)
+        local t = CreateFrame("Frame", nil, g)
+        t:EnableMouse(false)
+        t:SetSize(14, 14)
+        t.dx, t.dy = dx, dy
+        t.glow = t:CreateTexture(nil, "BACKGROUND")
+        t.glow:SetTexture("Interface\\AddOns\\FojjiCore\\textures\\Themes\\glow-radial")
+        t.glow:SetSize(dx == 0 and 32 or 82, dy == 0 and 32 or 82)
+        t.glow:SetPoint("CENTER")
+        t.glow:SetBlendMode("ADD")
+        Addon.UIKit.Glyph(t, "ornament-diamond", 14, "accent"):SetPoint("CENTER")
+        t:Hide()
+        g.tips[#g.tips + 1] = t
+    end
+    tip(-0.5, 0)
+    tip(0.5, 0)
+    tip(0, -0.5)
+    tip(0, 0.5)
+    g:SetScript("OnShow", function(self) drawGrid(self, not reducedMotion()) end)
+    g:SetScript("OnHide", stopGrid)
+    g:SetScript("OnEvent", function(self) if self:IsVisible() then drawGrid(self, false) end end)
+    g:RegisterEvent("UI_SCALE_CHANGED")
+    g:RegisterEvent("DISPLAY_SIZE_CHANGED")
+    return g
 end
 
 -- alpha (and a touch of size) eased from one value to another; then() when done. The driver is our
 -- own (the settings window already has an animation of its own under another name), parented so it
 -- always ticks, with a timer that forces the end in case it doesn't.
+local function cancelFade(f)
+    local d = f.fcMoverFade
+    if not (d and d.base) then return end
+    d.token = d.token + 1
+    d:SetScript("OnUpdate", nil)
+    if f.SetScale then f:SetScale(d.base) end
+    d.base = nil
+end
 local function fade(f, from, to, secs, then_)
+    if reducedMotion() then
+        cancelFade(f)
+        f:SetAlpha(to)
+        if then_ then then_() end
+        return
+    end
     local d = f.fcMoverFade
     if not d then
         d = CreateFrame("Frame", nil, UIParent)
@@ -359,6 +456,7 @@ function Movers.Start(done)
     -- the settings window steps aside, and the grid and boxes fade in
     local opt = _G.FojjiCoreOptionsFrame
     if opt and opt:IsShown() and not Movers.reopen then
+        cancelFade(opt)
         Movers.reopen = opt
         if GameTooltip then GameTooltip:Hide() end
         if opt.fcFade and opt.fcFade.Stop then opt.fcFade:Stop() end
@@ -371,12 +469,11 @@ function Movers.Start(done)
             if opt.fcMouse ~= nil then opt:EnableMouse(opt.fcMouse) opt.fcMouse = nil end
         end)
     end
-    if not grid then buildGrid() end
-    layGrid()
+    if not grid then
+        grid = Movers.CreateGrid("FojjiCoreMoversGrid", 32, 0.28)
+        grid.reveal = revealMovers
+    end
     grid:Show()
-    fade(grid, 0, 1, 0.3)
-    for _, g in pairs(ghosts) do if g:IsShown() then fade(g, 0, 1, 0.3) end end
-    fade(bar, 0, 1, 0.3)
     if not Movers.watch then
         Movers.watch = CreateFrame("Frame")
         -- a fight or a loading screen ends unlock mode, without bringing the settings back over the screen
@@ -405,9 +502,14 @@ function Movers.Stop(quiet)
     Movers.reopen = nil
     if opt then
         if opt.fcMouse ~= nil then opt:EnableMouse(opt.fcMouse) opt.fcMouse = nil end
-        if not quiet then
+        cancelFade(opt)
+        if quiet then
+            opt:Hide()
+            opt:SetAlpha(settingsAlpha())
+        else
+            local alpha = opt:IsShown() and opt:GetAlpha() or 0
             opt:Show()
-            fade(opt, 0, settingsAlpha(), 0.22)
+            fade(opt, alpha, settingsAlpha(), 0.22)
         end
     end
     if GameTooltip then GameTooltip:Hide() end
